@@ -76,13 +76,17 @@ pre code * {
   flex: 0 0 auto;
   align-items: center;
   gap: 0;
-  opacity: 0.7;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
   transition: opacity 0.12s ease;
 }
 
 .codeBlock:hover .codeOptions,
 .codeBlock:focus-within .codeOptions {
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 /* Plain buttons: no web component, so they render the same in every host. */

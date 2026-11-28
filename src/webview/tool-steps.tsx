@@ -5,6 +5,7 @@ import cx from "classnames"
 import { EVENT_NAME } from "../common/constants"
 import { ToolStepView } from "../common/types"
 
+import { CopyButton } from "./copy-button"
 import { emit } from "./messaging"
 import { Code, ToolOutput } from "./tool-output"
 
@@ -60,10 +61,17 @@ const Step = ({ step }: { step: ToolStepView }) => {
   // A command that has had its turn can be copied, or put in the user's terminal to run again.
   const finishedCommand =
     step.name === "run_command" && step.status !== "running" && step.status !== "waiting" ? step.args?.command?.trim() : undefined
-  const [copied, setCopied] = useState(false)
+  const toolCallCopyText = step.command?.trim()
+    ? step.command.trim()
+    : Object.keys(step.args ?? {}).length
+      ? JSON.stringify(step.args, null, 2)
+      : step.summary
+  const errorCopyText = step.status === "failed"
+    ? [step.summary, step.output?.trim()].filter(Boolean).join("\n")
+    : toolCallCopyText
 
   return (
-    <li className={cx(styles.step, styles[step.status])}>
+    <li className={cx(styles.step, styles[step.status])} data-action-row="tool">
       <div className={styles.head}>
         <button
           type="button"
@@ -80,26 +88,15 @@ const Step = ({ step }: { step: ToolStepView }) => {
           <span className={styles.summary}>
             <Summary text={step.summary} />
           </span>
-          {inspectable && !waiting && (
-            <span
-              className={cx("codicon", open ? "codicon-chevron-down" : "codicon-chevron-right", styles.chevron)}
-              aria-hidden="true"
-            />
-          )}
         </button>
-        {finishedCommand && (
-          <>
-            <button
-              type="button"
-              className={styles.stop}
-              onClick={() => {
-                void navigator.clipboard.writeText(finishedCommand).then(() => setCopied(true))
-              }}
-              title={t(copied ? "copied-to-clipboard" : "tool-copy-command")}
-              aria-label={t("tool-copy-command")}
-            >
-              <span className={cx("codicon", copied ? "codicon-check" : "codicon-copy")} aria-hidden="true" />
-            </button>
+        <div className={styles.headActions}>
+          <CopyButton
+            text={errorCopyText}
+            title={step.status === "failed" ? t("copy-code") : t("tool-copy-command")}
+            copiedTitle={t("copied-to-clipboard")}
+            className={styles.rowCopy}
+          />
+          {finishedCommand && (
             <button
               type="button"
               className={styles.stop}
@@ -109,19 +106,35 @@ const Step = ({ step }: { step: ToolStepView }) => {
             >
               <span className="codicon codicon-terminal" aria-hidden="true" />
             </button>
-          </>
-        )}
-        {step.stoppable && step.status === "running" && (
-          <button
-            type="button"
-            className={styles.stop}
-            onClick={() => emit(EVENT_NAME.twinnyToolStop, { id: step.id })}
-            title={t("tool-stop-title")}
-            aria-label={t("tool-stop")}
-          >
-            <span className="codicon codicon-debug-stop" aria-hidden="true" />
-          </button>
-        )}
+          )}
+          {step.stoppable && step.status === "running" && (
+            <button
+              type="button"
+              className={styles.stop}
+              onClick={() => emit(EVENT_NAME.twinnyToolStop, { id: step.id })}
+              title={t("tool-stop-title")}
+              aria-label={t("tool-stop")}
+            >
+              <span className="codicon codicon-debug-stop" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          className={styles.chevronSlot}
+          disabled={!inspectable || waiting}
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          title={open ? t("show-less") : t("show-more")}
+          aria-label={open ? t("show-less") : t("show-more")}
+        >
+          {inspectable && !waiting && (
+            <span
+              className={cx("codicon", open ? "codicon-chevron-down" : "codicon-chevron-right", styles.chevron)}
+              aria-hidden="true"
+            />
+          )}
+        </button>
       </div>
       {waiting && (
         <div className={styles.approval}>
@@ -130,7 +143,10 @@ const Step = ({ step }: { step: ToolStepView }) => {
           </div>
           <div className={styles.command}>
             {step.approval === "change" || step.mcpTool ? (
-              <pre className={styles.output}>{step.command}</pre>
+              <div className={styles.expandedSection} data-action-row="tool-detail">
+                <CopyButton text={step.command ?? ""} title={t("copy-code")} copiedTitle={t("copied-to-clipboard")} className={styles.expandedCopy} />
+                <pre className={styles.output}>{step.command}</pre>
+              </div>
             ) : (
               <Code code={step.command ?? ""} language="bash" />
             )}
@@ -169,7 +185,12 @@ const Step = ({ step }: { step: ToolStepView }) => {
           </div>
         </div>
       )}
-      {live && !open && <pre className={styles.live}>{lastLines(step.output!, LIVE_LINES)}</pre>}
+      {live && !open && (
+        <div className={styles.expandedSection} data-action-row="tool-detail">
+          <CopyButton text={step.output ?? ""} title={t("copy-code")} copiedTitle={t("copied-to-clipboard")} className={styles.expandedCopy} />
+          <pre className={styles.live}>{lastLines(step.output!, LIVE_LINES)}</pre>
+        </div>
+      )}
       {open && !waiting && (
         <div className={styles.detail}>
           <ToolOutput step={step} />
@@ -183,9 +204,15 @@ const Step = ({ step }: { step: ToolStepView }) => {
 const Said = ({ step }: { step: ToolStepView }) => {
   const { t } = useTranslation()
   return (
-    <li className={styles.said}>
+    <li className={styles.said} data-action-row="tool">
       <span className={styles.saidWho}>{t("tool-said")}</span>
       <span className={styles.saidText}>{step.summary}</span>
+      <CopyButton
+        text={step.summary}
+        title={t("copy-code")}
+        copiedTitle={t("copied-to-clipboard")}
+        className={styles.saidCopy}
+      />
     </li>
   )
 }

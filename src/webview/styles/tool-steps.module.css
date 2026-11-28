@@ -18,9 +18,10 @@
 }
 
 .head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 66px 16px;
   align-items: center;
-  gap: 4px;
+  gap: 0;
 }
 
 .row {
@@ -43,6 +44,47 @@
   text-align: left;
   cursor: pointer;
   transition: color 0.12s ease;
+}
+
+.headActions {
+  width: 66px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.head:hover .headActions,
+.head:focus-within .headActions {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.rowCopy {
+  width: 22px;
+  flex: 0 0 22px;
+}
+
+.chevronSlot {
+  width: 16px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tw-fg-faint);
+  cursor: pointer;
+}
+
+.chevronSlot:disabled {
+  cursor: default;
 }
 
 .row:disabled {
@@ -114,6 +156,28 @@
   margin: 2px 0 6px 20px;
   padding: 0 0 0 10px;
   border-left: 1px solid var(--tw-rule-soft);
+}
+
+.expandedSection {
+  position: relative;
+  padding-right: 22px;
+}
+
+.expandedCopy {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.expandedSection:hover .expandedCopy,
+.expandedSection:focus-within .expandedCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .detailLabel,
@@ -424,7 +488,21 @@
 
 .saidText {
   min-width: 0;
+  flex: 1 1 auto;
   color: var(--tw-fg-dim);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.saidCopy {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.said:hover .saidCopy,
+.said:focus-within .saidCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }

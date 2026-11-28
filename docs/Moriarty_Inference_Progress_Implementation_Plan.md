@@ -530,6 +530,33 @@ activity: 18 px inside saved activity rows and the equivalent
 `pad + gutter + 4px` live value. Thinking headers and tool/checkmark row content
 keep their existing horizontal positions.
 
+### Transcript copy and action presentation
+
+Status: implemented and verified.
+
+The transcript now uses one reusable copy button that writes complete underlying
+text and briefly changes to a checkmark. Copy clicks stop propagation and do not
+toggle disclosure rows.
+
+- User and assistant messages have individual copy actions.
+- Reasoning rounds and legacy thinking blocks have individual copy actions.
+- Tool-call rows copy their command or complete arguments; failed calls copy
+  their summary and output.
+- Expanded tool input, code, diff, live output, plain output, and waiting
+  command sections have individual copy actions.
+- Unverified error banners and "said" tool rows have copy actions.
+- Tool terminal/copy/stop actions sit left of the rightmost tool chevron.
+- Reasoning, task, reply-change, workspace, and tool disclosure chevrons are
+  right-aligned.
+- Message, reasoning, tool, code, error, and expanded-detail actions reserve
+  layout space but remain hidden until their own row is hovered or keyboard
+  focused.
+
+- Final copy/action VSIX:
+  `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
+- SHA-256:
+  `e6ba08dc3e612db39cedd14a6035240dfe928978064eb06e962e43f7b3f1fe45`
+
 ### Inference UI log de-duplication
 
 Status: implemented and verified.

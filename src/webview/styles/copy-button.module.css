@@ -1,0 +1,32 @@
+.button {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--tw-fg-faint);
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.button:hover,
+.button:focus-visible {
+  color: var(--tw-fg);
+  background: color-mix(in srgb, var(--tw-fg) 8%, transparent);
+}
+
+.button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.button :global(.codicon) {
+  font-size: 12px !important;
+}

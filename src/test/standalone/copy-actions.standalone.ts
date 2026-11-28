@@ -1,0 +1,74 @@
+import * as assert from "node:assert"
+import * as fs from "node:fs"
+import * as path from "node:path"
+import test from "node:test"
+
+const source = (file: string) =>
+  fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
+
+test("copy controls copy full content and never bubble their click", () => {
+  const copyButton = source("src/webview/copy-button.tsx")
+  assert.match(copyButton, /navigator\.clipboard\.writeText\(text\)/)
+  assert.match(copyButton, /event\.preventDefault\(\)/)
+  assert.match(copyButton, /event\.stopPropagation\(\)/)
+  assert.match(copyButton, /copied \? "check" : "copy"/)
+  assert.match(copyButton, /COPIED_MS = 1500/)
+
+  const message = source("src/webview/message.tsx")
+  assert.match(message, /<CopyButton[\s\S]*?text=\{messageContent\}/)
+  assert.match(message, /data-action-row="message"/)
+  assert.match(message, /directActionRow\(event\.target, event\.currentTarget\)/)
+  assert.match(message, /data-action-row="error"/)
+  assert.match(message, /styles\.taskBoxChevron/)
+
+  const reasoning = source("src/webview/reasoning-block.tsx")
+  assert.match(reasoning, /data-action-row="reasoning"/)
+  assert.match(reasoning, /<CopyButton[\s\S]*?text=\{round\.text\}/)
+
+  const toolSteps = source("src/webview/tool-steps.tsx")
+  assert.match(toolSteps, /data-action-row="tool"/)
+  assert.match(toolSteps, /text=\{errorCopyText\}/)
+  assert.match(toolSteps, /data-action-row="tool-detail"/)
+
+  const replyChanges = source("src/webview/reply-changes.tsx")
+  assert.match(replyChanges, /styles\.disclosureChevron/)
+})
+
+test("tool terminal and copy actions sit before a rightmost chevron", () => {
+  const toolSteps = source("src/webview/tool-steps.tsx")
+  const head = toolSteps.slice(toolSteps.indexOf("className={styles.head}"), toolSteps.indexOf("{waiting &&"))
+  assert.ok(head.indexOf("styles.headActions") < head.indexOf("styles.chevronSlot"))
+
+  const toolStyles = source("src/webview/styles/tool-steps.module.css")
+  assert.match(toolStyles, /\.head\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\) 66px 16px;/)
+  assert.match(toolStyles, /\.headActions\s*\{[^}]*opacity: 0;/)
+  assert.match(toolStyles, /\.chevronSlot\s*\{[^}]*margin: 0;/)
+  assert.match(toolStyles, /\.expandedCopy\s*\{[^}]*position: absolute;/)
+
+  const toolOutput = source("src/webview/tool-output.tsx")
+  assert.match(toolOutput, /text=\{code\}/)
+  assert.match(toolOutput, /text=\{lines\.map/)
+  assert.match(toolOutput, /text=\{text\}/)
+  assert.match(toolOutput, /JSON\.stringify\(args, null, 2\)/)
+})
+
+test("context actions reserve space and nested hover does not reveal parent actions", () => {
+  const messageStyles = source("src/webview/styles/message.module.css")
+  assert.match(messageStyles, /\.rowHovered \.messageOptions/)
+  assert.match(messageStyles, /\.rowFocused \.messageOptions/)
+  assert.doesNotMatch(messageStyles, /\.message:hover \.messageOptions/)
+
+  const reasoningStyles = source("src/webview/styles/message.module.css")
+  assert.match(reasoningStyles, /\.thinkingActions\s*\{[^}]*width: 44px;/)
+  assert.match(reasoningStyles, /\.reasoningCopy\s*\{[^}]*visibility: hidden;/)
+  assert.match(reasoningStyles, /\.thinkingHeader:hover \.reasoningCopy/)
+
+  const codeStyles = source("src/webview/styles/code-block.module.css")
+  assert.match(codeStyles, /\.codeOptions\s*\{[^}]*opacity: 0;/)
+  assert.match(codeStyles, /\.codeOptions\s*\{[^}]*visibility: hidden;/)
+  assert.match(codeStyles, /\.codeBlock:hover \.codeOptions/)
+
+  const toolStyles = source("src/webview/styles/tool-steps.module.css")
+  assert.match(toolStyles, /\.headActions\s*\{[^}]*visibility: hidden;/)
+  assert.match(toolStyles, /\.expandedCopy\s*\{[^}]*opacity: 0;/)
+})

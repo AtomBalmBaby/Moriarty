@@ -50,6 +50,12 @@
   white-space: nowrap;
 }
 
+.disclosureChevron {
+  margin-left: auto;
+  flex: 0 0 16px;
+  text-align: right;
+}
+
 .counts {
   display: inline-flex;
   gap: 6px;

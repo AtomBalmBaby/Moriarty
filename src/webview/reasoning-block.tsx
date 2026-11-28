@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { formatDuration } from "../common/time"
 import type { ReasoningRoundView } from "../common/types"
 
+import { CopyButton } from "./copy-button"
 import type { ReasoningView } from "./reasoning-rounds"
 
 import styles from "./styles/message.module.css"
@@ -49,7 +50,11 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
         : t("reasoning-stopped")
 
   return (
-    <div className={styles.thinkingSection} data-reasoning-state={active ? "active" : round.complete ? "complete" : interrupted ?? "stopped"}>
+    <div
+      className={styles.thinkingSection}
+      data-action-row="reasoning"
+      data-reasoning-state={active ? "active" : round.complete ? "complete" : interrupted ?? "stopped"}
+    >
       <div
         className={styles.thinkingHeader}
         role="button"
@@ -64,7 +69,15 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
         }}
       >
         <span>{label}</span>
-        <span className={`codicon ${open ? "codicon-chevron-down" : "codicon-chevron-right"}`} aria-hidden="true" />
+        <div className={styles.thinkingActions}>
+          <CopyButton
+            text={round.text}
+            title={t("copy-code")}
+            copiedTitle={t("copied-to-clipboard")}
+            className={styles.reasoningCopy}
+          />
+          <span className={`codicon ${open ? "codicon-chevron-down" : "codicon-chevron-right"} ${styles.reasoningChevron}`} aria-hidden="true" />
+        </div>
       </div>
       {open && <div className={`${styles.thinkingContent} ${styles.reasoningText}`}>{round.text}</div>}
     </div>

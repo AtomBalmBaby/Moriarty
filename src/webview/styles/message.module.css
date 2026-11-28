@@ -86,8 +86,8 @@
   transition: opacity 0.12s ease;
 }
 
-.message:hover .replyActions,
-.message:focus-within .replyActions {
+.rowHovered .replyActions,
+.rowFocused .replyActions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -163,6 +163,13 @@
   font-weight: 600;
 }
 
+.taskBoxChevron {
+  margin-left: auto;
+  flex: 0 0 16px;
+  text-align: right;
+  font-size: 12px !important;
+}
+
 .taskBoxActions {
   flex-shrink: 0;
 }
@@ -192,11 +199,16 @@
   transition: opacity 0.12s ease;
 }
 
-.message:hover .messageOptions,
-.message:focus-within .messageOptions,
+.rowHovered .messageOptions,
+.rowFocused .messageOptions,
 .message:has(.tiptap) .messageOptions {
   opacity: 1;
   pointer-events: auto;
+}
+
+.rowHovered,
+.rowFocused {
+  isolation: isolate;
 }
 
 .thinkingSection {
@@ -217,6 +229,35 @@
   cursor: pointer;
   user-select: none;
   transition: color 0.12s ease;
+}
+
+.thinkingActions {
+  width: 44px;
+  height: 22px;
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0;
+}
+
+.reasoningCopy {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.thinkingHeader:hover .reasoningCopy,
+.thinkingHeader:focus-within .reasoningCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.reasoningChevron {
+  width: 22px;
+  flex: 0 0 22px;
+  text-align: right;
 }
 
 .thinkingHeader:hover {
@@ -440,9 +481,12 @@
 }
 
 .replyUnverified {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 22px;
+  padding-right: 22px;
   margin-bottom: 6px;
   font-weight: 600;
   color: var(--vscode-editorWarning-foreground);
@@ -450,6 +494,21 @@
 
 .replyUnverified .codicon {
   font-size: 12px;
+}
+
+.errorCopy {
+  position: absolute;
+  right: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.replyUnverified:hover .errorCopy,
+.replyUnverified:focus-within .errorCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 /* The AGENTS.md agent mode followed: quiet, opens the file. */

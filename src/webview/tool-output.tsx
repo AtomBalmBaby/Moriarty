@@ -19,6 +19,7 @@ import {
 import { ToolStepView } from "../common/types"
 
 import { useCodeTheme } from "./hooks/useCodeTheme"
+import { CopyButton } from "./copy-button"
 import { emit } from "./messaging"
 
 import styles from "./styles/tool-steps.module.css"
@@ -38,44 +39,55 @@ export const Code = ({ code, language, startLine }: CodeProps) => {
   const theme = useCodeTheme()
   const numbered = startLine !== undefined
   return (
-    <SyntaxHighlighter
-      language={language}
-      style={theme === "dark" ? vscDarkPlus : vs}
-      showLineNumbers={numbered}
-      startingLineNumber={startLine}
-      wrapLongLines
-      className={styles.code}
-      customStyle={{ margin: 0, padding: "6px 8px", background: "var(--tw-surface)", fontSize: "inherit" }}
-      codeTagProps={{ style: { fontFamily: "var(--tw-mono)", fontSize: "inherit" } }}
-      // With numbers and wrapping both on, the highlighter makes each line a
-      // flex row, so every token becomes a column and wraps on its own. A
-      // line stays text instead, its number hung in the left margin.
-      lineProps={numbered ? { style: { display: "block", paddingLeft: GUTTER } } : undefined}
-      lineNumberStyle={{
-        display: "inline-block",
-        boxSizing: "border-box",
-        width: GUTTER,
-        marginLeft: `-${GUTTER}`,
-        paddingRight: "1em",
-        textAlign: "right",
-        opacity: 0.45,
-        userSelect: "none"
-      }}
-    >
-      {code}
-    </SyntaxHighlighter>
+    <div className={styles.expandedSection} data-action-row="tool-detail">
+      <CopyButton text={code} title="Copy code" copiedTitle="Copied to clipboard" className={styles.expandedCopy} />
+      <SyntaxHighlighter
+        language={language}
+        style={theme === "dark" ? vscDarkPlus : vs}
+        showLineNumbers={numbered}
+        startingLineNumber={startLine}
+        wrapLongLines
+        className={styles.code}
+        customStyle={{ margin: 0, padding: "6px 8px", background: "var(--tw-surface)", fontSize: "inherit" }}
+        codeTagProps={{ style: { fontFamily: "var(--tw-mono)", fontSize: "inherit" } }}
+        // With numbers and wrapping both on, the highlighter makes each line a
+        // flex row, so every token becomes a column and wraps on its own. A
+        // line stays text instead, its number hung in the left margin.
+        lineProps={numbered ? { style: { display: "block", paddingLeft: GUTTER } } : undefined}
+        lineNumberStyle={{
+          display: "inline-block",
+          boxSizing: "border-box",
+          width: GUTTER,
+          marginLeft: `-${GUTTER}`,
+          paddingRight: "1em",
+          textAlign: "right",
+          opacity: 0.45,
+          userSelect: "none"
+        }}
+      >
+        {code}
+      </SyntaxHighlighter>
+    </div>
   )
 }
 
 /** A unified diff, a line each, coloured like the editor's diff view. */
 const Diff = ({ lines }: { lines: DiffLine[] }) => (
-  <pre className={styles.diff}>
-    {lines.map((line, i) => (
-      <div key={i} className={cx(styles.diffLine, styles[`diff-${line.kind}`])}>
-        {line.text || " "}
-      </div>
-    ))}
-  </pre>
+  <div className={styles.expandedSection} data-action-row="tool-detail">
+    <CopyButton
+      text={lines.map((line) => line.text).join("\n")}
+      title="Copy diff"
+      copiedTitle="Copied to clipboard"
+      className={styles.expandedCopy}
+    />
+    <pre className={styles.diff}>
+      {lines.map((line, i) => (
+        <div key={i} className={cx(styles.diffLine, styles[`diff-${line.kind}`])}>
+          {line.text || " "}
+        </div>
+      ))}
+    </pre>
+  </div>
 )
 
 interface FileLinkProps {
@@ -118,20 +130,33 @@ const Label = ({ children }: { children: React.ReactNode }) => (
 /** The recorded observation this step is an account of, shown only when there is a real one to name. */
 const Observation = ({ observationId }: { observationId?: string }) => (observationId ? <div className={styles.note}>Observation {observationId}</div> : null)
 
-const Plain = ({ text }: { text: string }) => <pre className={styles.output}>{text}</pre>
+const Plain = ({ text }: { text: string }) => (
+  <div className={styles.expandedSection} data-action-row="tool-detail">
+    <CopyButton text={text} title="Copy output" copiedTitle="Copied to clipboard" className={styles.expandedCopy} />
+    <pre className={styles.output}>{text}</pre>
+  </div>
+)
 
 const Args = ({ args }: { args: Record<string, string> }) => {
   const entries = Object.entries(args)
   if (!entries.length) return null
   return (
-    <dl className={styles.args}>
-      {entries.map(([name, value]) => (
-        <React.Fragment key={name}>
-          <dt>{name}</dt>
-          <dd>{value.includes("\n") ? <pre>{value}</pre> : <code>{value}</code>}</dd>
-        </React.Fragment>
-      ))}
-    </dl>
+    <div className={styles.expandedSection} data-action-row="tool-detail">
+      <CopyButton
+        text={JSON.stringify(args, null, 2)}
+        title="Copy tool input"
+        copiedTitle="Copied to clipboard"
+        className={styles.expandedCopy}
+      />
+      <dl className={styles.args}>
+        {entries.map(([name, value]) => (
+          <React.Fragment key={name}>
+            <dt>{name}</dt>
+            <dd>{value.includes("\n") ? <pre>{value}</pre> : <code>{value}</code>}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </div>
   )
 }
 
