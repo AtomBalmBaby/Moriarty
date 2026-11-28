@@ -21,13 +21,21 @@
 }
 
 .activityRow {
+  position: relative;
   margin: 0 !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
+  padding-left: 24px !important;
 }
 
-.activityRow + .activityRow {
-  margin-top: -10px !important;
+.activityRow::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 10px;
+  width: 1px;
+  background: var(--tw-rule);
 }
 
 .rowHead {
@@ -193,8 +201,8 @@
 
 .thinkingSection {
   margin-bottom: 0;
-  padding-left: 10px;
-  border-left: 1px solid var(--tw-rule);
+  padding-left: 0;
+  border-left: 0;
   color: var(--tw-fg-faint);
   font-size: var(--tw-fs-sm);
 }

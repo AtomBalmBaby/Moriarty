@@ -5,12 +5,19 @@
 
 /* Rounds and steps that arrive before any text, each its own row under the header. */
 .pendingPart {
-  padding: 0 var(--tw-pad) 0 calc(var(--tw-pad) + var(--tw-gutter));
+  position: relative;
+  padding: 0 var(--tw-pad) 0 calc(var(--tw-pad) + var(--tw-gutter) + 14px);
   user-select: none;
 }
 
-.pendingPart + .pendingPart {
-  margin-top: -10px;
+.pendingPart::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--tw-pad) + var(--tw-gutter) + 4px);
+  width: 1px;
+  background: var(--tw-rule);
 }
 
 .pendingPart .context {

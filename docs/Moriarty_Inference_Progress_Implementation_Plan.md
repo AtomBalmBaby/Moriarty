@@ -512,6 +512,14 @@ Adjacent saved and live reasoning/tool parts now overlap by 10 px to eliminate
 the remaining gap between tool results and the following thought row. Shared
 reasoning/tool headers use 12 px heights and line heights.
 
+### Continuous activity left rail
+
+Status: implemented and verified.
+
+Separate reasoning/tool `border-left` segments were replaced with a shared
+pseudo-rail for each activity row. Adjacent saved and live reasoning/tool rows
+therefore share one continuous vertical line.
+
 ### Inference UI log de-duplication
 
 Status: implemented and verified.
@@ -591,7 +599,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `5a3db40c9919314d581c94d28223d4e7bf7b0010ad4222778ca8cb947344fe6f`
+  `0942277e65682f6b47b77289fcd71a799b60880c826d218a9ca601c53922ac9c`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
