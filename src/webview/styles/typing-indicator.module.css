@@ -1,12 +1,16 @@
 .pending {
-  padding: 12px var(--tw-pad) 14px calc(var(--tw-pad) + var(--tw-gutter));
+  padding: 6px var(--tw-pad) 8px calc(var(--tw-pad) + var(--tw-gutter));
   user-select: none;
 }
 
 /* Rounds and steps that arrive before any text, each its own row under the header. */
 .pendingPart {
-  padding: 0 var(--tw-pad) 8px calc(var(--tw-pad) + var(--tw-gutter));
+  padding: 0 var(--tw-pad) 2px calc(var(--tw-pad) + var(--tw-gutter));
   user-select: none;
+}
+
+.pendingPart .context {
+  margin-top: 0;
 }
 
 .label {
@@ -30,7 +34,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  margin-top: 6px;
+  margin-top: 4px;
   color: var(--tw-fg-faint);
   font-size: var(--tw-fs-xs);
   font-variant-numeric: tabular-nums;

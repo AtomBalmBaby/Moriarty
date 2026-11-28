@@ -456,12 +456,29 @@ as `rjmacarthy.twinny@4.3.17`.
 - Final reasoning-selector VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `677028537aaba1df5b5a0752bab9aa2b08d836c43854e37a993f122675319416`
+  `46a74be196ffff65ccc89bd475a86f7388ee8c471924055f2855b428bfcd87d6`
 
 The Agent settings gear was also moved out of the agent picker and placed
 directly after the reasoning effort selector in the bottom-left composer
 toolbar. It retains the existing settings behavior and closes open agent/reasoning
 menus before opening Agent settings.
+
+### Compact live activity transcript
+
+Status: implemented and verified.
+
+The live reasoning/tool transcript had redundant spacing at several nested
+levels:
+
+- live pending rows used 8 px bottom padding per part
+- live tool steps used an extra 8 px context margin
+- tool panels used 10 px bottom margin
+- reasoning sections used 12 px bottom margin
+- pending activity used 12 px top and 14 px bottom padding
+
+The fix reduces those layers to 2 px/6 px spacing, removes the live tool
+context wrapper, keeps 20 px single-line row heights, and preserves open/detail
+spacing for expanded tool output and reasoning text.
 
 ### Final verification
 
@@ -528,7 +545,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `677028537aaba1df5b5a0752bab9aa2b08d836c43854e37a993f122675319416`
+  `46a74be196ffff65ccc89bd475a86f7388ee8c471924055f2855b428bfcd87d6`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

@@ -82,9 +82,7 @@ const MessageItem = memo(
       if (part.kind === "steps") {
         return (
           <div className={styles.pendingPart}>
-            <div className={styles.context}>
-              <ToolSteps steps={part.steps} />
-            </div>
+            <ToolSteps steps={part.steps} />
           </div>
         )
       }

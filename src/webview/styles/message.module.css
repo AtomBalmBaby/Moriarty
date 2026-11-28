@@ -182,7 +182,7 @@
 }
 
 .thinkingSection {
-  margin-bottom: 12px;
+  margin-bottom: 2px;
   padding-left: 10px;
   border-left: 1px solid var(--tw-rule);
   color: var(--tw-fg-faint);
@@ -193,6 +193,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  min-height: 20px;
+  line-height: 20px;
   font-size: var(--tw-fs-xs);
   cursor: pointer;
   user-select: none;

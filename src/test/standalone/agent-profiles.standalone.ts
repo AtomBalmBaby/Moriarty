@@ -239,6 +239,25 @@ test("reasoning effort uses the same compact selector pattern as agents", () => 
   assert.match(chatStyles, /\.reasoningEffort\s*\{[^}]*height: 22px;/)
 })
 
+test("live reasoning and tool activity rows use compact vertical spacing", () => {
+  const typingStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/typing-indicator.module.css"), "utf8")
+  assert.match(typingStyles, /\.pending\s*\{[^}]*padding: 6px/)
+  assert.match(typingStyles, /\.pendingPart\s*\{[^}]*padding: 0 var\(--tw-pad\) 2px/)
+  assert.match(typingStyles, /\.pendingPart \.context\s*\{[^}]*margin-top: 0;/)
+
+  const toolStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/tool-steps.module.css"), "utf8")
+  assert.match(toolStyles, /\.panel\s*\{[^}]*margin: 0 0 2px;/)
+
+  const messageStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/message.module.css"), "utf8")
+  assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*margin-bottom: 2px;/)
+  assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*min-height: 20px;/)
+
+  const messageItem = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/message-item.tsx"), "utf8")
+  const liveSteps = messageItem.indexOf("if (part.kind === \"steps\")")
+  assert.notStrictEqual(liveSteps, -1)
+  assert.doesNotMatch(messageItem.slice(liveSteps, liveSteps + 350), /styles\.context/)
+})
+
 test("agent glyph precedence keeps blocked and failed states visible and celebrates only when idle", () => {
   const idle = { enabled: true, toolsRunning: false, toolsWaiting: false, toolFailed: false, feedbackPlanning: false, feedbackFailed: false, todoBlocked: false, generating: false }
   assert.equal(agentGlyphState(idle), "ready")
