@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react"
 
 import { TWINNY } from "../common/constants"
 import { WorkspaceSearchReport } from "../common/messaging/protocol"
+import type { InferenceProgressView } from "../common/types"
 import { ToolStepView } from "../common/types"
 
 import type { ReasoningView } from "./reasoning-rounds"
@@ -23,6 +24,8 @@ export interface TypingActivity {
   status?: { glyph: string; label: string }
   /** TODO items verified complete, out of all items in the list. */
   verified?: { done: number; total: number }
+  /** Live provider progress for this operation; absent until the provider or fallback reports it. */
+  inference?: InferenceProgressView
 }
 
 interface TypingIndicatorProps {
@@ -33,7 +36,86 @@ interface TypingIndicatorProps {
   activity?: TypingActivity
 }
 
+const count = (value: number | undefined): string | undefined =>
+  value !== undefined && Number.isFinite(value) && value >= 0
+    ? value.toLocaleString()
+    : undefined
+
+const rateLabel = (value: number | undefined): string | undefined =>
+  value !== undefined && Number.isFinite(value) && value > 0
+    ? `${value.toFixed(1)} tok/s`
+    : undefined
+
+const etaLabel = (remaining: number, rate: number): string | undefined => {
+  if (!Number.isFinite(remaining) || !Number.isFinite(rate) || remaining <= 0 || rate <= 0) return undefined
+  const seconds = Math.ceil(remaining / rate)
+  if (seconds < 60) return `ETA ${seconds}s`
+  const minutes = Math.ceil(seconds / 60)
+  return `ETA ~${minutes}m`
+}
+
 const phaseOf = (steps: ToolStepView[] | undefined, activity: TypingActivity | undefined): string => {
+  const inference = activity?.inference
+  if (inference) {
+    if (inference.phase === "prefilling") {
+      const processed = inference.processedPromptTokens
+      const total = inference.totalPromptTokens
+      const cached = inference.cachedPromptTokens
+      const effectiveProcessed =
+        processed !== undefined && cached !== undefined ? Math.max(0, processed - cached) : processed
+      const effectiveTotal =
+        total !== undefined && cached !== undefined ? Math.max(0, total - cached) : total
+      const percentage =
+        effectiveProcessed !== undefined &&
+        effectiveTotal !== undefined &&
+        effectiveProcessed >= 0 &&
+        effectiveTotal > 0
+          ? Math.min(100, Math.max(0, (effectiveProcessed / effectiveTotal) * 100))
+          : undefined
+      const parts: string[] = []
+      if (percentage !== undefined) parts.push(`Prefill ${percentage.toFixed(1)}%`)
+      else parts.push("Prefill")
+      if (count(processed) && count(total)) parts.push(`${count(processed)} / ${count(total)} tokens`)
+      const rate = rateLabel(inference.processingRate)
+      if (rate) parts.push(rate)
+      if (effectiveProcessed !== undefined && effectiveTotal !== undefined && inference.processingRate) {
+        const eta = etaLabel(effectiveTotal - effectiveProcessed, inference.processingRate)
+        if (eta) parts.push(eta)
+      }
+      const noConfirmedMs = Date.now() - inference.lastConfirmedProgressMs
+      if (noConfirmedMs >= 30_000 && inference.telemetryAvailable) {
+        return `Prefill · No confirmed progress for ${Math.floor(noConfirmedMs / 1000)}s`
+      }
+      return parts.join(" · ")
+    }
+    if (inference.phase === "thinking") {
+      const parts = ["Thinking"]
+      const tokens = count(inference.reasoningTokens)
+      if (tokens) parts.push(`${tokens} tokens`)
+      const rate = rateLabel(inference.processingRate)
+      if (rate) parts.push(rate)
+      return parts.join(" · ")
+    }
+    if (inference.phase === "generating-response") {
+      const parts = ["Generating"]
+      const tokens = count(inference.generatedOutputTokens)
+      if (tokens) parts.push(`${tokens} tokens`)
+      const rate = rateLabel(inference.processingRate)
+      if (rate) parts.push(rate)
+      return parts.join(" · ")
+    }
+    if (inference.phase === "generating-tool-call") {
+      const parts = [`Tool call${inference.toolCallName ? `: ${inference.toolCallName}` : ""}`]
+      const tokens = count(inference.toolCallTokens)
+      if (tokens) parts.push(`${tokens} tokens`)
+      const rate = rateLabel(inference.processingRate)
+      if (rate) parts.push(rate)
+      return parts.join(" · ")
+    }
+    if (inference.phase === "waiting-for-telemetry" || !inference.telemetryAvailable) {
+      return "Waiting for model output · Provider progress unavailable"
+    }
+  }
   const waiting = steps?.find((step) => step.status === "waiting")
   if (waiting) return "Waiting for your approval"
   const running = steps?.find((step) => step.status === "running")

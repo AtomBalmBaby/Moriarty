@@ -27,6 +27,7 @@ import {
   AnyContextItem,
   ChatCompletionMessage,
   ImageAttachment,
+  InferenceProgressView,
   MentionType,
   ReplyChangesView,
   TodoFeedbackStatus,
@@ -172,6 +173,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const contextWindow = useContextWindow(chatProvider, messages.length)
   const chatDisabled = providersReady && !chatProvider
   const [completion, setCompletion] = useState<ChatCompletionMessage | null>()
+  const [inferenceProgress, setInferenceProgress] = useState<InferenceProgressView>()
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const { contextItems, removeContextItem } = useWorkspaceContext()
   const {
@@ -525,8 +527,16 @@ export const Chat = (props: ChatProps): JSX.Element => {
     if (operationId === undefined || operationId !== activeOperationIdRef.current) reasoningRounds.clear()
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
     activeOperationIdRef.current = operationId
+    setInferenceProgress(undefined)
     if (operationId) viewport.anchorOperation(operationId)
     dispatchOperation({ type: "started" })
+  })
+
+  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => {
+    if (!update) return
+    if (update.operationId && closedOperationsRef.current.has(update.operationId)) return
+    if (!update.operationId || !activeOperationIdRef.current || update.operationId !== activeOperationIdRef.current) return
+    setInferenceProgress(update.progress)
   })
 
   useServerEvent(EVENT_NAME.twinnyNewConversation, () => {
@@ -553,6 +563,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
     if (stop?.operationId && activeOperationIdRef.current && stop.operationId !== activeOperationIdRef.current) return
     activeOperationIdRef.current = undefined
     dispatchOperation({ type: "terminal", paused: stop?.paused === true })
+    setInferenceProgress(undefined)
     // Reasoning that was cut short by a pause or cancel is not finished, and says so.
     reasoningRounds.close(!(stop?.paused === true || stop?.cancelled === true))
     setCompletion(null)
@@ -1609,6 +1620,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
       reasoning,
       continuation,
       activeTask,
+      inference: inferenceProgress,
       feedbackPlanning,
       status: AGENT_GLYPHS[glyphState],
       verified: { done: verifiedDone, total: verifiedTotal }
@@ -1624,7 +1636,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
       steps: toolSteps,
       pending: isLoading && !completion
     }),
-    [messages, completion, reasoning, toolSteps, isLoading]
+    [messages, completion, reasoning, toolSteps, isLoading, inferenceProgress]
   )
   const { rows, anchor } = chatRows
   const { setLayout } = viewport

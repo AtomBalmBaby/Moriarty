@@ -472,7 +472,7 @@ const stalled = (chunks: ChatChunk[], requests: ChatRequest[]) =>
 test("a request's silence and duration are measured apart, and output resets the silence", () => {
   let now = 0
   const clock = () => now
-  const quiet = new GenerationMonitor({ maxDurationMs: 10_000, noProgressMs: 3_000, maxOutputTokens: 0 }, clock)
+  const quiet = new GenerationMonitor({ maxDurationSeconds: 10, noProgressSeconds: 3, maxOutputTokens: 0 }, clock)
   now = 2_000
   quiet.output()
   now = 4_000
@@ -481,13 +481,13 @@ test("a request's silence and duration are measured apart, and output resets the
   assert.strictEqual(quiet.exceeded()?.reason, "no_progress")
 
   now = 0
-  const long = new GenerationMonitor({ maxDurationMs: 10_000, noProgressMs: 3_000, maxOutputTokens: 0 }, clock)
+  const long = new GenerationMonitor({ maxDurationSeconds: 10, noProgressSeconds: 3, maxOutputTokens: 0 }, clock)
   for (now = 1_000; now <= 9_000; now += 1_000) long.output()
   now = 10_000
   assert.strictEqual(long.exceeded()?.reason, "duration_limit", "duration counts from the start, whatever the output")
 })
 
-test("no limits never stop a request, and configured limits are clamped to sane values", () => {
+test("no limits never stop a request, and invalid values fall back without clamping valid values", () => {
   let now = 0
   const free = new GenerationMonitor(NO_GENERATION_LIMITS, () => now)
   now = 10 ** 9
@@ -495,7 +495,7 @@ test("no limits never stop a request, and configured limits are clamped to sane 
   assert.strictEqual(free.exceeded(), undefined)
   assert.deepStrictEqual(
     generationLimitsFrom({ durationSeconds: Number.NaN, noProgressSeconds: 99_999, outputTokens: -5 }),
-    { maxDurationMs: 900_000, noProgressMs: 7_200_000, maxOutputTokens: 0 }
+    { maxDurationSeconds: 900, noProgressSeconds: 99_999, maxOutputTokens: 6144 }
   )
 })
 
@@ -521,14 +521,14 @@ test("a request gone silent is stopped, the stop is reported, and it is not retr
   const { text } = await collect(
     withTools(stalled([{ content: "Looking at the file" }], requests), workspaceTools(workspace({})), {
       mode: "native",
-      generationLimits: () => ({ maxDurationMs: 0, noProgressMs: 1_000, maxOutputTokens: 0 }),
+      generationLimits: () => ({ maxDurationSeconds: 0, noProgressSeconds: 1, maxOutputTokens: 0 }),
       onGenerationStop: (stop) => stops.push(stop.reason)
     }).chat(ask("Read a.ts."))
   )
   assert.deepStrictEqual(stops, ["no_progress"])
   assert.strictEqual(requests.length, 1, "a stopped request is not sent again")
   assert.ok(text.startsWith("Looking at the file"), "what arrived before the stop is kept")
-  assert.ok(text.includes("Stopped: the model sent no output for 1 seconds."), "the stop is shown in place of a finished reply")
+  assert.ok(text.includes("Stopped: no confirmed inference progress was observed for 1 seconds."), "the stop is shown in place of a finished reply")
 })
 
 test("a request that runs past its duration keeps the tool results it already had", async () => {
@@ -548,7 +548,7 @@ test("a request that runs past its duration keeps the tool results it already ha
   const { text } = await collect(
     withTools(client, workspaceTools(root), {
       mode: "native",
-      generationLimits: () => ({ maxDurationMs: 1_000, noProgressMs: 0, maxOutputTokens: 0 }),
+      generationLimits: () => ({ maxDurationSeconds: 1, noProgressSeconds: 0, maxOutputTokens: 0 }),
       onGenerationStop: (stop) => stops.push(stop.reason)
     }).chat(ask("Read a.ts."))
   )
@@ -575,7 +575,7 @@ test("a reply cut short by the output limit runs none of the calls it was writin
   const { text } = await collect(
     withTools(client, workspaceTools(workspace({ "a.ts": "export const a = 1\n" })), {
       mode: "native",
-      generationLimits: () => ({ maxDurationMs: 0, noProgressMs: 0, maxOutputTokens: 256 }),
+      generationLimits: () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 256 }),
       onToolResult: () => void ran++,
       onGenerationStop: (stop) => stops.push(stop.reason)
     }).chat(ask("Read a.ts."))

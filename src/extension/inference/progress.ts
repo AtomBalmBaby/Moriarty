@@ -1,0 +1,297 @@
+/**
+ * Provider-independent inference progress and health state.
+ *
+ * A progress sample is only used to confirm work after identity and counter
+ * validation. Communication, keepalives and unchanged counters are deliberately
+ * separate from confirmed computational progress.
+ */
+export type InferencePhase =
+  | "connecting"
+  | "queued"
+  | "prefilling"
+  | "thinking"
+  | "generating-response"
+  | "generating-tool-call"
+  | "waiting-for-telemetry"
+  | "completed"
+  | "cancelled"
+  | "failed"
+
+export interface InferenceProgressIdentity {
+  requestId?: string
+  providerId?: string
+  modelId?: string
+  slotId?: string
+}
+
+export interface InferencePromptProgressSample {
+  processed: number
+  total: number
+  cached?: number
+  timeMs?: number
+  processingRate?: number
+}
+
+export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
+  phase: InferencePhase
+  processedPromptTokens?: number
+  totalPromptTokens?: number
+  cachedPromptTokens?: number
+  reasoningTokens?: number
+  generatedOutputTokens?: number
+  toolCallTokens?: number
+  toolCallName?: string
+  processingRate?: number
+  lastConfirmedProgressMs: number
+  lastProviderCommunicationMs: number
+  telemetryAvailable: boolean
+  telemetryFresh: boolean
+  completion: "active" | "completed" | "cancelled" | "failed"
+  providerError?: string
+}
+
+const monotonicNow = () => {
+  const perf = globalThis.performance
+  return typeof perf?.now === "function" ? perf.now() : Date.now()
+}
+
+const validCount = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : undefined
+
+export class InferenceProgressTracker {
+  private phase: InferencePhase
+  private processedPromptTokens?: number
+  private totalPromptTokens?: number
+  private cachedPromptTokens?: number
+  private reasoningTokens?: number
+  private generatedOutputTokens?: number
+  private toolCallTokens?: number
+  private toolCallName?: string
+  private processingRate?: number
+  private readonly startedMs: number
+  private lastConfirmedProgressMs: number
+  private lastProviderCommunicationMs: number
+  private telemetryAvailable = false
+  private completion: InferenceProgressSnapshot["completion"] = "active"
+  private providerFailure?: string
+  private previousPromptTimeMs?: number
+
+  constructor(
+    private readonly identity: InferenceProgressIdentity,
+    private readonly clock: () => number = monotonicNow
+  ) {
+    this.startedMs = clock()
+    this.lastConfirmedProgressMs = this.startedMs
+    this.lastProviderCommunicationMs = this.startedMs
+    this.phase = "connecting"
+  }
+
+  setPhase(phase: InferencePhase): boolean {
+    if (this.phase === phase) return false
+    const previous = this.phase
+    this.phase = phase
+    if (
+      previous !== "completed" &&
+      previous !== "cancelled" &&
+      previous !== "failed" &&
+      phase !== "waiting-for-telemetry"
+    ) {
+      this.lastConfirmedProgressMs = this.clock()
+    }
+    return true
+  }
+
+  communicate(): void {
+    this.lastProviderCommunicationMs = this.clock()
+  }
+
+  applyPromptProgress(sample: InferencePromptProgressSample): boolean {
+    const now = this.clock()
+    this.lastProviderCommunicationMs = now
+    this.telemetryAvailable = true
+
+    const processed = validCount(sample.processed)
+    const total = validCount(sample.total)
+    const cached = validCount(sample.cached)
+    if (processed === undefined || total === undefined || total <= 0) return false
+    if (processed > total || (cached !== undefined && cached > total)) return false
+
+    const time = validCount(sample.timeMs)
+    if (time !== undefined && this.previousPromptTimeMs !== undefined && time < this.previousPromptTimeMs) {
+      return false
+    }
+    if (
+      this.processedPromptTokens !== undefined &&
+      processed < this.processedPromptTokens
+    ) {
+      return false
+    }
+    if (
+      this.totalPromptTokens !== undefined &&
+      total < this.totalPromptTokens
+    ) {
+      return false
+    }
+    if (time !== undefined) this.previousPromptTimeMs = time
+
+    const processedChanged =
+      this.processedPromptTokens === undefined ||
+      processed !== this.processedPromptTokens
+    const countersEqual =
+      processed === this.processedPromptTokens &&
+      total === this.totalPromptTokens &&
+      (cached ?? undefined) === this.cachedPromptTokens
+
+    this.processedPromptTokens = processed
+    this.totalPromptTokens = total
+    this.cachedPromptTokens = cached
+
+    const effectiveProcessed =
+      cached === undefined ? processed : Math.max(0, processed - cached)
+    if (
+      typeof sample.processingRate === "number" &&
+      Number.isFinite(sample.processingRate) &&
+      sample.processingRate >= 0
+    ) {
+      this.processingRate = sample.processingRate
+    } else if (time !== undefined && time > 0 && effectiveProcessed > 0) {
+      this.processingRate = effectiveProcessed / (time / 1000)
+    }
+
+    this.phase = "prefilling"
+    if (processedChanged || !countersEqual) {
+      this.lastConfirmedProgressMs = now
+      return true
+    }
+    return false
+  }
+
+  fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string): boolean {
+    const now = this.clock()
+    this.lastProviderCommunicationMs = now
+    if (activity === "reasoning") {
+      this.phase = "thinking"
+    } else if (activity === "tool-call") {
+      this.phase = "generating-tool-call"
+      this.toolCallName = toolName
+    } else {
+      this.phase = "generating-response"
+    }
+    this.lastConfirmedProgressMs = now
+    return true
+  }
+
+  recordUsage(completionTokens?: number, reasoningTokens?: number): boolean {
+    let changed = false
+    const completion = validCount(completionTokens)
+    if (completion !== undefined && completion !== this.generatedOutputTokens) {
+      this.generatedOutputTokens = completion
+      changed = true
+    }
+    const reasoning = validCount(reasoningTokens)
+    if (reasoning !== undefined && reasoning !== this.reasoningTokens) {
+      this.reasoningTokens = reasoning
+      changed = true
+    }
+    if (changed) this.lastConfirmedProgressMs = this.clock()
+    return changed
+  }
+
+  recordToolCall(toolName?: string, toolCallTokens?: number): boolean {
+    let changed = false
+    this.phase = "generating-tool-call"
+    if (toolName && toolName !== this.toolCallName) {
+      this.toolCallName = toolName
+      changed = true
+    }
+    const tokens = validCount(toolCallTokens)
+    if (tokens !== undefined && tokens !== this.toolCallTokens) {
+      this.toolCallTokens = tokens
+      changed = true
+    }
+    if (changed) this.lastConfirmedProgressMs = this.clock()
+    return changed
+  }
+
+  providerError(message: string): void {
+    this.providerFailure = message.slice(0, 500)
+    this.completion = "failed"
+    this.phase = "failed"
+  }
+
+  complete(): void {
+    this.completion = "completed"
+    this.phase = "completed"
+    this.lastConfirmedProgressMs = this.clock()
+  }
+
+  cancel(): void {
+    this.completion = "cancelled"
+    this.phase = "cancelled"
+  }
+
+  snapshot(): InferenceProgressSnapshot {
+    const now = this.clock()
+    return {
+      ...this.identity,
+      phase: this.phase,
+      ...(this.processedPromptTokens !== undefined ? { processedPromptTokens: this.processedPromptTokens } : {}),
+      ...(this.totalPromptTokens !== undefined ? { totalPromptTokens: this.totalPromptTokens } : {}),
+      ...(this.cachedPromptTokens !== undefined ? { cachedPromptTokens: this.cachedPromptTokens } : {}),
+      ...(this.reasoningTokens !== undefined ? { reasoningTokens: this.reasoningTokens } : {}),
+      ...(this.generatedOutputTokens !== undefined ? { generatedOutputTokens: this.generatedOutputTokens } : {}),
+      ...(this.toolCallTokens !== undefined ? { toolCallTokens: this.toolCallTokens } : {}),
+      ...(this.toolCallName !== undefined ? { toolCallName: this.toolCallName } : {}),
+      ...(this.processingRate !== undefined ? { processingRate: this.processingRate } : {}),
+      lastConfirmedProgressMs: this.lastConfirmedProgressMs,
+      lastProviderCommunicationMs: this.lastProviderCommunicationMs,
+      telemetryAvailable: this.telemetryAvailable,
+      telemetryFresh: this.telemetryAvailable &&
+        this.completion === "active" &&
+        now - this.lastProviderCommunicationMs < 30_000,
+      completion: this.completion,
+      ...(this.providerFailure !== undefined ? { providerError: this.providerFailure } : {})
+    }
+  }
+
+  get lastConfirmedProgress(): number {
+    return this.lastConfirmedProgressMs
+  }
+
+  get elapsedMs(): number {
+    return Math.max(0, this.clock() - this.startedMs)
+  }
+}
+
+export interface EffectivePrefillProgress {
+  processed: number
+  total: number
+  cached: number
+  percentage: number
+}
+
+/** Applies the provider cache semantics without estimating from elapsed time. */
+export const effectivePrefillProgress = (
+  snapshot: InferenceProgressSnapshot
+): EffectivePrefillProgress => {
+  const processed = validCount(snapshot.processedPromptTokens)
+  const total = validCount(snapshot.totalPromptTokens)
+  const cached = validCount(snapshot.cachedPromptTokens) ?? 0
+  if (processed === undefined || total === undefined || total <= 0) {
+    return { processed: 0, total: 0, cached, percentage: 0 }
+  }
+  const effectiveProcessed = Math.max(0, processed - cached)
+  const effectiveTotal = Math.max(0, total - cached)
+  const percentage =
+    effectiveTotal > 0
+      ? Math.min(100, Math.max(0, (effectiveProcessed / effectiveTotal) * 100))
+      : 0
+  return {
+    processed: effectiveProcessed,
+    total: effectiveTotal,
+    cached,
+    percentage
+  }
+}

@@ -31,6 +31,7 @@ import type {
   ContextItem,
   Conversation,
   GitHubPr,
+  InferenceProgressView,
   LanguageType,
   MentionType,
   ModelCatalogue,
@@ -646,6 +647,11 @@ export interface ServerEvents {
   [EVENT_NAME.twinnyOnCompletion]: ChatCompletionMessage
   /** `continuation` counts the automatic turns after the first in one request; `operationId` names the operation. */
   [EVENT_NAME.twinnyOnLoading]: { continuation?: number; operationId?: string } | void
+  [EVENT_NAME.twinnyInferenceProgress]: {
+    operationId?: string
+    requestId?: string
+    progress: InferenceProgressView
+  }
   /** Reasoning streamed for the turn in progress, as it arrives. `round` names the thinking round the text belongs to. */
   [EVENT_NAME.twinnyOnReasoning]: { round: string; text: string }
   [EVENT_NAME.twinnySendLanguage]: LanguageType

@@ -9,6 +9,13 @@ export {
   toInferenceError,
   unsupportedCapability
 } from "./errors"
+export type {
+  InferencePhase,
+  InferenceProgressIdentity,
+  InferenceProgressSnapshot,
+  InferencePromptProgressSample
+} from "./progress"
+export { effectivePrefillProgress, InferenceProgressTracker } from "./progress"
 export {
   guard,
   hostedAdapter,

@@ -321,6 +321,41 @@ export interface ReplyTask {
   state: "paused" | "stopped"
 }
 
+export type InferencePhase =
+  | "connecting"
+  | "queued"
+  | "prefilling"
+  | "thinking"
+  | "generating-response"
+  | "generating-tool-call"
+  | "waiting-for-telemetry"
+  | "completed"
+  | "cancelled"
+  | "failed"
+
+/** Live inference status sent to the chat. Historical reply metadata never uses this shape. */
+export interface InferenceProgressView {
+  requestId?: string
+  providerId?: string
+  modelId?: string
+  slotId?: string
+  phase: InferencePhase
+  processedPromptTokens?: number
+  totalPromptTokens?: number
+  cachedPromptTokens?: number
+  reasoningTokens?: number
+  generatedOutputTokens?: number
+  toolCallTokens?: number
+  toolCallName?: string
+  processingRate?: number
+  lastConfirmedProgressMs: number
+  lastProviderCommunicationMs: number
+  telemetryAvailable: boolean
+  telemetryFresh: boolean
+  completion: "active" | "completed" | "cancelled" | "failed"
+  providerError?: string
+}
+
 export interface ReplyMeta {
   model?: string
   /** The provider's label, or the teammate's machine for a team pool. */
