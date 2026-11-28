@@ -431,6 +431,33 @@ its dependencies. Removing that memo and rebuilding the typing activity on
 progress updates makes the host snapshot reach `TypingIndicator.phaseOf()`
 and render the shared prefill status in the chat window.
 
+### Chat composer reasoning selector
+
+Status: implemented and verified.
+
+The reasoning effort control was originally rendered with the webview toolkit
+dropdown, which gave it different height, border and chevron behavior from the
+custom chat agent selector in the same toolbar.
+
+The fix replaces the reasoning effort dropdown with the same compact button
+and menu pattern used by the agent selector:
+
+- shared `agentSelect` visual border, height and typography
+- a 108 px reasoning control width
+- `aria-haspopup`, `aria-expanded`, `aria-controls` and radio-menu semantics
+- Arrow/Home/End/Escape keyboard navigation
+- outside-pointer and tab dismissal
+- provider-specific effort options and Auto state remain unchanged
+
+The focused compiled-webview regression passed 22/22 tests, including the new
+reasoning-selector assertion. The final VSIX was rebuilt and force-installed
+as `rjmacarthy.twinny@4.3.17`.
+
+- Final reasoning-selector VSIX:
+  `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
+- SHA-256:
+  `f7ffbd20eb8ad4cd48d5d5f18df9b26f7327b7e09f419e2ff4d92f0f3378926e`
+
 ### Final verification
 
 - `npm run build-tests`: passed.
@@ -496,7 +523,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `2679868c2d5b29f3f4a9b7ecfa9fedd1ab3ba5ac6a541f43a4491ec9e6e69db3`
+  `f7ffbd20eb8ad4cd48d5d5f18df9b26f7327b7e09f419e2ff4d92f0f3378926e`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

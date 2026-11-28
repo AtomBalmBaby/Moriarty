@@ -606,11 +606,22 @@
   overflow: visible;
 }
 
+.reasoningPicker {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  color: var(--tw-fg-faint);
+  font-size: var(--tw-fs-xs);
+}
+
 .reasoningEffort {
   width: 108px;
   max-width: 108px;
+  height: 22px;
   flex-shrink: 0;
   font-size: var(--tw-fs-xs);
+  line-height: 1;
 }
 
 @container (max-width: 380px) {

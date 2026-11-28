@@ -214,6 +214,28 @@ test("compiled webview exposes one interactive agent selector and its management
   assert.match(settingsStyles, /\.agentAddForm\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
 })
 
+test("reasoning effort uses the same compact selector pattern as agents", () => {
+  const bundlePath = path.resolve(__dirname, "../../sidebar.js")
+  const bundle = fs.readFileSync(bundlePath, "utf8")
+  assert.match(bundle, /"aria-label": "Reasoning effort"/)
+  assert.match(bundle, /"aria-haspopup": "menu"/)
+  assert.match(bundle, /"aria-expanded": reasoningMenuOpen/)
+  assert.match(bundle, /setReasoningMenuOpen/)
+  assert.match(bundle, /role: "menuitemradio"/)
+  assert.match(bundle, /selectedReasoningLabel/)
+
+  const chatSource = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/chat.tsx"), "utf8")
+  const reasoningStart = chatSource.indexOf("data-reasoning-picker")
+  assert.notStrictEqual(reasoningStart, -1)
+  const reasoningControl = chatSource.slice(reasoningStart - 500, reasoningStart + 4000)
+  assert.doesNotMatch(reasoningControl, /VSCodeDropdown/)
+  assert.match(reasoningControl, /styles\.agentSelect/)
+
+  const chatStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/chat.module.css"), "utf8")
+  assert.match(chatStyles, /\.reasoningPicker\s*\{[^}]*position: relative;/)
+  assert.match(chatStyles, /\.reasoningEffort\s*\{[^}]*height: 22px;/)
+})
+
 test("agent glyph precedence keeps blocked and failed states visible and celebrates only when idle", () => {
   const idle = { enabled: true, toolsRunning: false, toolsWaiting: false, toolFailed: false, feedbackPlanning: false, feedbackFailed: false, todoBlocked: false, generating: false }
   assert.equal(agentGlyphState(idle), "ready")
