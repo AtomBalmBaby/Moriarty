@@ -320,3 +320,76 @@ independent agent modified the same inference/tool loop files.
 6. Verify Continue appears immediately after watchdog/duration interruption,
    completed tool results remain, and late stream events do not alter the
    resumed operation.
+
+## P0 packaged-extension regression investigation
+
+Status: packaging correction in progress.
+
+### Runtime evidence
+
+- The failed VSIX was `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`.
+- It was 549,424,488 bytes and selected 40,093 files.
+- The VSIX contained the untracked nested `twinny/` copy and many of that copy's
+  dependencies, because `.vscodeignore` did not exclude `twinny/**`.
+- The broken VSIX contained no root
+  `extension/node_modules/better-sqlite3`, including no `package.json`,
+  binding loader or Linux prebuild.
+- The extension bundle externalizes `better-sqlite3` in `scripts/build.mjs` and
+  imports it at module scope from `src/extension/todos/sqlite.ts`.
+- Therefore, activation cannot reach normal initialization when the broken
+  package is installed: module resolution for `better-sqlite3` fails before
+  extension activation completes.
+- A known-working Moriarty VSIX contained
+  `extension/node_modules/better-sqlite3/prebuilds/linux-x64.node`.
+- Terminal Node 24 loaded the repository's better-sqlite3 prebuild successfully
+  and ran `select 1`, confirming the package binary itself is usable but not
+  that it was part of the broken VSIX.
+- The root repository's working state had no `build/Release/better_sqlite3.node`;
+  this was an installation packaging issue, not an ELF/ABI defect in the source
+  tree. The packaged prebuild is the intended runtime binary.
+
+### Correction
+
+- Exclude the untracked `twinny/**` source/dependency copy from VSIX packaging.
+- Reinclude the root `node_modules/better-sqlite3/**` package explicitly after
+  the broad `node_modules/**` exclusion.
+- Keep prebuilds and binding loader in the package.
+- Do not change `better-sqlite3` version or lockfile as part of this fix.
+- Added activation entry/completion/failure logging around the complete
+  activation function so packaged activation exceptions are diagnosable.
+
+### Confirmed resolution
+
+- Root cause: the broken VSIX omitted root
+  `extension/node_modules/better-sqlite3`; the bundle externalizes
+  `better-sqlite3`, and `src/extension/todos/sqlite.ts` imports it at module
+  scope. The untracked nested `twinny/` copy was also selected into the package.
+- Correction: exclude `twinny/**` and explicitly reinclude
+  `node_modules/better-sqlite3/**` in `.vscodeignore`.
+- The corrected VSIX is 149.23 MB and contains 971 files. It contains
+  `extension/node_modules/better-sqlite3/prebuilds/linux-x64.node` and no
+  nested `twinny/node_modules` copy.
+- The corrected package's better-sqlite3 loaded successfully under terminal
+  Node 24 and under the isolated installed package probe.
+- In isolated VSCodium 1.143.17232 with the corrected package:
+  - VSCodium remained running normally.
+  - The `Twinny - Activation diagnostic` command appeared.
+  - Executing it showed `Twinny activation diagnostic: extension host loaded`.
+  - The Moriarty webview iframe was present at
+    `extensionId=rjmacarthy.twinny`.
+  - The inner webview rendered with TODO state and
+    `Ask Moriarty anything`, `Choose a provider`, and no loading-only state.
+  - A fresh scratch `.twinny/project.sqlite` initialized at schema version 21.
+  - Reload Window was issued; the detached isolated shell ended and the same
+    profile was relaunched. The post-relaunch webview showed the Moriarty
+    activity entry, and the same package remained usable.
+- Strata was not queried for inference and no inference request was submitted.
+
+### VSCodium versus VS Code
+
+The packaged activation result above is demonstrated only in VSCodium.
+VSCodium and VS Code use different distribution/Electron builds, but they share
+VSIX packaging and VS Code extension APIs. The better-sqlite3 package is
+N-API/prebuild-based and has a Linux x64 prebuild; no VS Code-specific runtime
+defect was reproduced in this environment. Final verification in Microsoft
+VS Code should still be performed when available.
