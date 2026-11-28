@@ -6,7 +6,8 @@ import path from "node:path"
 import { type ProjectHomeOptions, type ProjectTodoStorage, projectTodoStorageOf, type WorkspaceFolderLocation } from "./project-home"
 import { homePathOfDatabase, SOURCE_ROOT_SCHEMA } from "./source-roots"
 
-const SCHEMA = `
+/** The v21 inventory Stage 1 froze. Stage 6 adds its tables on top of this and changes nothing in it. */
+export const BASE_SCHEMA = `
 CREATE TABLE todo_projects (
   id TEXT PRIMARY KEY,
   fingerprint TEXT NOT NULL UNIQUE,
@@ -481,10 +482,76 @@ CREATE TABLE storage_policy (
 PRAGMA user_version = 21;
 `
 
+/**
+ * Stage 6's additive tables (§12 of the design). Every statement is CREATE ... IF NOT EXISTS: no v21 table,
+ * index, row or trigger is touched, and nothing here deletes or rewrites stored evidence.
+ */
+const GIT_SCHEMA_V22 = `
+CREATE TABLE IF NOT EXISTS git_sessions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES todo_projects(id),
+  conversation_id TEXT,
+  task_id TEXT,
+  host_key TEXT NOT NULL,
+  repository_top TEXT NOT NULL,
+  head_before TEXT,
+  branch_before TEXT,
+  real_index_digest TEXT NOT NULL,
+  model_provider TEXT,
+  model_name TEXT,
+  restrictions_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS git_sessions_project ON git_sessions(project_id, created_at);
+CREATE INDEX IF NOT EXISTS git_sessions_conversation ON git_sessions(project_id, conversation_id);
+CREATE TABLE IF NOT EXISTS git_operations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES todo_projects(id),
+  session_id TEXT NOT NULL REFERENCES git_sessions(id),
+  conversation_id TEXT,
+  task_id TEXT,
+  execution_id TEXT,
+  host_key TEXT NOT NULL,
+  invocation_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('commit','push')),
+  state TEXT NOT NULL CHECK (state IN ('prepared','authorized','running','succeeded','failed','refused','rejected','uncertain')),
+  repository_top TEXT NOT NULL,
+  request_json TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  observation_id TEXT REFERENCES todo_tool_observations(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(project_id, invocation_id)
+);
+CREATE INDEX IF NOT EXISTS git_operations_project ON git_operations(project_id, created_at);
+CREATE INDEX IF NOT EXISTS git_operations_session ON git_operations(session_id, created_at);
+CREATE INDEX IF NOT EXISTS git_operations_observation ON git_operations(observation_id);
+CREATE TABLE IF NOT EXISTS git_change_ownership (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES git_sessions(id),
+  operation_id TEXT REFERENCES git_operations(id),
+  path TEXT NOT NULL,
+  ownership TEXT NOT NULL CHECK (ownership IN ('agent','human','external','mixed','unknown')),
+  confidence TEXT NOT NULL CHECK (confidence IN ('verified','known','uncertain')),
+  pre_digest TEXT,
+  post_digest TEXT,
+  hunk_json TEXT,
+  source_observation_id TEXT REFERENCES todo_tool_observations(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS git_change_ownership_session ON git_change_ownership(session_id, path, created_at);
+CREATE INDEX IF NOT EXISTS git_change_ownership_observation ON git_change_ownership(source_observation_id);
+`
+
+/** The tables Stage 6 adds. They are read through the project repository; they hold no credential and no raw patch. */
+export const GIT_SCHEMA_TABLES = ["git_sessions", "git_operations", "git_change_ownership"]
+
 /** The authoritative native connection type for the TODO database. */
 export type Database = BetterSqlite.Database
 
-const CURRENT_SCHEMA_VERSION = 21
+export const BASE_SCHEMA_VERSION = 21
+/** Stage 6's additive version: a v21 database is migrated to it, and a database at any other version is still refused. */
+export const GIT_SCHEMA_VERSION = 22
 const BUSY_TIMEOUT_MS = 5000
 
 /**
@@ -500,13 +567,129 @@ const sqlitePrebuildBinding = (): string | undefined => {
   return existsSync(binding) ? binding : undefined
 }
 
-/** A database at any other version is refused: the development phase has no migrations and nothing is changed. */
+/** Opens a copy for reading with the same guarded binding as every other connection, so a runtime where the process report is absent still works. */
+const openReadonlyDatabase = (target: string): Database => {
+  const binding = sqlitePrebuildBinding()
+  return binding === undefined ? new BetterSqlite(target, { readonly: true }) : new BetterSqlite(target, { readonly: true, nativeBinding: binding })
+}
+
+/** A database at any other version is refused. v21 is the base inventory Stage 6 migrates from additively; anything outside 0, 21 and 22 is left untouched. */
 const refusedVersion = (version: number, databasePath: string): string => {
-  const direction = version > CURRENT_SCHEMA_VERSION ? "newer" : "older"
-  return `TODO database version ${version} is ${direction} than this Twinny version (v${CURRENT_SCHEMA_VERSION}), so it was left untouched. To reset this development database, delete ${databasePath} and its -wal and -shm sidecars and reopen; Twinny never migrates or deletes a database by itself.`
+  const direction = version > GIT_SCHEMA_VERSION ? "newer" : "older"
+  return `TODO database version ${version} is ${direction} than this Twinny version (v${GIT_SCHEMA_VERSION}, migrating v${BASE_SCHEMA_VERSION} additively), so it was left untouched. To reset this development database, delete ${databasePath} and its -wal and -shm sidecars and reopen; Twinny never migrates or deletes a database by itself.`
 }
 
 const schemaVersion = (database: Database): number => Number(database.pragma("user_version", { simple: true }))
+
+const quickCheckProblems = (database: Database): string[] =>
+  (database.pragma("quick_check") as { quick_check: string }[]).map((row) => row.quick_check).filter((message) => message !== "ok")
+
+/** The tables a database holds, so the v21 inventory can be compared before and after the additive step. */
+const tableInventory = (database: Database): string[] =>
+  (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name)
+
+/** A migration refusal says what it did not do. */
+export interface GitMigrationRefusal {
+  ok: false
+  code: "git_migration_refused"
+  /** Nothing a refused migration ever does: it resets, replaces or deletes nothing. */
+  executed: false
+  summary: string
+  output: string
+}
+
+export type GitMigrationOutcome =
+  | { ok: true; from: number; version: number; backup?: string; verifiedBefore: "ok"; verifiedAfter: "ok" }
+  | GitMigrationRefusal
+
+const refuseGitMigration = (summary: string, output: string): GitMigrationRefusal => ({ ok: false, code: "git_migration_refused", executed: false, summary, output })
+
+/** The timestamped copy named in §0.4, kept in the project's .twinny directory next to the database. */
+export const gitMigrationBackupName = (at: Date): string => `.git-migration-backup-${at.toISOString().replace(/[:.]/g, "-")}.sqlite`
+
+/**
+ * Reads the copy back as a standalone snapshot: it must be integrity-clean and hold every table the database
+ * had before the additive step. A concurrent connection may already have moved the live file to v22, so the
+ * version is reported as observed rather than required to match what this call saw.
+ */
+const verifyBackup = async (backupPath: string, inventory: string[]): Promise<{ problem?: string; version?: number }> => {
+  let copy: Database | undefined
+  try {
+    copy = openReadonlyDatabase(backupPath)
+    const problems = quickCheckProblems(copy)
+    if (problems.length > 0) return { problem: `the backup failed its own integrity check: ${problems.slice(0, 5).join("; ")}` }
+    const before = tableInventory(copy)
+    if (!inventory.every((name) => before.includes(name))) return { problem: "the backup does not hold every table the database had before the additive step" }
+    return { version: schemaVersion(copy) }
+  } catch (error) {
+    return { problem: `the backup could not be read back: ${error instanceof Error ? error.message : String(error)}` }
+  } finally {
+    copy?.close()
+  }
+}
+
+/** The storage rule, applied to the copy's own path: a link is refused instead of followed outside the project. */
+const backupPathIsPlain = async (target: string): Promise<string | undefined> => {
+  try {
+    if ((await fs.lstat(target)).isSymbolicLink()) return `${target} is a symbolic link`
+    return undefined
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    return `${target} could not be checked: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+/**
+ * Stage 6's additive migration. An existing v21 database is checked, copied to a timestamped
+ * .git-migration-backup-* file in the project's .twinny directory, and that copy is verified before anything
+ * is created. The additive statements run in one transaction, and user_version is set only after it commits
+ * and the re-check passes. Any integrity or backup failure refuses the migration: the database is left
+ * exactly as it was, never reset, replaced or deleted. A brand-new file has nothing to preserve, so no copy
+ * is taken for it.
+ */
+export const migrateGitSchema = async (database: Database, databasePath: string): Promise<GitMigrationOutcome> => {
+  const version = schemaVersion(database)
+  if (version === GIT_SCHEMA_VERSION) return { ok: true, from: version, version, verifiedBefore: "ok", verifiedAfter: "ok" }
+  if (version !== BASE_SCHEMA_VERSION && version !== 0)
+    return refuseGitMigration(refusedVersion(version, databasePath), "Nothing was created, reset or deleted.")
+
+  // A brand-new file has nothing to preserve; every existing database is copied before its tables are added.
+  const fresh = version === 0
+  if (fresh) database.transaction(() => database.exec(BASE_SCHEMA)).immediate()
+
+  const inventory = tableInventory(database)
+  const before = quickCheckProblems(database)
+  if (before.length > 0)
+    return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: ${databasePath} failed its integrity check before anything was changed`, `The file is left exactly as it stands; nothing was created, reset or deleted. ${before.slice(0, 5).join("; ")}`)
+
+  let backup: string | undefined
+  if (!fresh) {
+    backup = path.join(path.dirname(databasePath), gitMigrationBackupName(new Date()))
+    const problem = await backupPathIsPlain(path.dirname(databasePath)) ?? await backupPathIsPlain(backup)
+    if (problem !== undefined) return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: ${problem}`, `Nothing was written anywhere, so the database is left at v${version}.`)
+    try {
+      database.prepare("VACUUM INTO ?").run(backup)
+    } catch (error) {
+      return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: the backup could not be written`, `The database is left at v${version}; nothing was created, reset or deleted. ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const verified = await verifyBackup(backup, inventory)
+    if (verified.problem !== undefined) return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: ${verified.problem}`, `The database is left at v${version}; nothing was created, reset or deleted. The verified copy at ${backup} is kept as it was written.`)
+  }
+
+  try {
+    database.transaction(() => database.exec(GIT_SCHEMA_V22)).immediate()
+  } catch (error) {
+    return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: the additive transaction did not complete`, `It was rolled back, so nothing was reset or deleted, and the verified copy is kept. ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  const after = quickCheckProblems(database)
+  if (after.length > 0)
+    return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: the re-check failed after the additive tables were created`, `user_version is left as it was, nothing was reset or deleted, and the verified copy is kept. ${after.slice(0, 5).join("; ")}`)
+  database.pragma(`user_version = ${GIT_SCHEMA_VERSION}`)
+  return { ok: true, from: version, version: GIT_SCHEMA_VERSION, ...(backup === undefined ? {} : { backup }), verifiedBefore: "ok", verifiedAfter: "ok" }
+}
+
+
 
 const checkedDatabasePaths = new Set<string>()
 
@@ -579,7 +762,7 @@ export class SqliteFile {
       database.pragma("synchronous = FULL")
       if (database.pragma("journal_mode = WAL", { simple: true }) !== "wal") throw new Error("SQLite did not enable WAL journaling")
       verifyIntegrity(database, this.databasePath)
-      this.migrate(database)
+      await this.migrate(database)
       this.onOpened?.(database, homePathOfDatabase(this.databasePath))
       if (this.closed) throw new Error("The Twinny TODO database was closed while opening")
       this.database = database
@@ -591,14 +774,10 @@ export class SqliteFile {
     }
   }
 
-  /** Version 0 initializes the development schema; version 21 reopens it; any other version is refused. */
-  private migrate(database: Database): void {
-    const version = schemaVersion(database)
-    if (version === 0) {
-      database.transaction(() => database.exec(SCHEMA)).immediate()
-      return
-    }
-    if (version !== CURRENT_SCHEMA_VERSION) throw new Error(refusedVersion(version, this.databasePath))
+  /** A fresh file gets the v21 base inventory, then Stage 6's additive tables. An existing v21 database is migrated with a verified copy; any other version is refused. */
+  private async migrate(database: Database): Promise<void> {
+    const outcome = await migrateGitSchema(database, this.databasePath)
+    if (!outcome.ok) throw new Error(`${outcome.summary}. ${outcome.output}`)
   }
 
   async read<T>(operation: (database: Database) => T): Promise<T> {

@@ -14,6 +14,8 @@
  */
 import { createHash, randomUUID } from "node:crypto"
 
+import type { SourceEvent } from "../todos/dependency-index"
+
 import { GitRefusal, refuse } from "./baseline"
 import type { CommitAttribution } from "./identity"
 
@@ -413,3 +415,19 @@ export interface GitRecoveredReading {
 
 /** The id a call did not name is the store's own, so a later reading can tie a record to it. */
 export const operationIdOf = (named?: string): string => (typeof named === "string" && named.trim() ? named.trim() : randomUUID())
+
+/**
+ * Stage 6 (§12): a commit or a push moves content that was already there; it changes no checked-out file, so it
+ * records no source event and marks nothing stale. Only an operation the host can prove actually changed a file
+ * may report one, and then it names the path as the repository names it. What cannot be proved is not reported.
+ */
+export const gitSourceEventFor = (input: { path: string; changedWorkingTree: boolean }): SourceEvent | undefined => {
+  if (!input.changedWorkingTree) return undefined
+  const path = input.path.trim()
+  if (path === "") return undefined
+  return { path, reason: "git_operation", origin: "git_operation" }
+}
+
+/** The paths one operation took, as it recorded them. A push takes no path of its own: it publishes what was committed. */
+export const pathsOfGitOperation = (record: GitOperationRecord): string[] =>
+  record.kind === "commit" ? [...new Set(record.entries.map((entry) => entry.path))].sort((a, b) => a.localeCompare(b)) : []

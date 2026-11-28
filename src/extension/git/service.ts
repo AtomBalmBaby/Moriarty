@@ -33,6 +33,8 @@ import path from "path"
 import { SecretShield } from "../../common/secret-shield"
 import { GitAnswer, MAX_COMMAND_CHANGES, RepositoryLocation, repositoryOf } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
+import type { SourceEvent } from "../todos/dependency-index"
+import type { GitDurableBackend, StoredGitOperation } from "../todos/types"
 import { isWithin } from "../tools/access-grants"
 import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
@@ -45,7 +47,7 @@ import { ABSENT_INDEX_DIGEST, contentDigest, GitBaselineStore, GitChangeStatus, 
 import { DEFAULT_GIT_PROJECT_CONFIG, type EffectiveGitConfig, type GitConfigSource, type GitPlainCommitMode, type GitWorkflowMode, sanitizeRemoteForDisplay } from "./config"
 import { coAuthorTrailers, CommitAttribution, CommitScopeReading, describeCommitAttribution, MORIARTY_IDENTITY_NAME, resolveCommitAttribution } from "./identity"
 import type { GitOwnershipIndex, GitOwnershipStore, OwnershipClass, OwnershipConfidence } from "./ownership"
-import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, GitTransactionState, GitTransactionStore, operationIdOf, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
+import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, gitSourceEventFor, GitTransactionState, GitTransactionStore, operationIdOf, pathsOfGitOperation, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
 
 
 /** A read stays capped the way the read-only tool always capped it. */
@@ -196,6 +198,9 @@ export interface GitCallPolicy { restrictions?: { noCommit?: boolean; noPush?: b
 /** The authorization issued for one call's requests. Only what operation-authorization issued is accepted. */
 export type GitAuthorizationSource = (requests: readonly AuthorizedRequest[]) => unknown
 
+/** Stage 6's source-event hook: the host's dependency index records an event only for a file the operation actually changed. */
+export type GitSourceEventSink = (event: SourceEvent) => void
+
 /**
  * Whether this call only reads. Legacy `args` always does; a typed operation depends on which one it is,
  * so the dispatcher can tell a read from a mutation without changing every tool definition.
@@ -320,6 +325,10 @@ export interface GitServiceOptions {
   hostInstruction?: { name?: string; email?: string }
   /** How long one send may run before its answer counts as lost. A lost answer is settled by reading, not by its exit. */
   pushTimeoutMs?: number
+  /** Stage 6's durable store for the records this service writes. Each write completes on its own; no Git process runs inside one (§11.1). */
+  durable?: GitDurableBackend
+  /** The host's recorded dependency index, for a change to source content. A commit or a push changes none. */
+  sourceEvents?: GitSourceEventSink
 }
 
 /** The one place a Git call runs. */
@@ -729,6 +738,108 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   /** The store prepared operations go to. Stage 6 makes the same shape durable; nothing here opens a database. */
   const transactions = options.transactions ?? createGitTransactionStore(options.projectKey ?? "")
 
+  /** Stage 6: what one operation recorded, in the shape the project table holds. No credential and no raw patch. */
+  const resultOfRecord = (record: GitOperationRecord): Record<string, unknown> => record.kind === "commit"
+    ? { commitSha: record.commitSha ?? null, parents: record.headBefore === null ? [] : [record.headBefore], tree: record.alternateTree, files: record.entries.map((entry) => ({ path: entry.path, ...(entry.digest === undefined ? {} : { digest: entry.digest }) })), message: record.message }
+    : { commitSha: record.commitSha, destination: `${record.remote}/${record.branch}`, setUpstream: record.setUpstream, force: record.force, expectedRemoteSha: record.expectedRemoteSha, actualRemoteSha: record.actualRemoteSha ?? null }
+
+  /** The observation the host recorded for this call, when it has one. Nothing here invents an id. */
+  const recordedObservationId = (record: GitOperationRecord): string | undefined =>
+    options.observations === undefined || options.conversationId === undefined ? undefined : options.observations({ name: "git", args: { operation: record.kind, operationId: record.id } })
+
+  /** Stage 6 keeps this conversation's session row: what the baseline read, recorded once and kept as it was. */
+  const persistSession = async (): Promise<string | undefined> => {
+    const durable = options.durable
+    if (durable === undefined) return undefined
+    const capture = options.conversationId === undefined ? undefined : options.baselines?.capturedFor(options.conversationId)
+    if (capture === undefined) return undefined
+    const stored = await durable.recordSession({
+      id: capture.baseline.id,
+      conversationId: capture.conversationId,
+      hostKey: capture.hostKey ?? "",
+      repositoryTop: capture.baseline.repositoryTop,
+      headBefore: capture.baseline.headBefore,
+      branchBefore: capture.baseline.branchBefore,
+      realIndexDigest: capture.baseline.realIndexDigest,
+      model: capture.model,
+      restrictions: options.policy?.restrictions ?? {}
+    })
+    return stored.id
+  }
+
+
+  /** Writes one record through the durable store when the host has one. Each write completes on its own, before the next Git process runs (§11.1). */
+  const persistOperation = async (record: GitOperationRecord, request: Record<string, unknown>): Promise<StoredGitOperation | undefined> => {
+    const durable = options.durable
+    if (durable === undefined) return undefined
+    const sessionId = await persistSession()
+    if (sessionId === undefined) return undefined
+    const observationId = recordedObservationId(record)
+    return durable.recordOperation({
+      id: record.id,
+      sessionId,
+      ...(record.conversationId === undefined ? {} : { conversationId: record.conversationId }),
+      ...(record.taskId === undefined ? {} : { taskId: record.taskId }),
+      ...(record.executionId === undefined ? {} : { executionId: record.executionId }),
+      hostKey: record.hostKey ?? "",
+      invocationId: record.invocationId,
+      kind: record.kind,
+      state: record.state,
+      repositoryTop: record.repositoryTop,
+      request,
+      result: resultOfRecord(record),
+      ...(observationId === undefined ? {} : { observationId })
+    })
+  }
+
+  /** Moves a record in the store, and in the durable table for this conversation's own operation. A move that does not match what the table holds is refused, never applied. */
+  const move = async (id: string, to: GitTransactionState, byInvocationId: string, outcome?: string, extra?: Record<string, unknown>): Promise<GitOperationRecord | GitRunRefusal> => {
+    const before = transactions.get(id)
+    const settled = transactions.transition(id, to, byInvocationId, outcome)
+    if ("code" in settled) return settled
+    const durable = options.durable
+    if (durable === undefined || before === undefined) return settled
+    if (before.conversationId !== undefined && before.conversationId !== options.conversationId) return settled
+    const row = await durable.settleOperation(id, before.state, to, outcome, extra)
+    if (row.ok) return settled
+    return { code: row.code, executed: false, summary: row.summary, output: row.output }
+  }
+
+  /** The ownership facts this operation proved, recorded through the durable store when the host has one. */
+  const persistOwnership = async (record: GitOperationRecord): Promise<void> => {
+    const durable = options.durable
+    if (durable === undefined || record.kind !== "commit") return
+    const reading = options.conversationId === undefined ? undefined : options.ownership?.for(options.conversationId)
+    if (reading === undefined || "code" in reading) return
+    for (const entry of record.entries) {
+      const fact = reading.change(entry.path)
+      if (fact === undefined) continue
+      await durable.recordOwnership({
+        id: `${record.id}:${entry.path}`,
+        sessionId: reading.sessionId,
+        operationId: record.id,
+        path: entry.path,
+        ownership: fact.ownership,
+        confidence: fact.confidence,
+        ...(fact.preDigest === undefined ? {} : { preDigest: fact.preDigest }),
+        ...(fact.postDigest === undefined ? {} : { postDigest: fact.postDigest }),
+        ...(fact.hunks === undefined || fact.hunks.length === 0 ? {} : { hunks: fact.hunks })
+      })
+    }
+  }
+
+  /** A commit or a push changes nothing checked out, so it reports no source event; only a change the host proves is recorded (§12), and then for the path as this workspace shows it. */
+  const recordSourceEvents = async (record: GitOperationRecord, changedWorkingTree: boolean): Promise<void> => {
+    const sink = options.sourceEvents
+    if (sink === undefined || !changedWorkingTree) return
+    const at = await prefixOf(record.repositoryTop)
+    for (const entryPath of pathsOfGitOperation(record)) {
+      const shown = nameOf(entryPath, at) ?? path.join(record.repositoryTop, ...entryPath.split("/"))
+      const event = gitSourceEventFor({ path: shown, changedWorkingTree })
+      if (event !== undefined) sink(event)
+    }
+  }
+
   /** One Git operation at a time for one repository (§11.1). Unrelated projects are not blocked by it. */
   const queues = new Map<string, Promise<unknown>>()
   const serializeGit = async <T>(top: string, work: () => Promise<T>): Promise<T> => {
@@ -1081,6 +1192,10 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       attribution: answer.attribution
     })
 
+    // Stage 6: the record and the facts it proved are written before any commit dispatch, in their own transaction.
+    await persistOperation(record, { paths: [...named], message: record.message })
+    await persistOwnership(record)
+
     const preserved = await indexDigestOf(repository.gitDir)
     return {
       kind: "git_commit_prepared",
@@ -1189,7 +1304,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const credentials = await resolveGitCredentials({ auth: permission.effective.config.auth })
     if ("code" in credentials) return refuse(credentials.code, `Send refused: ${credentials.summary}`, credentials.output)
     const secrets = Object.entries(credentials.environment).filter(([name]) => credentials.report.references.includes(name)).map(([, value]) => value)
-    const moved = transactions.transition(record.id, "running", record.invocationId, `sent by call ${info?.executionId ?? "unnamed"}`)
+    const moved = await move(record.id, "running", record.invocationId, `sent by call ${info?.executionId ?? "unnamed"}`)
     if ("code" in moved) return moved
     // A raw commit has no branch to track, so upstream is only added when this commit is the tip of that branch.
     const tip = await runGit(record.repositoryTop, ["rev-parse", "--verify", "--quiet", record.branch], signal)
@@ -1205,7 +1320,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       ? `the send was killed at the ${options.pushTimeoutMs ?? GIT_PUSH_TIMEOUT_MS} ms limit and no answer came back, so nothing here is read from its exit`
       : `the send answered with exit ${answer.exitCode}: ${shown.trim() === "" ? "nothing it could say" : shown.trim()}`
     const upstream = record.setUpstream ? (tracksBranch ? "upstream set as the project configured it" : "upstream not added: a raw commit has no branch to track") : "upstream left as the project configured it"
-    const settled = transactions.transition(record.id, outcome.state, record.invocationId, `${proofOf(outcome)}; ${said}`)
+    // A send changes no checked-out content, so it reports no source event (§12).
+    await recordSourceEvents(record, false)
+    const settled = await move(record.id, outcome.state, record.invocationId, `${proofOf(outcome)}; ${said}`, { actualRemoteSha: now.sha })
     if ("code" in settled) return settled
     return pushReadingOf(settled, permission, `the commit sent is ${record.commitSha} (${refspec}); ${upstream}; ${now.read}; ${said}`, { sent: answer.ok && !answer.lost })
   }
@@ -1283,7 +1400,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const outcome = reconcilePush(known, now.sha, await remoteHoldsCommit(repository.top, sha, now.sha, signal))
       if (call.retry && outcome.state === "failed" && (await canFastForward(repository.top, now.sha, sha, signal))) return sendPush(known, permission, info, signal)
       const target = PUSH_TRANSITIONS[known.state].includes(outcome.state) ? outcome.state : "uncertain"
-      const settled = transactions.transition(known.id, target, known.invocationId, `${proofOf(outcome)}; read before anything was sent again`)
+      const settled = await move(known.id, target, known.invocationId, `${proofOf(outcome)}; read before anything was sent again`)
       if ("code" in settled) return settled
       return pushReadingOf(settled, permission, `${now.read}; ${proofOf(outcome)}`, { duplicate: true, actualRemoteSha: now.sha })
     }
@@ -1310,7 +1427,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       force: false,
       expectedRemoteSha: before.sha
     })
-    const authorized = transactions.transition(record.id, "authorized", record.invocationId, `authorized by call ${info?.executionId ?? "unnamed"}`)
+    // Stage 6: the send is recorded before anything is sent, in its own transaction.
+    await persistOperation(record, { operationId: record.id, commitSha: sha, remote, branch, setUpstream })
+    const authorized = await move(record.id, "authorized", record.invocationId, `authorized by call ${info?.executionId ?? "unnamed"}`)
     if ("code" in authorized) return authorized
 
     if (before.ok && before.sha === sha)
@@ -1394,9 +1513,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       }
     if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Commit stopped: this call was interrupted", "Nothing was written. Read what the repository holds before anything else is claimed.")
 
-    const prepared = transactions.transition(record.id, "authorized", record.invocationId, info?.executionId === undefined ? undefined : `authorized by call ${info.executionId}`)
+    const prepared = await move(record.id, "authorized", record.invocationId, info?.executionId === undefined ? undefined : `authorized by call ${info.executionId}`)
     if ("code" in prepared) return prepared
-    const moved = transactions.transition(prepared.id, "running", prepared.invocationId)
+    const moved = await move(prepared.id, "running", prepared.invocationId)
     if ("code" in moved) return moved
     const running = transactions.commitRecord(moved.id)
     if (running === undefined) return refuse("git_transaction_unknown", `Commit refused: ${prepared.id} is not a commit record here`, "Nothing was committed.")
@@ -1407,7 +1526,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const written = await runGit(repository.top, ["-c", "commit.gpgsign=false", "commit-tree", running.alternateTree, ...parents.flatMap((parent) => ["-p", parent]), "-m", message], signal, env)
     if (!written.ok) {
       fs.unlinkSync(running.scratchIndex)
-      const failed = transactions.transition(running.id, "failed", running.invocationId, `git commit-tree failed in ${repository.top}`)
+      const failed = await move(running.id, "failed", running.invocationId, `git commit-tree failed in ${repository.top}`)
       if ("code" in failed) return failed
       return { kind: "git_commit", succeeded: true, operationId: failed.id, state: "failed", basis: "nothing was committed: the prepared tree could not be written as a commit" }
     }
@@ -1420,12 +1539,15 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (!updated.ok) {
       // The response is ambiguous: read what the repository actually holds before anything is claimed.
       const outcome = reconcileCommit(running, head, await logCandidates(repository.top, signal))
-      const settled = transactions.transition(running.id, outcome.state, running.invocationId, `git update-ref failed in ${repository.top}; ${proofOf(outcome)}`)
+      const settled = await move(running.id, outcome.state, running.invocationId, `git update-ref failed in ${repository.top}; ${proofOf(outcome)}`, { sha })
       if ("code" in settled) return settled
       return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}` }
     }
     const files = await namesOfCommit(repository.top, sha, signal)
-    const settled = transactions.transition(running.id, "succeeded", running.invocationId, `commit ${sha} on ${branch ?? "detached HEAD"}`)
+    await persistOwnership(running)
+    // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).
+    await recordSourceEvents(running, false)
+    const settled = await move(running.id, "succeeded", running.invocationId, `commit ${sha} on ${branch ?? "detached HEAD"}`, { sha })
     if ("code" in settled) return settled
     return {
       kind: "git_commit",
@@ -1449,7 +1571,12 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   /** Read what an interrupted operation actually produced; never manufacture a commit or replay one. */
   const recover = async (operationId: string, info?: GitCallInfo, signal?: AbortSignal): Promise<GitRecoveredReading | GitRefusal> => {
     const record = transactions.get(operationId)
-    if (record === undefined) return refuse("git_commit_not_prepared", `Recovery refused: ${operationId} is not an operation this stage prepared`, "Nothing was read for an operation that does not exist.")
+    if (record === undefined) {
+      // A record this project stored is still readable here: answer from what it holds, without replaying another conversation's operation.
+      const stored = options.durable === undefined ? undefined : await options.durable.operation(operationId)
+      if (stored === undefined) return refuse("git_commit_not_prepared", `Recovery refused: ${operationId} is not an operation this stage prepared`, "Nothing was read for an operation that does not exist.")
+      return { kind: "git_recovered", succeeded: true, operationId: stored.id, state: stored.state, inspected: `answered from the record this project stored for ${stored.id}`, reason: `recorded by conversation ${stored.conversationId ?? "not named"}; nothing here replays another conversation's operation` }
+    }
     const repository = await resolveRepository(record.repositoryTop, signal)
     if ("code" in repository) return repository
     if (record.kind === "push") {
@@ -1462,8 +1589,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         return { kind: "git_recovered", succeeded: true, operationId: record.id, state: record.state, inspected: `${inspected}; answered from the state it already had`, destination: where, remoteSha: now.sha, ...(record.outcome === undefined ? {} : { reason: record.outcome }) }
       if (record.state === "prepared")
         return { kind: "git_recovered", succeeded: true, operationId: record.id, state: "prepared", inspected, destination: where, remoteSha: now.sha, reason: proofOf(outcome) }
-      const settled = transactions.transition(record.id, outcome.state, record.invocationId, proofOf(outcome))
-      if ("code" in settled) return settled
+      const settled = await move(record.id, outcome.state, record.invocationId, proofOf(outcome))
+      if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }
       return { kind: "git_recovered", succeeded: true, operationId: settled.id, state: settled.state, inspected, destination: where, remoteSha: now.sha, reason: proofOf(outcome) }
     }
     const headRead = await runGit(repository.top, ["rev-parse", "--verify", "--quiet", "HEAD"], signal)
@@ -1476,8 +1603,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     // A prepared operation that never ran has nothing to settle; it stays as it was.
     if (record.state === "prepared")
       return { kind: "git_recovered", succeeded: true, operationId: record.id, state: "prepared", inspected, reason: proofOf(outcome) }
-    const settled = transactions.transition(record.id, outcome.state, record.invocationId, proofOf(outcome))
-    if ("code" in settled) return settled
+    const settled = await move(record.id, outcome.state, record.invocationId, proofOf(outcome))
+    if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }
     return {
       kind: "git_recovered",
       succeeded: true,
@@ -1496,8 +1623,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (signal?.aborted) return refuse("git_commit_interrupted", "Cancel refused: this call was interrupted", "Nothing was removed; the operation is left as it stands.")
     if (!COMMIT_TRANSITIONS[record.state].includes("refused"))
       return { kind: "git_recovered", succeeded: true, operationId: record.id, state: record.state, inspected: `the operation was already ${record.state}, so nothing was cancelled`, reason: record.outcome }
-    const settled = transactions.transition(record.id, "refused", record.invocationId, `cancelled: ${reason}`)
-    if ("code" in settled) return settled
+    const settled = await move(record.id, "refused", record.invocationId, `cancelled: ${reason}`)
+    if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }
     try {
       fs.unlinkSync(record.scratchIndex)
     } catch {

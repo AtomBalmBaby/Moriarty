@@ -15,7 +15,7 @@ import {
 } from "../todos/evidence"
 import { type CapturedResult, type EvidenceStream, textCapture } from "../todos/evidence-store"
 import type { TodoRepository } from "../todos/repository"
-import type { TodoToolObservation, TodoToolObservationInput, TodoWriteRequest } from "../todos/types"
+import type { GitDurableBackend, TodoToolObservation, TodoToolObservationInput, TodoWriteRequest } from "../todos/types"
 import { QUERY_EVIDENCE_TOOL } from "../tools/evidence"
 import type { ToolCall } from "../tools/protocol"
 import type { ToolResult } from "../tools/workspace"
@@ -26,6 +26,8 @@ export interface ToolResultRecorder {
   scope: TodoWriteRequest
   /** From the workspace view: the open editor buffer, or the saved file. Never from the model. */
   sourceOrigin?: (path: string) => { origin: ObservedVersion; editorVersion?: number }
+  /** Stage 6's durable store, when the host has one, so a Git call can link its record to the observation it produced. */
+  durable?: GitDurableBackend
 }
 
 export interface ToolResultRecord {
@@ -34,6 +36,8 @@ export interface ToolResultRecord {
   executionId?: string
   /** Provenance only: the task that was active when the result came in. Nothing is invented for it. */
   itemId?: string
+  /** The Git operation this result belongs to, when the call ran one. Nothing here invents an id. */
+  gitOperationId?: string
 }
 
 /**
@@ -129,6 +133,10 @@ export const recordToolResult = async (
   const input = toolObservationInput(recorder, call, result, record.invocationId, record.executionId)
   const first = input.sources?.[0]
   const observation = await recorder.repository.recordToolObservation(recorder.scope, { ...input, itemId: record.itemId })
+  if (record.gitOperationId !== undefined && recorder.durable !== undefined) {
+    // Stage 6: the stored record points at the observation this call produced, in its own transaction.
+    await recorder.durable.linkObservation(record.gitOperationId, observation.id)
+  }
   logger.debug(
     `[Evidence] observation tool=${call.name} ${record.itemId ? `task=${record.itemId}` : "task=none (project observation)"} ` +
     `path=${first?.path ?? "-"} role=${first?.role ?? "-"} origin=${first?.observedVersion ?? "-"} ` +

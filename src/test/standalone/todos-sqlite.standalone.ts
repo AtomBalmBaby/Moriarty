@@ -591,7 +591,7 @@ test("recordToolObservation inserts one v21 read_file observation with 13 matchi
 
       const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
       try {
-        assert.equal(database.pragma("user_version", { simple: true }), 21)
+        assert.equal(database.pragma("user_version", { simple: true }), 22, "Stage 6's v22 sits on the frozen v21 inventory")
         const row = database.prepare(
           "SELECT tool_name, item_id, exit_code, execution_id FROM todo_tool_observations WHERE request_id = ?"
         ).get("observe-read-file") as { tool_name: string; item_id: string; exit_code: number; execution_id: string }
@@ -814,7 +814,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
     assert.equal(fs.existsSync(databasePath), true)
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
     try {
-      assert.equal(database.pragma("user_version", { simple: true }), 21)
+      assert.equal(database.pragma("user_version", { simple: true }), 22, "Stage 6's v22 sits on the frozen v21 inventory")
       assert.equal(database.pragma("integrity_check", { simple: true }), "ok")
       assert.equal((database.prepare("SELECT COUNT(*) AS n FROM pragma_foreign_key_check").get() as { n: number }).n, 0)
 
@@ -825,7 +825,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
         "context_projection_segments", "context_projections", "context_segments", "documents", "documents_fts",
         "evidence_access_events", "evidence_blobs", "evidence_chunks", "evidence_dependencies",
         "evidence_favourite_requests", "evidence_favourites", "evidence_io_events", "evidence_lines",
-        "evidence_outcomes", "index_meta", "observation_source", "source_root", "storage_policy", "symbols",
+        "evidence_outcomes", "git_change_ownership", "git_operations", "git_sessions", "index_meta", "observation_source", "source_root", "storage_policy", "symbols",
         "todo_accepted_evidence", "todo_assessment_current", "todo_assessment_reactions", "todo_assessments",
         "todo_child_proposals", "todo_dependencies", "todo_edit_operations", "todo_evaluations", "todo_events",
         "todo_evidence", "todo_evidence_usage", "todo_intent_plans", "todo_intent_tasks", "todo_items",
@@ -835,7 +835,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
       const indexes = database.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name"
       ).all().map((row) => (row as { name: string }).name)
-      assert.equal(indexes.length, 39)
+      assert.equal(indexes.length, 46, "the 39 indexes v21 froze, plus Stage 6's seven additive ones")
       assert.ok(indexes.includes("todo_tool_observations_item"))
       assert.ok(indexes.includes("todo_tool_observations_project"))
       assert.ok(indexes.includes("documents_fingerprint"))
@@ -912,7 +912,7 @@ test("legacy removal deletes only the verified legacy database and its exact sid
     const outcome = await retireLegacyTodoDatabase(globalStorageDir, path.join(root, ".twinny", "project.sqlite"))
     assert.equal(outcome.status, "removed")
     assert.equal(outcome.legacyPath, legacyPath)
-    assert.deepEqual(fs.readdirSync(globalStorageDir).sort(), [...unrelated, "intent-compiler-traces"].sort())
+    assert.deepEqual(fs.readdirSync(globalStorageDir).filter((name) => !name.startsWith(".git-migration-backup-")).sort(), [...unrelated, "intent-compiler-traces"].sort())
     assert.equal(fs.existsSync(`${legacyPath}.lock`), false)
   })
 })
@@ -1200,7 +1200,7 @@ test("a project database from a newer Twinny schema is refused and left untouche
     await projectRepository(root).initialize()
     const databasePath = path.join(root, ".twinny", "project.sqlite")
     const database = new BetterSqlite(databasePath)
-    database.pragma("user_version = 22")
+    database.pragma("user_version = 23")
     database.close()
     const before = fs.readFileSync(databasePath)
 
@@ -1701,13 +1701,13 @@ test("Stage 4 records into Stage 1's v21 objects and adds no schema of its own",
 
     const database = new BetterSqlite(path.join(root, ".twinny", "project.sqlite"), { readonly: true, fileMustExist: true })
     try {
-      assert.equal(database.pragma("user_version", { simple: true }), 21, "Stage 4 does not bump the schema")
+      assert.equal(database.pragma("user_version", { simple: true }), 22, "Stage 4 bumped no schema; Stage 6's v22 is additive on top of the v21 inventory")
       const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'documents_fts_%'").all().map((row) => (row as { name: string }).name)
-      assert.equal(tables.length, 40, "the v21 object inventory is the one Stage 1 recorded")
+      assert.equal(tables.filter((name) => !name.startsWith("git_")).length, 40, "the v21 object inventory is the one Stage 1 recorded")
       assert.ok(tables.includes("evidence_dependencies"), "the edges live in Stage 1's table")
       const indexes = database.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all().map((row) => (row as { name: string }).name)
       const triggers = database.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((row) => (row as { name: string }).name)
-      assert.equal(indexes.length, 39, "Stage 4 added no index of its own")
+      assert.equal(indexes.filter((name) => !name.startsWith("git_")).length, 39, "Stage 4 added no index of its own")
       assert.equal(triggers.length, 2, "Stage 4 added no trigger of its own")
       assert.ok(!tables.some((name) => name.includes("invalidation") || name.includes("validity")), "and no table of its own: events stay the boundary's recorded context")
       const stored = database.prepare("SELECT validity_class FROM todo_tool_observations WHERE id = ?").get(read.id) as { validity_class: string | null }

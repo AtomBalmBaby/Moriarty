@@ -2,9 +2,10 @@
  * Stage 4's transaction store and the recovery that reads from it: one record per prepared operation, moves
  * only along the states §10.2 names, a duplicate call answered as a status check, recovery read from what the
  * repository actually holds, and private scratch copies removed when an operation ends. Every case runs
- * against a repository created under /tmp; nothing here touches the development repository, and no case opens
- * a database.
+ * against a repository created under /tmp; nothing here touches the development repository. Stage 6's cases open
+ * a scratch project database of their own, never the project's.
  */
+import BetterSqlite from "better-sqlite3"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -16,8 +17,12 @@ import { contentDigest, createGitBaselineStore, GitRefusal } from "../../extensi
 import { createGitConfigSource } from "../../extension/git/config"
 import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
 import { createGitExecutionService, GitStagingCall } from "../../extension/git/service"
-import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitRecord, GitPreparedReading } from "../../extension/git/transaction"
-import { OperationAuthorization } from "../../extension/tools/operation-authorization"
+import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitRecord, GitPreparedReading, gitSourceEventFor, pathsOfGitOperation } from "../../extension/git/transaction"
+import { type SourceEvent } from "../../extension/todos/dependency-index"
+import { TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
+import { BASE_SCHEMA, migrateGitSchema } from "../../extension/todos/sqlite"
+import { type GitDurableBackend, type TodoWriteRequest } from "../../extension/todos/types"
+import { OperationAuthorization, pushRequestFromCall } from "../../extension/tools/operation-authorization"
 import { WorkspaceView } from "../../extension/tools/view"
 
 const HOST = "local|test"
@@ -36,10 +41,34 @@ interface Harness {
   store: ReturnType<typeof createGitTransactionStore>
   /** Record another host fact for a path the index already has. */
   note: (relative: string, pre: string, post: string, extraPost?: string) => void
+  /** Stage 6: the scratch project database this harness writes through, and what its durable store recorded. */
+  repository: TodoRepository
+  scope: TodoWriteRequest
+  durable?: GitDurableBackend
+  /** Each durable write, in order, with what a connection of its own could see when it resolved. */
+  writes: Array<{ event: string; state: string; commitsAtWrite: number; seenFromAnotherConnection?: string }>
+  sourceEvents: SourceEvent[]
+  /** Record an observation for one operation, the way the chat hook does, and register it for the call. */
+  observe: (operationId: string, relative: string, text: string) => Promise<string>
+  /** The local bare remote the harness sends to, when the caller asked for one. */
+  remote?: string
+  branch?: string
 }
 
+/** What a durable write can prove: the row is committed before the next step runs, not held inside an open transaction. */
+const seenFromAnotherConnection = (databasePath: string, operationId: string): string => {
+  const reader = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
+  try {
+    const row = reader.prepare("SELECT state FROM git_operations WHERE id = ?").get([operationId]) as { state: string } | undefined
+    return row?.state ?? "none"
+  } finally {
+    reader.close()
+  }
+}
+
+
 /** A scratch repository with one commit and one path the host proved as this session's work. */
-const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { approved?: boolean; restrictions?: { noCommit?: boolean }; mode?: string; auth?: boolean } = {}): Promise<void> => {
+const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { approved?: boolean; restrictions?: { noCommit?: boolean }; mode?: string; auth?: boolean; destination?: { remote?: string; branch?: string } } = {}, options: { durable?: boolean; remote?: boolean } = {}): Promise<void> => {
   const base = scratch("git-transaction-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -65,6 +94,57 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
   assert.ok(!("code" in fact), JSON.stringify(fact))
 
   const store = createGitTransactionStore("project-transaction")
+  const remote = options.remote === true ? path.join(base, "remote.git") : undefined
+  const branch = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
+  if (options.remote === true) {
+    execFileSync("git", ["init", "-q", "--bare", remote as string], { cwd: base })
+    git(repo, ["remote", "add", "origin", remote as string])
+    git(repo, ["push", "-q", remote as string, `HEAD:refs/heads/${branch}`])
+  }
+  const databasePath = path.join(home, ".twinny", "project.sqlite")
+  // The git repository sits beside the project home, so a read recorded there is answered at its own root.
+  const repository = new TodoRepository(databasePath, undefined, () => [home, repo])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${home}`]), conversationId: CONVERSATION, writer: CONVERSATION }
+  await repository.getList(scope)
+  const durableOf = repository.gitStore(scope)
+  const writes: Harness["writes"] = []
+  const sourceEvents: SourceEvent[] = []
+  const observed = new Map<string, string>()
+  /** Every write goes through the store and is read back from a connection of its own, so no transaction can be open across the next step. */
+  const durable: GitDurableBackend = {
+    projectKey: () => scope.projectFingerprint,
+    recordSession: async (input) => {
+      const stored = await durableOf.recordSession(input)
+      writes.push({ event: "session", state: "recorded", commitsAtWrite: commitsIn(repo) })
+      return stored
+    },
+    sessionFor: (forConversation) => durableOf.sessionFor(forConversation),
+    recordOperation: async (input) => {
+      const stored = await durableOf.recordOperation(input)
+      writes.push({ event: "record", state: stored.state, commitsAtWrite: commitsIn(repo), seenFromAnotherConnection: seenFromAnotherConnection(databasePath, stored.id) })
+      return stored
+    },
+    settleOperation: async (operationId, from, to, outcome, extra) => {
+      const answer = await durableOf.settleOperation(operationId, from, to, outcome, extra)
+      if (answer.ok) writes.push({ event: "settle", state: answer.operation.state, commitsAtWrite: commitsIn(repo), seenFromAnotherConnection: seenFromAnotherConnection(databasePath, operationId) })
+      return answer
+    },
+    operation: (operationId) => durableOf.operation(operationId),
+    listOperations: (options) => durableOf.listOperations(options),
+    operationEvidence: (operationId) => durableOf.operationEvidence(operationId),
+    recordOwnership: async (input) => {
+      const stored = await durableOf.recordOwnership(input)
+      writes.push({ event: "ownership", state: "recorded", commitsAtWrite: commitsIn(repo) })
+      return stored
+    },
+    ownershipFor: (sessionId, filePath) => durableOf.ownershipFor(sessionId, filePath),
+    linkObservation: async (operationId, observationId) => {
+      const stored = await durableOf.linkObservation(operationId, observationId)
+      if (stored !== undefined) writes.push({ event: "link", state: stored.state, commitsAtWrite: commitsIn(repo) })
+      return stored
+    }
+  }
+  const attached = options.durable === true ? durable : undefined
   const service = createGitExecutionService({
     view: new WorkspaceView(repo),
     configSource: source,
@@ -74,7 +154,10 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
     conversationId: CONVERSATION,
     hostKey: HOST,
     scratch: path.join(base, "scratch"),
-    policy: { approved: policy.approved ?? true, ...(policy.restrictions === undefined ? {} : { restrictions: policy.restrictions }) }
+    ...(attached === undefined ? {} : { durable: attached }),
+    sourceEvents: (event) => { sourceEvents.push(event) },
+    observations: (call) => typeof call.args.operationId === "string" ? observed.get(call.args.operationId) : undefined,
+    policy: { approved: policy.approved ?? true, ...(policy.restrictions === undefined ? {} : { restrictions: policy.restrictions }), ...(options.remote === true ? { destination: { remote: remote as string, branch } } : policy.destination === undefined ? {} : { destination: policy.destination }) }
   })
 
   try {
@@ -82,12 +165,36 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
       repo,
       service,
       store,
+      repository,
+      scope,
+      durable: attached,
+      writes,
+      sourceEvents,
+      remote,
+      branch,
       note: (relative, pre, post, extraPost) => {
         const answer = index.note({ conversationId: CONVERSATION, path: relative, provenance: "source_save", preDigest: pre, postDigest: post, ...(extraPost === undefined ? {} : { extraPost }) })
         assert.ok(!("code" in answer), JSON.stringify(answer))
+      },
+      observe: async (operationId, relative, text) => {
+        const hash = contentDigest(text)
+        const lines = text.replace(/\n$/, "").split("\n")
+        const stored = await repository.recordToolObservation(scope, {
+          toolName: "read_file",
+          arguments: { path: relative },
+          output: `read ${relative}`,
+          failed: false,
+          requestId: `observe-${operationId}`,
+          evidenceOutput: `content_hash: ${hash}; total_lines: ${lines.length}\n${lines.map((line, number) => `${number + 1}: ${line}`).join("\n")}`,
+          sources: [{ path: relative, role: "read", observedVersion: "disk", contentHash: hash }]
+        })
+        // What the chat hook does for a Git result: record it, then link it to the operation the call made.
+        await durableOf.linkObservation(operationId, stored.id)
+        return stored.id
       }
     })
   } finally {
+    repository.close()
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
@@ -265,7 +372,229 @@ test("a message holding what this call resolved for a credential is refused befo
     assert.equal((answer as { code?: string }).code, "git_commit_message_secret")
     assert.ok(!JSON.stringify(answer).includes(process.env.MORIARTY_TEST_SECRET ?? ""), "the refusal names the condition, not what it found")
     assert.equal(commitsIn(harness.repo), 1, "and nothing was recorded")
-  }, { auth: true })
+  }, { auth: true }, { durable: true })
   delete process.env.MORIARTY_TEST_SECRET
 })
 
+
+test("git database migration preserves v21 tables and copies the file before anything changes", async () => {
+  const base = scratch("git-migration-")
+  const directory = path.join(base, ".twinny")
+  fs.mkdirSync(directory, { recursive: true })
+  const databasePath = path.join(directory, "project.sqlite")
+  const database = new BetterSqlite(databasePath)
+  database.exec(BASE_SCHEMA)
+  assert.equal(database.pragma("user_version", { simple: true }), 21, "the base inventory is v21")
+  database.prepare("INSERT INTO todo_projects(id, fingerprint, created_at) VALUES (?, ?, ?)").run("p1", "stage6-project", "2026-11-20T00:00:00.000Z")
+  database.prepare("INSERT INTO todo_lists(id, project_id, conversation_id, revision, created_at) VALUES (?, ?, ?, 0, ?)").run("l1", "p1", "stage6-conversation", "2026-11-20T00:00:01.000Z")
+  const v21Tables = (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'documents_fts_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name)
+
+  const outcome = await migrateGitSchema(database, databasePath)
+  if (!outcome.ok) { assert.fail(`the migration should have run: ${JSON.stringify(outcome)}`); return }
+  assert.equal(outcome.version, 22, "v21 is migrated additively to v22")
+  const gitTables = (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'git_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name)
+  assert.deepEqual(gitTables, ["git_change_ownership", "git_operations", "git_sessions"], "the migration adds only Stage 6's three tables")
+  assert.equal((database.prepare("SELECT COUNT(*) AS n FROM todo_projects").get() as { n: number }).n, 1, "the v21 rows survive it")
+
+  const backup = outcome.backup ?? ""
+  assert.match(path.basename(backup), /^\.git-migration-backup-/)
+  assert.equal(path.dirname(backup), directory, "the copy is kept in the project's .twinny folder")
+  const copy = new BetterSqlite(backup, { readonly: true })
+  assert.equal(copy.pragma("quick_check", { simple: true }), "ok", "the copy was verified before anything was added")
+  assert.equal(copy.pragma("user_version", { simple: true }), 21, "and holds the database as it was, not as it became")
+  assert.deepEqual((copy.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'documents_fts_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name), v21Tables, "no v21 table is touched")
+  database.close()
+  copy.close()
+})
+
+test("a migration that cannot be verified refuses and resets nothing", async () => {
+  const base = scratch("git-migration-refuse-")
+  const directory = path.join(base, ".twinny")
+  fs.mkdirSync(directory, { recursive: true })
+  const databasePath = path.join(directory, "project.sqlite")
+  const database = new BetterSqlite(databasePath)
+  database.exec(BASE_SCHEMA)
+  database.pragma("user_version = 20")
+  database.prepare("INSERT INTO todo_projects(id, fingerprint, created_at) VALUES (?, ?, ?)").run("p2", "stage6-refuse", "2026-11-20T00:00:00.000Z")
+  const before = fs.readFileSync(databasePath)
+  const outcome = await migrateGitSchema(database, databasePath)
+  if (outcome.ok) { assert.fail(`the migration should have been refused: ${JSON.stringify(outcome)}`); return }
+  assert.equal(outcome.code, "git_migration_refused")
+  assert.equal(outcome.executed, false, "a refusal says what it did not do")
+  assert.match(`${outcome.summary} ${outcome.output}`, /left untouched|Nothing was created/, JSON.stringify(outcome))
+  assert.equal(fs.readdirSync(directory).filter((name) => name.startsWith(".git-migration-backup-")).length, 0, "nothing was written")
+  assert.deepEqual(fs.readFileSync(databasePath), before, "the developer's database is left exactly as it was")
+  assert.ok(!(database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'git_%'").get() as { name: string } | undefined), "and no table was created")
+  database.close()
+})
+
+test("a copy that cannot be written refuses the migration before anything is changed", async () => {
+  const base = scratch("git-migration-backup-")
+  const directory = path.join(base, ".twinny")
+  fs.mkdirSync(directory, { recursive: true })
+  const databasePath = path.join(directory, "project.sqlite")
+  const database = new BetterSqlite(databasePath)
+  database.exec(BASE_SCHEMA)
+  const before = fs.readFileSync(databasePath)
+  fs.chmodSync(directory, 0o500)
+  try {
+    const outcome = await migrateGitSchema(database, databasePath)
+    if (outcome.ok) { assert.fail(`the migration should have been refused: ${JSON.stringify(outcome)}`); return }
+    assert.equal(outcome.code, "git_migration_refused")
+    assert.match(`${outcome.summary} ${outcome.output}`, /backup could not be written|could not be read back/, JSON.stringify(outcome))
+    assert.equal(fs.readdirSync(directory).filter((name) => name.startsWith(".git-migration-backup-")).length, 0, "the refusal wrote nothing")
+    assert.deepEqual(fs.readFileSync(databasePath), before, "and changed nothing")
+  } finally {
+    fs.chmodSync(directory, 0o700)
+    database.close()
+  }
+})
+
+test("the durable store records sessions operations ownership for the project", async () => {
+  const base = scratch("git-durable-store-")
+  const repository = new TodoRepository(path.join(base, ".twinny", "project.sqlite"))
+  const scope = { projectFingerprint: "stage6-store-project", conversationId: "conversation-a", writer: "conversation-a" }
+  try {
+    await repository.initialize()
+    await repository.getList(scope)
+    const store = repository.gitStore(scope)
+    const session = await store.recordSession({
+      id: "s1",
+      conversationId: scope.conversationId,
+      hostKey: HOST,
+      repositoryTop: path.join(base, "repo"),
+      headBefore: "head-1",
+      branchBefore: "main",
+      realIndexDigest: "index-1",
+      model: { provider: "test-provider", name: "test-model" },
+      restrictions: { noCommit: true }
+    })
+    assert.equal(session.projectId !== "", true, "the row names the project it was written under")
+    const replay = await store.recordSession({ ...session, headBefore: "head-2" })
+    assert.equal(replay.headBefore, "head-1", "what the baseline read is kept as it was; a second call cannot replace it")
+
+    const operation = await store.recordOperation({
+      id: "op1",
+      sessionId: session.id,
+      conversationId: scope.conversationId,
+      taskId: "task-1",
+      executionId: "exec-1",
+      hostKey: HOST,
+      invocationId: "inv-1",
+      kind: "commit",
+      state: "prepared",
+      repositoryTop: path.join(base, "repo"),
+      request: { paths: ["a.ts"] },
+      result: {}
+    })
+    assert.equal(operation.state, "prepared")
+
+    const settled = await store.settleOperation("op1", "prepared", "running", "the process answered")
+    if (!settled.ok) { assert.fail(`the settle should have applied: ${JSON.stringify(settled)}`); return }
+    assert.equal(settled.changed, true)
+    assert.equal(settled.operation.result.outcome, "the process answered", "what the operation ended with is kept")
+
+    const replayed = await store.recordOperation({ ...operation, state: "succeeded" })
+    assert.equal(replayed.id, "op1", "a replayed call answers with the row it already has")
+    assert.equal(replayed.state, "running", "and does not overwrite the state the table holds")
+
+    const wrong = await store.settleOperation("op1", "prepared", "succeeded")
+    if (wrong.ok) { assert.fail(`the compare-and-set should have refused: ${JSON.stringify(wrong)}`); return }
+    assert.equal(wrong.code, "git_operation_state_changed", "a move that does not match what the table holds is refused")
+    assert.equal(wrong.executed, false)
+
+    const foreign = repository.gitStore({ ...scope, conversationId: "conversation-b", writer: "conversation-b" })
+    const notMine = await foreign.settleOperation("op1", "running", "succeeded")
+    if (notMine.ok) { assert.fail(`another conversation should not re-own this operation: ${JSON.stringify(notMine)}`); return }
+    assert.equal(notMine.code, "git_operation_other_conversation")
+    const looked = await foreign.operation("op1")
+    assert.equal(looked?.conversationId, "conversation-a", "but it may read the project's record")
+    assert.equal((await foreign.listOperations({ limit: 10 })).length, 1, "and list it as project knowledge")
+
+    const fact = await store.recordOwnership({ id: "own1", sessionId: session.id, operationId: "op1", path: "a.ts", ownership: "agent", confidence: "verified", postDigest: contentDigest("agent change\n") })
+    assert.equal(fact.path, "a.ts")
+    const read = await store.ownershipFor(session.id, "a.ts")
+    assert.deepEqual(read.map((entry) => [entry.ownership, entry.confidence]), [["agent", "verified"]], "the fact is read back as it was recorded")
+  } finally {
+    repository.close()
+  }
+})
+
+test("the durable write lands before the next step runs, so no transaction spans a Git process", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const writes = harness.writes.filter((entry) => entry.event === "record")
+    assert.equal(writes.length, 1, "the operation is written once, before anything dispatches")
+    assert.equal(writes[0].state, "prepared")
+    assert.equal(writes[0].seenFromAnotherConnection, "prepared", "the write committed on its own")
+    assert.equal(writes[0].commitsAtWrite, 1, "and no commit had run yet")
+
+    const answer = await commitWith(harness, prepared.operationId)
+    if ("code" in answer) { assert.fail(`the commit should have run: ${JSON.stringify(answer)}`); return }
+    const settles = harness.writes.filter((entry) => entry.event === "settle")
+    assert.deepEqual(settles.map((entry) => entry.state), ["authorized", "running", "succeeded"], "each state is settled in its own write")
+    assert.ok(settles.every((entry) => entry.seenFromAnotherConnection === entry.state), JSON.stringify(settles))
+    assert.ok(settles.slice(0, 2).every((entry) => entry.commitsAtWrite === 1), "the writes before the process landed while nothing had been committed")
+    assert.equal(settles[2].commitsAtWrite, 2, "the last one lands after the commit exists")
+  }, {}, { durable: true })
+})
+
+test("the stored record names the observation this call recorded and holds the commit SHA and source digests, never a credential", async () => {
+  process.env.MORIARTY_TEST_SECRET = "zqv7kqx3mqt8v9jy6x5w4t3s2r1q"
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const observedPath = path.join(harness.repo, "a.ts")
+    const observationId = await harness.observe(prepared.operationId, observedPath, "agent change\n")
+    const answer = await harness.service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(harness.repo), operationId: prepared.operationId }]), { invocationId: "inv-1" })
+    if ("code" in answer) { assert.fail(`the commit should have run: ${JSON.stringify(answer)}`); return }
+
+    const durable = harness.durable
+    assert.ok(durable !== undefined, "the send test needs the durable store attached")
+    const stored = await durable.operation(prepared.operationId)
+    assert.ok(stored !== undefined, "the operation is readable as project knowledge")
+    assert.equal(stored?.observationId, observationId, "it names the observation the host recorded for this call")
+    const result = stored?.result as { sha?: string; files?: Array<{ path: string; digest?: string }> }
+    assert.equal(result?.sha, answer.commit?.sha, "the commit SHA is what the operation made")
+    assert.ok((result?.files ?? []).some((file) => file.path === "a.ts" && file.digest === contentDigest("agent change\n")), JSON.stringify(result))
+    const provenance = await durable.sessionFor(harness.scope.conversationId)
+    assert.ok(provenance !== undefined, "the session the baseline read is stored too")
+    assert.ok(!JSON.stringify(stored).includes(process.env.MORIARTY_TEST_SECRET ?? ""), "and no credential value is in the record")
+  }, { auth: true }, { durable: true })
+  delete process.env.MORIARTY_TEST_SECRET
+})
+
+test("source validity stays current after commit and push, and only a change that truly changed content reports an event", async () => {
+  await withHarness(async (harness) => {
+    const observedPath = path.join(harness.repo, "a.ts")
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const observationId = await harness.observe(prepared.operationId, observedPath, "agent change\n")
+    const committed = await commitWith(harness, prepared.operationId)
+    if ("code" in committed) { assert.fail(`the commit should have run: ${JSON.stringify(committed)}`); return }
+    assert.deepEqual(harness.sourceEvents, [], "a commit changes no checked-out content, so it records nothing stale")
+    const afterCommit = await harness.repository.projectObservations(harness.scope, { path: path.join(harness.repo, "a.ts") })
+    assert.equal(afterCommit[0]?.class, "current", "the record the operation was read from stays current")
+
+    const pushed = await harness.service.push({ operationId: prepared.operationId }, OperationAuthorization.issue(HOST, [pushRequestFromCall({ operationId: prepared.operationId }, path.resolve(harness.repo))]), { invocationId: "inv-2" })
+    if ("code" in pushed) { assert.fail(`the send should have run: ${JSON.stringify(pushed)}`); return }
+    assert.deepEqual(harness.sourceEvents, [], "and a send changes no checked-out content either")
+    const afterPush = await harness.repository.projectObservations(harness.scope, { path: path.join(harness.repo, "a.ts") })
+    assert.equal(afterPush[0]?.class, "current", JSON.stringify(afterPush))
+    assert.equal(afterPush[0]?.observationId, observationId)
+
+    // Only an operation the host can prove changed a file may report one, and only for a path the project recorded as a source.
+    const unproven = gitSourceEventFor({ path: observedPath, changedWorkingTree: false })
+    assert.equal(unproven, undefined, "commit and push report nothing")
+    const proven = gitSourceEventFor({ path: observedPath, changedWorkingTree: true })
+    assert.ok(proven !== undefined, "a change that truly happened reports the path it named")
+    assert.equal(proven.path, observedPath, "for the path as this workspace shows it")
+    assert.ok(settlePaths(harness, prepared.operationId).includes("a.ts"), "the paths it took are the ones the operation recorded")
+    const recorded = harness.repository.dependencyIndex().noteEvent(proven)
+    assert.equal(recorded.event?.origin, "git_operation", "and the recorded index holds it as a git change")
+  }, { mode: "autonomous" }, { durable: true, remote: true })
+})
+
+/** The paths one operation took, as its own record gives them. */
+const settlePaths = (harness: Harness, operationId: string): string[] => {
+  const record = harness.store.get(operationId)
+  return record === undefined ? [] : pathsOfGitOperation(record)
+}

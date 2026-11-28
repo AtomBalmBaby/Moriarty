@@ -42,6 +42,9 @@ import {
   type EvidenceAccess,
   type EvidenceAccessScope,
   type EvidenceUseKind,
+  type GitDurableBackend,
+  type GitSettlement,
+  type GitTaskRestrictions,
   type IntentPlanContext,
   type IntentPlanOutline,
   type IntentPlanOutlineChild,
@@ -52,6 +55,9 @@ import {
   type RelocationSource,
   type RequirementActivation,
   type RetainedObservationEvidence,
+  type StoredGitOperation,
+  type StoredGitOwnership,
+  type StoredGitSession,
   type SymbolAlias,
   type TodoAssessmentReaction,
   type TodoAssessmentScoreValue,
@@ -955,6 +961,130 @@ const recordedPathOfUri = (uri: string): string | undefined => {
     return undefined
   }
 }
+
+/** Stage 6's project reads are bounded, like every other lookup in the repository. */
+const MAX_GIT_ROWS = 100
+
+interface GitSessionRow {
+  id: string
+  project_id: string
+  conversation_id: string | null
+  task_id: string | null
+  host_key: string
+  repository_top: string
+  head_before: string | null
+  branch_before: string | null
+  real_index_digest: string
+  model_provider: string | null
+  model_name: string | null
+  restrictions_json: string
+  created_at: string
+}
+
+interface GitOperationRow {
+  id: string
+  project_id: string
+  session_id: string
+  conversation_id: string | null
+  task_id: string | null
+  execution_id: string | null
+  host_key: string
+  invocation_id: string
+  kind: string
+  state: string
+  repository_top: string
+  request_json: string
+  result_json: string
+  observation_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+interface GitOwnershipRow {
+  id: string
+  session_id: string
+  operation_id: string | null
+  path: string
+  ownership: string
+  confidence: string
+  pre_digest: string | null
+  post_digest: string | null
+  hunk_json: string | null
+  source_observation_id: string | null
+  created_at: string
+}
+
+const optionalString = (value: string | null): string | undefined => (value === null || value === "" ? undefined : value)
+
+const gitSessionOf = (row: GitSessionRow): StoredGitSession => {
+  const conversationId = optionalString(row.conversation_id)
+  const taskId = optionalString(row.task_id)
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    ...(conversationId === undefined ? {} : { conversationId }),
+    ...(taskId === undefined ? {} : { taskId }),
+    hostKey: row.host_key,
+    repositoryTop: row.repository_top,
+    headBefore: row.head_before,
+    branchBefore: row.branch_before,
+    realIndexDigest: row.real_index_digest,
+    model: { provider: optionalString(row.model_provider), name: optionalString(row.model_name) },
+    restrictions: JSON.parse(row.restrictions_json) as GitTaskRestrictions,
+    createdAt: row.created_at
+  }
+}
+
+const gitOperationOf = (row: GitOperationRow): StoredGitOperation => {
+  const conversationId = optionalString(row.conversation_id)
+  const taskId = optionalString(row.task_id)
+  const executionId = optionalString(row.execution_id)
+  const observationId = optionalString(row.observation_id)
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    sessionId: row.session_id,
+    ...(conversationId === undefined ? {} : { conversationId }),
+    ...(taskId === undefined ? {} : { taskId }),
+    ...(executionId === undefined ? {} : { executionId }),
+    hostKey: row.host_key,
+    invocationId: row.invocation_id,
+    kind: row.kind as StoredGitOperation["kind"],
+    state: row.state as StoredGitOperation["state"],
+    repositoryTop: row.repository_top,
+    request: JSON.parse(row.request_json) as Record<string, unknown>,
+    result: JSON.parse(row.result_json) as Record<string, unknown>,
+    ...(observationId === undefined ? {} : { observationId }),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
+const gitOwnershipOf = (row: GitOwnershipRow): StoredGitOwnership => {
+  const operationId = optionalString(row.operation_id)
+  const preDigest = optionalString(row.pre_digest)
+  const postDigest = optionalString(row.post_digest)
+  const sourceObservationId = optionalString(row.source_observation_id)
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    ...(operationId === undefined ? {} : { operationId }),
+    path: row.path,
+    ownership: row.ownership as StoredGitOwnership["ownership"],
+    confidence: row.confidence as StoredGitOwnership["confidence"],
+    ...(preDigest === undefined ? {} : { preDigest }),
+    ...(postDigest === undefined ? {} : { postDigest }),
+    ...(row.hunk_json === null ? {} : { hunks: JSON.parse(row.hunk_json) as StoredGitOwnership["hunks"] }),
+    ...(sourceObservationId === undefined ? {} : { sourceObservationId }),
+    createdAt: row.created_at
+  }
+}
+
+
+type RefusedGitSettlement = Extract<GitSettlement, { ok: false }>
+
+/** A settlement that refused names what it did not change. */
+const refusedSettlement = (code: RefusedGitSettlement["code"], summary: string, output: string): GitSettlement => ({ ok: false, code, executed: false, summary, output })
 
 export class TodoRepository {
   private readonly sqlite: SqliteFile
@@ -2542,6 +2672,144 @@ export class TodoRepository {
       return evidence
     })
   }
+  /**
+   * Stage 6's durable store for the Git records, scoped to this conversation (§12). Each method is one write that
+   * completes on its own, so no transaction spans a Git process or a network send (§11.1): the prepared record is
+   * written before the process runs and the state is settled after it answers. A write is refused for another
+   * conversation's row; a read answers for the project, because these rows are project knowledge like accepted facts.
+   */
+  gitStore(request: TodoWriteRequest): GitDurableBackend {
+    const projectKey = request.projectFingerprint.trim()
+    const conversationId = request.conversationId.trim()
+    const projectOf = (database: Database): ProjectRow => {
+      const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [projectKey])[0]
+      if (!project) throw new Error("the project database holds no project for this fingerprint, so no Git record can be stored")
+      return project
+    }
+
+    return {
+      projectKey: () => projectKey,
+      /** Answers with the row already stored for this session or conversation instead of overwriting it. */
+      recordSession: async (input) => {
+        assertWriter(request)
+        if (!input.id.trim()) throw new Error("A Git session row needs the id the store gave")
+        return this.sqlite.write((database) => {
+          const project = projectOf(database)
+          const stored = rows<GitSessionRow>(database, "SELECT * FROM git_sessions WHERE id = ?", [input.id])[0]
+          // What the baseline read is kept as it was: a second call cannot replace it.
+          if (stored) return gitSessionOf(stored)
+          const prior = rows<GitSessionRow>(database, "SELECT * FROM git_sessions WHERE project_id = ? AND conversation_id = ? ORDER BY created_at, id", [project.id, conversationId])[0]
+          if (prior) return gitSessionOf(prior)
+          execute(database,
+            "INSERT INTO git_sessions(id, project_id, conversation_id, task_id, host_key, repository_top, head_before, branch_before, real_index_digest, model_provider, model_name, restrictions_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [input.id, project.id, conversationId, input.taskId ?? null, input.hostKey, input.repositoryTop, input.headBefore, input.branchBefore, input.realIndexDigest, input.model?.provider ?? null, input.model?.name ?? null, JSON.stringify(input.restrictions), now()])
+          return gitSessionOf(rows<GitSessionRow>(database, "SELECT * FROM git_sessions WHERE id = ?", [input.id])[0]!)
+        })
+      },
+      sessionFor: async (forConversation) => this.sqlite.read((database) => {
+        const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [projectKey])[0]
+        if (!project) return undefined
+        const stored = rows<GitSessionRow>(database, "SELECT * FROM git_sessions WHERE project_id = ? AND conversation_id = ? ORDER BY created_at, id LIMIT 1", [project.id, forConversation.trim()])[0]
+        return stored === undefined ? undefined : gitSessionOf(stored)
+      }),
+      /** A replayed invocation answers with the row it already has; nothing is recorded twice and nothing runs again. */
+      recordOperation: async (input) => {
+        assertWriter(request)
+        if (!input.id.trim()) throw new Error("A Git operation row needs the id the store gave")
+        return this.sqlite.write((database) => {
+          const project = projectOf(database)
+          const stored = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [input.id])[0]
+          if (stored) return gitOperationOf(stored)
+          const byInvocation = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE project_id = ? AND invocation_id = ?", [project.id, input.invocationId])[0]
+          if (byInvocation) return gitOperationOf(byInvocation)
+          const createdAt = now()
+          execute(database,
+            "INSERT INTO git_operations(id, project_id, session_id, conversation_id, task_id, execution_id, host_key, invocation_id, kind, state, repository_top, request_json, result_json, observation_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [input.id, project.id, input.sessionId, conversationId, input.taskId ?? null, input.executionId ?? null, input.hostKey, input.invocationId, input.kind, input.state, input.repositoryTop, JSON.stringify(input.request), JSON.stringify(input.result), input.observationId ?? null, createdAt, createdAt])
+          return gitOperationOf(rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [input.id])[0]!)
+        })
+      },
+      /** Compare-and-set: the row moves only while it still holds the state this call observed. */
+      settleOperation: async (operationId, from, to, outcome, extra): Promise<GitSettlement> => {
+        assertWriter(request)
+        const stored = await this.sqlite.read((database) => {
+          projectOf(database)
+          const row = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [operationId])[0]
+          return row === undefined ? undefined : gitOperationOf(row)
+        })
+        if (!stored) return refusedSettlement("git_operation_not_found", `Settle refused: ${operationId} is not an operation this project recorded`, "Nothing was changed.")
+        if (stored.conversationId !== undefined && stored.conversationId !== conversationId)
+          return refusedSettlement("git_operation_other_conversation", `Settle refused: ${operationId} belongs to ${stored.conversationId}`, "A conversation may read a project operation; it cannot move another conversation's record.")
+        if (stored.state !== from)
+          return refusedSettlement("git_operation_state_changed", `Settle refused: ${operationId} no longer holds the state this call expected`, `It holds ${stored.state}, not ${from}. Nothing was changed; read the stored operation before anything else is claimed.`)
+        const result = { ...stored.result, ...(extra === undefined ? {} : extra), ...(outcome === undefined ? {} : { outcome }) }
+        const changed = await this.sqlite.write((database) => execute(database, "UPDATE git_operations SET state = ?, result_json = ?, updated_at = ? WHERE id = ? AND state = ?", [to, JSON.stringify(result), now(), operationId, from]).changes === 1)
+        if (!changed) return refusedSettlement("git_operation_state_changed", `Settle refused: ${operationId} changed while this call was settling it`, "Nothing was overwritten; read the stored operation before anything else is claimed.")
+        const settled = await this.sqlite.read((database) => gitOperationOf(rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [operationId])[0]!))
+        return { ok: true, operation: settled, changed: true }
+      },
+      operation: async (operationId) => this.sqlite.read((database) => {
+        const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [projectKey])[0]
+        if (!project) return undefined
+        const stored = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE project_id = ? AND id = ?", [project.id, operationId])[0]
+        return stored === undefined ? undefined : gitOperationOf(stored)
+      }),
+      /** The project's operations, newest first, bounded. Another conversation's row is readable but cannot be replayed from here. */
+      listOperations: async (options) => this.sqlite.read((database) => {
+        const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [projectKey])[0]
+        if (!project) return []
+        const limit = Math.min(options.limit ?? MAX_GIT_ROWS, MAX_GIT_ROWS)
+        const conditions = ["project_id = ?"]
+        const values: SqlValue[] = [project.id]
+        if (options.sessionId) { conditions.push("session_id = ?"); values.push(options.sessionId) }
+        if (options.conversationId) { conditions.push("conversation_id = ?"); values.push(options.conversationId.trim()) }
+        if (options.kind) { conditions.push("kind = ?"); values.push(options.kind) }
+        return rows<GitOperationRow>(database, `SELECT * FROM git_operations WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC, id LIMIT ${limit}`, values).map(gitOperationOf)
+      }),
+      recordOwnership: async (input) => {
+        assertWriter(request)
+        if (!input.id.trim()) throw new Error("A Git ownership row needs the id the store gave")
+        return this.sqlite.write((database) => {
+          const stored = rows<GitOwnershipRow>(database, "SELECT * FROM git_change_ownership WHERE id = ?", [input.id])[0]
+          if (stored) return gitOwnershipOf(stored)
+          execute(database,
+            "INSERT INTO git_change_ownership(id, session_id, operation_id, path, ownership, confidence, pre_digest, post_digest, hunk_json, source_observation_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [input.id, input.sessionId, input.operationId ?? null, input.path, input.ownership, input.confidence, input.preDigest ?? null, input.postDigest ?? null, input.hunks === undefined ? null : JSON.stringify(input.hunks), input.sourceObservationId ?? null, now()])
+          return gitOwnershipOf(rows<GitOwnershipRow>(database, "SELECT * FROM git_change_ownership WHERE id = ?", [input.id])[0]!)
+        })
+      },
+      ownershipFor: async (sessionId, path) => this.sqlite.read((database) => {
+        const conditions = ["session_id = ?"]
+        const values: SqlValue[] = [sessionId]
+        if (path !== undefined && path.trim() !== "") { conditions.push("path = ?"); values.push(path.trim()) }
+        return rows<GitOwnershipRow>(database, `SELECT * FROM git_change_ownership WHERE ${conditions.join(" AND ")} ORDER BY created_at, id LIMIT ${MAX_GIT_ROWS}`, values).map(gitOwnershipOf)
+      }),
+      /** The observation the host recorded for this call, attached to the operation it produced. */
+      linkObservation: async (operationId, observationId) => {
+        assertWriter(request)
+        return this.sqlite.write((database) => {
+          const stored = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [operationId])[0]
+          if (!stored) return undefined
+          execute(database, "UPDATE git_operations SET observation_id = ?, updated_at = ? WHERE id = ?", [observationId, now(), operationId])
+          return gitOperationOf(rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [operationId])[0]!)
+        })
+      },
+      operationEvidence: async (operationId) => {
+        const found = await this.sqlite.read((database) => {
+          const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [projectKey])[0]
+          if (!project) return undefined
+          const stored = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE project_id = ? AND id = ?", [project.id, operationId])[0]
+          if (!stored) return undefined
+          const record = optionalString(stored.observation_id) === undefined ? undefined : retainedEvidenceFor(database, "", false, { projectId: project.id, limit: MAX_GIT_ROWS })
+          return { operation: gitOperationOf(stored), record: record === undefined ? undefined : record.find((entry) => entry.observationId === stored.observation_id) }
+        })
+        if (!found) return undefined
+        if (found.record !== undefined) await this.assess([found.record], [])
+        return { operation: found.operation, ...(found.record === undefined ? {} : { evidence: found.record }) }
+      }
+    }
+  }
+
 }
 
 /** The production project key: one project per database, so folder order never splits project evidence. */

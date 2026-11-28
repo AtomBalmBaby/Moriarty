@@ -23,6 +23,7 @@ import path from "node:path"
 
 import { MAX_COMMAND_CHANGES, repositoryOf, runGitInRepository, snapshotTree } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
+import type { GitDurableBackend, GitTaskRestrictions, StoredGitSession } from "../todos/types"
 
 import { describeGitConfig, GitConfigReading, GitConfigSource } from "./config"
 
@@ -210,6 +211,13 @@ export const captureGitSessionBaseline = async (
  * the same conversation answers with the baseline as it was, so pruning context or changing model cannot
  * move it; a call that names another repository is refused instead of merging two sessions.
  */
+export interface GitBaselineStoreOptions {
+  /** Stage 6's durable store: the session is recorded once per conversation and read back from it. */
+  durable?: GitDurableBackend
+  /** The explicit task restrictions the host held for this conversation, recorded as they were given. */
+  restrictions?: GitTaskRestrictions
+}
+
 export interface GitBaselineStore {
   capture(conversationId: string, workspaceRoot: string, host?: GitSessionHost): Promise<GitSessionCapture | GitRefusal>
   capturedFor(conversationId: string): GitSessionCapture | undefined
@@ -217,10 +225,27 @@ export interface GitBaselineStore {
   conversations(): string[]
   /** The line a diagnostic may print: names, digests and counts, never a credential value. */
   describe(conversationId: string): string
+  /** What the project database holds for this conversation, when a durable store is attached. */
+  persistedFor(conversationId: string): Promise<StoredGitSession | undefined>
 }
 
-export const createGitBaselineStore = (configSource: GitConfigSource, defaultHost: GitSessionHost = {}): GitBaselineStore => {
+export const createGitBaselineStore = (configSource: GitConfigSource, defaultHost: GitSessionHost = {}, options: GitBaselineStoreOptions = {}): GitBaselineStore => {
   const captured = new Map<string, GitSessionCapture>()
+  /** Records what the capture read. A second call answers with the row the project already has; it cannot replace it. */
+  const persist = async (capture: GitSessionCapture): Promise<void> => {
+    if (options.durable === undefined) return
+    await options.durable.recordSession({
+      id: capture.baseline.id,
+      conversationId: capture.conversationId,
+      hostKey: capture.hostKey ?? "",
+      repositoryTop: capture.baseline.repositoryTop,
+      headBefore: capture.baseline.headBefore,
+      branchBefore: capture.baseline.branchBefore,
+      realIndexDigest: capture.baseline.realIndexDigest,
+      model: capture.model,
+      restrictions: options.restrictions ?? {}
+    })
+  }
   return {
     capture: async (conversationId, workspaceRoot, host) => {
       const known = captured.get(conversationId)
@@ -233,6 +258,7 @@ export const createGitBaselineStore = (configSource: GitConfigSource, defaultHos
       const capture = await captureGitSessionBaseline(conversationId, workspaceRoot, configSource, { ...defaultHost, ...host })
       if ("code" in capture) return capture
       captured.set(conversationId, capture)
+      await persist(capture)
       return capture
     },
     capturedFor: (conversationId) => captured.get(conversationId),
@@ -245,6 +271,7 @@ export const createGitBaselineStore = (configSource: GitConfigSource, defaultHos
       const counts = `staged=${baseline.staged.length}, unstaged=${baseline.unstaged.length}, untracked=${baseline.untracked.length}`
       const who = [`${capture.conversationId} session ${baseline.id}`, `${baseline.repositoryTop}`, `head=${baseline.headBefore ?? "unborn"}`, `branch=${baseline.branchBefore ?? (capture.detached ? "detached" : "none")}`, counts, `snapshot=${baseline.workingTreeSnapshot}`, `index=${baseline.realIndexDigest}`].join(" ")
       return `${who}; ${describeGitConfig(capture.config)}`
-    }
+    },
+    persistedFor: (conversationId) => options.durable === undefined ? Promise.resolve(undefined) : options.durable.sessionFor(conversationId)
   }
 }

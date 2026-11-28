@@ -563,3 +563,108 @@ export interface EvidenceMatch {
   /** The page position, so a bounded lookup can be continued without dumping the whole list. */
   cursor?: string
 }
+
+/**
+ * Stage 6 (§12 of the design): the shapes the additive v22 tables hold. These rows are project knowledge,
+ * like accepted facts: a conversation writes its own and reads the project's, and nothing here holds a
+ * credential, a raw patch or a URL with a login in it.
+ */
+export type StoredGitOperationState = "prepared" | "authorized" | "running" | "succeeded" | "failed" | "refused" | "rejected" | "uncertain"
+export type StoredOwnershipClass = "agent" | "human" | "external" | "mixed" | "unknown"
+export type StoredOwnershipConfidence = "verified" | "known" | "uncertain"
+
+/** The explicit task restrictions the host held for a conversation, recorded as they were given. */
+export interface GitTaskRestrictions { noCommit?: boolean; noPush?: boolean }
+
+/**
+ * Stage 6's session row: what the baseline read when the conversation started, kept as it was. The
+ * per-path state lives in the ownership rows; nothing here is re-read from the repository.
+ */
+export interface StoredGitSession {
+  id: string
+  projectId: string
+  conversationId?: string
+  taskId?: string
+  hostKey: string
+  repositoryTop: string
+  headBefore: string | null
+  branchBefore: string | null
+  realIndexDigest: string
+  /** Host-derived provenance only. Never a co-author, and never read from a prompt. */
+  model?: { provider?: string; name?: string }
+  restrictions: GitTaskRestrictions
+  createdAt: string
+}
+
+/** One commit or push as the project recorded it: what the call named, and what the operation ended with. */
+export interface StoredGitOperation {
+  id: string
+  projectId: string
+  sessionId: string
+  conversationId?: string
+  taskId?: string
+  executionId?: string
+  hostKey: string
+  invocationId: string
+  kind: "commit" | "push"
+  state: StoredGitOperationState
+  repositoryTop: string
+  /** What the call named, recorded before anything ran. */
+  request: Record<string, unknown>
+  /** The compact result, or the outcome this operation ended with. */
+  result: Record<string, unknown>
+  /** The observation the host recorded for this call, when it has one. Never invented here. */
+  observationId?: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** One path as the session's index recorded it, from a host fact that named it. */
+export interface StoredGitOwnership {
+  id: string
+  sessionId: string
+  operationId?: string
+  path: string
+  ownership: StoredOwnershipClass
+  confidence: StoredOwnershipConfidence
+  preDigest?: string
+  postDigest?: string
+  /** The verified hunks the host's own evidence carried, as they were recorded. */
+  hunks?: { path: string; startLine?: number; endLine?: number; ownership: StoredOwnershipClass; confidence: StoredOwnershipConfidence; digest?: string }[]
+  sourceObservationId?: string
+  createdAt: string
+}
+
+export type NewGitSessionInput = Omit<StoredGitSession, "projectId" | "createdAt">
+export type NewGitOperationInput = Omit<StoredGitOperation, "projectId" | "createdAt" | "updatedAt">
+export type NewGitOwnershipInput = Omit<StoredGitOwnership, "createdAt">
+
+/** A compare-and-set on one row's state: a move that does not match what the table holds is refused, never applied. */
+export type GitSettlement =
+  | { ok: true; operation: StoredGitOperation; changed: boolean }
+  | { ok: false; code: "git_operation_not_found" | "git_operation_state_changed" | "git_operation_other_conversation"; executed: false; summary: string; output: string }
+
+/**
+ * Stage 6's durable store for the Git records. Each method is one write that completes on its own, so no
+ * transaction spans a Git process or a network send (§11.1): the prepared record is written before the
+ * process runs and the state is settled after it answers. A write is refused for another conversation's
+ * rows; a read answers for the project, because these rows are project knowledge.
+ */
+export interface GitDurableBackend {
+  projectKey(): string
+  /** Answers with the row already stored for this session id rather than overwriting it. */
+  recordSession(input: NewGitSessionInput): Promise<StoredGitSession>
+  sessionFor(conversationId: string): Promise<StoredGitSession | undefined>
+  /** Answers with the existing row for a replayed invocation instead of recording a second one. */
+  recordOperation(input: NewGitOperationInput): Promise<StoredGitOperation>
+  settleOperation(operationId: string, from: StoredGitOperationState, to: StoredGitOperationState, outcome?: string, extra?: Record<string, unknown>): Promise<GitSettlement>
+  operation(operationId: string): Promise<StoredGitOperation | undefined>
+  /** The project's operations, newest first, bounded. Another conversation's rows can be read but not replayed. */
+  listOperations(options: { sessionId?: string; conversationId?: string; kind?: "commit" | "push"; limit?: number }): Promise<StoredGitOperation[]>
+  recordOwnership(input: NewGitOwnershipInput): Promise<StoredGitOwnership>
+  ownershipFor(sessionId: string, path?: string): Promise<StoredGitOwnership[]>
+  /** The observation the host recorded for this call, attached to the operation it produced. */
+  linkObservation(operationId: string, observationId: string): Promise<StoredGitOperation | undefined>
+  /** What the store can prove about the observation this operation was recorded from. */
+  operationEvidence(operationId: string): Promise<{ operation: StoredGitOperation; evidence?: RetainedObservationEvidence } | undefined>
+}

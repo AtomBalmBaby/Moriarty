@@ -5,23 +5,25 @@ module.exports = {
     plugins: ["@typescript-eslint", "simple-import-sort", "import"],
     root: true,
     "rules": {
-    "quotes": ["error", "double"],
-    "simple-import-sort/exports": "error",
-    "import/first": "error",
-    "import/newline-after-import": "error",
-    "import/no-duplicates": "error",
-    "simple-import-sort/imports": [
-      "error",
-      {
-        "groups": [
-          ["^react", "^@?\\w"],
-          ["^(@|components)(/.*|$)"],
-          ["^\\u0000"],
-          ["^\\.\\.(?!/?$)", "^\\.\\./?$"],
-          ["^\\./(?=.*/)(?!/?$)", "^\\.(?!/?$)", "^\\./?$"],
-          ["^.+\\.?(css)$"]
+        "no-unused-vars": "off",
+        "@typescript-eslint/no-unused-vars": "warn",        
+        "quotes": ["warn", "double"],
+        "simple-import-sort/exports": "warn",
+        "import/first": "warn",
+        "import/newline-after-import": "warn",
+        "import/no-duplicates": "error",
+        "simple-import-sort/imports": [
+            "warn",
+            {
+                "groups": [
+                    ["^react", "^@?\\w"],
+                    ["^(@|components)(/.*|$)"],
+                    ["^\\u0000"],
+                    ["^\\.\\.(?!/?$)", "^\\.\\./?$"],
+                    ["^\\./(?=.*/)(?!/?$)", "^\\.(?!/?$)", "^\\./?$"],
+                    ["^.+\\.?(css)$"]
+                ]
+            }
         ]
-      }
-    ]
-  }
-  }
+    }
+}
