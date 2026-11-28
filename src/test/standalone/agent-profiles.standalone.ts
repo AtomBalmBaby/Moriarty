@@ -244,6 +244,8 @@ test("live reasoning and tool activity rows use compact vertical spacing", () =>
   assert.match(typingStyles, /\.pending\s*\{[^}]*padding: 6px/)
   assert.match(typingStyles, /\.pendingPart\s*\{[^}]*padding: 0 var\(--tw-pad\) 0/)
   assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*background: var\(--tw-rule\);/)
+  assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*top: -12px;/)
+  assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*bottom: -12px;/)
   assert.match(typingStyles, /\.pendingPart \.context\s*\{[^}]*margin-top: 0;/)
 
   const toolStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/tool-steps.module.css"), "utf8")
@@ -257,6 +259,8 @@ test("live reasoning and tool activity rows use compact vertical spacing", () =>
   assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*border-left: 0;/)
   assert.match(messageStyles, /\.activityRow\s*\{[^}]*padding-bottom: 0 !important;/)
   assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*background: var\(--tw-rule\);/)
+  assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*top: -12px;/)
+  assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*bottom: -12px;/)
   assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*min-height: 12px;/)
   assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*line-height: 12px;/)
 

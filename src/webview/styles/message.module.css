@@ -31,8 +31,8 @@
 .activityRow::before {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: -12px;
+  bottom: -12px;
   left: 10px;
   width: 1px;
   background: var(--tw-rule);

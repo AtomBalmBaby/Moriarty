@@ -520,6 +520,11 @@ Separate reasoning/tool `border-left` segments were replaced with a shared
 pseudo-rail for each activity row. Adjacent saved and live reasoning/tool rows
 therefore share one continuous vertical line.
 
+Each rail pseudo-element now extends 12 px above and below its row. This
+overlap bridges gaps introduced by Virtuoso row wrappers and the reply/round
+layout, so the left line remains continuous even when hidden wrapper spacing
+changes.
+
 ### Inference UI log de-duplication
 
 Status: implemented and verified.
@@ -599,7 +604,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `0942277e65682f6b47b77289fcd71a799b60880c826d218a9ca601c53922ac9c`
+  `485ff2785b059d656fab3aee76a6404e4acbfeb0c456f14892a96055b5d29e72`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
