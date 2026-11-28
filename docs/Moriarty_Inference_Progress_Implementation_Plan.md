@@ -323,7 +323,8 @@ independent agent modified the same inference/tool loop files.
 
 ## P0 packaged-extension regression investigation
 
-Status: packaging correction in progress.
+Status: packaging and chat-progress rendering corrections implemented and source
+gates verified. Final packaged activation is also recorded below.
 
 ### Runtime evidence
 
@@ -375,7 +376,7 @@ VSCE packaging without `--no-dependencies`, so runtime packages are included.
   scope. The untracked nested `twinny/` copy was also selected into the package.
 - Correction: exclude `twinny/**` and explicitly reinclude
   `node_modules/better-sqlite3/**` in `.vscodeignore`.
-- The corrected VSIX is 149.23 MB and contains 971 files. It contains
+- The rebuilt VSIX is 149.15 MB and contains 972 files. It contains
   `extension/node_modules/better-sqlite3/prebuilds/linux-x64.node` and no
   nested `twinny/node_modules` copy.
 - The corrected package's better-sqlite3 loaded successfully under terminal
@@ -411,6 +412,47 @@ The root fix targets llama.cpp and Strata-like local OpenAI-compatible endpoints
 by port/label/hostname, routes those streams through the raw SSE parser,
 normalizes `prompt_progress`, emits typed progress snapshots to the chat
 webview, and accepts legitimate counter resets while rejecting stale samples.
+
+### Chat window rendering fix
+
+The host bridge was receiving and logging progress snapshots, but the chat
+typing activity was memoized without `inferenceProgress` as a dependency.
+React therefore kept the previous `"Generating"` activity object even though
+new provider snapshots arrived.
+
+The fix removes that stale memo boundary and rebuilds `typingActivity` on
+every inference-progress state update. The prefill/status text is also
+centralized in `src/common/inference-progress.ts`, with cache-aware
+percentages, known counters, rates and ETA kept in the shared formatter.
+
+The stale React memo was not in the host bridge or provider parser. It was the
+webview's own `typingActivity` memo, which omitted `inferenceProgress` from
+its dependencies. Removing that memo and rebuilding the typing activity on
+progress updates makes the host snapshot reach `TypingIndicator.phaseOf()`
+and render the shared prefill status in the chat window.
+
+### Final verification
+
+- `npm run build-tests`: passed.
+- `npm run lint`: passed.
+- `npm run build`: passed.
+- Focused inference progress suite: 24/24 passed.
+- Tool-loop/composer-operation/operation-lifecycle suites: 159/159 passed.
+- `git diff --check`: passed.
+- `npm run vscode:package`: passed and rebuilt the force-installable VSIX.
+- The VSIX includes the Linux x64 `better-sqlite3` prebuild and binding loader.
+- `code --install-extension ... --force`: installed
+  `rjmacarthy.twinny@4.3.17`.
+- Microsoft VS Code 1.148.0 logged `Twinny deactivated` and
+  `Twinny activation completed`, and the activated extension reported ready
+  with the llama.cpp provider at `localhost:8081/v1`.
+- No `better-sqlite3` or `Cannot find module` activation error appeared in the
+  post-install window logs.
+- `npm run test:sqlite` was attempted but the standalone runner also launched
+  unrelated Git push recovery tests. Those tests currently fail because the
+  host Git safety policy rejects temporary bare repositories
+  (`safe.bareRepository is 'explicit'`); this is separate from the SQLite and
+  inference progress fixes.
 
 ### VSCodium versus VS Code
 
@@ -454,7 +496,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `e4b752c3cda2beee88f5009ae61a46623e505d60f7b19a2d75e1c6ff50703133`
+  `2679868c2d5b29f3f4a9b7ecfa9fedd1ab3ba5ac6a541f43a4491ec9e6e69db3`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

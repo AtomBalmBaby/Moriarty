@@ -2,6 +2,7 @@ import * as assert from "node:assert"
 import test from "node:test"
 
 import { API_PROVIDERS } from "../../common/constants"
+import { formatInferenceProgressStatus } from "../../common/inference-progress"
 import type { TwinnyProvider } from "../../common/types"
 import { buildStreamingRequest, fluencyChat } from "../../extension/inference/adapters/fluency"
 import {
@@ -261,6 +262,32 @@ test("cached prompt accounting subtracts the provider-reported reuse prefix", ()
   assert.equal(progress.processed, 0)
   assert.equal(progress.total, 1053)
   assert.equal(progress.percentage, 0)
+})
+
+test("chat status formats provider prefill without inventing unknown totals", () => {
+  const status = formatInferenceProgressStatus({
+    phase: "prefilling",
+    processedPromptTokens: 5632,
+    totalPromptTokens: 11877,
+    cachedPromptTokens: 0,
+    processingRate: 307.9,
+    lastConfirmedProgressMs: 1000,
+    lastProviderCommunicationMs: 1000,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active"
+  }, 2000)
+  assert.equal(status, "Prefill 47.4% · 5,632 / 11,877 tokens · 307.9 tok/s · ETA 21s")
+
+  const unknown = formatInferenceProgressStatus({
+    phase: "waiting-for-telemetry",
+    lastConfirmedProgressMs: 0,
+    lastProviderCommunicationMs: 0,
+    telemetryAvailable: false,
+    telemetryFresh: false,
+    completion: "active"
+  }, 1000)
+  assert.equal(unknown, "Waiting for model output · Provider progress unavailable")
 })
 
 test("unknown or invalid totals remain unknown", () => {

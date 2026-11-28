@@ -1615,18 +1615,15 @@ export const Chat = (props: ChatProps): JSX.Element => {
     generating: isLoading,
     celebration
   })
-  const typingActivity = useMemo<TypingActivity>(
-    () => ({
-      reasoning,
-      continuation,
-      activeTask,
-      inference: inferenceProgress,
-      feedbackPlanning,
-      status: AGENT_GLYPHS[glyphState],
-      verified: { done: verifiedDone, total: verifiedTotal }
-    }),
-    [reasoning, continuation, activeTask, feedbackPlanning, glyphState, verifiedDone, verifiedTotal]
-  )
+  const typingActivity: TypingActivity = {
+    reasoning,
+    continuation,
+    activeTask,
+    inference: inferenceProgress,
+    feedbackPlanning,
+    status: AGENT_GLYPHS[glyphState],
+    verified: { done: verifiedDone, total: verifiedTotal }
+  }
 
   const chatRows = useMemo(
     () => buildChatRows({

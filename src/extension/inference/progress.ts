@@ -257,7 +257,6 @@ export class InferenceProgressTracker {
       ...(this.providerFailure !== undefined ? { providerError: this.providerFailure } : {})
     }
   }
-
   get lastConfirmedProgress(): number {
     return this.lastConfirmedProgressMs
   }

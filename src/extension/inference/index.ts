@@ -15,7 +15,10 @@ export type {
   InferenceProgressSnapshot,
   InferencePromptProgressSample
 } from "./progress"
-export { effectivePrefillProgress, InferenceProgressTracker } from "./progress"
+export {
+  effectivePrefillProgress,
+  InferenceProgressTracker
+} from "./progress"
 export {
   guard,
   hostedAdapter,
