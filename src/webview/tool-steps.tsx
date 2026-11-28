@@ -82,7 +82,7 @@ const Step = ({ step }: { step: ToolStepView }) => {
           </span>
           {inspectable && !waiting && (
             <span
-              className={cx("codicon", open ? "codicon-chevron-up" : "codicon-chevron-down", styles.chevron)}
+              className={cx("codicon", open ? "codicon-chevron-down" : "codicon-chevron-right", styles.chevron)}
               aria-hidden="true"
             />
           )}

@@ -246,16 +246,20 @@ test("live reasoning and tool activity rows use compact vertical spacing", () =>
   assert.match(typingStyles, /\.pendingPart \.context\s*\{[^}]*margin-top: 0;/)
 
   const toolStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/tool-steps.module.css"), "utf8")
-  assert.match(toolStyles, /\.panel\s*\{[^}]*margin: 0 0 2px;/)
+  assert.match(toolStyles, /\.panel\s*\{[^}]*margin: 0;/)
 
   const messageStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/message.module.css"), "utf8")
-  assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*margin-bottom: 2px;/)
+  assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*margin-bottom: 0;/)
   assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*min-height: 20px;/)
 
   const messageItem = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/message-item.tsx"), "utf8")
   const liveSteps = messageItem.indexOf("if (part.kind === \"steps\")")
   assert.notStrictEqual(liveSteps, -1)
   assert.doesNotMatch(messageItem.slice(liveSteps, liveSteps + 350), /styles\.context/)
+
+  const toolSource = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/tool-steps.tsx"), "utf8")
+  assert.match(toolSource, /open \? "codicon-chevron-down" : "codicon-chevron-right"/)
+  assert.doesNotMatch(toolSource, /codicon-chevron-up/)
 })
 
 test("agent glyph precedence keeps blocked and failed states visible and celebrates only when idle", () => {

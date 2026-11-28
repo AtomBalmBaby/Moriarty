@@ -5,7 +5,7 @@
  * thing that asks for attention.
  */
 .panel {
-  margin: 0 0 2px;
+  margin: 0;
   padding: 0 0 0 10px;
   border-left: 1px solid var(--tw-rule);
   list-style: none;
