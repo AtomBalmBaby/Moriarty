@@ -9,6 +9,10 @@
   user-select: none;
 }
 
+.pendingPart + .pendingPart {
+  margin-top: -10px;
+}
+
 .pendingPart .context {
   margin-top: 0;
 }

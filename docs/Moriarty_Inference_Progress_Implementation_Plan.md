@@ -504,6 +504,14 @@ saved-row margins and vertical padding, while reasoning and tool headers use
 
 Live pending activity parts now also use zero bottom padding.
 
+### Adjacent activity row density
+
+Status: implemented and verified.
+
+Adjacent saved and live reasoning/tool parts now overlap by 10 px to eliminate
+the remaining gap between tool results and the following thought row. Shared
+reasoning/tool headers use 12 px heights and line heights.
+
 ### Final verification
 
 - `npm run build-tests`: passed.
@@ -569,7 +577,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `b2805d05cab2a8e9ca01b2f0e3be7a6e0f831eb5c9d75cf214256af743c61d78`
+  `87208a62acd4e11bfbfae9d48e205498e637f34c791a739f52c02316abab170c`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
