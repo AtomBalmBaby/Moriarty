@@ -456,7 +456,12 @@ as `rjmacarthy.twinny@4.3.17`.
 - Final reasoning-selector VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `f7ffbd20eb8ad4cd48d5d5f18df9b26f7327b7e09f419e2ff4d92f0f3378926e`
+  `677028537aaba1df5b5a0752bab9aa2b08d836c43854e37a993f122675319416`
+
+The Agent settings gear was also moved out of the agent picker and placed
+directly after the reasoning effort selector in the bottom-left composer
+toolbar. It retains the existing settings behavior and closes open agent/reasoning
+menus before opening Agent settings.
 
 ### Final verification
 
@@ -523,7 +528,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `f7ffbd20eb8ad4cd48d5d5f18df9b26f7327b7e09f419e2ff4d92f0f3378926e`
+  `677028537aaba1df5b5a0752bab9aa2b08d836c43854e37a993f122675319416`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

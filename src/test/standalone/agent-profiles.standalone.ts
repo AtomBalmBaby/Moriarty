@@ -230,6 +230,9 @@ test("reasoning effort uses the same compact selector pattern as agents", () => 
   const reasoningControl = chatSource.slice(reasoningStart - 500, reasoningStart + 4000)
   assert.doesNotMatch(reasoningControl, /VSCodeDropdown/)
   assert.match(reasoningControl, /styles\.agentSelect/)
+  const settingsIndex = chatSource.indexOf("aria-label=\"Agent settings\"", reasoningStart)
+  assert.notStrictEqual(settingsIndex, -1)
+  assert.ok(settingsIndex > reasoningStart, "Agent settings gear follows the reasoning selector")
 
   const chatStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/chat.module.css"), "utf8")
   assert.match(chatStyles, /\.reasoningPicker\s*\{[^}]*position: relative;/)

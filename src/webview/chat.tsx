@@ -2035,18 +2035,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
                       </button>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    className={styles.agentSettingsButton}
-                    aria-label="Agent settings"
-                    title="Agent settings"
-                    onClick={() => {
-                      setAgentMenuOpen(false)
-                      setAgentSettingsOpen(true)
-                    }}
-                  >
-                    <span className="codicon codicon-gear" aria-hidden="true" />
-                  </button>
                   <span className={styles.switchKey}>{t("agent-mode-key")}</span>
                 </div>
                 {(agentPickerError || agentPreferenceError) && <span id="agent-picker-status" className={styles.agentPickerError} role="status" title={agentPickerError || agentPreferenceError}>{agentPickerError || agentPreferenceError}</span>}
@@ -2107,6 +2095,19 @@ export const Chat = (props: ChatProps): JSX.Element => {
                     )}
                   </div>
                 )}
+                <button
+                  type="button"
+                  className={styles.agentSettingsButton}
+                  aria-label="Agent settings"
+                  title="Agent settings"
+                  onClick={() => {
+                    setAgentMenuOpen(false)
+                    setReasoningMenuOpen(false)
+                    setAgentSettingsOpen(true)
+                  }}
+                >
+                  <span className="codicon codicon-gear" aria-hidden="true" />
+                </button>
 
               </div>
               <div className={styles.chatButtons}>
