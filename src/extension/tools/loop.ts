@@ -30,6 +30,7 @@ import {
   InferenceClient,
   InferenceError,
   InferenceOptions,
+  inferenceProgressSignature,
   InferenceProgressSnapshot,
   InferenceProgressTracker,
   isCancelled
@@ -842,7 +843,15 @@ class ToolLoop {
         } · maxOutputTokens=${limits.maxOutputTokens === 0 ? "server" : limits.maxOutputTokens}`
       )
       tracker.setPhase("connecting")
-      this._options.onProgress?.(tracker.snapshot())
+      let lastProgressSignature: string | undefined
+      const emitProgress = () => {
+        const snapshot = tracker.snapshot()
+        const signature = inferenceProgressSignature(snapshot)
+        if (signature === lastProgressSignature) return
+        lastProgressSignature = signature
+        this._options.onProgress?.(snapshot)
+      }
+      emitProgress()
       const monitor = new GenerationMonitor(limits, Date.now, tracker)
       const configuredOutput = limits.maxOutputTokens > 0 ? limits.maxOutputTokens : undefined
       // The reply may not take more than the plan kept room for; the window cannot hold more.
@@ -886,16 +895,28 @@ class ToolLoop {
         for await (const chunk of chunks) {
           tracker.communicate()
           if (chunk.promptProgress) {
-            monitor.progress(
+            const progressChanged = monitor.progress(
               chunk.promptProgress.processed,
               chunk.promptProgress.total,
               chunk.promptProgress.cache,
               chunk.promptProgress.timeMs
             )
-            const confirmed = tracker.snapshot()
-            logger.info(
-              `Chat inference progress · request=${requestId} · phase=prefilling · processed=${confirmed.processedPromptTokens ?? "unknown"} · total=${confirmed.totalPromptTokens ?? "unknown"} · cached=${confirmed.cachedPromptTokens ?? "unknown"}`
-            )
+            if (progressChanged) {
+              const confirmed = tracker.snapshot()
+              logger.trace(
+                `Chat inference progress · request=${requestId} · phase=prefilling · processed=${confirmed.processedPromptTokens ?? "unknown"} · total=${confirmed.totalPromptTokens ?? "unknown"} · cached=${confirmed.cachedPromptTokens ?? "unknown"}`
+              )
+              diagnosticEvent("transport", "inference.progress.prefill", {
+                operationId,
+                requestId,
+                step: step + 1
+              }, {
+                processed: confirmed.processedPromptTokens,
+                total: confirmed.totalPromptTokens,
+                cached: confirmed.cachedPromptTokens,
+                processingRate: confirmed.processingRate
+              })
+            }
           }
           if (typeof chunk.reasoning === "string" && chunk.reasoning) {
             monitor.activity("reasoning")
@@ -911,7 +932,7 @@ class ToolLoop {
           if (chunk.usage) {
             tracker.recordUsage(chunk.usage.completionTokens)
           }
-          this._options.onProgress?.(tracker.snapshot())
+          emitProgress()
           reply.text += chunk.content
           if (typeof chunk.reasoning === "string" && chunk.reasoning) {
             reply.reasoning += chunk.reasoning
@@ -969,12 +990,12 @@ class ToolLoop {
       } catch (error) {
         if (outer?.aborted) {
           tracker.cancel()
-          this._options.onProgress?.(tracker.snapshot())
+          emitProgress()
           throw error
         }
         if (stepAbort.signal.reason instanceof GenerationStopped) {
           tracker.cancel()
-          this._options.onProgress?.(tracker.snapshot())
+          emitProgress()
           // The host stopped this request. It is not retried, and what it was
           // writing is neither run nor read as a finished reply.
           yield* this.stopped(stepAbort.signal.reason)
@@ -1058,7 +1079,7 @@ class ToolLoop {
           continue
         }
         tracker.providerError(error instanceof Error ? error.message : String(error))
-        this._options.onProgress?.(tracker.snapshot())
+        emitProgress()
         if (!isCancelled(error)) throw error
       } finally {
         if (watch) clearInterval(watch)

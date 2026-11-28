@@ -58,7 +58,7 @@ import type { ChatEditMode } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
 import { GenerationRun, GenerationTracker } from "../generations"
 import type { ChatRequest } from "../inference"
-import { isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
+import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import {
   contextCapacityOf,
   forgetContextWindows,
@@ -370,6 +370,7 @@ export class Chat extends Base {
   private _evidencePreflightCheck: string | undefined
   /** Open operations (planning, replies, reviews, continuations); Stop stays available while any is open. */
   private readonly _lifecycle: OperationLifecycle
+  private _lastInferenceProgressSignature?: string
   /** The last operation the user paused; its reply carries that as a continuable task. */
   private _interrupted?: string
   /**
@@ -1553,9 +1554,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
-        logger.info(
+        const signature = inferenceProgressSignature(progress)
+        if (signature === this._lastInferenceProgressSignature) return
+        this._lastInferenceProgressSignature = signature
+        logger.trace(
           `Chat inference UI · operation=${operationId ?? "unknown"} · request=${progress.requestId ?? "unknown"} · phase=${progress.phase} · telemetry=${progress.telemetryAvailable ? "available" : "unavailable"}`
         )
+        diagnosticEvent("transport", "inference.progress.ui", {
+          operationId,
+          requestId: progress.requestId,
+          provider: progress.providerId,
+          model: progress.modelId
+        }, progress)
         this._bridge.emit(
           EVENT_NAME.twinnyInferenceProgress,
           {

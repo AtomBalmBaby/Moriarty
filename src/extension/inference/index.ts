@@ -17,6 +17,7 @@ export type {
 } from "./progress"
 export {
   effectivePrefillProgress,
+  inferenceProgressSignature,
   InferenceProgressTracker
 } from "./progress"
 export {

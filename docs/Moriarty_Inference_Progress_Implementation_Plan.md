@@ -512,6 +512,20 @@ Adjacent saved and live reasoning/tool parts now overlap by 10 px to eliminate
 the remaining gap between tool results and the following thought row. Shared
 reasoning/tool headers use 12 px heights and line heights.
 
+### Inference UI log de-duplication
+
+Status: implemented and verified.
+
+Repeated unchanged inference snapshots no longer emit or write normal output-log
+entries. The tool loop emits UI snapshots only when its provider-independent
+progress signature changes.
+
+- Normal narration no longer contains per-chunk `Chat inference UI` or
+  `Chat inference progress` `info` lines.
+- Changed UI snapshots use `logger.trace`.
+- Detailed prefill/UI snapshots use `diagnosticEvent("transport", ...)`.
+- Transport diagnostics remain gated by `twinny.debug.transport`.
+
 ### Final verification
 
 - `npm run build-tests`: passed.
@@ -577,7 +591,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `87208a62acd4e11bfbfae9d48e205498e637f34c791a739f52c02316abab170c`
+  `5a3db40c9919314d581c94d28223d4e7bf7b0010ad4222778ca8cb947344fe6f`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

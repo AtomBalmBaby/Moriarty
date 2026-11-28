@@ -7,9 +7,28 @@ import type { TwinnyProvider } from "../../common/types"
 import { buildStreamingRequest, fluencyChat } from "../../extension/inference/adapters/fluency"
 import {
   effectivePrefillProgress,
+  inferenceProgressSignature,
   InferenceProgressTracker
 } from "../../extension/inference/progress"
 import { GenerationMonitor } from "../../extension/tools/loop"
+
+test("unchanged inference snapshots share one UI signature", () => {
+  const tracker = new InferenceProgressTracker({
+    requestId: "request-a",
+    providerId: "strata",
+    modelId: "model-a"
+  }, () => 1000)
+  tracker.setPhase("thinking")
+
+  const first = tracker.snapshot()
+  tracker.communicate()
+  const repeated = tracker.snapshot()
+  assert.equal(inferenceProgressSignature(first), inferenceProgressSignature(repeated))
+
+  tracker.recordUsage(undefined, 25)
+  const changed = tracker.snapshot()
+  assert.notEqual(inferenceProgressSignature(first), inferenceProgressSignature(changed))
+})
 
 test("Strata-compatible streaming asks for structured prompt progress", () => {
   const provider: TwinnyProvider = {

@@ -50,6 +50,27 @@ export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   providerError?: string
 }
 
+export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot): string =>
+  [
+    snapshot.requestId ?? "",
+    snapshot.providerId ?? "",
+    snapshot.modelId ?? "",
+    snapshot.slotId ?? "",
+    snapshot.phase,
+    snapshot.processedPromptTokens ?? "",
+    snapshot.totalPromptTokens ?? "",
+    snapshot.cachedPromptTokens ?? "",
+    snapshot.reasoningTokens ?? "",
+    snapshot.generatedOutputTokens ?? "",
+    snapshot.toolCallTokens ?? "",
+    snapshot.toolCallName ?? "",
+    snapshot.processingRate ?? "",
+    snapshot.telemetryAvailable ? "1" : "0",
+    snapshot.telemetryFresh ? "1" : "0",
+    snapshot.completion,
+    snapshot.providerError ?? ""
+  ].join("|")
+
 const monotonicNow = () => {
   const perf = globalThis.performance
   return typeof perf?.now === "function" ? perf.now() : Date.now()
