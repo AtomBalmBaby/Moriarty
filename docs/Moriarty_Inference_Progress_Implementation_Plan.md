@@ -525,6 +525,11 @@ overlap bridges gaps introduced by Virtuoso row wrappers and the reply/round
 layout, so the left line remains continuous even when hidden wrapper spacing
 changes.
 
+The rail itself is positioned at the same horizontal column in saved and live
+activity: 18 px inside saved activity rows and the equivalent
+`pad + gutter + 4px` live value. Thinking headers and tool/checkmark row content
+keep their existing horizontal positions.
+
 ### Inference UI log de-duplication
 
 Status: implemented and verified.
@@ -604,7 +609,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `485ff2785b059d656fab3aee76a6404e4acbfeb0c456f14892a96055b5d29e72`
+  `af3b3b8b70e4fcff54e0faf0272e83a2091ab3bd0ebcc77565cd7fd6f96cf6c3`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
