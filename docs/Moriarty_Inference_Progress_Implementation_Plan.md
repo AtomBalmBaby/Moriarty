@@ -358,6 +358,15 @@ Status: packaging correction in progress.
 - Added activation entry/completion/failure logging around the complete
   activation function so packaged activation exceptions are diagnosable.
 
+### Terminal package command regression
+
+The terminal command `npx vsce package --no-dependencies` produced a 491-file
+VSIX with no `node_modules/better-sqlite3` package. It was a packaging command
+error, not an inference, SQLite ABI or source/database issue.
+
+Use `npm run vscode:package` instead. It builds the extension and runs normal
+VSCE packaging without `--no-dependencies`, so runtime packages are included.
+
 ### Confirmed resolution
 
 - Root cause: the broken VSIX omitted root

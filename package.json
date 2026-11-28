@@ -1317,7 +1317,7 @@
     "pretest": "npm run clean && npm run build-tests && npm run build && npm run lint",
     "test": "node ./out/test/runTest.js",
     "test:sqlite": "node --test out/test/standalone/*.standalone.js",
-    "vscode:package": "npm exec vsce package",
+    "vscode:package": "npm run build && npm exec vsce -- package --allow-missing-repository",
     "vscode:prepublish": "npm run package",
     "vscode:publish": "npm exec vsce publish",
     "watch-tests": "tsc -p . -w --outDir out",
