@@ -242,20 +242,28 @@ test("reasoning effort uses the same compact selector pattern as agents", () => 
 test("live reasoning and tool activity rows use compact vertical spacing", () => {
   const typingStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/typing-indicator.module.css"), "utf8")
   assert.match(typingStyles, /\.pending\s*\{[^}]*padding: 6px/)
-  assert.match(typingStyles, /\.pendingPart\s*\{[^}]*padding: 0 var\(--tw-pad\) 2px/)
+  assert.match(typingStyles, /\.pendingPart\s*\{[^}]*padding: 0 var\(--tw-pad\) 0/)
   assert.match(typingStyles, /\.pendingPart \.context\s*\{[^}]*margin-top: 0;/)
 
   const toolStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/tool-steps.module.css"), "utf8")
   assert.match(toolStyles, /\.panel\s*\{[^}]*margin: 0;/)
+  assert.match(toolStyles, /\.row\s*\{[^}]*min-height: 16px;/)
+  assert.match(toolStyles, /\.row\s*\{[^}]*line-height: 16px;/)
 
   const messageStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/message.module.css"), "utf8")
   assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*margin-bottom: 0;/)
-  assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*min-height: 20px;/)
+  assert.match(messageStyles, /\.activityRow\s*\{[^}]*padding-bottom: 0 !important;/)
+  assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*min-height: 16px;/)
+  assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*line-height: 16px;/)
 
   const messageItem = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/message-item.tsx"), "utf8")
   const liveSteps = messageItem.indexOf("if (part.kind === \"steps\")")
   assert.notStrictEqual(liveSteps, -1)
   assert.doesNotMatch(messageItem.slice(liveSteps, liveSteps + 350), /styles\.context/)
+
+  const savedMessage = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/message.tsx"), "utf8")
+  assert.match(savedMessage, /part\?\.kind === "round" \|\| part\?\.kind === "steps"\)/)
+  assert.match(savedMessage, /styles\.activityRow/)
 
   const toolSource = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/tool-steps.tsx"), "utf8")
   assert.match(toolSource, /open \? "codicon-chevron-down" : "codicon-chevron-right"/)

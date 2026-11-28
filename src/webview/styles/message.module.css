@@ -20,6 +20,12 @@
   padding-bottom: 0;
 }
 
+.activityRow {
+  margin: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
 .rowHead {
   padding-top: 10px;
 }
@@ -193,8 +199,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  min-height: 20px;
-  line-height: 20px;
+  min-height: 16px;
+  line-height: 16px;
   font-size: var(--tw-fs-xs);
   cursor: pointer;
   user-select: none;

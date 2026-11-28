@@ -456,7 +456,7 @@ as `rjmacarthy.twinny@4.3.17`.
 - Final reasoning-selector VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `a2c76d8fe97f6da4091c8a2bddddbac1612dbb1dde83b943e80312280fe15260`
+  `b2805d05cab2a8e9ca01b2f0e3be7a6e0f831eb5c9d75cf214256af743c61d78`
 
 The Agent settings gear was also moved out of the agent picker and placed
 directly after the reasoning effort selector in the bottom-left composer
@@ -492,6 +492,17 @@ Tool rows now use the same disclosure chevron as reasoning rows:
 
 The tool panel and reasoning section boundaries have zero bottom margin, so
 consecutive tool and thinking rows are flush without an extra row gap.
+
+### Dense saved activity rows
+
+Status: implemented and verified.
+
+Saved reasoning/tool parts are separate chat rows, so the final layout fix
+adds an explicit `activityRow` class to those two part types. The class removes
+saved-row margins and vertical padding, while reasoning and tool headers use
+16 px heights and line heights.
+
+Live pending activity parts now also use zero bottom padding.
 
 ### Final verification
 
@@ -558,7 +569,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `a2c76d8fe97f6da4091c8a2bddddbac1612dbb1dde83b943e80312280fe15260`
+  `b2805d05cab2a8e9ca01b2f0e3be7a6e0f831eb5c9d75cf214256af743c61d78`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

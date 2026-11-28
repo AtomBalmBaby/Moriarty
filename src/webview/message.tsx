@@ -810,7 +810,8 @@ export const Message: React.FC<MessageProps> = ({
           styles.message,
           styles.row,
           part?.kind === "head" && styles.rowHead,
-          part?.kind === "tail" && styles.rowTail
+          part?.kind === "tail" && styles.rowTail,
+          (part?.kind === "round" || part?.kind === "steps") && styles.activityRow
         ]
           .filter(Boolean)
           .join(" ")

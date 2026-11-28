@@ -5,7 +5,7 @@
 
 /* Rounds and steps that arrive before any text, each its own row under the header. */
 .pendingPart {
-  padding: 0 var(--tw-pad) 2px calc(var(--tw-pad) + var(--tw-gutter));
+  padding: 0 var(--tw-pad) 0 calc(var(--tw-pad) + var(--tw-gutter));
   user-select: none;
 }
 
