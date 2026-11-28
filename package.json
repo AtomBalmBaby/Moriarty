@@ -83,7 +83,6 @@
     "onCommand:twinny.recoverEditOperations",
     "onCommand:twinny.openPanelChat",
     "onCommand:twinny.openChat",
-    "onCommand:twinny.activationDiagnostic",
     "onCommand:twinny.openTeamPlugins",
     "onCommand:twinny.refactor",
     "onCommand:twinny.settings",
@@ -404,10 +403,6 @@
         "shortTitle": "Back to chat view",
         "title": "Back to chat view",
         "icon": "$(arrow-left)"
-      },
-      {
-        "command": "twinny.activationDiagnostic",
-        "title": "Twinny - Activation diagnostic"
       },
       {
         "command": "twinny.embeddings",

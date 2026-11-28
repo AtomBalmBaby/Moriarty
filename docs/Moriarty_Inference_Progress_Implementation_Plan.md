@@ -373,8 +373,6 @@ Status: packaging correction in progress.
   Node 24 and under the isolated installed package probe.
 - In isolated VSCodium 1.143.17232 with the corrected package:
   - VSCodium remained running normally.
-  - The `Twinny - Activation diagnostic` command appeared.
-  - Executing it showed `Twinny activation diagnostic: extension host loaded`.
   - The Moriarty webview iframe was present at
     `extensionId=rjmacarthy.twinny`.
   - The inner webview rendered with TODO state and
@@ -387,9 +385,48 @@ Status: packaging correction in progress.
 
 ### VSCodium versus VS Code
 
-The packaged activation result above is demonstrated only in VSCodium.
-VSCodium and VS Code use different distribution/Electron builds, but they share
-VSIX packaging and VS Code extension APIs. The better-sqlite3 package is
-N-API/prebuild-based and has a Linux x64 prebuild; no VS Code-specific runtime
-defect was reproduced in this environment. Final verification in Microsoft
-VS Code should still be performed when available.
+The packaged activation result is verified in both VSCodium and Microsoft
+VS Code 1.148.0.
+
+In a disposable Microsoft VS Code profile using the real
+`~/.vscode/extensions` directory:
+
+- The corrected VSIX contained the root Linux x64 better-sqlite3 prebuild.
+- Workspace trust activated the extension.
+- Twinny logged `Twinny activation entered`, `Twinny activation completed`,
+  provider discovery, ready status and the webview view registered.
+- The real VS Code webview rendered
+  `Ask Moriarty anything`, TODO state and provider setup with no loading-only
+  state.
+- The real host reload kept the workbench/CDP endpoint and the Twinny activation
+  remained healthy; the post-reload view registered successfully.
+
+The observed VS Code failure was the old VSIX missing root
+`better-sqlite3`; it was not a VS Code-only SQLite ABI problem.
+
+### `/home/stark/source/twinny` workspace
+
+The workspace at `/home/stark/source/twinny` is not corrupt or incompatible:
+
+- `/home/stark/source` is in the trusted folder list.
+- `.twinny/project.sqlite` is 90.2 MB and passed
+  `pragma quick_check` with `quick_check=ok`.
+- Its `user_version` is 21 and the expected TODO/evidence tables exist.
+- A real VS Code 1.148 host opened `/home/stark/source/twinny`, activated
+  Twinny, resolved the sidebar webview and completed provider initialization.
+- The workspace appeared as an ordinary folder because a reload of the
+  extension host, not a database migration or workspace change, was needed
+  after the force-installed VSIX replaced the broken package.
+
+### Clean VS Code package
+
+The temporary activation-diagnostic command was removed from the public
+command manifest. The clean VSIX is:
+
+- `/home/stark/source/moriarty-inference/moriarty-inference-progress-vscode-final-v1.vsix`
+- SHA-256:
+  `6f352ab4bb0f05ee1c1194d42fadbac97b98037cf90751f4e8f8101d404fcd1c`
+
+The clean package was force-installed into the primary VS Code profile. It
+contains the root Linux x64 better-sqlite3 prebuild and no nested
+`twinny/node_modules` copy.

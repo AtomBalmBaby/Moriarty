@@ -219,19 +219,11 @@ const logStartup = (context: ExtensionContext, startedAt: number) => {
 }
 
 export async function activate(context: ExtensionContext) {
-  console.log("[Twinny] activation entered")
   logger.info(`Twinny activation entered · entry=${context.extension.packageJSON.main ?? "unknown"} · mode=${context.extensionMode}`)
-  context.subscriptions.push(
-    vscode.commands.registerCommand("twinny.activationDiagnostic", () =>
-      vscode.window.showInformationMessage("Twinny activation diagnostic: extension host loaded")
-    )
-  )
   try {
     await activateInner(context)
-    console.log("[Twinny] activation completed")
     logger.info("Twinny activation completed")
   } catch (error) {
-    console.error("[Twinny] activation failed", error)
     logger.error("Twinny activation failed: " + messageOf(error))
     throw error
   }
