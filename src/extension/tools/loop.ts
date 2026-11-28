@@ -892,6 +892,10 @@ class ToolLoop {
               chunk.promptProgress.cache,
               chunk.promptProgress.timeMs
             )
+            const confirmed = tracker.snapshot()
+            logger.info(
+              `Chat inference progress · request=${requestId} · phase=prefilling · processed=${confirmed.processedPromptTokens ?? "unknown"} · total=${confirmed.totalPromptTokens ?? "unknown"} · cached=${confirmed.cachedPromptTokens ?? "unknown"}`
+            )
           }
           if (typeof chunk.reasoning === "string" && chunk.reasoning) {
             monitor.activity("reasoning")

@@ -1551,14 +1551,20 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         noProgressSeconds: this.config.get<number>("chatInferenceNoProgressSeconds", GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
         outputTokens: this.config.get<number>("chatInferenceMaxOutputTokens", GENERATION_LIMIT_DEFAULTS.outputTokens)
       }),
-      onProgress: (progress: import("../inference").InferenceProgressSnapshot) => this._bridge.emit(
-        EVENT_NAME.twinnyInferenceProgress,
-        {
-          operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId,
-          requestId: progress.requestId,
-          progress
-        }
-      ),
+      onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
+        const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        logger.info(
+          `Chat inference UI · operation=${operationId ?? "unknown"} · request=${progress.requestId ?? "unknown"} · phase=${progress.phase} · telemetry=${progress.telemetryAvailable ? "available" : "unavailable"}`
+        )
+        this._bridge.emit(
+          EVENT_NAME.twinnyInferenceProgress,
+          {
+            operationId,
+            requestId: progress.requestId,
+            progress
+          }
+        )
+      },
       onGenerationStop: (stop: GenerationStopped) => {
         logger.warn(`Chat · inference stopped (${stop.reason}, limit ${stop.limit}).`)
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId

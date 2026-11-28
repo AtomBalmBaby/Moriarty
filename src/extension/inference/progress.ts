@@ -119,20 +119,22 @@ export class InferenceProgressTracker {
     if (processed > total || (cached !== undefined && cached > total)) return false
 
     const time = validCount(sample.timeMs)
-    if (time !== undefined && this.previousPromptTimeMs !== undefined && time < this.previousPromptTimeMs) {
-      return false
-    }
     if (
-      this.processedPromptTokens !== undefined &&
-      processed < this.processedPromptTokens
+      time !== undefined &&
+      this.previousPromptTimeMs !== undefined &&
+      time < this.previousPromptTimeMs
     ) {
-      return false
-    }
-    if (
-      this.totalPromptTokens !== undefined &&
-      total < this.totalPromptTokens
-    ) {
-      return false
+      const bothCountersReset =
+        this.processedPromptTokens !== undefined &&
+        this.totalPromptTokens !== undefined &&
+        processed < this.processedPromptTokens &&
+        total < this.totalPromptTokens
+      const countersStillAdvanced =
+        this.processedPromptTokens !== undefined &&
+        processed >= this.processedPromptTokens &&
+        this.totalPromptTokens !== undefined &&
+        total >= this.totalPromptTokens
+      if (!bothCountersReset && !countersStillAdvanced) return false
     }
     if (time !== undefined) this.previousPromptTimeMs = time
 

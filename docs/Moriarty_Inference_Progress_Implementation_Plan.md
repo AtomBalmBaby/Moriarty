@@ -392,6 +392,26 @@ VSCE packaging without `--no-dependencies`, so runtime packages are included.
     activity entry, and the same package remained usable.
 - Strata was not queried for inference and no inference request was submitted.
 
+### Live Strata progress finding
+
+A real modest prefill request to `http://localhost:8081/v1/chat/completions`
+returned structured SSE `prompt_progress` payloads:
+
+- first: `{"total":83356,"cache":70924,"processed":76556,"time_ms":22474}`
+- next: `{"total":83356,"cache":70924,"processed":79116,"time_ms":33991}`
+- then a provider counter reset:
+  `{"total":6052,"cache":0,"processed":512,"time_ms":1734}`
+- subsequent updates advanced to `5632`, `6144`, `6656`, `...`, `5632`
+
+The original implementation only watched visible output or SDK chunks. It did
+not preserve Strata's top-level `prompt_progress` field when OpenAI-compatible
+providers used the SDK stream.
+
+The root fix targets llama.cpp and Strata-like local OpenAI-compatible endpoints
+by port/label/hostname, routes those streams through the raw SSE parser,
+normalizes `prompt_progress`, emits typed progress snapshots to the chat
+webview, and accepts legitimate counter resets while rejecting stale samples.
+
 ### VSCodium versus VS Code
 
 The packaged activation result is verified in both VSCodium and Microsoft

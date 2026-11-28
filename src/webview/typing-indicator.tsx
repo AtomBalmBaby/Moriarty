@@ -75,7 +75,14 @@ const phaseOf = (steps: ToolStepView[] | undefined, activity: TypingActivity | u
       const parts: string[] = []
       if (percentage !== undefined) parts.push(`Prefill ${percentage.toFixed(1)}%`)
       else parts.push("Prefill")
-      if (count(processed) && count(total)) parts.push(`${count(processed)} / ${count(total)} tokens`)
+      if (
+        effectiveProcessed !== undefined &&
+        effectiveTotal !== undefined &&
+        count(effectiveProcessed) &&
+        count(effectiveTotal)
+      ) {
+        parts.push(`${count(effectiveProcessed)} / ${count(effectiveTotal)} tokens`)
+      }
       const rate = rateLabel(inference.processingRate)
       if (rate) parts.push(rate)
       if (effectiveProcessed !== undefined && effectiveTotal !== undefined && inference.processingRate) {

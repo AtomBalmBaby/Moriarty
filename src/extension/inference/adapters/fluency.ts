@@ -710,7 +710,17 @@ export async function* fluencyChat(
   options?: InferenceOptions
 ): AsyncGenerator<ChatChunk> {
   const messages = request.messages
-  if (config.provider === API_PROVIDERS.LlamaCpp) {
+  const directPromptProgress =
+    config.provider === API_PROVIDERS.LlamaCpp ||
+    (
+      isOpenAICompatibleProvider(config.provider) &&
+      (
+        config.apiPort === 8081 ||
+        /strata/i.test(config.label ?? "") ||
+        /strata/i.test(config.apiHostname ?? "")
+      )
+    )
+  if (directPromptProgress) {
     yield* llamaCppChat(config, request, options)
     return
   }

@@ -3,7 +3,7 @@ import test from "node:test"
 
 import { API_PROVIDERS } from "../../common/constants"
 import type { TwinnyProvider } from "../../common/types"
-import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
+import { buildStreamingRequest, fluencyChat } from "../../extension/inference/adapters/fluency"
 import {
   effectivePrefillProgress,
   InferenceProgressTracker
@@ -23,6 +23,59 @@ test("Strata-compatible streaming asks for structured prompt progress", () => {
   }
   const body = buildStreamingRequest(provider, [{ role: "user", content: "Read this." }])
   assert.equal((body as unknown as { return_progress?: boolean }).return_progress, true)
+})
+
+test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => {
+  const provider: TwinnyProvider = {
+    id: "strata-test",
+    label: "Compatible server",
+    provider: API_PROVIDERS.OpenAICompatible,
+    modelName: "qwen3.8-flash-next-iq2_xs",
+    type: "chat",
+    apiHostname: "127.0.0.1",
+    apiPort: 9,
+    apiPath: "/v1"
+  }
+  const client = {
+    chat: {
+      completions: {
+        create: async () => (async function* () {
+          yield {
+            choices: [{ index: 0, delta: {}, finish_reason: null }],
+            prompt_progress: {
+              total: 308342,
+              cache: 307289,
+              processed: 307289,
+              time_ms: 1286_000
+            }
+          }
+          yield {
+            choices: [{ index: 0, delta: {}, finish_reason: null }],
+            prompt_progress: {
+              total: 308342,
+              cache: 307289,
+              processed: 308337,
+              time_ms: 1289_000
+            }
+          }
+        })()
+      }
+    }
+  }
+  const chunks: Array<{ promptProgress?: unknown }> = []
+  for await (const chunk of fluencyChat(client as never, provider, {
+    model: provider.modelName,
+    messages: [{ role: "user", content: "Read this." }]
+  })) {
+    if (chunk.promptProgress) chunks.push(chunk)
+  }
+  assert.equal(chunks.length, 2)
+  assert.deepStrictEqual(chunks[0].promptProgress, {
+    total: 308342,
+    cache: 307289,
+    processed: 307289,
+    timeMs: 1286_000
+  })
 })
 
 test("a 1500-second prefill remains healthy while prompt counters advance", () => {
@@ -165,6 +218,18 @@ test("stale and out-of-order telemetry are ignored", () => {
   now = 2000
   assert.equal(tracker.applyPromptProgress({ processed: 90, total: 200, cached: 0, timeMs: 900 }), false)
   assert.equal(tracker.snapshot().processedPromptTokens, 100)
+})
+
+test("legitimate prompt counter resets are accepted after a provider round", () => {
+  let now = 0
+  const tracker = new InferenceProgressTracker({ requestId: "reset" }, () => now)
+  now = 1000
+  assert.equal(tracker.applyPromptProgress({ processed: 79116, total: 83356, cached: 70924, timeMs: 33991 }), true)
+  now = 2000
+  assert.equal(tracker.applyPromptProgress({ processed: 512, total: 6052, cached: 0, timeMs: 1734 }), true)
+  assert.equal(tracker.snapshot().processedPromptTokens, 512)
+  assert.equal(tracker.snapshot().totalPromptTokens, 6052)
+  assert.equal(tracker.snapshot().cachedPromptTokens, 0)
 })
 
 test("prefill to generation is a phase transition with progress", () => {
