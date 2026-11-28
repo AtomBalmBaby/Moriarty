@@ -450,11 +450,11 @@ The workspace at `/home/stark/source/twinny` is not corrupt or incompatible:
 ### Clean VS Code package
 
 The temporary activation-diagnostic command was removed from the public
-command manifest. The clean VSIX is:
+command manifest. The final progress package is:
 
-- `/home/stark/source/moriarty-inference/moriarty-inference-progress-vscode-final-v1.vsix`
+- `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `6f352ab4bb0f05ee1c1194d42fadbac97b98037cf90751f4e8f8101d404fcd1c`
+  `e4b752c3cda2beee88f5009ae61a46623e505d60f7b19a2d75e1c6ff50703133`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
