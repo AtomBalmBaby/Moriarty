@@ -49,3 +49,26 @@
 .resetButton {
   margin-top: 0.75rem;
 }
+
+/* The read-only Git status: what is in force, and which layer decided it. Nothing here is an input. */
+.gitStatus {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0.5rem 0 1rem;
+}
+
+.gitStatusRow {
+  display: flex;
+  gap: 0.75rem;
+  font-size: var(--tw-fs);
+}
+
+.gitStatusRow span:first-child {
+  min-width: 8rem;
+  color: var(--tw-fg-dim);
+}
+
+.gitProblem {
+  color: var(--vscode-errorForeground);
+}

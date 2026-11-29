@@ -419,6 +419,7 @@ export class BaseProvider {
         void vscode.commands.executeCommand(
           TWINNY_COMMAND_NAME.generateCommitMessage
         ),
+      [EVENT_NAME.twinnyGitStatus]: async () => (await this.chat?.gitStatus()) ?? null,
       [EVENT_NAME.twinnyGetModels]: () => models as unknown as ModelCatalogue,
       [EVENT_NAME.twinnyGlobalContext]: ({ key }) =>
         this.readGlobalContext(key),

@@ -1,19 +1,30 @@
+import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { VSCodeButton, VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 
 import {
   DEFAULT_ACTION_TEMPLATES,
+  EVENT_NAME,
   WORKSPACE_STORAGE_KEY
 } from "../common/constants"
+import type { GitStatusDisplay } from "../common/messaging/protocol"
 
 import {
   StorageType,
   useStorageContext
 } from "./hooks/useStorageContext"
 import { useTemplates } from "./hooks/useTemplates"
+import { bridge } from "./messaging"
 import { kebabToSentence } from "./utils"
 
 import styles from "./styles/settings.module.css"
+
+const GitStatusRow = ({ label, value }: { label: string; value: string }) => (
+  <div className={styles.gitStatusRow}>
+    <span>{label}</span>
+    <span>{value}</span>
+  </div>
+)
 
 export const Settings = () => {
   const { t } = useTranslation()
@@ -32,6 +43,25 @@ export const Settings = () => {
     context: ignoreAgentToolRestrictions,
     setContext: setIgnoreAgentToolRestrictions
   } = useStorageContext<boolean>(StorageType.Global, "agents.ignoreAgentToolRestrictions")
+
+  // Read-only Git status for this project: what the host reads as in force, and where it came from.
+  // It names an environment reference, never what it holds, and never shows the attribution opt-out.
+  const [gitStatus, setGitStatus] = useState<GitStatusDisplay | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    bridge
+      .request(EVENT_NAME.twinnyGitStatus)
+      .then((answer) => {
+        if (!cancelled) setGitStatus(answer ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setGitStatus(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const handleTemplateClick = (
     e: React.MouseEvent<HTMLInputElement, MouseEvent>
@@ -119,6 +149,26 @@ export const Settings = () => {
           <span>Ignore Agent Tool Restrictions</span>
         </label>
       </div>
+
+      <h4>Git workflow</h4>
+      <p>Read-only: what the host has as in force for this project, and which layer decided it.</p>
+      {gitStatus === null ? (
+        <p>No Git configuration was read for this project yet.</p>
+      ) : (
+        <div className={styles.gitStatus}>
+          {gitStatus.problem !== undefined && <p className={styles.gitProblem}>{gitStatus.problem}</p>}
+          <GitStatusRow label="Preset" value={`${gitStatus.mode} · ${gitStatus.source === "config.json" ? gitStatus.path : "the machine preference, or the documented default"}`} />
+          <GitStatusRow label="Plain commit" value={gitStatus.publishes ? `${gitStatus.plainCommit}: an authorized commit also publishes` : `${gitStatus.plainCommit}: a plain commit stays local`} />
+          <GitStatusRow label="Destination" value={`${gitStatus.remote}/${gitStatus.branch}${gitStatus.setUpstream ? " · upstream set as configured" : " · upstream left as it is"}`} />
+          <GitStatusRow label="Authentication" value={gitStatus.authMode} />
+          <GitStatusRow label="Moriarty email" value={gitStatus.email} />
+          <GitStatusRow label="Human identity" value={gitStatus.human} />
+          <GitStatusRow label="Restrictions" value={gitStatus.restrictions.noCommit || gitStatus.restrictions.noPush ? [gitStatus.restrictions.noCommit ? "no commit" : "", gitStatus.restrictions.noPush ? "no push" : ""].filter(Boolean).join(" and ") : "none recorded for this conversation"} />
+          <GitStatusRow label="Commit" value={gitStatus.approval.commit} />
+          <GitStatusRow label="Publish" value={gitStatus.approval.push} />
+        </div>
+      )}
+
     </div>
   )
 }

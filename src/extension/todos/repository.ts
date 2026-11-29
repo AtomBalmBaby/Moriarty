@@ -2712,7 +2712,7 @@ export class TodoRepository {
         const stored = rows<GitSessionRow>(database, "SELECT * FROM git_sessions WHERE project_id = ? AND conversation_id = ? ORDER BY created_at, id LIMIT 1", [project.id, forConversation.trim()])[0]
         return stored === undefined ? undefined : gitSessionOf(stored)
       }),
-      /** A replayed invocation answers with the row it already has; nothing is recorded twice and nothing runs again. */
+      /** A replayed call answers with the row it already has; nothing is recorded twice and nothing is overwritten. The key names the kind of operation it owns, so one call that commits and then publishes can hold both records. */
       recordOperation: async (input) => {
         assertWriter(request)
         if (!input.id.trim()) throw new Error("A Git operation row needs the id the store gave")
@@ -2721,7 +2721,11 @@ export class TodoRepository {
           const stored = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE id = ?", [input.id])[0]
           if (stored) return gitOperationOf(stored)
           const byInvocation = rows<GitOperationRow>(database, "SELECT * FROM git_operations WHERE project_id = ? AND invocation_id = ?", [project.id, input.invocationId])[0]
-          if (byInvocation) return gitOperationOf(byInvocation)
+          if (byInvocation) {
+            /* The key names the kind of operation it owns, so one call that commits and then publishes can hold both records. A key holding another kind is not this operation's record, and nothing here answers a push with a commit row or the other way round. */
+            if (byInvocation.kind !== input.kind) throw new Error(`the key ${input.invocationId} already holds a ${byInvocation.kind} record, so a ${input.kind} operation cannot be answered from it`)
+            return gitOperationOf(byInvocation)
+          }
           const createdAt = now()
           execute(database,
             "INSERT INTO git_operations(id, project_id, session_id, conversation_id, task_id, execution_id, host_key, invocation_id, kind, state, repository_top, request_json, result_json, observation_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

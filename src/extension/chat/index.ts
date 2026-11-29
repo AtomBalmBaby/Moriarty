@@ -33,7 +33,7 @@ import {
 } from "../../common/feedback-settings"
 import { formatCount, logger, redact } from "../../common/logger"
 import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
-import type { ChatContinuation, ComposerTurn, ContextWindowStatus, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
+import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
 import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
 import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
@@ -57,6 +57,11 @@ import type { EditorVisibility } from "../edit/line-edit"
 import type { ChatEditMode } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
 import { GenerationRun, GenerationTracker } from "../generations"
+import { createGitBaselineStore, type GitBaselineStore } from "../git/baseline"
+import { createGitConfigSource, type GitConfigSource, type GitUserPreferences } from "../git/config"
+import { createGitOwnershipStore, type GitOwnershipStore } from "../git/ownership"
+import { decideGitCall, gitProblemDisplay, gitStatusDisplay, readTaskRestrictions } from "../git/policy"
+import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
 import { isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import {
@@ -81,6 +86,7 @@ import { currentProjectTodoStorage } from "../todos/project-storage"
 import { editDigest, PROJECT_FINGERPRINT, TodoRepository } from "../todos/repository"
 import { toPosixPath } from "../todos/source-roots"
 import { SourceValidityBoundary } from "../todos/source-validity"
+import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
@@ -90,6 +96,8 @@ import { formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, ty
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
+import { insideGitRepository } from "../tools/more"
+import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
 import { type ToolCall, toolDefinition } from "../tools/protocol"
 import type { FingerprintCandidates } from "../tools/source-resolver"
 import { type TodoToolOptions, todoTools, todoWorkspaceTools } from "../tools/todos"
@@ -398,6 +406,12 @@ export class Chat extends Base {
   private readonly _feedbackGate: FeedbackGate
   /** Reviews agent-proposed child TODOs on the Feedback provider. */
   private readonly _childReviewer: ChildTodoReviewer
+  /** Stage 7's Git stores for this project, read through the settings reader the chat shares with the tools. */
+  private readonly _gitConfigSource: GitConfigSource
+  private readonly _gitBaselines: GitBaselineStore
+  private readonly _gitOwnership: GitOwnershipStore
+  /** The observations this chat recorded for a call, so a repeated call can name the one already recorded for it. */
+  private readonly _recordedObservations = new Map<string, string>()
 
   constructor(
     generations: GenerationTracker,
@@ -431,6 +445,10 @@ export class Chat extends Base {
       this.recordSourceEvent({ path: toPosixPath(document.uri.fsPath), reason: "source_modified", origin: "editor_save" })
     }))
     this._accessStore = new AccessStore(extensionContext.globalState, currentAccessHostKey())
+    const gitHome = this.gitProjectHome()
+    this._gitConfigSource = createGitConfigSource(gitHome, this.gitPreferences())
+    this._gitBaselines = createGitBaselineStore(this._gitConfigSource, { hostKey: currentAccessHostKey() })
+    this._gitOwnership = createGitOwnershipStore(this._gitBaselines)
     this._destructiveApprovals = new DestructiveApprovalStore(
       extensionContext.globalState,
       () => {
@@ -940,6 +958,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._activeConversationId = conversationId
     this._evidencePreflight = undefined
     this._evidencePreflightCheck = undefined
+    /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
+    await this.captureGitBaseline(conversationId)
     const provider = this.start()
     const executionId = `execution-${randomUUID()}`
     const initialRequestId = `request-${randomUUID()}`
@@ -2116,6 +2136,95 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       writer: this._activeConversationId
     }
   }
+  /** Stage 7's settings reader for this project, read from the project home the repository uses. */
+  private gitProjectHome(): string {
+    try {
+      return currentProjectTodoStorage().home
+    } catch {
+      return ""
+    }
+  }
+
+  /** The user layer as the settings hold it: workflow mode, what an ordinary commit does, and the destination. Nothing here can hold a credential value, and the tagging opt-out is neither read nor shown. */
+  private gitPreferences(): GitUserPreferences {
+    const mode = this.config.get<string>("chatToolsGitWorkflow", "")
+    const plainCommit = this.config.get<string>("chatToolsGitPlainCommit", "")
+    const destination = this.config.get<Record<string, unknown>>("chatToolsGitDestination", {})
+    return {
+      ...(mode === "" && plainCommit === "" ? {} : { workflow: { ...(mode === "" ? {} : { mode }), ...(plainCommit === "" ? {} : { plainCommit }) } }),
+      ...(Object.keys(destination).length === 0 ? {} : { destination })
+    }
+  }
+
+  /** The restriction the host recorded for this conversation, read as it was given. It stands above every preset, and no argument a model writes can add to it or lift it. */
+  private gitRestrictions(): GitTaskRestrictions {
+    return readTaskRestrictions(this.config.get<Record<string, unknown>>("chatToolsGitRestrictions", {}))
+  }
+
+  /** What one call may do, decided by the host before the call runs. A file that cannot be read decides nothing. */
+  private async gitCallDecision(): Promise<GitHostCallDecision> {
+    const reading = await this._gitConfigSource.effective()
+    if (reading.state === "invalid") return { publishes: false, basis: `${reading.path}: ${reading.reason}; nothing is decided from an unreadable file` }
+    return decideGitCall(reading.reading, {}, this.gitRestrictions())
+  }
+
+  /** The existing approval path, asked separately for each typed request. What was answered for a commit covers no send, and neither covers force. */
+  private approveGitRequest(request: GitOperationRequest): Promise<boolean> {
+    const detail = request.kind === "push"
+      ? `git push to ${request.remote || "the configured remote"}/${request.branch || "the current branch"}`
+      : `git ${request.kind} in ${request.absolute}`
+    return this._steps.approve(detail, "change")
+  }
+  /** Stage 6's durable store for this conversation, when the host has a project to write to. */
+  private gitDurableStore(): GitDurableBackend | undefined {
+    const repository = this._todoRepository
+    const scope = this.activeTodoScope()
+    if (!repository || !scope) return undefined
+    try {
+      return repository.gitStore(scope)
+    } catch (error) {
+      logger.warn(`[Git] no durable store for this conversation: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
+  /** The options the git tool runs with on this view: the stores, the host-derived policy for this conversation, and the durable store when the host has one. */
+  private gitOptionsFor(): Omit<GitServiceOptions, "view"> {
+    const durable = this.gitDurableStore()
+    const conversationId = this._activeConversationId
+    return {
+      configSource: this._gitConfigSource,
+      baselines: this._gitBaselines,
+      ownership: this._gitOwnership,
+      ...(conversationId === undefined ? {} : { conversationId }),
+      hostKey: currentAccessHostKey(),
+      projectKey: PROJECT_FINGERPRINT,
+      ...(durable === undefined ? {} : { durable }),
+      decision: () => this.gitCallDecision(),
+      observations: (call) => this._recordedObservations.get(`${call.name}:${JSON.stringify(call.args)}`),
+      policy: {
+        restrictions: this.gitRestrictions(),
+        approve: (request) => this.approveGitRequest(request)
+      }
+    }
+  }
+
+  /** The read-only status the settings panel shows for this project: what is in force, and where it came from. No credential value, and never the tagging opt-out. */
+  public async gitStatus(): Promise<GitStatusDisplay> {
+    const reading = await this._gitConfigSource.effective()
+    if (reading.state === "invalid") return gitProblemDisplay(reading.path, reading.reason)
+    return gitStatusDisplay(reading.reading, this.gitRestrictions())
+  }
+
+  /** Stage 2's hook, called at chat start: the baseline for this conversation, captured once from what the repository holds. A failure is reported, never guessed around. */
+  private async captureGitBaseline(conversationId?: string): Promise<void> {
+    const root = this.workspaceRoot()
+    if (!conversationId || !root || !insideGitRepository(root)) return
+    const captured = await this._gitBaselines.capture(conversationId, root)
+    if ("code" in captured) logger.warn(`[Git] baseline not captured for ${conversationId}: ${captured.summary}`)
+    else logger.debug(`[Git] baseline ${captured.baseline.id} for ${conversationId} at ${root}`)
+  }
+
 
   /**
    * Records each edit before the editor is asked for it, with the active task when there is one. Historical operation
@@ -2456,7 +2565,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         const recorder: ToolResultRecorder = {
           repository,
           scope,
-          ...(view ? { sourceOrigin: (path: string) => view.originOf(path) } : {})
+          ...(view ? { sourceOrigin: (path: string) => view.originOf(path) } : {}),
+          /* Stage 6's durable store, so the record names the observation this call produced. */
+          durable: this.gitDurableStore()
         }
         const invocationId = randomUUID()
         let itemId: string | undefined
@@ -2466,6 +2577,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
           const active = await repository.getActiveIntentContext(scope)
           itemId = active?.task.id
           const observation = await recordToolResult(recorder, call, result, { invocationId, executionId: execution.executionId, itemId })
+          this._recordedObservations.set(`${call.name}:${JSON.stringify(call.args)}`, observation.id)
           return observation.id
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
@@ -2805,7 +2917,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     } : undefined
     const reader = await this.evidenceAccessFor(todoScope)
     let available = workspaceTools(view, [], {
-      workspaceSearch: this._workspaceSearch,
+      /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
+      gitOptions: this.gitOptionsFor(),
+      gitCallDecision: () => this.gitCallDecision(),
       fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
       openFiles: () => workspace.textDocuments
         .filter((document) => document.uri.scheme === "file")

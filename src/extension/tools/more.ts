@@ -30,6 +30,7 @@ import {
   toolCodeOfGitRefusal
 } from "../git/service"
 import { GitCommitReading, GitPreparedReading, GitPushReading, GitRecoveredReading, GitRunRefusal } from "../git/transaction"
+import { claimGitRequests, gitRequestsForCall } from "../tools/operation-authorization"
 
 import type { AccessPreflight, AccessTarget } from "./access-preflight"
 import { argumentFailure, type ArgumentReader, argumentReader, jsonType, type ToolArguments } from "./arguments"
@@ -194,10 +195,13 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
   /** The reading a Stage 4 operation answers with, in the shape §7.3 gives it. */
   const shapedStage4 = (reading: GitPreparedReading | GitCommitReading | GitPushReading | GitRecoveredReading, raw: ToolArguments, operation: string): ToolResult => {
     const observationId = options.observations?.({ name: "git", args: raw })
+    /* The send a commit call decided, when the settings decided one: named as its own operation, so a refusal says what it refused and the commit stays as it was. */
+    const publish = reading.kind === "git_commit" ? (reading as GitCommitReading).publish : undefined
+    const publishNote = publish === undefined ? "" : `, and its own send ${(publish as GitPushReading).state ?? (publish as { code?: string }).code}`
     const summary = reading.kind === "git_commit_prepared"
       ? `git \`${operation}\` · ${plural(reading.selectedFiles.length, "file", "files")} staged in the private copy`
       : reading.kind === "git_commit"
-        ? `git \`${operation}\` · ${reading.state}${reading.duplicate ? ", answered from the state it already had" : ""}`
+        ? `git \`${operation}\` · ${reading.state}${reading.duplicate ? ", answered from the state it already had" : ""}${publishNote}`
       : reading.kind === "git_push"
         ? `git \`${operation}\` · ${reading.state} on ${reading.remote}/${reading.branch}${reading.duplicate ? ", answered from the state it already had" : ""}`
         : `git \`${operation}\` · ${reading.state}`
@@ -258,11 +262,29 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       if ("code" in prepared) return refused(prepared, wanted)
       return shapedStage4(prepared, raw, wanted)
     }
-    if (wanted === "commit" || wanted === "recover") {
+    if (wanted === "commit") {
       const preparedId = a.text("operationId")
       if (!preparedId)
         return refused(refuse("git_commit_not_prepared", `git refused: ${wanted} needs the operation id a prepare_commit call gave`, "Answer for an operation this stage prepared; nothing here commits on its own."), operation)
-      const settled = wanted === "commit" ? await service.commit(preparedId, context?.write, callInfo(context), context?.signal) : await service.recover(preparedId, callInfo(context), context?.signal)
+      /* Stage 7: the settings decide whether an ordinary commit publishes. When they do, the send is approved as its own request of this call and claimed once at dispatch, so each operation inside answers against what that claim covered. A grant that covers the commit alone carries no send, and nothing here infers a decision from what the model wrote. */
+      const decision = await (options.decision?.(raw) ?? Promise.resolve(undefined))
+      const requests = decision?.publishes === true ? gitRequestsForCall(raw, path.resolve(view.root), decision) : []
+      /* The claim is for the whole set this call was approved for. A grant covering the commit alone is left to answer for the commit, and the send refuses on its own request: a commit approval never authorises a send, and an approved commit is not refused because the send was not covered. */
+      if (requests.length > 1) claimGitRequests(context?.write, requests, options.hostKey ?? "")
+      const settled = await service.commit(preparedId, context?.write, callInfo(context), context?.signal)
+      if ("code" in settled) return refused(settled, wanted)
+      /* A plain commit publishes only when the host's decision says it does; a commit that stays local is answered as the commit alone, with no send attempted for it. */
+      if (decision?.publishes !== true) return shapedStage4(settled, raw, wanted)
+      const published = await service.push({ operationId: preparedId }, context?.write, callInfo(context), context?.signal)
+      /* The send is its own operation with its own key. What it did, or refused, is reported beside the commit it followed; the commit itself is not repeated by a later recovery. */
+      if ("code" in published) return shapedStage4({ ...settled, publish: { code: published.code, executed: published.executed, summary: published.summary, output: published.output } }, raw, wanted)
+      return shapedStage4({ ...settled, publish: published }, raw, wanted)
+    }
+    if (wanted === "recover") {
+      const preparedId = a.text("operationId")
+      if (!preparedId)
+        return refused(refuse("git_commit_not_prepared", `git refused: ${wanted} needs the operation id a prepare_commit call gave`, "Answer for an operation this stage prepared; nothing here commits on its own."), operation)
+      const settled = await service.recover(preparedId, callInfo(context), context?.signal)
       if ("code" in settled) return refused(settled, wanted)
       return shapedStage4(settled, raw, wanted)
     }

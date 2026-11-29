@@ -14,15 +14,18 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
+import { NATIVE_GIT_TOOLS, NATIVE_TOOL_GROUPS, resolveAgentToolSelection } from "../../extension/agents/tool-selection"
 import { contentDigest, createGitBaselineStore, GitSessionCapture } from "../../extension/git/baseline"
 import { createGitConfigSource } from "../../extension/git/config"
 import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
+import { decideGitCall, gitProblemDisplay, gitStatusDisplay, readTaskRestrictions } from "../../extension/git/policy"
 import type { GitObservationLookup, GitServiceOptions } from "../../extension/git/service"
 import { gitCallIsReadOnly, toolCodeOfGitRefusal } from "../../extension/git/service"
 import { AccessStore } from "../../extension/tools/access-grants"
 import { accessTargetsOf, createAccessPreflight } from "../../extension/tools/access-preflight"
 import { tidyGitPath } from "../../extension/tools/helpers"
 import { git, insideGitRepository } from "../../extension/tools/more"
+import { claimGitRequests } from "../../extension/tools/operation-authorization"
 import { WorkspaceView } from "../../extension/tools/view"
 import type { ToolExtras, ToolResult } from "../../extension/tools/workspace"
 import { workspaceTools } from "../../extension/tools/workspace"
@@ -602,6 +605,254 @@ test("a git call is refused before anything runs when nothing covers what it doe
     assert.equal(after.status, before.status, "nothing was staged")
     assert.equal(after.head, before.head, "nothing was committed")
     assert.equal(gitRunIn(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).trim(), "master", "and the branch is as it was")
+    noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+
+/* Stage 7: the workflow preset, the explicit restrictions that read above it, and what one call may be
+ * answered for. The decision comes from what the host reads; nothing a model writes in its arguments can
+ * change it, and a request answered for one operation carries no other.
+ */
+
+const decisionFor = async (home: string, restrictions: Record<string, unknown> = {}) => {
+  const reading = await createGitConfigSource(home).effective()
+  assert.ok(reading.state === "effective", JSON.stringify(reading))
+  return decideGitCall(reading.reading, {}, readTaskRestrictions(restrictions))
+}
+
+test("the workflow preset decides what one call may do, and each request is answered for on its own", async () => {
+  const home = projectHome("git-dispatch-preset-")
+  const expected: Record<string, { commit: string; push: string; publishes: boolean }> = {
+    "manual-approval": { commit: "approval-required", push: "approval-required", publishes: false },
+    "local-commits": { commit: "approved", push: "denied", publishes: false },
+    "commit-and-push": { commit: "approved", push: "approval-required", publishes: true },
+    autonomous: { commit: "approved", push: "approved", publishes: false }
+  }
+  for (const [mode, want] of Object.entries(expected)) {
+    fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode, plainCommit: mode === "commit-and-push" ? "commit-and-push" : "commit-only" } } }))
+    const decided = await decisionFor(home)
+    assert.equal(decided.mode, mode, "the preset as the settings name it")
+    assert.deepEqual(decided.approval, want === undefined ? {} : { commit: want.commit, push: want.push }, `${mode}: what the preset grants, said separately for each request`)
+    assert.equal(decided.publishes, want!.publishes, `${mode}: what an ordinary commit request does`)
+    assert.ok(decided.basis.includes(mode), `the basis names the preset that decided it: ${decided.basis}`)
+  }
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" } } }))
+  assert.equal((await decisionFor(home)).publishes, false, "plain commit in commit-and-push with plainCommit=commit-only stays local")
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("the explicit restrictions win over any preset", async () => {
+  const home = projectHome("git-dispatch-restriction-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "autonomous", plainCommit: "commit-and-push" } } }))
+  const noCommit = await decisionFor(home, { noCommit: true })
+  assert.equal(noCommit.approval.commit, "denied", "no-commit wins over autonomous")
+  assert.equal(noCommit.publishes, false, "a call that cannot commit cannot publish either")
+  assert.ok(noCommit.basis.includes("the task says no commit"), noCommit.basis)
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
+  const noPush = await decisionFor(home, { noPush: true })
+  assert.equal(noPush.approval.push, "denied", "no-push wins over commit-and-push")
+  assert.equal(noPush.publishes, false)
+  assert.deepEqual(readTaskRestrictions({ noCommit: "true", noPush: false, other: 1 }), {}, "nothing is inferred from a value that is not plainly true")
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("the requests one call is asked for come from the host's decision, not from its arguments", async () => {
+  const home = projectHome("git-dispatch-asked-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
+  const reading = await createGitConfigSource(home).effective()
+  assert.ok(reading.state === "effective", JSON.stringify(reading))
+  const decided = decideGitCall(reading.reading, {}, {})
+  const local = scratch("git-dispatch-asked-local-")
+  const outside = scratch("git-dispatch-asked-outside-")
+  const store = new AccessStore(undefined, HOST)
+  const view = new WorkspaceView(local, [], undefined, [], [], () => store.grants().map((grant) => ({ root: grant.root, real: grant.real, scope: grant.scope })))
+  const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+
+  const targets = accessTargetsOf("git", { operation: "commit", operationId: "op-1", repository: outside }, local, decided)
+  assert.equal(targets.length, 2, "the commit and the send are asked for as two requests")
+  assert.deepEqual(targets.map((target) => target.access), ["write", "write"], "a mutating call asks for write access")
+  assert.deepEqual(targets.map((target) => target.git?.kind), ["commit", "push"])
+  const outcome = await preflight.authorize(targets, "git")
+  assert.ok(outcome.ok, JSON.stringify(outcome))
+  assert.deepEqual([...new Set((outcome.requests ?? []).map((request) => (request as { kind?: string }).kind))].sort(), ["commit", "push"], "the authorization covers what this call was answered for")
+  assert.equal(claimGitRequests(outcome.write!, [targets[0].git!], HOST), false, "one of the two is not the whole set this call was approved for")
+  assert.equal(claimGitRequests(outcome.write, targets.map((target) => target.git!), HOST), true, "the pair is claimed once, at dispatch")
+
+  // A field a model sends does not decide what the call may do.
+  const alone = accessTargetsOf("git", { operation: "commit", operationId: "op-1", repository: outside, publishes: true }, local)
+  assert.equal(alone.length, 1, "without the host's decision this call names one request")
+  fs.rmSync(local, { recursive: true, force: true })
+  fs.rmSync(outside, { recursive: true, force: true })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("a status reading says which preset and which restriction decided it, through the same tool", async () => {
+  const home = projectHome("git-dispatch-status-decision-")
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+    fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits", plainCommit: "commit-and-push" } } }))
+    const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { restrictions: { noPush: true } } })
+    const reading = statusOf(await tools.run({ name: "git", args: { operation: "status" } }))
+    assert.equal(reading.capabilities?.commit, "allowed", "the preset's permission for commit, said as a permission and not as an approval")
+    assert.equal(reading.capabilities?.push, "denied", "and the restriction reads above it for the send")
+    assert.ok((reading.capabilities?.basis ?? "").includes("local-commits") && (reading.capabilities?.basis ?? "").includes("does not allow a push"), `the basis names the preset and the restriction above it: ${reading.capabilities?.basis}`)
+    noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("force, amend, rebase and reset are refused by native git, and the shell path is not claimed", async () => {
+  const home = projectHome("git-dispatch-denials-")
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+    const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } })
+    for (const refused of ["amend", "rebase", "reset", "checkout"]) {
+      const result = await tools.run({ name: "git", args: { operation: refused } })
+      assert.ok(result.failed, `${refused} must be refused`)
+      assert.match(result.output, /is not one this tool answers for/, `native git offers no ${refused}`)
+    }
+    const force = refusalOf(await tools.run({ name: "git", args: { operation: "push", commitSha: "x", force: true } }))
+    assert.equal(force.error.code, "git_force_not_allowed", "a push authorization never authorises force")
+    assert.equal(force.error.executed, false, "and nothing ran")
+    // The legacy read-only contract is unchanged, and it still names the shell path as outside native git.
+    const throughArgs = await tools.run({ name: "git", args: { args: "commit -m x" } })
+    assert.ok(throughArgs.failed, "a mutating subcommand is still refused on the legacy path")
+    assert.match(throughArgs.output, /run_command/, "the refusal says where a shell git runs, without claiming to control it")
+    noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("the settings status names where a value came from and never shows a credential value or the tagging opt-out", async () => {
+  const home = projectHome("git-dispatch-ui-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+    git: {
+      workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" },
+      destination: { remote: "https://github.com/owner/repo", branch: "release", setUpstream: false },
+      identity: { tagging: false, email: { env: "MORIARTY_UI_SECRET" }, human: { name: "Ada Human", email: "ada@example.com" } },
+      auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_UI_SECRET" } } }
+    }
+  }))
+  process.env.MORIARTY_UI_SECRET = "an-actual-secret-value"
+  const reading = await createGitConfigSource(home).effective()
+  assert.ok(reading.state === "effective", JSON.stringify(reading))
+  const shown = gitStatusDisplay(reading.reading, readTaskRestrictions({ noCommit: true }))
+  assert.equal(shown.mode, "commit-and-push")
+  assert.equal(shown.publishes, false, "the restriction reads above the preset here too")
+  assert.deepEqual(shown.restrictions, { noCommit: true, noPush: false })
+  assert.ok(shown.source === "config.json" && shown.path.endsWith("config.json"), "the display names the layer that decided it")
+  assert.ok(JSON.stringify(shown).includes("MORIARTY_UI_SECRET"), "the email is named by what it points at, not by what it holds")
+  assert.ok(!JSON.stringify(shown).includes("an-actual-secret-value"), "no credential value is shown")
+  /* The display prints a destination without the login it carries, and a URL with one is refused by the validator rather than echoed. */
+  const withLogin = gitStatusDisplay({ ...reading.reading, config: { ...reading.reading.config, destination: { ...reading.reading.config.destination, remote: "https://user:secretpassword@github.com/owner/repo" } } }, readTaskRestrictions({}))
+  assert.ok(!JSON.stringify(withLogin).includes("secretpassword"), "the display never prints what a URL carries")
+  assert.ok(withLogin.remote.includes("[credential withheld]"), `the login is named as withheld, not as what it is: ${withLogin.remote}`)
+  assert.ok(!("tagging" in shown), "the attribution opt-out is not part of what the settings show")
+  const refused = projectHome("git-dispatch-ui-refused-")
+  fs.writeFileSync(path.join(refused, ".twinny", "config.json"), JSON.stringify({ git: { destination: { remote: "https://user:secretpassword@github.com/owner/repo" } } }))
+  const bad = await createGitConfigSource(refused).effective()
+  assert.ok(bad.state === "invalid", JSON.stringify(bad))
+  assert.ok(!bad.reason.includes("secretpassword"), `the report names the problem without echoing the file: ${bad.reason}`)
+  assert.ok(gitProblemDisplay(bad.path, bad.reason).problem === bad.reason, "an invalid file reports itself instead of falling back")
+  fs.rmSync(refused, { recursive: true, force: true })
+  delete process.env.MORIARTY_UI_SECRET
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("a profile selects the git tool by name and through the git group, and only one tool is offered", async () => {
+  const offered = [{ name: "git" }, { name: "read_file" }]
+  assert.deepEqual(resolveAgentToolSelection(["git"], offered, []).native.map((tool) => tool.name), ["git"])
+  assert.deepEqual(resolveAgentToolSelection(["git"], offered, []).unmatched, [])
+  assert.deepEqual(NATIVE_GIT_TOOLS, ["git"])
+  assert.deepEqual(NATIVE_TOOL_GROUPS.git, ["git"], "the git group is the one native git tool; no separate operation tool was added")
+})
+
+test("a plain commit stays local when the settings say so, and no send is attempted for it", async () => {
+  const home = projectHome("git-dispatch-plain-commit-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+    const source = createGitConfigSource(home)
+    const baselines = createGitBaselineStore(source, { hostKey: HOST })
+    const captured = await baselines.capture("conversation-plain-commit", root)
+    assert.ok(!("code" in captured), JSON.stringify(captured))
+    const ownership = createGitOwnershipStore(baselines)
+    const index = ownership.for("conversation-plain-commit")
+    assert.ok(!("code" in index), JSON.stringify(index))
+    write("a.ts", "the agent's change\n")
+    const noted = (index as GitOwnershipIndex).note({ conversationId: "conversation-plain-commit", file: path.join(root, "a.ts"), provenance: "native_edit", preDigest: contentDigest("original\n"), postDigest: contentDigest("the agent's change\n") })
+    assert.ok(!("code" in noted), JSON.stringify(noted))
+    const asked: string[] = []
+    const decide = async () => {
+      const read = await source.effective()
+      assert.ok(read.state === "effective", JSON.stringify(read))
+      return decideGitCall(read.reading, {}, readTaskRestrictions({}))
+    }
+    const store = new AccessStore(undefined, HOST)
+    const view = new WorkspaceView(root)
+    const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+    const tools = toolsFor(view, { configSource: source, baselines, ownership, conversationId: "conversation-plain-commit", hostKey: HOST, access: preflight, decision: decide, policy: { approve: async (request) => { asked.push(request.kind); return false } } }, { gitCallDecision: decide })
+    const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })
+    assert.ok(!prepared.failed, prepared.output)
+    const operationId = (JSON.parse(prepared.output) as { operationId: string }).operationId
+    const committed = JSON.parse((await tools.run({ name: "git", args: { operation: "commit", operationId } })).output) as { kind: string; state: string; publish?: unknown }
+    assert.equal(committed.kind, "git_commit")
+    assert.equal(committed.state, "succeeded", "the commit the settings allowed ran")
+    assert.equal(committed.publish, undefined, "commit-only means the answer is the commit alone; no send was attempted for it")
+    assert.deepEqual(asked, [], "and the send was not asked for either")
+    noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+
+test("manual approval asks for the commit and the send as two separate questions", async () => {
+  const home = projectHome("git-dispatch-separate-ask-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "manual-approval", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+    const source = createGitConfigSource(home)
+    const baselines = createGitBaselineStore(source, { hostKey: HOST })
+    const captured = await baselines.capture("conversation-separate-ask", root)
+    assert.ok(!("code" in captured), JSON.stringify(captured))
+    const ownership = createGitOwnershipStore(baselines)
+    const index = ownership.for("conversation-separate-ask")
+    assert.ok(!("code" in index), JSON.stringify(index))
+    write("a.ts", "the agent's change\n")
+    const noted = (index as GitOwnershipIndex).note({
+      conversationId: "conversation-separate-ask",
+      file: path.join(root, "a.ts"),
+      provenance: "native_edit",
+      preDigest: contentDigest("original\n"),
+      postDigest: contentDigest("the agent's change\n")
+    })
+    assert.ok(!("code" in noted), JSON.stringify(noted))
+
+    const asked: string[] = []
+    const decide = async () => {
+      const read = await source.effective()
+      assert.ok(read.state === "effective", JSON.stringify(read))
+      return decideGitCall(read.reading, {}, readTaskRestrictions({}))
+    }
+    const store = new AccessStore(undefined, HOST)
+    const view = new WorkspaceView(root)
+    const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+    const tools = toolsFor(view, {
+      configSource: source, baselines, ownership, conversationId: "conversation-separate-ask", hostKey: HOST, access: preflight, decision: decide,
+      policy: { approve: async (request) => { asked.push(request.kind); return request.kind === "commit" } }
+    }, { gitCallDecision: decide })
+
+    const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })
+    assert.ok(!prepared.failed, prepared.output)
+    const operationId = (JSON.parse(prepared.output) as { operationId: string }).operationId
+
+    const committed = await tools.run({ name: "git", args: { operation: "commit", operationId } })
+    assert.ok(!committed.failed, committed.output)
+    const reading = JSON.parse(committed.output) as { kind: string; state: string; commit?: { sha: string }; publish?: { code?: string; state?: string; summary?: string } }
+    assert.equal(reading.state, "succeeded", "the commit was answered for on its own request")
+    assert.ok(reading.publish !== undefined, "the send is answered as its own operation, not carried by the commit's answer")
+    assert.equal(reading.publish.code ?? reading.publish.state, "git_approval_required", `the send refused on its own answer: ${JSON.stringify(reading.publish)}`)
+    assert.deepEqual(asked, ["commit", "push"], "each request is asked for on its own; what was answered for one carries no other")
+    const head = gitRunIn(root, ["rev-parse", "--verify", "HEAD"]).trim()
+    assert.equal(head, reading.commit?.sha, "the commit that was approved is the one the repository holds; nothing was sent")
     noDatabase(home)
   })
   fs.rmSync(home, { recursive: true, force: true })

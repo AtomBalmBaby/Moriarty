@@ -14,13 +14,16 @@ export interface AgentToolSelection<TNative extends NamedAgentTool, TMcp extends
   unmatched: string[]
 }
 
-const NATIVE_GROUPS: Record<string, string[]> = {
+/** Stage 7: the typed Git operations the git tool answers for. It stays one tool name in the inventory, and a profile can select it as a group of its own. */
+export const NATIVE_GIT_TOOLS = ["git"]
+export const NATIVE_TOOL_GROUPS: Record<string, string[]> = {
   read: ["list_dir", "find_files", "search_workspace", "read_file", "grep", "find_symbol", "editor_context", "find_references", "go_to_definition", "diagnostics"],
   search: ["search_workspace", "search_code", "grep", "find_files", "find_symbol", "find_references"],
   edit: ["edit_lines", "create_file", "rename_symbol", "move_file", "delete_file"],
   execute: ["run_command"],
   run: ["run_command"],
-  terminal: ["run_command"]
+  terminal: ["run_command"],
+  git: [...NATIVE_GIT_TOOLS]
 }
 
 /** Retired native tools that saved profiles may still name; they resolve to their replacement. */
@@ -62,7 +65,7 @@ export const resolveAgentToolSelection = <TNative extends NamedAgentTool, TMcp e
       selectedNative.add(nativeMatch)
       matched = true
     } else {
-      const group = NATIVE_GROUPS[name] ?? NATIVE_GROUPS[normalize(builtin)] ?? []
+      const group = NATIVE_TOOL_GROUPS[name] ?? NATIVE_TOOL_GROUPS[normalize(builtin)] ?? []
       for (const alias of group) {
         const tool = nativeByName.get(normalize(alias))
         if (tool) {

@@ -17,12 +17,12 @@ import { contentDigest, createGitBaselineStore, GitRefusal } from "../../extensi
 import { createGitConfigSource } from "../../extension/git/config"
 import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
 import { createGitExecutionService, GitStagingCall } from "../../extension/git/service"
-import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitRecord, GitPreparedReading, gitSourceEventFor, pathsOfGitOperation } from "../../extension/git/transaction"
+import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitRecord, GitPreparedReading, gitSourceEventFor, operationKeyOf, originatingCallOf, pathsOfGitOperation } from "../../extension/git/transaction"
 import { type SourceEvent } from "../../extension/todos/dependency-index"
 import { TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { BASE_SCHEMA, migrateGitSchema } from "../../extension/todos/sqlite"
 import { type GitDurableBackend, type TodoWriteRequest } from "../../extension/todos/types"
-import { OperationAuthorization, pushRequestFromCall } from "../../extension/tools/operation-authorization"
+import { claimGitRequests, GitOperationRequest, OperationAuthorization, pushRequestFromCall } from "../../extension/tools/operation-authorization"
 import { WorkspaceView } from "../../extension/tools/view"
 
 const HOST = "local|test"
@@ -68,11 +68,11 @@ const seenFromAnotherConnection = (databasePath: string, operationId: string): s
 
 
 /** A scratch repository with one commit and one path the host proved as this session's work. */
-const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { approved?: boolean; restrictions?: { noCommit?: boolean }; mode?: string; auth?: boolean; destination?: { remote?: string; branch?: string } } = {}, options: { durable?: boolean; remote?: boolean } = {}): Promise<void> => {
+const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { approved?: boolean; restrictions?: { noCommit?: boolean }; mode?: string; auth?: boolean; destination?: { remote?: string; branch?: string } } = {}, options: { durable?: boolean; remote?: boolean; plainCommit?: string } = {}): Promise<void> => {
   const base = scratch("git-transaction-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: policy.mode ?? "local-commits" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" }, ...(policy.auth ? { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_TEST_SECRET" } } } : {}) } } }))
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: policy.mode ?? "local-commits", plainCommit: options.plainCommit ?? "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" }, ...(policy.auth ? { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_TEST_SECRET" } } } : {}) } } }))
   const repo = path.join(base, "repo")
   fs.mkdirSync(repo)
   git(repo, ["init", "-q"])
@@ -598,3 +598,291 @@ const settlePaths = (harness: Harness, operationId: string): string[] => {
   const record = harness.store.get(operationId)
   return record === undefined ? [] : pathsOfGitOperation(record)
 }
+
+/* Stage 7: one model call can produce two distinct Git operations. Each keeps its own durable identity, its
+ * own key, its own state history and its own recovery record, and each still names the call that made it.
+ * The table's UNIQUE is on (project_id, invocation_id), so the key has to name what the call did; the call
+ * itself stays as data on the record. These tests read what was stored - they add nothing to the schema.
+ */
+
+const requestsForCall = (repo: string, commitId: string): GitOperationRequest[] => [
+  { kind: "commit", absolute: path.resolve(repo), operationId: commitId },
+  pushRequestFromCall({ operationId: commitId }, path.resolve(repo))
+]
+
+test("one call that commits and then publishes records both operations, each with a key of its own", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const call = "inv-1"
+    const requests = requestsForCall(harness.repo, prepared.operationId)
+    const grant = OperationAuthorization.issue(HOST, requests)
+    assert.equal(claimGitRequests(grant, requests, HOST), true, "the call was approved for both requests of its own")
+    const committed = await harness.service.commit(prepared.operationId, grant, { invocationId: call })
+    if ("code" in committed) { assert.fail(`the commit should have run: ${JSON.stringify(committed)}`); return }
+    const published = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in published) { assert.fail(`the send should have run: ${JSON.stringify(published)}`); return }
+
+    const durable = harness.durable
+    assert.ok(durable !== undefined, "the host has a project store here")
+    const rows = await durable!.listOperations({ limit: 20 })
+    assert.equal(rows.length, 2, "both operations are stored; neither answers with the other's row")
+    const commitRow = rows.find((row) => row.kind === "commit")!
+    const pushRow = rows.find((row) => row.kind === "push")!
+    assert.equal(commitRow.id, prepared.operationId, "the commit keeps the identity the prepare call gave it")
+    assert.notEqual(pushRow.id, commitRow.id, "and the send has an identity of its own")
+    assert.equal(commitRow.invocationId, operationKeyOf(call, "commit", commitRow.id), "the key names what this call did")
+    assert.equal(pushRow.invocationId, operationKeyOf(call, "push", pushRow.id))
+    assert.notEqual(commitRow.invocationId, pushRow.invocationId, "one call id cannot hold both rows under the UNIQUE pair")
+    assert.equal(originatingCallOf(commitRow), call, "each record still names the call that made it")
+    assert.equal(originatingCallOf(pushRow), call)
+    assert.deepEqual([commitRow.state, pushRow.state], ["succeeded", "succeeded"])
+    assert.equal(commitsIn(harness.repo), 2, "one commit was made, and the send published that commit")
+    const records = harness.writes.filter((entry) => entry.event === "record")
+    assert.ok(records.every((entry) => entry.seenFromAnotherConnection === entry.state), "each record committed on its own, so no transaction is open across a git process")
+  }, { mode: "commit-and-push" }, { durable: true, remote: true, plainCommit: "commit-and-push" })
+})
+
+test("replaying that call answers each phase with the record it already has, and writes nothing new", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const call = "inv-1"
+    const requests = requestsForCall(harness.repo, prepared.operationId)
+    const grant = OperationAuthorization.issue(HOST, requests)
+    claimGitRequests(grant, requests, HOST)
+    const committed = await harness.service.commit(prepared.operationId, grant, { invocationId: call })
+    if ("code" in committed) { assert.fail(JSON.stringify(committed)); return }
+    const published = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in published) { assert.fail(JSON.stringify(published)); return }
+
+    const againCommit = await harness.service.commit(prepared.operationId, grant, { invocationId: call })
+    if ("code" in againCommit) { assert.fail(`the replay should have answered from state: ${JSON.stringify(againCommit)}`); return }
+    assert.equal(againCommit.duplicate, true, "a call for an operation that already ended is a status check")
+    const againPush = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in againPush) { assert.fail(`the replay should have answered from state: ${JSON.stringify(againPush)}`); return }
+    assert.equal(againPush.duplicate, true)
+    assert.equal(againPush.operationId, published.operationId, "and it answers for the send's own record, not for the commit's")
+
+    const durable = harness.durable
+    assert.ok(durable !== undefined)
+    assert.equal((await durable!.listOperations({ limit: 20 })).length, 2, "no third record was written")
+    assert.equal(harness.writes.filter((entry) => entry.event === "record").length, 2, "and nothing was written twice")
+    assert.equal(commitsIn(harness.repo), 2, "nothing was committed again")
+  }, { mode: "commit-and-push" }, { durable: true, remote: true, plainCommit: "commit-and-push" })
+})
+
+test("a send the remote refused is settled from what the ref holds, and cannot repeat the commit it published", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const call = "inv-1"
+    const remote = harness.remote as string
+    const hook = path.join(remote, "hooks", "pre-receive")
+    fs.mkdirSync(path.dirname(hook), { recursive: true })
+    fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n")
+    fs.chmodSync(hook, 0o755)
+
+    const commitGrant = OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(harness.repo), operationId: prepared.operationId }])
+    const committed = await harness.service.commit(prepared.operationId, commitGrant, { invocationId: call })
+    if ("code" in committed) { assert.fail(`the commit should have run: ${JSON.stringify(committed)}`); return }
+
+    const grant = OperationAuthorization.issue(HOST, [pushRequestFromCall({ operationId: prepared.operationId }, path.resolve(harness.repo))])
+    const failed = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in failed) { assert.fail(`the send should have answered as a failure: ${JSON.stringify(failed)}`); return }
+    assert.equal(failed.state, "failed", "the read says nothing landed on a remote that refused the receive")
+
+    const sendRecord = harness.store.records().find((record) => record.kind === "push")
+    const commitRecord = harness.store.get(prepared.operationId)
+    assert.ok(sendRecord !== undefined && sendRecord.kind === "push", JSON.stringify(sendRecord))
+    assert.ok(commitRecord !== undefined && commitRecord.kind === "commit", JSON.stringify(commitRecord))
+    assert.equal((commitRecord as { state: string }).state, "succeeded", "a failed send leaves the commit record as it was")
+    assert.notEqual((sendRecord as { id: string }).id, prepared.operationId, "the send owns its own record")
+
+    // A second call that names the same arguments as the first answers for the send's own record.
+    const replay = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in replay) { assert.fail(JSON.stringify(replay)); return }
+    assert.equal(replay.duplicate, true)
+    assert.equal(replay.state, "failed", "and the answer is still the failure the read proved")
+    assert.equal(commitsIn(harness.repo), 2, "recovery never manufactures a commit")
+    // Recovery reads for the send alone: it settles from what the ref holds and never reaches back into the commit.
+    const recoveredSend = await harness.service.recover((sendRecord as { id: string }).id, { invocationId: call })
+    if ("code" in recoveredSend) { assert.fail(JSON.stringify(recoveredSend)); return }
+    assert.equal(recoveredSend.state, "failed", "the read still says nothing landed")
+    assert.ok(recoveredSend.inspected.includes(harness.remote as string), `recovery answered for the send's own destination: ${recoveredSend.inspected}`)
+    assert.equal(harness.store.get(prepared.operationId)?.state, "succeeded", "and the commit record is untouched by it")
+    assert.equal((sendRecord as { id: string }).id, recoveredSend.operationId, "the send's own record, not the commit's")
+  }, { mode: "commit-and-push" }, { durable: true, remote: true, plainCommit: "commit-and-push" })
+})
+
+test("a send that cannot be proved stays its own record and is recovered without touching the commit", async () => {
+  const base = scratch("git-transaction-ambiguous-send-")
+  const nowhere = path.join(base, "not-a-repo")
+  fs.mkdirSync(nowhere, { recursive: true })
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const call = "inv-1"
+    const requests = requestsForCall(harness.repo, prepared.operationId)
+    const grant = OperationAuthorization.issue(HOST, requests)
+    assert.equal(claimGitRequests(grant, requests, HOST), true, "both requests of this call were answered for on their own")
+    const committed = await harness.service.commit(prepared.operationId, grant, { invocationId: call })
+    if ("code" in committed) { assert.fail(JSON.stringify(committed)); return }
+    const published = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in published) { assert.fail(`the send should have answered as an unreadable remote: ${JSON.stringify(published)}`); return }
+    assert.equal(published.state, "uncertain", "what cannot be proved stays uncertain; it is not read as a success")
+
+    const durable = harness.durable
+    assert.ok(durable !== undefined)
+    const rows = await durable!.listOperations({ limit: 20 })
+    assert.equal(rows.length, 2, "the commit and the send are two records, each with its own key")
+    const commitRow = rows.find((row) => row.kind === "commit")!
+    const pushRow = rows.find((row) => row.kind === "push")!
+    assert.deepEqual([commitRow.state, pushRow.state], ["succeeded", "uncertain"], "the unproven send does not move the commit's record")
+    assert.equal(originatingCallOf(commitRow), call)
+    assert.equal(originatingCallOf(pushRow), call)
+
+    // Recovery reads the send on its own record, from repository state, and never reaches back into the commit.
+    const recovered = await harness.service.recover(pushRow.id, { invocationId: call })
+    if ("code" in recovered) { assert.fail(JSON.stringify(recovered)); return }
+    assert.equal(recovered.operationId, pushRow.id, "recovery answers for the send's own record")
+    assert.equal((recovered as { state?: string }).state, "uncertain", "and keeps what the read could not prove")
+    assert.ok((recovered as { reason?: string }).reason !== undefined, `the recovery says why it stays uncertain: ${JSON.stringify(recovered)}`)
+    assert.equal((await durable!.operation(commitRow.id))!.state, "succeeded", "the commit record is untouched by it")
+    assert.equal(commitsIn(harness.repo), 2, "nothing was committed again")
+
+    // A replay of the same call answers from state without sending anything again.
+    const before = harness.writes.length
+    const runningBefore = harness.writes.filter((entry) => entry.state === "running").length
+    const again = await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    if ("code" in again) { assert.fail(JSON.stringify(again)); return }
+    assert.equal(again.duplicate, true, "a second call for an operation that is already settled answers as a status check")
+    assert.equal(again.operationId, pushRow.id, "and it answers for the send's own record, not the commit's")
+    assert.equal(harness.writes.filter((entry) => entry.state === "running").length, runningBefore, "the send ran once for this call; the replayed call ran nothing")
+    assert.ok(harness.writes.slice(before).every((entry) => entry.seenFromAnotherConnection === entry.state), "each write completed on its own; no transaction spans a send")
+    assert.equal((await durable!.listOperations({ limit: 20 })).length, 2, "and the replay wrote no third record")
+  }, { mode: "commit-and-push", approved: true, destination: { remote: nowhere, branch: "main" } }, { durable: true })
+  fs.rmSync(base, { recursive: true, force: true })
+})
+
+
+test("recovery cannot repeat a commit that already succeeded", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const committed = await commitWith(harness, prepared.operationId)
+    if ("code" in committed) { assert.fail(JSON.stringify(committed)); return }
+    const recovered = await harness.service.recover(prepared.operationId, { invocationId: "inv-1" })
+    if ("code" in recovered) { assert.fail(JSON.stringify(recovered)); return }
+    assert.equal(recovered.state, "succeeded", "the record answers from the state it already had")
+    assert.ok((recovered.inspected ?? "").includes("answered from the state it already had"), recovered.inspected)
+    assert.equal(commitsIn(harness.repo), 2, "nothing was committed again")
+
+    const durable = harness.durable
+    assert.ok(durable !== undefined)
+    const row = await durable!.operation(prepared.operationId)
+    assert.ok(row !== undefined)
+    assert.equal(row!.state, "succeeded", "the stored record still holds what it recorded")
+    const wrongMove = await durable!.settleOperation(prepared.operationId, "prepared", "succeeded")
+    if (wrongMove.ok) { assert.fail("a compare-and-set that does not match the row must refuse"); return }
+    assert.equal(wrongMove.ok, false)
+    assert.equal(commitsIn(harness.repo), 2, "and the refusal changed nothing")
+  }, {}, { durable: true })
+})
+
+test("a key another kind already holds is refused, not answered with the wrong record", async () => {
+  const base = scratch("git-transaction-key-collision-")
+  const repository = new TodoRepository(path.join(base, ".twinny", "project.sqlite"))
+  const scope = { projectFingerprint: "key-collision-project", conversationId: "conversation-a", writer: "conversation-a" }
+  try {
+    await repository.initialize()
+    await repository.getList(scope)
+    const store = repository.gitStore(scope)
+    const session = await store.recordSession({
+      id: "s1",
+      conversationId: scope.conversationId,
+      hostKey: HOST,
+      repositoryTop: path.join(base, "repo"),
+      headBefore: "head-1",
+      branchBefore: "main",
+      realIndexDigest: "index-1",
+      restrictions: {}
+    })
+    const commit = await store.recordOperation({
+      id: "op-commit",
+      sessionId: session.id,
+      conversationId: scope.conversationId,
+      hostKey: HOST,
+      invocationId: operationKeyOf("inv-1", "commit", "op-commit"),
+      kind: "commit",
+      state: "prepared",
+      repositoryTop: path.join(base, "repo"),
+      request: { operationId: "op-commit", callInvocationId: "inv-1" },
+      result: {}
+    })
+    assert.equal(commit.invocationId, "inv-1:commit")
+    // The same call id cannot hold a second row: the send is a different operation and must not be answered from the commit.
+    let refused = false
+    try {
+      await store.recordOperation({
+        id: "op-push",
+        sessionId: session.id,
+        conversationId: scope.conversationId,
+        hostKey: HOST,
+        invocationId: commit.invocationId,
+        kind: "push",
+        state: "prepared",
+        repositoryTop: path.join(base, "repo"),
+        request: { operationId: "op-push", callInvocationId: "inv-1" },
+        result: {}
+      })
+    } catch (error) {
+      refused = true
+      assert.ok(String(error).includes("cannot be answered from it"), String(error))
+    }
+    assert.equal(refused, true, "the collision is reported, not quietly resolved")
+    const push = await store.recordOperation({
+      id: "op-push",
+      sessionId: session.id,
+      conversationId: scope.conversationId,
+      hostKey: HOST,
+      invocationId: operationKeyOf("inv-1", "push", "op-push"),
+      kind: "push",
+      state: "prepared",
+      repositoryTop: path.join(base, "repo"),
+      request: { operationId: "op-push", callInvocationId: "inv-1" },
+      result: {}
+    })
+    assert.equal(push.invocationId, "inv-1:push")
+    assert.equal(originatingCallOf(push), "inv-1", "both records keep the call they came from")
+    const rows = await store.listOperations({ limit: 20 })
+    assert.deepEqual(rows.map((row) => row.kind).sort(), ["commit", "push"], "both survive")
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test("a grant covering the commit alone carries no send on the same call", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const commitOnly = OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(harness.repo), operationId: prepared.operationId }])
+    const committed = await harness.service.commit(prepared.operationId, commitOnly, { invocationId: "inv-1" })
+    if ("code" in committed) { assert.fail(JSON.stringify(committed)); return }
+    const refused = await harness.service.push({ operationId: prepared.operationId }, commitOnly, { invocationId: "inv-2" })
+    if (!("code" in refused)) { assert.fail(`a commit grant must not carry a send: ${JSON.stringify(refused)}`); return }
+    assert.equal((refused as { code?: string }).code, "git_push_not_authorized", "what was answered for the request is what carries it")
+  }, { mode: "commit-and-push" }, { durable: true, remote: true, plainCommit: "commit-and-push" })
+})
+
+test("a replayed call answers with the record it already has, not with another kind's row", async () => {
+  await withHarness(async (harness) => {
+    const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })
+    const call = "inv-1"
+    const requests = requestsForCall(harness.repo, prepared.operationId)
+    const grant = OperationAuthorization.issue(HOST, requests)
+    claimGitRequests(grant, requests, HOST)
+    await harness.service.commit(prepared.operationId, grant, { invocationId: call })
+    await harness.service.push({ operationId: prepared.operationId }, grant, { invocationId: call })
+    const byCall = harness.store.byInvocation(call, "commit")
+    assert.ok(byCall !== undefined && byCall.kind === "commit", JSON.stringify(byCall))
+    assert.equal((byCall as { id: string }).id, prepared.operationId, "the commit's own row is found for the commit phase")
+    const byPushCall = harness.store.byInvocation(call, "push")
+    assert.ok(byPushCall !== undefined && byPushCall.kind === "push", JSON.stringify(byPushCall))
+    assert.notEqual((byPushCall as { id: string }).id, (byCall as { id: string }).id, "and the send's row is found for the send phase")
+  }, { mode: "commit-and-push" }, { durable: true, remote: true, plainCommit: "commit-and-push" })
+})

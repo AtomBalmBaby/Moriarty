@@ -399,6 +399,28 @@ export interface LocalReviewStatus {
   github?: { owner: string; repo: string }
 }
 
+/** The read-only Git status the settings tab may show: what is in force, which layer decided it, and what the host answered for this call. It never carries a credential value, a key path, a helper output, an HTTP header or the tagging opt-out. */
+export interface GitStatusDisplay {
+  path: string
+  source: "defaults" | "config.json"
+  mode: string
+  plainCommit: string
+  /** The destination as it may be shown; a URL that carries a credential is printed without it. */
+  remote: string
+  branch: string
+  setUpstream: boolean
+  authMode: string
+  /** What the email reference points at, never what it holds. */
+  email: string
+  human: string
+  restrictions: { noCommit: boolean; noPush: boolean }
+  /** Whether this call can commit or publish: a permission is not an approval, and a task restriction reads above every preset. */
+  approval: { commit: string; push: string }
+  publishes: boolean
+  problem?: string
+}
+
+
 export interface LocalReviewRequest {
   mode: "working-tree" | "branch"
   /** Overrides the detected base for `branch` mode. */
@@ -487,6 +509,8 @@ export interface ClientEvents {
   [EVENT_NAME.twinnyGetContextWindow]: Channel<TwinnyProvider, ContextWindowStatus | null>
   [EVENT_NAME.twinnyGetContextUsage]: Channel<{ conversationId?: string }, ContextUsageStatus | null>
   [EVENT_NAME.twinnyGetGitChanges]: Channel
+  /** The read-only Git status for this project, as the host reads it: what is in force, which layer decided it, and what was answered for this call. Never a credential value and never the tagging opt-out. */
+  [EVENT_NAME.twinnyGitStatus]: Channel<void, GitStatusDisplay | null>
   [EVENT_NAME.twinnyGetModels]: Channel<void, ModelCatalogue>
   [EVENT_NAME.twinnyGetWorkspaceContext]: Channel<{ key: string }, ContextValue>
   [EVENT_NAME.twinnyGlobalContext]: Channel<{ key: string }, ContextValue>

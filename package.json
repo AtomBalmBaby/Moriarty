@@ -1283,6 +1283,57 @@
           "markdownDescription": "Where the chat model's commands run (with `#twinny.chatToolsCommands#` not `off`).",
           "scope": "machine"
         },
+        "twinny.chatToolsGitWorkflow": {
+          "order": 24,
+          "type": "string",
+          "enum": ["", "manual-approval", "local-commits", "commit-and-push", "autonomous"],
+          "enumDescriptions": [
+            "Nothing is set for this machine: the project's own setting, or the documented default (manual-approval), decides.",
+            "Ask for commit and for push as separate operations, each answered for on its own.",
+            "Commit what is authorized; a publish is never automatic.",
+            "Commit an authorized request, and publish only when the plain-commit behaviour below says so and the destination was answered for.",
+            "Commit and publish to the destinations this host allowed, without asking again for what was already answered for."
+          ],
+          "default": "",
+          "markdownDescription": "The Git workflow preset for this machine. The project's `.twinny/config.json` wins over it, and an explicit restriction (`#twinny.chatToolsGitRestrictions#`) wins over both.",
+          "scope": "machine"
+        },
+        "twinny.chatToolsGitPlainCommit": {
+          "order": 25,
+          "type": "string",
+          "enum": ["", "commit-only", "commit-and-push"],
+          "enumDescriptions": [
+            "Nothing is set for this machine: the project's own setting, or the documented default (commit-only), decides.",
+            "An ordinary commit request does not publish.",
+            "An ordinary commit request publishes only when the workflow preset allows a publish and the destination was answered for."
+          ],
+          "default": "",
+          "markdownDescription": "What an ordinary commit request does, for this machine.",
+          "scope": "machine"
+        },
+        "twinny.chatToolsGitDestination": {
+          "order": 26,
+          "type": "object",
+          "properties": {
+            "remote": { "type": "string", "default": "" },
+            "branch": { "type": "string", "default": "" },
+            "setUpstream": { "type": "boolean", "default": false }
+          },
+          "default": {},
+          "markdownDescription": "The Git destination for this machine: a remote name, and the branch to publish to (`current` publishes the branch HEAD is on). The project's `.twinny/config.json` wins over it. A name here is never a credential.",
+          "scope": "machine"
+        },
+        "twinny.chatToolsGitRestrictions": {
+          "order": 27,
+          "type": "object",
+          "properties": {
+            "noCommit": { "type": "boolean", "default": false },
+            "noPush": { "type": "boolean", "default": false }
+          },
+          "default": {},
+          "markdownDescription": "An explicit restriction the host holds for this project: no commit, no push. It reads above every workflow preset, and nothing a model writes can lift it. Force, amend, rebase and reset are refused by native Git whatever is set here.",
+          "scope": "machine"
+        },
         "twinny.githubToken": {
           "order": 21,
           "type": "string",

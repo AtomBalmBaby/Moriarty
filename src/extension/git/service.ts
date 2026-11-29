@@ -34,12 +34,12 @@ import { SecretShield } from "../../common/secret-shield"
 import { GitAnswer, MAX_COMMAND_CHANGES, RepositoryLocation, repositoryOf } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
 import type { SourceEvent } from "../todos/dependency-index"
-import type { GitDurableBackend, StoredGitOperation } from "../todos/types"
+import type { GitDurableBackend, GitTaskRestrictions, StoredGitOperation } from "../todos/types"
 import { isWithin } from "../tools/access-grants"
 import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
-import { AuthorizedRequest, claimGitRequests, GitCommitRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
+import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
 
 import { resolveGitCredentials } from "./auth"
@@ -47,7 +47,8 @@ import { ABSENT_INDEX_DIGEST, contentDigest, GitBaselineStore, GitChangeStatus, 
 import { DEFAULT_GIT_PROJECT_CONFIG, type EffectiveGitConfig, type GitConfigSource, type GitPlainCommitMode, type GitWorkflowMode, sanitizeRemoteForDisplay } from "./config"
 import { coAuthorTrailers, CommitAttribution, CommitScopeReading, describeCommitAttribution, MORIARTY_IDENTITY_NAME, resolveCommitAttribution } from "./identity"
 import type { GitOwnershipIndex, GitOwnershipStore, OwnershipClass, OwnershipConfidence } from "./ownership"
-import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, gitSourceEventFor, GitTransactionState, GitTransactionStore, operationIdOf, pathsOfGitOperation, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
+import { GIT_CAPABILITIES_OF_MODE, type GitCapability } from "./policy"
+import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, gitSourceEventFor, GitTransactionState, GitTransactionStore, operationIdOf, operationKeyOf, pathsOfGitOperation, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
 
 
 /** A read stays capped the way the read-only tool always capped it. */
@@ -91,6 +92,7 @@ export type GitRefusalCode =
   | "git_commit_not_authorized"
   | "git_approval_required"
   | "git_task_restriction"
+  | "git_workflow_denied"
   | "git_authorship_not_proven"
   | "git_mixed_ownership"
   | "git_ownership_unknown"
@@ -128,7 +130,7 @@ export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined =>
   if (code === "git_argument_conflict" || code === "git_operation_not_supported") return "invalid_argument_type"
   // Stage 4: an authorization the call did not carry, an approval the preset still wants, or a task
   // restriction that outranks the preset - all refusals on the permission class, and none of them runs.
-  if (code === "git_commit_not_authorized" || code === "git_push_not_authorized" || code === "git_force_not_allowed" || code === "git_destination_not_authorized" || code === "git_approval_required" || code === "git_task_restriction") return "permission_denied"
+  if (code === "git_commit_not_authorized" || code === "git_push_not_authorized" || code === "git_force_not_allowed" || code === "git_destination_not_authorized" || code === "git_approval_required" || code === "git_task_restriction" || code === "git_workflow_denied") return "permission_denied"
   if (code === "git_no_paths_selected" || code === "git_commit_not_prepared" || code === "git_selected_path_clean" || code === "git_commit_no_message" || code === "git_push_no_branch" || code === "git_push_no_commit" || code === "git_push_commit_changed" || code === "git_auth_environment_missing") return "invalid_argument_type"
   return undefined
 }
@@ -193,7 +195,7 @@ export interface GitPushCall {
 export interface GitCallInfo { invocationId?: string; executionId?: string; taskId?: string }
 
 /** Host-derived policy for the call. A restriction is read as it was given; nothing here grants anything. */
-export interface GitCallPolicy { restrictions?: { noCommit?: boolean; noPush?: boolean }; approved?: boolean; /** A whole-file choice the host stated outright for this call, not one this stage worked out. */ explicitChoice?: boolean; /** A host-derived destination, above what the project file names. */ destination?: { remote?: string; branch?: string } }
+export interface GitCallPolicy { restrictions?: { noCommit?: boolean; noPush?: boolean }; approved?: boolean; /** The host's answer for one typed request of this call, keyed by the request. What was answered for one request covers no other. */ approvals?: Partial<Record<GitOperationRequest["kind"], boolean>>; /** The host's answer for a call that needs an approval; asked per request, never carried from another. */ approve?: (request: GitOperationRequest) => Promise<boolean>; /** A whole-file choice the host stated outright for this call, not one this stage worked out. */ explicitChoice?: boolean; /** A host-derived destination, above what the project file names. */ destination?: { remote?: string; branch?: string } }
 
 /** The authorization issued for one call's requests. Only what operation-authorization issued is accepted. */
 export type GitAuthorizationSource = (requests: readonly AuthorizedRequest[]) => unknown
@@ -220,8 +222,7 @@ export interface GitRepositoryRef {
   branch: string | null
 }
 
-/** What the workflow preset permits. A permission is not a reason to do anything, and it never authorises itself. */
-export type GitCapability = "allowed" | "denied" | "approval-required"
+/* The capability a preset grants and the answer the host gave for one request are read in git/policy.ts: a permission is not a reason to do anything, and it never authorises itself. */
 
 export interface GitCapabilities {
   commit: GitCapability
@@ -230,13 +231,12 @@ export interface GitCapabilities {
   basis: string
 }
 
-/** What each preset permits (§5), read as the effective config gave it. */
-export const GIT_CAPABILITIES_OF_MODE: Record<GitWorkflowMode, { commit: GitCapability; push: GitCapability }> = {
-  "manual-approval": { commit: "approval-required", push: "approval-required" },
-  "local-commits": { commit: "allowed", push: "denied" },
-  "commit-and-push": { commit: "allowed", push: "approval-required" },
-  autonomous: { commit: "allowed", push: "allowed" }
-}
+/** Where a permission came from, said so a caller can tell it apart from an approval. */
+const permissionBasis = (mode: GitWorkflowMode): string => `git.workflow.mode=${mode}; the preset's permission only, and a permission is not an approval`
+
+/** A restriction the host recorded for this task, named as it was given. It reads above every preset, and nothing here infers one from what a model wrote. */
+const restrictionNote = (restrictions: GitTaskRestrictions | undefined): string => `${restrictions?.noCommit === true ? "; this task does not allow a commit" : ""}${restrictions?.noPush === true ? "; this task does not allow a push" : ""}`
+
 
 /** A status reading, as §7.2 shapes it. */
 export interface GitStatusReading {
@@ -313,8 +313,10 @@ export interface GitServiceOptions {
   hostKey?: string
   /** Where the private alternate index and its patch files are kept, when the host names somewhere of its own. */
   scratch?: string
-  /** Host-derived policy: an explicit task restriction, and whether this call was approved. Read as given. */
+  /** Host-derived policy: an explicit task restriction, the host's answer for each typed request, and what the settings decide this call does. Read as given. */
   policy?: GitCallPolicy
+  /** Stage 7: what the settings and the task restriction decide for this call, read by the host. A model cannot supply it, and nothing here grants a permission the settings did not decide. */
+  decision?: (args: ToolArguments) => Promise<GitHostCallDecision>
   /** The host-issued authorization for this call's typed requests, for a call the preflight did not carry. */
   authorizations?: GitAuthorizationSource
   /** `git config user.name` and `user.email` as the host reads them, used only when the file names no human. */
@@ -583,7 +585,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     return {
       config: { mode, plainCommit: config.workflow.plainCommit },
       auth: { mode: config.auth.mode, references: Object.keys(config.auth.env).map((name) => name) },
-      capabilities: { ...permissions, basis: `git.workflow.mode=${mode}; the preset's permission only, and a permission is not an approval` }
+      capabilities: { commit: options.policy?.restrictions?.noCommit === true ? "denied" : permissions.commit, push: options.policy?.restrictions?.noPush === true ? "denied" : permissions.push, basis: `${permissionBasis(mode)}${restrictionNote(options.policy?.restrictions)}` }
     }
   }
 
@@ -738,6 +740,16 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   /** The store prepared operations go to. Stage 6 makes the same shape durable; nothing here opens a database. */
   const transactions = options.transactions ?? createGitTransactionStore(options.projectKey ?? "")
 
+  /** Stage 7: the host's answer for one typed request of this call. A permission a preset grants is not an approval, and what the host answered for one request covers no other - a commit approval never authorises a send, and a send approval never authorises force. Only a preset that asks for an approval needs an answer; one that grants the request needs none, and one that denies it answers no call. */
+  const approvedForRequest = async (request: GitOperationRequest, capability: GitCapability): Promise<boolean> => {
+    if (capability === "denied") return false
+    if (capability === "allowed") return true
+    const policy = options.policy
+    if (policy === undefined) return false
+    if (policy.approvals?.[request.kind] === true) return true
+    if (policy.approve !== undefined) return await policy.approve(request)
+    return policy.approved === true
+  }
   /** Stage 6: what one operation recorded, in the shape the project table holds. No credential and no raw patch. */
   const resultOfRecord = (record: GitOperationRecord): Record<string, unknown> => record.kind === "commit"
     ? { commitSha: record.commitSha ?? null, parents: record.headBefore === null ? [] : [record.headBefore], tree: record.alternateTree, files: record.entries.map((entry) => ({ path: entry.path, ...(entry.digest === undefined ? {} : { digest: entry.digest }) })), message: record.message }
@@ -782,11 +794,12 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       ...(record.taskId === undefined ? {} : { taskId: record.taskId }),
       ...(record.executionId === undefined ? {} : { executionId: record.executionId }),
       hostKey: record.hostKey ?? "",
-      invocationId: record.invocationId,
+      /* The key this operation owns: the call that made it, told apart by what that call did, so one call that commits and then publishes records both operations. */
+      invocationId: operationKeyOf(record.invocationId, record.kind, record.id),
       kind: record.kind,
       state: record.state,
       repositoryTop: record.repositoryTop,
-      request,
+      request: { ...request, ...(record.invocationId === "" ? {} : { callInvocationId: record.invocationId }) },
       result: resultOfRecord(record),
       ...(observationId === undefined ? {} : { observationId })
     })
@@ -930,7 +943,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (reading.state === "invalid") return refuse("git_read_failed", `Commit refused: ${reading.path}: ${reading.reason}`, "An invalid file reports itself and is left as it is; nothing was staged and no commit was made.")
     const mode = reading.reading.config.workflow.mode
     const capability = GIT_CAPABILITIES_OF_MODE[mode].commit
-    return { mode, capability, basis: `git.workflow.mode=${mode} permits commit as ${capability}; the preset's permission is not an authorisation`, effective: reading.reading }
+    return { mode, capability, basis: "git.workflow.mode=" + mode + " permits commit as " + capability + "; the preset's permission is not an authorisation" + restrictionNote(options.policy?.restrictions), effective: reading.reading }
   }
 
   /** The message a commit carries: what the call said, and one co-author trailer per person the host can name. */
@@ -1273,7 +1286,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (reading.state === "invalid") return refuse("git_read_failed", `Send refused: ${reading.path}: ${reading.reason}`, "An invalid file reports itself and is left as it is; nothing was sent.")
     const mode = reading.reading.config.workflow.mode
     const capability = GIT_CAPABILITIES_OF_MODE[mode].push
-    return { mode, capability, basis: `git.workflow.mode=${mode} permits push as ${capability}; the permission is not an authorisation and never permits force`, effective: reading.reading }
+    return { mode, capability, basis: "git.workflow.mode=" + mode + " permits push as " + capability + "; the permission is not an authorisation and never permits force" + restrictionNote(options.policy?.restrictions), effective: reading.reading }
   }
 
   /** A send reading, in the shape §7.4 gives it. */
@@ -1336,9 +1349,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if ("code" in permission) return permission
     if (options.policy?.restrictions?.noPush)
       return refuse("git_task_restriction", "Send refused: this task does not allow a push", "The task's restriction is above the workflow preset. Nothing was sent.")
-    if (permission.capability === "approval-required" && !options.policy?.approved)
-      return refuse("git_approval_required", "Send refused: this workflow needs an approval for the send", `${permission.basis}. This call was not approved.`)
-
+    const approvalRequest = pushRequestFromCall({ operationId: (call.operationId ?? "").trim(), remote: (call.remote ?? "").trim(), branch: (call.branch ?? "").trim() }, path.resolve(view.root))
+    if (permission.capability === "denied")
+      return refuse("git_workflow_denied", "Send refused: this preset does not allow a publish", `${permission.basis}. Nothing was sent.`)
+    if (!(await approvedForRequest(approvalRequest, permission.capability)))
+      return refuse("git_approval_required", "Send refused: this workflow needs an approval for the send", `${permission.basis}. This call was not approved for a send, and an approval answered for another request does not carry it.`)
     const repository = await resolveRepository(call.repository, signal)
     if ("code" in repository) return repository
 
@@ -1384,13 +1399,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const request = pushRequestFromCall({ operationId: preparedId, remote: namedRemote, branch: namedBranch }, approvedFor)
     if (approvedFor !== repository.top)
       return refuse("git_push_not_authorized", `Send refused: the approval covers ${approvedFor}, not the repository this call runs on`, `Nothing was sent. Grant ${repository.top}, or run this call in it.`)
-    if (!claimGitRequests(authorization, [request], options.hostKey ?? ""))
+    if (!claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
       return refuse("git_push_not_authorized", "Send refused: no authorisation covers this call", "The approval must name the repository and the destination exactly as this call named them. A grant taken for a read, or for another call, does not carry a send. Nothing was sent.")
 
     const projectKey = options.projectKey ?? ""
     const invocation = info?.invocationId ?? ""
     const fingerprint = pushFingerprint({ projectKey, repositoryTop: repository.top, remote, branch, commitSha: sha })
-    const byCall = invocation === "" ? undefined : transactions.byInvocation(invocation)
+    const byCall = invocation === "" ? undefined : transactions.byInvocation(invocation, "push")
     const known = recorded ?? (byCall !== undefined && byCall.kind === "push" ? byCall : transactions.byPushFingerprint(fingerprint))
     if (known !== undefined) {
       const now = await remoteRef(repository.top, remote, branch, signal)
@@ -1447,8 +1462,10 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (options.policy?.restrictions?.noCommit)
       return refuse("git_task_restriction", "Commit refused: this task does not allow a commit", "The task's restriction is above the workflow preset. Nothing was committed.")
     // A preset that needs an approval is not satisfied by a permission alone: the call has to be approved.
-    if (permission.capability === "approval-required" && !options.policy?.approved)
-      return refuse("git_approval_required", "Commit refused: this workflow needs an approval for the commit", `${permission.basis} This call was not approved. The prepared operation is left as it was.`)
+    if (permission.capability === "denied")
+      return refuse("git_workflow_denied", "Commit refused: this preset does not allow a commit", `${permission.basis}. Nothing was committed.`)
+    if (!(await approvedForRequest({ kind: "commit", absolute: path.resolve(view.root), operationId }, permission.capability)))
+      return refuse("git_approval_required", "Commit refused: this workflow needs an approval for the commit", `${permission.basis} This call was not approved for a commit. The prepared operation is left as it was.`)
 
     const record = transactions.commitRecord(operationId)
     if (record === undefined)
@@ -1466,7 +1483,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     const approvedFor = path.resolve(view.root)
     const request: GitCommitRequest = { kind: "commit", absolute: approvedFor, operationId: record.id }
-    if (!claimGitRequests(authorization, [request], options.hostKey ?? ""))
+    if (!claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
       return refuse("git_commit_not_authorized", "Commit refused: no authorisation covers this call", `The approval must name the repository this call runs on (${approvedFor}) and the operation id ${record.id}. A grant taken for a status read, or for another call, does not carry a commit.`)
 
     const claimed = transactions.byFingerprint(record.fingerprint, record.id)

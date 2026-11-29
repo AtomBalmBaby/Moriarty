@@ -39,7 +39,7 @@ import {
   moveFile,
   renameSymbol
 } from "./more"
-import type { OperationAuthorization, WriteOperation } from "./operation-authorization"
+import type { GitHostCallDecision, OperationAuthorization, WriteOperation } from "./operation-authorization"
 import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
@@ -1290,6 +1290,8 @@ export interface ToolExtras {
   evidence?: { access: EvidenceAccess }
   /** Stage 3's Git service options, when the host has the stores and the conversation this call belongs to. */
   gitOptions?: Omit<GitServiceOptions, "view">
+  /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
+  gitCallDecision?: (args: Record<string, unknown>) => Promise<GitHostCallDecision>
 }
 
 /**
@@ -1420,7 +1422,9 @@ export const workspaceTools = (
         source = resolved
       }
       if (extras.access && !source?.write) {
-        const outcome = await extras.access.authorize(accessTargetsOf(call.name, args, view.root), call.name, context?.signal)
+        /* The host's decision for this call, read from the settings and the recorded restriction - never from what the model wrote. It decides which requests this call can be approved for. */
+        const decision = call.name === "git" ? await extras.gitCallDecision?.(args) : undefined
+        const outcome = await extras.access.authorize(accessTargetsOf(call.name, args, view.root, decision), call.name, context?.signal)
         if (!outcome.ok) {
           const refused = structuredErrorResult(
             argumentFailure("permission_denied", outcome.message, { required_argument: "path" }),

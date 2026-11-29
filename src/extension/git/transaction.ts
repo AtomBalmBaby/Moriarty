@@ -10,7 +10,7 @@
  * Nothing here opens or changes a database: this store is the same shape the repository methods will read
  * from, and one record holds compact attribution data - names, emails, digests and SHAs - never a credential,
  * a raw patch or a secret URL (§12). One invocation owns one operation and its terminal state, a state moves
- * by compare-and-set, and another conversation cannot replay or re-own a prepared operation.
+ * by compare-and-set, and another conversation cannot replay or re-own a prepared operation. Stage 7 adds the key one operation owns: a call that commits and then publishes owns two records, so the table holds both - each keyed by the call that made it, told apart by what that call did - and a replay of the same call for the same phase finds the record it already had instead of making a second one.
  */
 import { createHash, randomUUID } from "node:crypto"
 
@@ -152,6 +152,19 @@ export type NewPushRecord = Omit<GitPushRecord, "fingerprint" | "state" | "creat
 
 export type GitOperationRecord = GitCommitRecord | GitPushRecord
 
+/**
+ * The key one operation owns in the project table (§11.1): the call that made it, told apart by what that call
+ * did. A call that commits and then publishes owns two records, so the UNIQUE pair can hold both without
+ * weakening the guarantee - a replay of the same call for the same phase derives the same key and finds the
+ * row it already has. The originating call is kept as data in the record's request, so where an operation came
+ * from is never lost. A call that named no invocation owns its records by their own ids.
+ */
+export const operationKeyOf = (invocationId: string, kind: GitTransactionKind, id = ""): string =>
+  invocationId === "" ? id : `${invocationId}:${kind}`
+
+/** The call an operation was recorded from, as the stored row keeps it. */
+export const originatingCallOf = (record: { request?: Record<string, unknown> }): string | undefined =>
+  typeof record.request?.callInvocationId === "string" ? record.request.callInvocationId : undefined
 /** What a push intent is hashed over: where, which destination, which commit. */
 export const pushFingerprint = (record: Pick<GitPushRecord, "projectKey" | "repositoryTop" | "remote" | "branch" | "commitSha">): string =>
   createHash("sha256").update([record.projectKey, record.repositoryTop, record.remote, record.branch, record.commitSha].join("\u0001")).digest("hex")
@@ -232,8 +245,8 @@ export interface GitTransactionStore {
   get(id: string): GitOperationRecord | undefined
   commitRecord(id: string): GitCommitRecord | undefined
   pushRecord(id: string): GitPushRecord | undefined
-  byInvocation(invocationId: string): GitOperationRecord | undefined
-  /** Another record with the same intent, so a second operation cannot claim it. */
+  /** The record this call owns for one kind of operation, keyed the way the table keys it. A replayed call answers with the row it already has. */
+  byInvocation(invocationId: string, kind?: GitTransactionKind): GitOperationRecord | undefined
   byFingerprint(fingerprint: string, exceptId?: string): GitCommitRecord | undefined
   byPushFingerprint(fingerprint: string, exceptId?: string): GitPushRecord | undefined
   /** Compare-and-set on the state alone, as §11.1 requires, by the table the record's kind owns. */
@@ -297,7 +310,9 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
     get: (id) => operations.get(id),
     commitRecord: commitOf,
     pushRecord: pushOf,
-    byInvocation: (invocationId) => [...operations.values()].find((record) => record.invocationId === invocationId),
+    byInvocation: (invocationId, kind) => [...operations.values()].find((record) => kind === undefined
+      ? record.invocationId === invocationId
+      : operationKeyOf(record.invocationId, record.kind, record.id) === operationKeyOf(invocationId, kind, record.id)),
     byFingerprint: (fingerprint, exceptId) => [...operations.values()].filter((record): record is GitCommitRecord => record.kind === "commit" && record.fingerprint === fingerprint && record.id !== exceptId)[0],
     byPushFingerprint: (fingerprint, exceptId) => [...operations.values()].filter((record): record is GitPushRecord => record.kind === "push" && record.fingerprint === fingerprint && record.id !== exceptId)[0],
     transition: (id, to, byInvocationId, outcome) => {
@@ -379,6 +394,8 @@ export interface GitCommitReading {
   /** A duplicate call answers with the state it already had; it never creates a second commit. */
   duplicate?: boolean
   basis?: string
+  /** Whether the settings decided that an ordinary commit publishes, and what its own send recorded or answered. A call that only commits shows nothing here, and a send that refused is reported as what it refused - the commit it followed stays as it was. */
+  publish?: GitPushReading | { code: string; executed: boolean; summary: string; output: string }
 }
 
 /** A push reading, in the shape §7.4 gives it: what was published, where, and what the ref held before and after. The remote is printed as it may be shown, with no credential. */

@@ -15,6 +15,7 @@ import { test } from "node:test"
 import { TwinnyProvider } from "../../common/types"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { mapJsonStrings, shieldClient } from "../../extension/inference/shield"
+import { accessTargetsOf } from "../../extension/tools/access-preflight"
 import { gitNamedPaths, isProtectedPath, withoutHiddenDiffs } from "../../extension/tools/helpers"
 import { WorkspaceView } from "../../extension/tools/view"
 import { workspaceTools } from "../../extension/tools/workspace"
@@ -621,4 +622,19 @@ test("a bare TODO or internal identifier is refused by search and grep, while a 
   assert.match(inText.output, /src\/a\.ts/)
   const longSearch = await tools.run({ name: "search_workspace", args: { query: `note ${id}` } })
   assert.doesNotMatch(longSearch.output, /internal identifier/, "a query that only contains an identifier is not refused")
+})
+
+test("a git command through run_command is not intercepted, and the native tool's own reads stay allowed", async () => {
+  const root = repoWithHistory()
+  const asked: string[] = []
+  const tools = workspaceTools(root, [], { commands: { mode: "ask", run: async (command) => (asked.push(command), { ran: true, output: `ran ${command}`, exitCode: 0 }) } })
+  const throughShell = await tools.run({ name: "run_command", args: { command: "git log --oneline -1" } })
+  assert.ok(!throughShell.failed, throughShell.output)
+  assert.match(throughShell.output, /git log --oneline -1/, "the command goes through exactly as it was written")
+  assert.deepStrictEqual(asked, ["git log --oneline -1"], "nothing classified, redirected or refused it")
+  // Stage 7 adds no shell classifier and no run_command permission: a shell git names no Git request.
+  assert.deepStrictEqual(accessTargetsOf("run_command", { command: "git commit -m x" }, root), [], "no Git request is claimed for a shell command")
+  const throughGitTool = await tools.run({ name: "git", args: { args: "log -1 --format=%s" } })
+  assert.ok(!throughGitTool.failed, throughGitTool.output)
+  assert.match(throughGitTool.output, /stop tracking \.env/, "the read-only contract still answers for history")
 })

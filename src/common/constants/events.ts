@@ -25,6 +25,8 @@ export const EVENT_NAME = {
   twinnyGetContextWindow: "twinny-get-context-window",
   twinnyGetContextUsage: "twinny-get-context-usage",
   twinnyGetGitChanges: "twinny-get-git-changes",
+  /** The read-only Git status for this project: what is in force and where it came from. No credential value, and never the attribution opt-out. */
+  twinnyGitStatus: "twinny-git-status",
   twinnyGetModels: "twinny-get-models",
   twinnyGetWorkspaceContext: "twinny-workspace-context",
   twinnyGlobalContext: "twinny-global-context",

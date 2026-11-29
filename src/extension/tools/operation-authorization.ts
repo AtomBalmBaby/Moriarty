@@ -32,6 +32,13 @@ export interface GitCommitRequest { kind: "commit"; absolute: string; operationI
 export interface GitPushRequest { kind: "push"; absolute: string; operationId?: string; remote: string; branch: string; force: false }
 export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest
 
+/** What the host decided for one call before it runs - from the settings and the task restriction, never from what a model wrote. `publishes` is what an ordinary commit request does; `git/policy.ts` derives it. */
+export interface GitHostCallDecision {
+  publishes: boolean
+  /** Where the decision came from, so a refusal can name it. */
+  basis: string
+}
+
 /** Either kind of request one call can be approved for. */
 export type AuthorizedRequest = WriteRequest | GitOperationRequest
 
@@ -48,8 +55,8 @@ export const requestsFromTargets = (targets: readonly RequestedTarget[]): Author
   return requests
 }
 
-/** The typed request one `git` call names for itself, from the arguments as they were sent. A read names none. */
-export const gitRequestsForCall = (args: Record<string, unknown>, absolute: string): GitOperationRequest[] => {
+/** The requests one `git` call names for itself, from the arguments as they were sent. A read names none. When the host decided that an ordinary commit request also publishes, the send is approved as its own request of the same call, so a grant taken for the commit alone never carries it. */
+export const gitRequestsForCall = (args: Record<string, unknown>, absolute: string, decision?: GitHostCallDecision): GitOperationRequest[] => {
   const operation = typeof args.operation === "string" ? args.operation.trim() : ""
   if (operation === "prepare_commit") {
     const paths = (Array.isArray(args.paths) ? args.paths : []).filter((given): given is string => typeof given === "string").map(tidyGitPath).filter((path) => path !== "")
@@ -57,7 +64,8 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
   }
   if (operation === "commit") {
     const operationId = typeof args.operationId === "string" ? args.operationId.trim() : ""
-    return operationId === "" ? [] : [{ kind: "commit", absolute, operationId }]
+    if (operationId === "") return []
+    return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(args, absolute)] : [{ kind: "commit", absolute, operationId }]
   }
   if (operation === "push") return [pushRequestFromCall(args, absolute)]
   return []
@@ -81,6 +89,8 @@ interface Approved {
 interface WriteAuthorization {
   covers(requests: readonly AuthorizedRequest[], host: string): boolean
   take(requests: readonly AuthorizedRequest[], host: string): boolean
+  /** Whether one request is part of what this call's claim covered, after that claim happened. */
+  covered(request: AuthorizedRequest, host: string): boolean
 }
 
 /**
@@ -124,6 +134,7 @@ const matches = (approved: Approved, given: AuthorizedRequest): boolean => {
 export class OperationAuthorization implements WriteAuthorization {
   private open = true
   private readonly approved: readonly Approved[]
+  private claimed = false
 
   private constructor(
     readonly host: string,
@@ -161,8 +172,15 @@ export class OperationAuthorization implements WriteAuthorization {
   /** Spends the authorization when `requests` match exactly what it approved. */
   take(requests: readonly AuthorizedRequest[], host: string): boolean {
     if (!this.covers(requests, host)) return false
+    this.claimed = true
     this.open = false
     return true
+  }
+
+  /** Whether `request` is one of what this call's claim covered. Only valid after the claim, so a request the approval never covered cannot be run by a phase inside that call: a compound call claims once, at dispatch, and each phase is then checked against the whole set it was approved for. */
+  covered(request: AuthorizedRequest, host: string): boolean {
+    if (!this.claimed || host !== this.host) return false
+    return this.approved.some((item) => matches(item, request))
   }
 }
 
@@ -187,3 +205,11 @@ export const coversGitRequests = (authorization: unknown, requests: readonly Git
 /** As `coversGitRequests`, and spends the authorization on this call. */
 export const claimGitRequests = (authorization: unknown, requests: readonly GitOperationRequest[], host: string): boolean =>
   isIssued(authorization) && requests.length > 0 && requests.every(isGitRequest) && authorization.take(requests, host)
+
+/**
+ * Spends the authorization for one typed request, or answers for a phase of a call that already claimed the
+ * whole set it was approved for. A request outside that set is refused either way, so a compound call cannot
+ * run a send it was never approved for, and a single-request call is still spent by its own claim.
+ */
+export const claimGitRequestsForCall = (authorization: unknown, request: GitOperationRequest, host: string): boolean =>
+  isIssued(authorization) && (authorization.take([request], host) || authorization.covered(request, host))

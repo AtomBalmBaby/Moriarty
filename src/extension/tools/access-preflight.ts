@@ -12,7 +12,7 @@ import path from "path"
 import { gitCallIsReadOnly } from "../git/service"
 
 import { AccessClass, AccessGrant, AccessStore, canonicalPath, GrantLifetime, isFilesystemRoot, isWithin, makeGrant } from "./access-grants"
-import { AuthorizedRequest, GitOperationRequest, gitRequestsForCall, OperationAuthorization, WriteOperation } from "./operation-authorization"
+import { AuthorizedRequest, GitHostCallDecision, GitOperationRequest, gitRequestsForCall, OperationAuthorization, WriteOperation } from "./operation-authorization"
 import type { WorkspaceView } from "./view"
 
 /** A path a call needs, as the tool wrote it, how it is used, and whether the tool creates it (judged as `resolveNew` does). */
@@ -55,7 +55,7 @@ export interface AccessPreflight {
 export type AccessView = Pick<WorkspaceView, "outsideLexical" | "preauthorized" | "refusal">
 
 /** The paths a native tool call will use, and how. Tools whose `path` is a glob or a prefix are not listed. */
-export const accessTargetsOf = (tool: string, args: Record<string, unknown>, root?: string): AccessTarget[] => {
+export const accessTargetsOf = (tool: string, args: Record<string, unknown>, root?: string, decision?: GitHostCallDecision): AccessTarget[] => {
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : undefined)
   const pick = (access: AccessClass, key: string, operation?: WriteOperation): AccessTarget[] => {
     const target = text(args[key])
@@ -88,8 +88,13 @@ export const accessTargetsOf = (tool: string, args: Record<string, unknown>, roo
       // paths, or exact repository with exact operation id - and a read names none.
       const named = text(args.repository) ?? (root === undefined ? undefined : path.resolve(root))
       if (named === undefined) return []
-      const request = gitRequestsForCall(args, path.resolve(named))[0]
-      return [{ path: named, access: gitCallIsReadOnly(args) ? "read" : "write", ...(request === undefined ? {} : { git: request }) }]
+      /* Stage 7: what the call was approved for is what it can spend. When the host decided that an ordinary
+         commit request also publishes, the send is asked for as its own request of this call, so a grant taken
+         for the commit alone carries nothing. */
+      const access = gitCallIsReadOnly(args) ? "read" : "write"
+      const requests = gitRequestsForCall(args, path.resolve(named), decision)
+      if (requests.length === 0) return [{ path: named, access }]
+      return requests.map((request) => ({ path: named, access, git: request }))
     }
     default:
       return []
