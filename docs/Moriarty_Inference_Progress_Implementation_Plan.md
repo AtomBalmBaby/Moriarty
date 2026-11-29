@@ -536,6 +536,10 @@ All transcript disclosure chevrons are anchored to fixed right-edge slots:
 - Reasoning headers place the chevron 16 px from the right edge.
 - Task and reply-change disclosures use right-anchored chevron classes.
 
+Thought/reasoning copy is positioned 16 px left of the fixed right-edge
+chevron, reserving a distinct copy slot so copy and disclosure controls never
+overlap.
+
 ### Transcript copy and action presentation
 
 Status: implemented and verified.
@@ -561,7 +565,7 @@ toggle disclosure rows.
 - Final copy/action VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `bf895beaa618f07b2fb849f807b8737cf16b878a6ea6fe7bfc91a707d80fa536`
+  `c1659761b6bc5aa64f5f1b2beb50a3c77834a3ce4d856d1219807877152f121d`
 
 The final copy correction adds a complete tool-detail copy containing the tool
 name, status, summary, full arguments, full output, command and observation.

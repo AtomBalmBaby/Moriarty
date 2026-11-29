@@ -248,6 +248,10 @@
 }
 
 .reasoningCopy {
+  position: absolute;
+  right: 16px;
+  width: 22px;
+  flex: 0 0 22px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

@@ -69,6 +69,7 @@ test("context actions reserve space and nested hover does not reveal parent acti
   assert.match(reasoningStyles, /\.thinkingActions\s*\{[^}]*right: 0;/)
   assert.match(reasoningStyles, /\.reasoningChevron\s*\{[^}]*right: 0;/)
   assert.match(reasoningStyles, /\.reasoningCopy\s*\{[^}]*visibility: hidden;/)
+  assert.match(reasoningStyles, /\.reasoningCopy\s*\{[^}]*right: 16px;/)
   assert.match(reasoningStyles, /\.thinkingHeader:hover \.reasoningCopy/)
 
   const codeStyles = source("src/webview/styles/code-block.module.css")
