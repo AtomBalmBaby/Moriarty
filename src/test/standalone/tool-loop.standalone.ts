@@ -538,6 +538,53 @@ test("each inference request is capped at 6144 output tokens by default, and a u
   )
 })
 
+test("every tool-loop round emits its own prefill snapshot", async () => {
+  const root = workspace({ "a.ts": "export const a = 1\n" })
+  let call = 0
+  const progress: Array<{ requestId?: string; phase: string; processed?: number; total?: number }> = []
+  const client = {
+    id: "two-prefill-rounds",
+    chat(request: ChatRequest) {
+      void request
+      call++
+      return (async function* (): AsyncGenerator<ChatChunk> {
+        if (call === 1) {
+          yield {
+            content: "",
+            promptProgress: { processed: 512, total: 287921, cache: 287409, timeMs: 1000 },
+            toolCalls: [read("1", "a.ts")],
+            finishReason: "stop"
+          }
+        } else {
+          yield {
+            content: "Done.",
+            promptProgress: { processed: 288433, total: 288433, cache: 287921, timeMs: 1200 },
+            finishReason: "stop"
+          }
+        }
+      })()
+    }
+  } as unknown as InferenceClient
+
+  await collect(
+    withTools(client, workspaceTools(root), {
+      mode: "native",
+      onProgress: (snapshot) => progress.push({
+        requestId: snapshot.requestId,
+        phase: snapshot.phase,
+        processed: snapshot.processedPromptTokens,
+        total: snapshot.totalPromptTokens
+      })
+    }).chat(ask("Read a.ts."))
+  )
+
+  const prefilling = progress.filter((snapshot) => snapshot.phase === "prefilling")
+  assert.equal(prefilling.length >= 2, true)
+  assert.notEqual(prefilling[0].requestId, prefilling[1].requestId)
+  assert.equal(prefilling[0].processed, 512)
+  assert.equal(prefilling[1].processed, 288433)
+})
+
 test("a request gone silent is stopped, the stop is reported, and it is not retried", async () => {
   const requests: ChatRequest[] = []
   const stops: string[] = []

@@ -16,7 +16,6 @@ import { ToolStart, ToolStep } from "../tools/loop"
 /** The largest result the model is given back (see `planContext`), so a saved transcript keeps everything the model saw. */
 const MAX_SHOWN_OUTPUT = 100_000
 const MAX_SHOWN_ARG = 2000
-const MAX_ARG_IN_SUMMARY = 80
 /** What a running command has printed is shown as its tail, refreshed this often. */
 const MAX_LIVE_OUTPUT = 2000
 const LIVE_EVERY_MS = 250
@@ -31,8 +30,7 @@ const omitted = (text: string, limit: number) => Math.max(0, text.length - limit
 
 const firstArg = (args: Record<string, string>) => {
   const value = Object.values(args).find((v) => v.trim())?.trim() ?? ""
-  const line = value.split("\n")[0]
-  return line.length > MAX_ARG_IN_SUMMARY ? `${line.slice(0, MAX_ARG_IN_SUMMARY)}…` : line
+  return value.split("\n")[0]
 }
 
 /** What a call is doing, before it has a summary of its own. */

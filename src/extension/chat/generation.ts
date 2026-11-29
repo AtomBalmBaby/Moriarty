@@ -285,6 +285,7 @@ export class ChatGeneration {
               chunk.promptProgress.cache,
               chunk.promptProgress.timeMs
             )
+            emitProgress()
           }
           if (chunk.usage?.promptTokens) {
             interruptionMonitor?.recordPromptUsage(chunk.usage.promptTokens)

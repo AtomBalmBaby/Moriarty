@@ -801,3 +801,16 @@ chat requests created by the experimental interruption path:
 The mocked-stream and request-construction tests verify that the first request
 has no prefix marker, the synthetic continuation has the original boundary,
 and the wire body contains `strata_prefix` for a Strata-style provider only.
+
+### Repeated prefill rounds within one chat turn
+
+Prompt telemetry now emits a prefilling snapshot immediately after it is
+accepted, before the same SSE chunk can change the tracker to reasoning,
+response or tool-call activity. This applies to both the tool loop and direct
+generation. Each later tool-loop request calls `beginRequest` and emits a
+request-specific snapshot, so inter-tool ingestion is not represented only by
+the first request in the turn.
+
+The webview preserves the inference snapshot for a repeated `loading` event
+with the same operation ID. A new operation still clears the old snapshot, and
+the host resets progress deduplication at model-turn loading boundaries.

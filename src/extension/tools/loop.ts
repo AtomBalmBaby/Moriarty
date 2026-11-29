@@ -961,6 +961,7 @@ class ToolLoop {
                 processingRate: confirmed.processingRate
               })
             }
+            emitProgress()
           }
           if (typeof chunk.reasoning === "string" && chunk.reasoning) {
             monitor.activity("reasoning")

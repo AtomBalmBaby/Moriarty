@@ -483,7 +483,10 @@ export class Chat extends Base {
     // Initialize generation and context
     this._generation = new ChatGeneration(bridge, generations)
     this._lifecycle = new OperationLifecycle(
-      () => this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId }),
+      () => {
+        this._lastInferenceProgressSignature = undefined
+        this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
+      },
       (operationId, outcome) => this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
         operationId,
         cancelled: outcome === "cancelled" || this._generation.cancelled,
@@ -2529,6 +2532,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._steerable = !!view
     // Every model turn, including an automatic continuation after Feedback,
     // is generating from here on; the chat shows its tool steps while it does.
+    this._lastInferenceProgressSignature = undefined
     this._bridge.emit(EVENT_NAME.twinnyOnLoading, {
       continuation: execution.continuations,
       operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId

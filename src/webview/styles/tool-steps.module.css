@@ -18,8 +18,9 @@
 }
 
 .head {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px 16px;
+  grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
   gap: 0;
 }
@@ -47,11 +48,16 @@
 }
 
 .headActions {
-  width: 44px;
+  position: absolute;
+  z-index: 2;
+  right: 16px;
+  top: 0;
+  width: 66px;
   height: 22px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  background: var(--tw-bg);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -114,9 +120,10 @@
 .summary {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 12px;
 }
 
 /* Quieter than inline code in the reply: a step is a line of record, not prose. */

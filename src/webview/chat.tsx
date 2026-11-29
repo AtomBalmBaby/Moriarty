@@ -635,8 +635,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
     // A continuation of the same operation keeps its reasoning; a new operation starts with none.
     if (operationId === undefined || operationId !== activeOperationIdRef.current) reasoningRounds.clear()
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
+    const sameOperation = operationId !== undefined && operationId === activeOperationIdRef.current
     activeOperationIdRef.current = operationId
-    setInferenceProgress(undefined)
+    if (!sameOperation) setInferenceProgress(undefined)
     if (operationId) viewport.anchorOperation(operationId)
     dispatchOperation({ type: "started" })
   })
