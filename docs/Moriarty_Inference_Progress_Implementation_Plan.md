@@ -213,6 +213,23 @@ Status: implemented.
 - Unknown counters do not produce invented percentages.
 - ETA is presented as estimated and only shown with a positive known rate and
   remaining work.
+
+### Prefill status bar
+
+Status: implemented and verified.
+
+When provider progress has a known prefill percentage, the typing status line
+renders that same text over a horizontal progress bar. The bar uses a subdued
+theme-aware track and smooth width transitions driven only by existing
+`promptProgress` snapshots.
+
+The fill presentation is controlled by VS Code settings:
+
+- `twinny.prefillProgressFillColor`
+- `twinny.prefillProgressFillOpacity`
+
+The settings reload live through VS Code configuration change events. They do
+not require project config, polling or inference behavior changes.
 - Elapsed time remains secondary.
 - The existing task and verification status fragments remain present.
 - Long status text uses the existing flex-wrap chat status layout.
@@ -464,6 +481,23 @@ The tracker exposes `beginRequest(requestIdentity)`, clears previous counters,
 telemetry, rate, tool and reasoning state, and starts the new request's
 confirmed-progress clock.
 
+### Prefill status bar
+
+The prefill status is now a horizontal 18 px bar inside the existing typing
+line. It uses the existing provider telemetry percentage for smooth CSS width
+transitions and overlays the existing prefill text above the fill. The track
+is theme-aware and subdued, and the text keeps contrast with a subtle text
+shadow.
+
+Fill presentation is configured through VS Code `settings.json`:
+
+- `twinny.prefillProgressFillColor`
+- `twinny.prefillProgressFillOpacity`
+
+The settings default to
+`var(--vscode-progressBar-background)` and `0.32`, update without a reload,
+and do not alter inference behavior or polling.
+
 ### Chat window rendering fix
 
 The host bridge was receiving and logging progress snapshots, but the chat
@@ -708,7 +742,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `ef874390bdbe88381e62e51c53dc025a6f591570eb8cfd11b03d5acf324ec348`
+  `81c083d9f94af1f56b40066f06a5dbf1d5faec02f73e3c3645a9df1b150d4dd4`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

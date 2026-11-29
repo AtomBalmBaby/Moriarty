@@ -356,6 +356,11 @@ export interface InferenceProgressView {
   providerError?: string
 }
 
+export interface PrefillProgressConfig {
+  fillColor: string
+  fillOpacity: number
+}
+
 export interface ReplyMeta {
   model?: string
   /** The provider's label, or the teammate's machine for a team pool. */

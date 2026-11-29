@@ -2,7 +2,7 @@ import React, { memo } from "react"
 
 import { WorkspaceSearchReport } from "../common/messaging/protocol"
 import type { ChatRow } from "../common/reply-parts"
-import { ChatCompletionMessage, MentionType, ReplyChangesView, ToolStepView } from "../common/types"
+import { ChatCompletionMessage, MentionType, PrefillProgressConfig, ReplyChangesView, ToolStepView } from "../common/types"
 
 import { continuablePausedIndex, isPausedReply } from "./composer-operation"
 import Message from "./message"
@@ -23,6 +23,7 @@ interface MessageListProps {
   steps?: ToolStepView[]
   /** Inference, continuation and TODO state of the reply in progress. */
   activity?: TypingActivity
+  prefillProgressConfig?: PrefillProgressConfig
   isLoading: boolean
   handleDeleteMessage: (index: number) => void
   handleEditMessage: (
@@ -54,6 +55,7 @@ const MessageItem = memo(
     context,
     steps,
     activity,
+    prefillProgressConfig,
     isLoading,
     handleDeleteMessage,
     handleEditMessage,
@@ -68,7 +70,7 @@ const MessageItem = memo(
   }: MessageListProps) => {
     const { part } = row
     if (part.kind === "activity") {
-      return <TypingIndicator context={context} steps={steps} activity={activity} />
+      return <TypingIndicator context={context} steps={steps} activity={activity} prefillProgressConfig={prefillProgressConfig} />
     }
     // Rounds and steps that arrive before any text is written.
     if (row.live && !completion) {

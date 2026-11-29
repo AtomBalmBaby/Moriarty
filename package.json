@@ -1240,6 +1240,22 @@
           "markdownDescription": "Output tokens asked of the server for each model request. The default is `6144`; `0` keeps the server's own limit. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
           "scope": "machine"
         },
+        "twinny.prefillProgressFillColor": {
+          "order": 24,
+          "type": "string",
+          "default": "var(--vscode-progressBar-background)",
+          "markdownDescription": "CSS fill color used by the horizontal prefill progress bar in chat.",
+          "scope": "machine"
+        },
+        "twinny.prefillProgressFillOpacity": {
+          "order": 25,
+          "type": "number",
+          "default": 0.32,
+          "minimum": 0,
+          "maximum": 1,
+          "markdownDescription": "Opacity of the horizontal prefill progress fill, from `0` (transparent) to `1` (opaque).",
+          "scope": "machine"
+        },
         "twinny.chatToolsMaxReadLines": {
           "order": 20,
           "type": "number",

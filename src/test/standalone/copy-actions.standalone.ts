@@ -60,6 +60,32 @@ test("tool terminal and copy actions sit before a rightmost chevron", () => {
   assert.match(toolSteps, /className=\{styles\.detailCopy\}/)
 })
 
+test("prefill bar settings are VS Code configuration keys", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
+    contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown; minimum?: number; maximum?: number }> } }
+  }
+  const properties = manifest.contributes.configuration.properties
+  assert.equal(properties["twinny.prefillProgressFillColor"].type, "string")
+  assert.equal(properties["twinny.prefillProgressFillColor"].default, "var(--vscode-progressBar-background)")
+  assert.equal(properties["twinny.prefillProgressFillOpacity"].type, "number")
+  assert.equal(properties["twinny.prefillProgressFillOpacity"].default, 0.32)
+  assert.equal(properties["twinny.prefillProgressFillOpacity"].minimum, 0)
+  assert.equal(properties["twinny.prefillProgressFillOpacity"].maximum, 1)
+})
+
+test("prefill status renders as a smooth horizontal bar", () => {
+  const typing = source("src/webview/typing-indicator.tsx")
+  assert.match(typing, /className=\{styles\.prefillBar\}/)
+  assert.match(typing, /className=\{styles\.prefillFill\}/)
+  assert.match(typing, /width: `\$\{prefill\.percentage\}%`/)
+  assert.match(typing, /role="progressbar"/)
+
+  const styles = source("src/webview/styles/typing-indicator.module.css")
+  assert.match(styles, /\.prefillBar\s*\{[^}]*height: 18px;/)
+  assert.match(styles, /\.prefillFill\s*\{[^}]*transition: width 240ms ease-out;/)
+  assert.match(styles, /\.prefillText\s*\{[^}]*text-shadow:/)
+})
+
 test("context actions reserve space and nested hover does not reveal parent actions", () => {
   const messageStyles = source("src/webview/styles/message.module.css")
   assert.match(messageStyles, /\.rowHovered \.messageOptions/)

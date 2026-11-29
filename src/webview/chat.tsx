@@ -29,6 +29,7 @@ import {
   ImageAttachment,
   InferenceProgressView,
   MentionType,
+  PrefillProgressConfig,
   ReplyChangesView,
   TodoFeedbackStatus,
   TodoListSnapshot,
@@ -174,6 +175,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const chatDisabled = providersReady && !chatProvider
   const [completion, setCompletion] = useState<ChatCompletionMessage | null>()
   const [inferenceProgress, setInferenceProgress] = useState<InferenceProgressView>()
+  const [prefillProgressConfig, setPrefillProgressConfig] = useState<PrefillProgressConfig>({
+    fillColor: "var(--vscode-progressBar-background)",
+    fillOpacity: 0.32
+  })
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const { contextItems, removeContextItem } = useWorkspaceContext()
   const {
@@ -240,8 +245,30 @@ export const Chat = (props: ChatProps): JSX.Element => {
       .then((answer) => setPromptCompilerEnabled(answer?.value === true))
       .catch(() => undefined)
   }, [])
+  useEffect(() => {
+    bridge
+      .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillColor" })
+      .then(({ value }) => {
+        if (typeof value === "string") setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
+      })
+      .catch(() => undefined)
+    bridge
+      .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillOpacity" })
+      .then(({ value }) => {
+        if (typeof value === "number" && Number.isFinite(value)) {
+          setPrefillProgressConfig((current) => ({ ...current, fillOpacity: Math.max(0, Math.min(1, value)) }))
+        }
+      })
+      .catch(() => undefined)
+  }, [])
   useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
+    if (key === "prefillProgressFillColor" && typeof value === "string") {
+      setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
+    }
+    if (key === "prefillProgressFillOpacity" && typeof value === "number" && Number.isFinite(value)) {
+      setPrefillProgressConfig((current) => ({ ...current, fillOpacity: Math.max(0, Math.min(1, value)) }))
+    }
   })
   /** The explicit compilation of the draft, and what came of it. */
   const [compileState, setCompileState] = useState<
@@ -1732,6 +1759,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
         context={searchReport}
         steps={toolSteps}
         activity={typingActivity}
+        prefillProgressConfig={prefillProgressConfig}
         handleDeleteImage={handleDeleteImage}
         handleDeleteMessage={handleDeleteMessage}
         handleEditMessage={handleEditMessage}
@@ -1759,6 +1787,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
       searchReport,
       toolSteps,
       typingActivity,
+      prefillProgressConfig,
       handleDeleteImage,
       taskTitle,
       taskConversationId,
