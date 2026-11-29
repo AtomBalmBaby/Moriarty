@@ -1741,7 +1741,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
       completion,
       reasoning,
       steps: toolSteps,
-      pending: isLoading && !completion
+      pending: isLoading
     }),
     [messages, completion, reasoning, toolSteps, isLoading, inferenceProgress]
   )

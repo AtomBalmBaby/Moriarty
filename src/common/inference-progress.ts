@@ -1,4 +1,4 @@
-import type { InferenceProgressView } from "./types"
+import type { InferenceProgressView, LiveOperationStatusData } from "./types"
 
 export interface EffectivePrefillProgress {
   processed: number
@@ -120,4 +120,145 @@ export const formatInferenceProgressStatus = (
       : snapshot.phase === "failed"
         ? "Failed"
         : "Generating"
+}
+
+export const formatLiveElapsed = (elapsedMs: number): string => {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return ""
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+  return remainingSeconds ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`
+}
+
+export const formatLiveEta = (milliseconds: number): string | undefined => {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined
+  return etaLabel(milliseconds / 1000)
+}
+
+const inferenceIcon = (snapshot: InferenceProgressView): string => {
+  switch (snapshot.phase) {
+    case "prefilling":
+      return "codicon-database"
+    case "thinking":
+      return "codicon-brain"
+    case "generating-tool-call":
+      return "codicon-tools"
+    case "generating-response":
+      return "codicon-comment-discussion"
+    case "waiting-for-telemetry":
+      return "codicon-clock"
+    default:
+      return "codicon-loading"
+  }
+}
+
+/** Maps provider telemetry into the common live-operation presentation shape. */
+export const liveOperationStatusFromInference = (
+  snapshot: InferenceProgressView,
+  elapsedMs?: number,
+  additionalStatus?: readonly string[]
+): LiveOperationStatusData => {
+  const operationId = snapshot.requestId ?? snapshot.slotId ?? snapshot.providerId ?? "inference"
+  const base: LiveOperationStatusData = {
+    operationId,
+    kind: "processing",
+    icon: inferenceIcon(snapshot),
+    name: "Processing",
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(additionalStatus?.length ? { additionalStatus } : {})
+  }
+
+  if (snapshot.phase === "prefilling") {
+    const prefill = effectivePrefillProgress(snapshot)
+    const status: LiveOperationStatusData = {
+      ...base,
+      kind: "prefill",
+      name: "Prefill",
+      ...(prefill.total > 0
+        ? {
+            currentTokens: prefill.processed,
+            totalTokens: prefill.total,
+            progressPercentage: prefill.percentage
+          }
+        : {}),
+      ...(typeof snapshot.processingRate === "number" &&
+      Number.isFinite(snapshot.processingRate) &&
+      snapshot.processingRate > 0
+        ? { processingRate: snapshot.processingRate }
+        : {}),
+      ...(typeof snapshot.processingRate === "number" &&
+      snapshot.processingRate > 0 &&
+      prefill.total > prefill.processed
+        ? {
+            estimatedTimeRemainingMs:
+              ((prefill.total - prefill.processed) / snapshot.processingRate) * 1000
+          }
+        : {})
+    }
+    return status
+  }
+  if (snapshot.phase === "thinking") {
+    return {
+      ...base,
+      kind: "thinking",
+      name: "Thinking",
+      ...(countLabel(snapshot.reasoningTokens)
+        ? { currentTokens: snapshot.reasoningTokens }
+        : {}),
+      ...(typeof snapshot.processingRate === "number" &&
+      Number.isFinite(snapshot.processingRate) &&
+      snapshot.processingRate > 0
+        ? { processingRate: snapshot.processingRate }
+        : {})
+    }
+  }
+  if (snapshot.phase === "generating-response") {
+    return {
+      ...base,
+      kind: "response-generation",
+      name: "Generating",
+      ...(countLabel(snapshot.generatedOutputTokens)
+        ? { currentTokens: snapshot.generatedOutputTokens }
+        : {}),
+      ...(typeof snapshot.processingRate === "number" &&
+      Number.isFinite(snapshot.processingRate) &&
+      snapshot.processingRate > 0
+        ? { processingRate: snapshot.processingRate }
+        : {})
+    }
+  }
+  if (snapshot.phase === "generating-tool-call") {
+    return {
+      ...base,
+      kind: "tool-call-generation",
+      name: "Tool call",
+      ...(snapshot.toolCallName ? { description: snapshot.toolCallName } : {}),
+      ...(countLabel(snapshot.toolCallTokens)
+        ? { currentTokens: snapshot.toolCallTokens }
+        : {}),
+      ...(typeof snapshot.processingRate === "number" &&
+      Number.isFinite(snapshot.processingRate) &&
+      snapshot.processingRate > 0
+        ? { processingRate: snapshot.processingRate }
+        : {})
+    }
+  }
+  if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) {
+    return {
+      ...base,
+      kind: "waiting",
+      name: "Waiting",
+      description: "Waiting for model output",
+      icon: "codicon-clock"
+    }
+  }
+  if (snapshot.phase === "connecting" || snapshot.phase === "queued") {
+    return {
+      ...base,
+      kind: "processing",
+      name: snapshot.phase === "queued" ? "Queued" : "Connecting"
+    }
+  }
+  return base
 }

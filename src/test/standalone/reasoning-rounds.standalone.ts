@@ -166,18 +166,20 @@ test("the reply in progress keeps its round and step keys when it is saved", () 
     steps: [step("s1", 0, 2)],
     pending: true
   })
-  assert.deepEqual(kinds(pending.rows), ["message", "activity", "round", "steps"])
-  assert.equal(pending.rows[2].part.kind === "round" && pending.rows[2].part.active, true)
+  assert.deepEqual(kinds(pending.rows), ["message", "round", "steps", "activity"])
+  assert.equal(pending.rows[1].part.kind === "round" && pending.rows[1].part.active, true)
   assert.equal(pending.rows.every((row) => row.live === (row.part.kind !== "message")), true)
 
   const streaming = buildChatRows({
     messages: [{ id: "u1", role: "user", content: "hi" } as ChatCompletionMessage],
     completion: { role: "assistant", content: "" } as ChatCompletionMessage,
     reasoning,
-    steps: [step("s1", 0, 2)]
+    steps: [step("s1", 0, 2)],
+    pending: true
   })
-  assert.deepEqual(kinds(streaming.rows), ["message", "head", "round", "steps", "tail"])
-  assert.equal(streaming.rows.filter((row) => row.live).length, 4)
+  assert.deepEqual(kinds(streaming.rows), ["message", "head", "round", "steps", "tail", "activity"])
+  assert.equal(streaming.rows.at(-1)?.part.kind, "activity")
+  assert.equal(streaming.rows.filter((row) => row.live).length, 5)
 })
 
 test("an empty reply has no rows, and a streaming reply is anchored with its prompt", () => {

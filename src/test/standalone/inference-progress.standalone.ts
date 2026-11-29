@@ -2,7 +2,11 @@ import * as assert from "node:assert"
 import test from "node:test"
 
 import { API_PROVIDERS } from "../../common/constants"
-import { formatInferenceProgressStatus } from "../../common/inference-progress"
+import {
+  formatInferenceProgressStatus,
+  formatLiveElapsed,
+  liveOperationStatusFromInference
+} from "../../common/inference-progress"
 import { replyParts } from "../../common/reply-parts"
 import { getThinkingMessage } from "../../common/text"
 import type { TwinnyProvider } from "../../common/types"
@@ -420,6 +424,64 @@ test("chat status formats provider prefill without inventing unknown totals", ()
     completion: "active"
   }, 1000)
   assert.equal(unknown, "Waiting for model output · Provider progress unavailable")
+})
+
+test("unified live status maps real telemetry and omits unavailable fields", () => {
+  const prefill = liveOperationStatusFromInference({
+    requestId: "request-prefill",
+    phase: "prefilling",
+    processedPromptTokens: 5632,
+    totalPromptTokens: 11877,
+    cachedPromptTokens: 0,
+    processingRate: 307.9,
+    lastConfirmedProgressMs: 1000,
+    lastProviderCommunicationMs: 1000,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active"
+  }, 42_000)
+  assert.equal(prefill.operationId, "request-prefill")
+  assert.equal(prefill.kind, "prefill")
+  assert.equal(prefill.icon, "codicon-database")
+  assert.equal(prefill.currentTokens, 5632)
+  assert.equal(prefill.totalTokens, 11877)
+  assert.equal(prefill.processingRate, 307.9)
+  assert.ok(prefill.progressPercentage !== undefined)
+  assert.ok(prefill.estimatedTimeRemainingMs !== undefined)
+  assert.equal(formatLiveElapsed(prefill.elapsedMs ?? 0), "42s")
+
+  const thinking = liveOperationStatusFromInference({
+    requestId: "request-thinking",
+    phase: "thinking",
+    reasoningTokens: 245,
+    processingRate: 18.5,
+    lastConfirmedProgressMs: 1000,
+    lastProviderCommunicationMs: 1000,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active"
+  })
+  assert.equal(thinking.kind, "thinking")
+  assert.equal(thinking.icon, "codicon-brain")
+  assert.equal(thinking.currentTokens, 245)
+  assert.equal(thinking.totalTokens, undefined)
+  assert.equal(thinking.progressPercentage, undefined)
+
+  const unknown = liveOperationStatusFromInference({
+    requestId: "request-waiting",
+    phase: "waiting-for-telemetry",
+    lastConfirmedProgressMs: 0,
+    lastProviderCommunicationMs: 0,
+    telemetryAvailable: false,
+    telemetryFresh: false,
+    completion: "active"
+  })
+  assert.equal(unknown.kind, "waiting")
+  assert.equal(unknown.icon, "codicon-clock")
+  assert.equal(unknown.currentTokens, undefined)
+  assert.equal(unknown.totalTokens, undefined)
+  assert.equal(unknown.progressPercentage, undefined)
+  assert.equal(unknown.processingRate, undefined)
 })
 
 test("ETA uses stable seconds, minutes and hours instead of coarse upward estimates", () => {

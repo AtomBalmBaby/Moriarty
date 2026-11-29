@@ -92,17 +92,22 @@ test("later tool rounds preserve and emit prefill before fallback activity", () 
   assert.match(generation, /if \(chunk\.promptProgress\)\s*\{[\s\S]*?emitProgress\(\)[\s\S]*?if \(chunk\.toolCalls/)
 })
 
-test("prefill status renders as a smooth horizontal bar", () => {
+test("one live operation status renders prefill and all fallback operations", () => {
   const typing = source("src/webview/typing-indicator.tsx")
-  assert.match(typing, /className=\{styles\.prefillBar\}/)
-  assert.match(typing, /className=\{styles\.prefillFill\}/)
-  assert.match(typing, /width: `\$\{prefill\.percentage\}%`/)
-  assert.match(typing, /role="progressbar"/)
+  assert.match(typing, /liveOperationStatusFromInference/)
+  assert.match(typing, /LiveOperationStatus/)
+  assert.doesNotMatch(typing, /className=\{styles\.prefillBar\}/)
 
-  const styles = source("src/webview/styles/typing-indicator.module.css")
-  assert.match(styles, /\.prefillBar\s*\{[^}]*height: 18px;/)
-  assert.match(styles, /\.prefillFill\s*\{[^}]*transition: width 240ms ease-out;/)
-  assert.match(styles, /\.prefillText\s*\{[^}]*text-shadow:/)
+  const status = source("src/webview/live-operation-status.tsx")
+  assert.match(status, /LiveOperationStatusData/)
+  assert.match(status, /role="progressbar"/)
+  assert.match(status, /backgroundColor: config\.fillColor/)
+  assert.match(status, /opacity: config\.fillOpacity/)
+
+  const styles = source("src/webview/styles/live-operation-status.module.css")
+  assert.match(styles, /\.progressBar\s*\{[^}]*height: 18px;/)
+  assert.match(styles, /\.progressFill\s*\{[^}]*transition: width 240ms ease-out;/)
+  assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
 })
 
 test("context actions reserve space and nested hover does not reveal parent actions", () => {

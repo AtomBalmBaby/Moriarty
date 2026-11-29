@@ -333,6 +333,36 @@ export type InferencePhase =
   | "cancelled"
   | "failed"
 
+export type LiveOperationKind =
+  | "prefill"
+  | "thinking"
+  | "response-generation"
+  | "tool-call-generation"
+  | "tool-execution"
+  | "context-compaction"
+  | "waiting"
+  | "processing"
+
+/**
+ * Presentation data for one live chat operation. Optional fields are omitted
+ * unless the operation supplies real telemetry or lifecycle information.
+ */
+export interface LiveOperationStatusData {
+  operationId: string
+  kind: LiveOperationKind
+  /** A Codicon class name or icon name; the widget adds the `codicon` base class. */
+  icon: string
+  name: string
+  description?: string
+  elapsedMs?: number
+  currentTokens?: number
+  totalTokens?: number
+  processingRate?: number
+  progressPercentage?: number
+  estimatedTimeRemainingMs?: number
+  additionalStatus?: readonly string[]
+}
+
 /** Live inference status sent to the chat. Historical reply metadata never uses this shape. */
 export interface InferenceProgressView {
   requestId?: string
