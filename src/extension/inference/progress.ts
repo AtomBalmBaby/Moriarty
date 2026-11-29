@@ -111,6 +111,27 @@ export class InferenceProgressTracker {
     this.phase = "connecting"
   }
 
+  beginRequest(requestIdentity: InferenceProgressIdentity): void {
+    Object.assign(this.identity, requestIdentity)
+    this.phase = "connecting"
+    this.processedPromptTokens = undefined
+    this.totalPromptTokens = undefined
+    this.cachedPromptTokens = undefined
+    this.reasoningTokens = undefined
+    this.generatedOutputTokens = undefined
+    this.toolCallTokens = undefined
+    this.toolCallName = undefined
+    this.processingRate = undefined
+    this.completion = "active"
+    this.providerFailure = undefined
+    this.previousPromptTimeMs = undefined
+    this.previousEffectivePromptProcessed = undefined
+    this.previousEffectivePromptTimeMs = undefined
+    this.telemetryAvailable = false
+    this.lastConfirmedProgressMs = this.clock()
+    this.lastProviderCommunicationMs = this.clock()
+  }
+
   setPhase(phase: InferencePhase): boolean {
     if (this.phase === phase) return false
     const previous = this.phase

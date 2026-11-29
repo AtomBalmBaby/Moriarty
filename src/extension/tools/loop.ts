@@ -20,6 +20,13 @@ import { API_PROVIDERS, ASSISTANT, DEFAULT_AGENT_STEPS, OPEN_AI_COMPATIBLE_PROVI
 import { logger } from "../../common/logger"
 import { HOSTED_PROVIDERS } from "../../common/provider-validation"
 import type { ToolResultIntegrity } from "../../common/types"
+import {
+  CooperativeReasoningInterrupt,
+  CooperativeReasoningMonitor,
+  DEFAULT_REASONING_INTERRUPTION_CONFIG,
+  ReasoningInterruptionConfig,
+  ReasoningInterruptionMetrics
+} from "../chat/reasoning-interruption"
 import { diagnosticEvent } from "../diagnostics"
 import {
   ChatChunk,
@@ -335,6 +342,10 @@ export interface ToolLoopOptions {
   onGenerationStop?(stop: GenerationStopped): void
   /** Live provider-independent inference progress for chat status and watchdog reporting. */
   onProgress?(progress: InferenceProgressSnapshot): void
+  /** Live cooperative reasoning interruption settings from the project config. */
+  reasoningInterruption?(): ReasoningInterruptionConfig
+  /** Experiment metrics whenever a reasoning interruption is dispatched or a continuation settles. */
+  onReasoningInterruption?(metrics: ReasoningInterruptionMetrics): void
   /**
    * Called when the reply ends, however it ends, with the calls made and
    * what they returned, cut to size: kept with the reply so the next turn
@@ -763,7 +774,15 @@ class ToolLoop {
     let settled = false
     let requestSequence = 0
     let providerRetries = 0
+    const interruptionMonitor = new CooperativeReasoningMonitor(
+      this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG,
+      Date.now
+    )
     const operationId = options?.trace?.operationId ?? this._logicalRequestId
+    const tracker = new InferenceProgressTracker({
+      providerId: this._options.provider,
+      modelId: request.model
+    }, Date.now)
     for (let step = 0; ; step++) {
       if (outer?.aborted) {
         inferenceEvent("request.cancelled_before_dispatch", {
@@ -775,6 +794,10 @@ class ToolLoop {
         }, "warn")
         throw cancelled(outer.reason)
       }
+      interruptionMonitor.updateConfig(
+        this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+      )
+      if (step > 0 && !interruptionMonitor.inContinuation()) interruptionMonitor.beginOpportunity()
       if (step > 0) this.steer()
       const last = settled || this._stuck || step >= maxSteps
       const native = this._mode === "native"
@@ -830,11 +853,11 @@ class ToolLoop {
       else outer?.addEventListener("abort", forward, { once: true })
 
       const limits = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
-      const tracker = new InferenceProgressTracker({
+      tracker.beginRequest({
         requestId,
         providerId: this._options.provider,
         modelId: request.model
-      }, Date.now)
+      })
       logger.info(
         `Chat inference limits · request=${requestId} · maxDuration=${
           limits.maxDurationSeconds === 0 ? "disabled" : `${limits.maxDurationSeconds}s`
@@ -894,8 +917,17 @@ class ToolLoop {
         )
         for await (const chunk of chunks) {
           tracker.communicate()
+          interruptionMonitor.updateConfig(
+            this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+          )
           if (chunk.promptProgress) {
             const progressChanged = monitor.progress(
+              chunk.promptProgress.processed,
+              chunk.promptProgress.total,
+              chunk.promptProgress.cache,
+              chunk.promptProgress.timeMs
+            )
+            interruptionMonitor.recordPrefill(
               chunk.promptProgress.processed,
               chunk.promptProgress.total,
               chunk.promptProgress.cache,
@@ -923,19 +955,27 @@ class ToolLoop {
           }
           if (chunk.content) {
             monitor.activity("response")
+            interruptionMonitor.recordContinuationContent(chunk.content)
+            interruptionMonitor.protectToolOrResponse()
           }
           if (chunk.toolCalls?.length) {
             const first = chunk.toolCalls[0]
             tracker.recordToolCall(first?.name)
             monitor.activity("tool-call", first?.name)
+            interruptionMonitor.protectToolOrResponse()
           }
           if (chunk.usage) {
             tracker.recordUsage(chunk.usage.completionTokens)
+            if (chunk.usage.promptTokens) {
+              interruptionMonitor.recordPromptUsage(chunk.usage.promptTokens)
+            }
           }
           emitProgress()
           reply.text += chunk.content
           if (typeof chunk.reasoning === "string" && chunk.reasoning) {
             reply.reasoning += chunk.reasoning
+            interruptionMonitor.recordContinuationReasoning(chunk.reasoning)
+            const interruption = interruptionMonitor.observeReasoning(chunk.reasoning)
             diagnosticEvent("thinking", "provider.reasoning.delta", {
               operationId,
               requestId,
@@ -943,6 +983,10 @@ class ToolLoop {
             }, { delta: chunk.reasoning })
             // Passed on as it arrives, so the chat can show the thinking while it happens.
             yield { content: "", reasoning: chunk.reasoning, reasoningStep: step }
+            if (interruption.kind === "dispatch") {
+              this._options.onReasoningInterruption?.(interruption.metrics)
+              throw new CooperativeReasoningInterrupt()
+            }
           }
           if (chunk.content) diagnosticEvent("transport", "provider.assistant.delta", {
             operationId,
@@ -988,6 +1032,45 @@ class ToolLoop {
         }
         providerRetries = 0
       } catch (error) {
+        if (error instanceof CooperativeReasoningInterrupt) {
+          const config = this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+          if (config.uninterruptedSeconds > 0) {
+            const accumulated = reply.reasoning.trim()
+            if (accumulated) {
+              this._messages.push({
+                role: "assistant",
+                content: "",
+                reasoning: accumulated,
+                reasoning_content: accumulated
+              } as ChatMessage)
+            }
+            this._messages.push({ role: "user", content: config.prompt })
+          }
+          const metrics = interruptionMonitor.metrics()
+          this._options.onReasoningInterruption?.(metrics)
+          diagnosticEvent("thinking", "cooperative_reasoning_interruption", {
+            operationId,
+            requestId,
+            step: step + 1
+          }, {
+            reasoningDurationMs: metrics.reasoningDurationMs,
+            naturalBoundaryWaitMs: metrics.naturalBoundaryWaitMs,
+            promptTokensBefore: metrics.promptTokensBefore,
+            promptTokensAfter: metrics.promptTokensAfter,
+            cachedPromptTokensBefore: metrics.cachedPromptTokensBefore,
+            cachedPromptTokensAfter: metrics.cachedPromptTokensAfter,
+            newlyProcessedPromptTokensBefore: metrics.newlyProcessedPromptTokensBefore,
+            newlyProcessedPromptTokensAfter: metrics.newlyProcessedPromptTokensAfter,
+            additionalPrefillMs: metrics.additionalPrefillMs,
+            reasoningResumesCoherently: metrics.reasoningResumesCoherently,
+            commentaryProduced: metrics.commentaryProduced,
+            dispatched: metrics.dispatched,
+            cancelled: metrics.cancelled
+          })
+          interruptionMonitor.beginContinuation()
+          step--
+          continue
+        }
         if (outer?.aborted) {
           tracker.cancel()
           emitProgress()

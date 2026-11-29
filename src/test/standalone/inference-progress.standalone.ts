@@ -288,6 +288,32 @@ test("stale and out-of-order telemetry are ignored", () => {
   assert.equal(tracker.snapshot().processedPromptTokens, 100)
 })
 
+test("beginning a later tool-loop request restarts prompt progress for that round", () => {
+  let now = 1000
+  const tracker = new InferenceProgressTracker({
+    requestId: "request-1",
+    providerId: "strata",
+    modelId: "model-a"
+  }, () => now)
+  tracker.applyPromptProgress({ processed: 1000, total: 5000, cached: 100, timeMs: 5000 })
+  assert.equal(tracker.snapshot().phase, "prefilling")
+
+  now = 6000
+  tracker.beginRequest({
+    requestId: "request-2",
+    providerId: "strata",
+    modelId: "model-a"
+  })
+  assert.equal(tracker.snapshot().phase, "connecting")
+  assert.equal(tracker.snapshot().processedPromptTokens, undefined)
+  assert.equal(tracker.snapshot().requestId, "request-2")
+
+  tracker.applyPromptProgress({ processed: 512, total: 6052, cached: 0, timeMs: 1734 })
+  assert.equal(tracker.snapshot().phase, "prefilling")
+  assert.equal(tracker.snapshot().processedPromptTokens, 512)
+  assert.equal(tracker.snapshot().totalPromptTokens, 6052)
+})
+
 test("legitimate prompt counter resets are accepted after a provider round", () => {
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "reset" }, () => now)
