@@ -36,8 +36,10 @@ export const writeAgentsSetting = async (value: unknown, target: vscode.Configur
     : target === vscode.ConfigurationTarget.Workspace
       ? startup?.workspaceValue
       : startup?.workspaceFolderValue
+  const effective = configuration.get<string>(AGENT_STARTUP_SELECTION_SETTING)
   await configuration.update("agents", value, target)
-  if (explicit !== undefined) await configuration.update(AGENT_STARTUP_SELECTION_SETTING, explicit, target)
+  const preserved = explicit ?? effective
+  if (preserved !== undefined) await configuration.update(AGENT_STARTUP_SELECTION_SETTING, preserved, target)
 }
 
 interface ResolvedAgent {

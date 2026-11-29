@@ -72,6 +72,8 @@ export interface StagedEntry {
   digest?: string
   /** Why this path was allowed into the commit, said so a later reading can check it. */
   basis: string
+  /** An authorship statement the host stated outright for this call. */
+  explicit?: boolean
 }
 
 /** One prepared commit, as §10.1 records it. No credential and no raw patch is held here. */

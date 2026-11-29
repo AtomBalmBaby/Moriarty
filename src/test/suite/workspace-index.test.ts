@@ -16,6 +16,7 @@ import { projectTodoStorageOf } from "../../extension/todos/project-home"
 import { currentProjectTodoStorage } from "../../extension/todos/project-storage"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository } from "../../extension/todos/repository"
 import { toPosixPath } from "../../extension/todos/source-roots"
+import { GIT_SCHEMA_VERSION } from "../../extension/todos/sqlite"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { WorkspaceView } from "../../extension/tools/view"
 import { workspaceTools } from "../../extension/tools/workspace"
@@ -325,7 +326,7 @@ suite("Persistent workspace intelligence index", () => {
     }
   })
 
-  test("the index lives in the project database: after rebuild the file holds indexed documents and PRAGMA user_version is 21", async function () {
+  test("the index lives in the project database: after rebuild the file holds indexed documents and PRAGMA user_version is the migrated version", async function () {
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -336,9 +337,10 @@ suite("Persistent workspace intelligence index", () => {
     index.dispose()
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
     try {
-      assert.equal(database.pragma("user_version", { simple: true }), 21, "the schema version belongs to todos/sqlite.ts")
+      assert.equal(database.pragma("user_version", { simple: true }), GIT_SCHEMA_VERSION, "the schema version belongs to todos/sqlite.ts")
       const tables = new Set((database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name))
       assert.ok(tables.has("documents") && tables.has("todo_items"), "one database holds both table groups")
+      assert.ok(tables.has("git_sessions") && tables.has("git_operations"), "and the additive Git tables are part of the same inventory")
       assert.ok((database.prepare("SELECT COUNT(*) AS n FROM documents").get() as { n: number }).n > 0, "the rebuilt file holds indexed documents")
     } finally {
       database.close()

@@ -54,7 +54,7 @@ import { claimWrites, coversWrites, type OperationAuthorization, type WriteOpera
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
 
-import { changesBetween, MAX_COMMAND_CHANGES, snapshotTree, TreeSnapshot } from "./command-snapshot"
+import { changesBetween, MAX_COMMAND_CHANGES, snapshotTree, TreeChange, TreeSnapshot } from "./command-snapshot"
 import { forbiddenDeleteReason } from "./execution-reconciliation"
 import { ReplyChanges } from "./reply-changes"
 import {
@@ -1372,6 +1372,7 @@ export const terminalCommands = (
      */
     changes?: Pick<ReplyChanges, "touchWith" | "hold">
     visible?: (file: string) => boolean
+    ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
   } = {}
 ): CommandSink => ({
   get mode() {
@@ -1424,7 +1425,7 @@ export const terminalCommands = (
       signal?.removeEventListener("abort", follow)
       options.lifetime?.removeEventListener("abort", follow)
       if (before && options.changes) {
-        await options.changes.hold(keepCommandChanges(before, cwd, command, options.changes, options.visible))
+        await options.changes.hold(keepCommandChanges(before, cwd, command, options.changes, options.visible, options.ownership))
       }
     }
   }
@@ -1436,7 +1437,8 @@ const keepCommandChanges = async (
   cwd: string,
   command: string,
   changes: Pick<ReplyChanges, "touchWith">,
-  visible: (file: string) => boolean = () => true
+  visible: (file: string) => boolean = () => true,
+  ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
 ) => {
   const started = Date.now()
   const after = await snapshotTree(cwd)
@@ -1447,6 +1449,7 @@ const keepCommandChanges = async (
     logger.warn(`Chat command changed more than ${MAX_COMMAND_CHANGES} files; they are not listed for undo: ${command}`)
     return
   }
+  ownership?.(before, after, changed)
   const shown = changed.filter((change) => visible(change.file))
   for (const change of shown) changes.touchWith(change.file, change.before)
   logger.info(

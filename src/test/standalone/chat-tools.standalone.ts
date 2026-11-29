@@ -660,6 +660,19 @@ test("ToolSteps shows each call as it starts and ends, and holds a command for R
   assert.deepStrictEqual(steps.steps, [])
 })
 
+test("ToolSteps registers the approval resolver before a waiting update can answer immediately", async () => {
+  const steps = new ToolSteps((all) => {
+    const waiting = all.find((step) => step.status === "waiting")
+    if (waiting) steps.answer(waiting.id, true)
+  })
+  steps.start({ id: "immediate", name: "run_command", args: { command: "npm test" } })
+  const answer = await Promise.race([
+    steps.approve("npm test"),
+    new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 100))
+  ])
+  assert.strictEqual(answer, true, "an immediate response is resolved through the registered approval")
+})
+
 test("a running command can be stopped on its own: its step says stopped and the model is told", async () => {
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}:${s.stoppable ? "stop" : "-"}`)))

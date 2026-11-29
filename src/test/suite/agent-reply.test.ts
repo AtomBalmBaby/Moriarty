@@ -1212,8 +1212,10 @@ suite("Agent reply, end to end", function () {
     const closeWorkspace = await openWorkspace(root)
     const settings = vscode.workspace.getConfiguration("twinny")
     const previousAgents = settings.inspect("agents")?.globalValue
+    const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousBaseMode = settings.inspect("chatBaseInstructionsMode")?.globalValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
     const model = new ScriptedModel(["Done.", "Done.", "Done.", "Done."])
     const providerKind = "llamacpp"
     const previousAdapter = providerRegistry.get(providerKind)
@@ -1246,12 +1248,15 @@ suite("Agent reply, end to end", function () {
     }
 
     try {
+      await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+      await settings.update("agents", undefined, vscode.ConfigurationTarget.Workspace)
+      await settings.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await settings.update("agents", {
         autoDiscover: false,
         definitions: [{ id: "test-plan-profile", path: profilePath, enabled: true }],
         searchPaths: [],
         excludedPaths: []
-      }, vscode.ConfigurationTarget.Global)
+      }, vscode.ConfigurationTarget.Workspace)
       await settings.update("chatToolsMcpServers", {}, vscode.ConfigurationTarget.Global)
 
       await settings.update("chatBaseInstructionsMode", "default", vscode.ConfigurationTarget.Global)
@@ -1276,6 +1281,8 @@ suite("Agent reply, end to end", function () {
       assert.match(notice ?? "", /Available alternatives: .*read_file/)
     } finally {
       chat.dispose()
+      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await settings.update("agents", previousWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", previousAgents, vscode.ConfigurationTarget.Global)
       await settings.update("chatBaseInstructionsMode", previousBaseMode, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", previousMcpServers, vscode.ConfigurationTarget.Global)
@@ -1321,7 +1328,9 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
 
     const settings = vscode.workspace.getConfiguration("twinny")
     const previousAgents = settings.inspect("agents")?.globalValue
+    const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
 
     const writeProfile = (frontmatter: string) => {
       fs.writeFileSync(profilePath, `---\nname: Plan\n${frontmatter}user-invocable: true\n---\n\nPlan the requested audit.\n`)
@@ -1337,9 +1346,12 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
           definitions: [{ id: "test-plan-override", path: profilePath, enabled: true }],
           ignoreAgentToolRestrictions: ignoreRestrictions
         },
-        vscode.ConfigurationTarget.Global
+        vscode.ConfigurationTarget.Workspace
       )
       writeProfile(frontmatter)
+      const registered = await new AgentRegistry(context).list()
+      const profile = registered.find((item) => item.id === "test-plan-override")
+      assert.ok(profile?.valid, `temporary override profile should register: ${JSON.stringify(registered)}`)
       await chat.completion([{ role: "user", content: "Audit the project." } as ChatCompletionMessage], [], "test-plan-override")
       return model.requests.at(-1)!
     }
@@ -1348,6 +1360,8 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
       bridgeMessages.map(({ data }) => String(data ?? "")).filter((message) => message.includes("Ignored the agent profile's tool restrictions"))
 
     try {
+      await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+      await settings.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", {}, vscode.ConfigurationTarget.Global)
 
       // Override off: the profile's declaration still restricts the tools.
@@ -1416,9 +1430,11 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
       }
 
       // The setting round-trips through the configuration system.
-      assert.strictEqual((settings.inspect("agents")?.globalValue as { ignoreAgentToolRestrictions?: boolean } | undefined)?.ignoreAgentToolRestrictions, false)
+      assert.strictEqual((settings.inspect("agents")?.workspaceValue as { ignoreAgentToolRestrictions?: boolean } | undefined)?.ignoreAgentToolRestrictions, false)
     } finally {
       chat.dispose()
+      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await settings.update("agents", previousWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", previousAgents, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", previousMcpServers, vscode.ConfigurationTarget.Global)
       providerRegistry.unregister("scripted-agent")
@@ -3541,7 +3557,7 @@ suite("Read-file acceptance, production controller", function () {
         })
         assert.equal(counts.runs, 2, "the untracked edit reaches the editor")
         assert.equal(await bufferOf(workspace), "export const fourth = true\n", "the target is changed by the valid untracked edit")
-        assert.deepEqual(await statusesOf(workspace), ["diverged"], "the old diverged evidence remains auditable")
+        assert.deepEqual(await statusesOf(workspace), ["diverged", "succeeded"], "the old diverged evidence remains auditable beside the fresh successful edit")
         assert.equal(JSON.stringify(untracked.agent.requests).includes("another conversation of this project"), false)
       })
     })
@@ -3718,7 +3734,83 @@ suite("Read-file acceptance, production controller", function () {
       })
     })
   })
-})
+  test("dispatches a git read, an approved commit and a denied send through the real agent turn", async () => {
+    await withWorkspace(async (workspace) => {
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: workspace.root, stdio: "pipe" }).toString()
+      git("init", "-q")
+      git("config", "user.name", "T")
+      git("config", "user.email", "t@example.com")
+      git("add", ".")
+      git("commit", "-qm", "first")
+      const remote = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-acceptance-remote-"))
+      const created = git("init", "--bare", remote)
+      assert.ok(fs.existsSync(path.join(remote, "HEAD")), `the scratch bare remote was not created: git init said ${created || "nothing"} at ${remote}`)
+      // The Moriarty email is resolved at execution time, so this scratch project supplies one.
+      fs.writeFileSync(path.join(workspace.root, ".twinny", "config.json"), JSON.stringify({ git: { identity: { email: "moriarty@example.com" } } }))
+      const branch = git("rev-parse", "--abbrev-ref", "HEAD").trim()
+      git("push", "-q", remote, `${branch}:refs/heads/${branch}`)
+      const pushedAt = git("rev-parse", `refs/heads/${branch}`).trim()
+      const conversationId = "git-dispatch-turn"
+      const scope = { projectFingerprint: workspace.projectFingerprint, conversationId, writer: conversationId }
+      const asked: string[] = []
+      const total = 6
+      const replies: Array<string | Error> = [
+        call("git", { operation: "status" }),
+        await replaceLineCall("src/tools.ts", toolsSource, "export const readFile", "export const readFileNow"),
+        call("git", { operation: "prepare_commit", paths: ["src/tools.ts"], message: "the change this session made" }),
+        "filled-by-the-turn-commit",
+        "filled-by-the-turn-push",
+        "The read, the approved commit and the denied send are recorded."
+      ]
+      let repository: TodoRepository | undefined
+      const hold = async () => {
+        if (repository === undefined) return
+        const stored = await repository.gitStore(scope).listOperations({ limit: 20 })
+        const prepared = stored.find((row) => row.kind === "commit")
+        if (prepared === undefined) return
+        const consumed = total - replies.length
+        for (const slot of [3, 4]) {
+          const position = slot - consumed
+          if (position < 0 || position >= replies.length) continue
+          if (!String(replies[position]).includes("filled-by-the-turn")) continue
+          replies[position] = call("git", { operation: slot === 3 ? "commit" : "push", operationId: prepared.id })
+        }
+      }
+      try {
+        const turn = await runTurn(workspace, {
+          conversationId,
+          planReply: JSON.stringify({ track: false, plan: null }),
+          replies,
+          hold,
+          onRepository: (value) => { repository = value },
+          onWaiting: (step, chat) => {
+            const detail = step.command ?? ""
+            asked.push(detail)
+            chat.answerToolApproval(step.id, !detail.includes("git push"))
+          }
+        })
+        const given = turn.agent.requests.map((request) => JSON.stringify(request.messages[request.messages.length - 1]))
+        assert.ok(asked.some((line) => line.includes("git commit")), `the host was asked for the commit as a request of its own: ${JSON.stringify(asked)}; what the turn served instead: ${given.join(" || ")}`)
+        assert.ok(asked.some((line) => line.includes("git push")), `and asked again for the send, which no earlier answer covers: ${JSON.stringify(asked)}`)
+        assert.ok(given.some((message) => message.includes("src/tools.ts")), "the status read comes back as the repository names it")
+        assert.ok(given.some((message) => /refused|denied|approval/.test(message)), "the send answers with the denial the host gave it")
+        const rows = await queryRows(workspace, "SELECT kind, state FROM git_operations ORDER BY id")
+        const commitRow = rows.find((row) => row.kind === "commit")
+        assert.ok(commitRow !== undefined, `the operation the model ran is the project's record: ${JSON.stringify(rows)}`)
+        assert.equal(commitRow?.state, "succeeded", `the approved commit settled on its own record: ${JSON.stringify(commitRow)}`)
+        const sendRows = rows.filter((row) => row.kind === "push")
+        assert.ok(sendRows.length === 0 || sendRows.some((row) => row.state !== "succeeded"), `the denied send is recorded as refused, never as done: ${JSON.stringify(sendRows)}`)
+        assert.equal(git("log", "--format=%H").trim().split("\n").length, 2, "exactly the commit the approved call made")
+        assert.match(git("log", "--format=%an <%ae>").trim(), /^Moriarty </, "the session's own work is authored by the session")
+        assert.equal(git("rev-parse", `refs/heads/${branch}`).trim(), git("log", "--format=%H").trim().split("\n")[0], "the branch moved to that commit")
+        assert.equal(execFileSync("git", ["-c", "safe.bareRepository=all", "rev-parse", `refs/heads/${branch}`], { cwd: remote, stdio: "pipe" }).toString().trim(), pushedAt, "and the denied send left the remote exactly as it was")
+      } finally {
+        fs.rmSync(remote, { recursive: true, force: true })
+      }
+    })
+  })
+  })
+
 
 suite("Stage 12: the host hands the boundary the repository owns the document the editor has open", function () {
   this.timeout(60000)

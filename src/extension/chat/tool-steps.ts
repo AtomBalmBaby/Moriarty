@@ -194,19 +194,19 @@ export class ToolSteps {
   ): Promise<boolean> {
     const step = [...this._steps].reverse().find((s) => s.status === "running")
     if (!step) return Promise.resolve(false)
-    this.update(step.id, {
-      status: "waiting",
-      command: detail,
-      approval,
-      ...(approval === "command" && options.always === false ? { noAlways: true } : {}),
-      ...(options.mcpTool ? { mcpTool: options.mcpTool } : {}),
-      ...(options.operation ? { operation: options.operation } : {}),
-      ...(options.resource ? { resource: options.resource } : {})
-    })
     return new Promise((resolve) => {
       this._waiting.set(step.id, (run) => {
         if (!run) this._skipped.add(step.id)
         resolve(run)
+      })
+      this.update(step.id, {
+        status: "waiting",
+        command: detail,
+        approval,
+        ...(approval === "command" && options.always === false ? { noAlways: true } : {}),
+        ...(options.mcpTool ? { mcpTool: options.mcpTool } : {}),
+        ...(options.operation ? { operation: options.operation } : {}),
+        ...(options.resource ? { resource: options.resource } : {})
       })
     })
   }

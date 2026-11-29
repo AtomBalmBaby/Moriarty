@@ -27,7 +27,7 @@ const SECRET = "credential-value-never-shown"
 
 const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
 
-const git = (cwd: string, args: string[]): string => execFileSync("git", ["--no-pager", ...args], { cwd, stdio: "pipe" }).toString().trim()
+const git = (cwd: string, args: string[]): string => execFileSync("git", ["--no-pager", "-c", "safe.bareRepository=all", ...args], { cwd, stdio: "pipe" }).toString().trim()
 
 interface Harness {
   repo: string

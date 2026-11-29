@@ -17,11 +17,14 @@ suite("custom agent registry", () => {
     fs.writeFileSync(path.join(workspaceRoot, "AGENTS.md"), "Project instructions, not a selectable profile.")
     const configuration = vscode.workspace.getConfiguration("twinny")
     const originalAgents = configuration.inspect<unknown>("agents")?.globalValue
+    const originalWorkspaceAgents = configuration.inspect<unknown>("agents")?.workspaceValue
     try {
-      await configuration.update("agents", { autoDiscover: true, searchPaths: [path.join(workspaceRoot, ".github", "agents")], definitions: [], excludedPaths: [] }, vscode.ConfigurationTarget.Global)
+      await configuration.update("agents", undefined, vscode.ConfigurationTarget.Workspace)
+      await configuration.update("agents", undefined, vscode.ConfigurationTarget.Global)
+      await configuration.update("agents", { autoDiscover: true, searchPaths: [path.join(workspaceRoot, ".github", "agents")], definitions: [], excludedPaths: [] }, vscode.ConfigurationTarget.Workspace)
       const registry = new AgentRegistry({ globalStorageUri: vscode.Uri.file(storageRoot) })
       const discovered = await registry.list()
-      assert.strictEqual(discovered.length, 1)
+      assert.strictEqual(discovered.length, 1, JSON.stringify(discovered))
       assert.strictEqual(discovered[0].name, "Review Agent")
       assert.strictEqual(discovered[0].valid, true)
       const id = discovered[0].id
@@ -52,6 +55,7 @@ suite("custom agent registry", () => {
       await registry.remove(id)
       assert.ok(!(await registry.list()).some((profile) => profile.id === id))
     } finally {
+      await configuration.update("agents", originalWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await configuration.update("agents", originalAgents, vscode.ConfigurationTarget.Global)
       fs.rmSync(tempRoot, { recursive: true, force: true })
     }
@@ -62,11 +66,11 @@ suite("custom agent registry", () => {
     const configuration = vscode.workspace.getConfiguration("twinny")
     const inspected = configuration.inspect<string>("agents.startupSelection")
     assert.strictEqual(inspected?.defaultValue, "default")
-    const originalStartup = inspected?.globalValue
+    const originalStartup = inspected?.workspaceValue
     const registry = new AgentRegistry({ globalStorageUri: vscode.Uri.file(tempRoot) })
     let createdId: string | undefined
     try {
-      await configuration.update("agents.startupSelection", "lastUsed", vscode.ConfigurationTarget.Global)
+      await configuration.update("agents.startupSelection", "lastUsed", vscode.ConfigurationTarget.Workspace)
       const created = await registry.create("Startup Agent")
       const profile = created.find((candidate) => candidate.name === "Startup Agent")
       assert.ok(profile?.valid)
@@ -76,7 +80,7 @@ suite("custom agent registry", () => {
       assert.strictEqual(vscode.workspace.getConfiguration("twinny").get("agents.startupSelection"), "lastUsed")
     } finally {
       if (createdId) await registry.remove(createdId)
-      await configuration.update("agents.startupSelection", originalStartup, vscode.ConfigurationTarget.Global)
+      await configuration.update("agents.startupSelection", originalStartup, vscode.ConfigurationTarget.Workspace)
       fs.rmSync(tempRoot, { recursive: true, force: true })
     }
   })

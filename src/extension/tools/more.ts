@@ -293,7 +293,9 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       // A send publishes the commit this stage already made; it names no paths and never makes a commit.
       if (paths.length > 0)
         return refused(refuse("git_argument_conflict", "git refused: a send names no paths", "A send publishes what was committed, to the destination the effective config names. Name the operation id, not paths."), operation)
+      const preparedId = a.text("operationId")
       const call: GitPushCall = { ...(named === undefined ? {} : { repository: named }) }
+      if (preparedId !== undefined) call.operationId = preparedId
       const remote = a.text("remote")
       const branchName = a.text("branch")
       const published = a.text("commitSha")

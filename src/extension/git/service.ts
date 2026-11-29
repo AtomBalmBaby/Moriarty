@@ -30,7 +30,7 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 
-import { SecretShield } from "../../common/secret-shield"
+import { looksLikeCredentialValue, SecretShield } from "../../common/secret-shield"
 import { GitAnswer, MAX_COMMAND_CHANGES, RepositoryLocation, repositoryOf } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
 import type { SourceEvent } from "../todos/dependency-index"
@@ -982,9 +982,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     })
   }
 
-  /** Whether the message says something the project's rules treat as secret. What it holds is never kept. */
+  /** Whether the message says something the project's rules treat as secret. What it holds is never kept. A value that could not be a credential is not what the message is compared against: under `inherit` the assembled environment is the whole environment, so an unrelated variable holding a single character or a path would refuse ordinary writing. */
   const messageIsSecret = (message: string, values: string[]): boolean => {
-    if (values.some((value) => value !== "" && message.includes(value))) return true
+    if (values.some((value) => looksLikeCredentialValue(value) && message.includes(value))) return true
     const shield = new SecretShield()
     shield.redact(message)
     return shield.report().length > 0
@@ -1135,7 +1135,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         continue
       }
       const digest = await digestOf(repository.top, entry.path)
-      entries.push({ path: entry.path, mode: entry.mode, blob: entry.blob, source: decision.source, basis: decision.basis, ...(digest === undefined ? {} : { digest }) })
+      entries.push({ path: entry.path, mode: entry.mode, blob: entry.blob, source: decision.source, basis: decision.basis, ...(decision.explicit === true ? { explicit: true } : {}), ...(digest === undefined ? {} : { digest }) })
     }
     for (const decision of decisions.filter((item) => item.kind === "remove"))
       entries.push({ path: decision.path, mode: "0", blob: "", source: decision.source, basis: `${decision.basis}; the prepared copy no longer holds it` })
@@ -1233,10 +1233,20 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const fields = read.stdout.toString("utf8").split("\0").filter((field) => field !== "")
     const names: string[] = []
     for (let i = 0; i < fields.length; i++) {
-      const parts = fields[i].split("\t")
-      if (!/^[ACDMRTUV]/.test(parts[0])) continue
-      if (/^[RC]/.test(parts[0])) { names.push(tidyGitPath(parts[2] ?? parts[1] ?? "")); i++; continue }
-      names.push(tidyGitPath(parts[1] ?? ""))
+      const record = fields[i]
+      const status = record.split("\t")[0]
+      if (!/^[ACDMRTUV]/.test(status)) continue
+      // With -z the status letter and each path are their own fields: "A", path, then for a rename the name it came from and the name it became.
+      if (record.includes("\t")) {
+        const parts = record.split("\t")
+        if (/^[RC]/.test(status)) { names.push(tidyGitPath(parts[2] ?? parts[1] ?? "")); continue }
+        names.push(tidyGitPath(parts[1] ?? ""))
+        continue
+      }
+      const first = fields[i + 1] ?? ""
+      if (/^[RC]/.test(status)) { names.push(tidyGitPath(fields[i + 2] ?? first)); i += 2; continue }
+      names.push(tidyGitPath(first))
+      i++
     }
     return names.sort((a, b) => a.localeCompare(b))
   }
@@ -1524,8 +1534,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       for (const entry of record.entries) {
         if (entry.source === "index") continue
         const fact = reading.change(entry.path)
-        if (fact === undefined) return refuse("git_authorship_not_proven", `Commit refused: nothing here proves ${entry.path} as this session's work`, "A commit that cannot say who made the change it records is not made. Nothing was committed.")
-        if (fact.ownership !== "agent" && !options.policy?.explicitChoice)
+        if (fact === undefined && entry.explicit !== true) return refuse("git_authorship_not_proven", `Commit refused: nothing here proves ${entry.path} as this session's work`, "A commit that cannot say who made the change it records is not made. Nothing was committed.")
+        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice)
           return refuse("git_mixed_ownership", `Commit refused: ${entry.path} no longer reads as this session's own work`, `The index now reports it as ${fact.ownership}/${fact.confidence}. Nothing was committed.`)
       }
     if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Commit stopped: this call was interrupted", "Nothing was written. Read what the repository holds before anything else is claimed.")

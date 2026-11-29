@@ -57,9 +57,16 @@ import type { EditorVisibility } from "../edit/line-edit"
 import type { ChatEditMode } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
 import { GenerationRun, GenerationTracker } from "../generations"
-import { createGitBaselineStore, type GitBaselineStore } from "../git/baseline"
+import { contentDigest, createGitBaselineStore, type GitBaselineStore } from "../git/baseline"
 import { createGitConfigSource, type GitConfigSource, type GitUserPreferences } from "../git/config"
-import { createGitOwnershipStore, type GitOwnershipStore } from "../git/ownership"
+import {
+  createGitOwnershipStore,
+  factFromEditOperation,
+  factFromSourceSave,
+  factsFromCommandSnapshot,
+  factsFromReplyChangeRecord,
+  type GitOwnershipStore
+} from "../git/ownership"
 import { decideGitCall, gitProblemDisplay, gitStatusDisplay, readTaskRestrictions } from "../git/policy"
 import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
@@ -410,6 +417,7 @@ export class Chat extends Base {
   private readonly _gitConfigSource: GitConfigSource
   private readonly _gitBaselines: GitBaselineStore
   private readonly _gitOwnership: GitOwnershipStore
+  private readonly _agentSavePaths = new Set<string>()
   /** The observations this chat recorded for a call, so a repeated call can name the one already recorded for it. */
   private readonly _recordedObservations = new Map<string, string>()
 
@@ -442,7 +450,17 @@ export class Chat extends Base {
     workspaceSearch?.observeSourceEvents?.((event) => this.recordSourceEvent(event))
     this._sourceEventSubscriptions.push(workspace.onDidSaveTextDocument((document) => {
       if (document.uri.scheme !== "file") return
-      this.recordSourceEvent({ path: toPosixPath(document.uri.fsPath), reason: "source_modified", origin: "editor_save" })
+      const absolute = path.normalize(document.uri.fsPath)
+      this.recordSourceEvent({ path: toPosixPath(absolute), reason: "source_modified", origin: "editor_save" })
+      if (this._agentSavePaths.has(absolute)) {
+        this._agentSavePaths.delete(absolute)
+        return
+      }
+      const conversationId = this._activeConversationId
+      if (!conversationId) return
+      const reading = this._gitOwnership.for(conversationId)
+      if ("code" in reading) return
+      reading.note(factFromSourceSave(absolute, conversationId, contentDigest(document.getText())))
     }))
     this._accessStore = new AccessStore(extensionContext.globalState, currentAccessHostKey())
     const gitHome = this.gitProjectHome()
@@ -2239,12 +2257,20 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }
     }
     return async (operation) => {
+      const root = this.workspaceRoot()
+      const absolute = root ? path.join(root, operation.target) : undefined
+      if (absolute) this._agentSavePaths.add(path.normalize(absolute))
       const active = await repository.getActiveIntentContext(scope)
       await repository.beginEditOperation(scope, { ...operation, itemId: active?.task.id, ownerId: this._editOwnerId })
       return {
         settle: async (status, detail) => {
+          if (absolute) this._agentSavePaths.delete(path.normalize(absolute))
           if (!(await repository.settleEditOperation(scope, operation.id, status, detail))) {
             logger.info("Edit operation " + operation.id + " was already settled by reconciliation.")
+          }
+          if (absolute && (status === "succeeded" || status === "reconciled_applied")) {
+            const reading = this._gitOwnership.for(scope.conversationId)
+            if (!("code" in reading)) reading.note(factFromEditOperation(scope.conversationId, operation, absolute))
           }
         }
       }
@@ -2285,7 +2311,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       } else if (outcome.status === "reconciled_absent") {
         notes.push(`${operation.target}: an earlier edit${owner} (${operation.id}) is not in the editor and was not repeated. Reread the target before editing it again.`)
       } else {
-        notes.push(`${operation.target}: an edit${owner} (${operation.id}) changed outside the recorded edit and matches neither its original nor intended text. The edit was not retried; reread the target before editing it.`)
+        notes.push(`${operation.target}: an edit (${operation.id}) changed outside the recorded edit and matches neither its original nor intended text. The edit was not retried; reread the target before editing it.`)
       }
     }
     return notes
@@ -2648,6 +2674,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
           try {
             this.changes().store.save(record)
             changed = viewOf(record)
+            if (this._activeConversationId) {
+              const reading = this._gitOwnership.for(this._activeConversationId)
+              if (!("code" in reading)) {
+                for (const fact of factsFromReplyChangeRecord(record, this._activeConversationId)) reading.note(fact)
+              }
+            }
           } catch (error) {
             logger.warn(`Chat · could not keep what the reply changed: ${error}`)
           }
@@ -2952,7 +2984,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                 onStart: (stop) => this._steps.stoppable(stop),
                 lifetime: this._lifetime.signal,
                 changes,
-                visible: (file) => view.visible(file)
+                visible: (file) => view.visible(file),
+                ownership: (before, after, changed) => {
+                  if (!this._activeConversationId) return
+                  const reading = this._gitOwnership.for(this._activeConversationId)
+                  if ("code" in reading) return
+                  for (const fact of factsFromCommandSnapshot(before, after, changed, this._activeConversationId)) {
+                    reading.note(fact)
+                  }
+                }
               }
             ),
       codeSearch: search?.available

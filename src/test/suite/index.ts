@@ -6,6 +6,9 @@ export function run(): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
       const mocha = new Mocha({ ui: "tdd" })
+      const argvGrep = process.argv.find((arg) => arg.startsWith("--grep="))?.slice("--grep=".length)
+      const grep = process.env.TWINNY_TEST_GREP?.trim() || argvGrep?.trim()
+      if (grep) mocha.grep(grep)
       const testsRoot = path.resolve(__dirname, "..")
 
       // Mocha runs the compiled tests

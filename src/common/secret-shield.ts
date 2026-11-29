@@ -50,6 +50,15 @@ const PLACEHOLDER_VALUE =
 const looksReal = (secret: string) =>
   !PLACEHOLDER_VALUE.test(secret) && entropy(secret) >= 3
 
+/**
+ * A value that could be a credential, as opposed to an ordinary environment entry.
+ *
+ * The assembled child environment under `inherit` is the whole environment, so comparing text against every
+ * value in it refuses ordinary writing whenever some unrelated variable holds a single character or a path.
+ * Only values long enough and varied enough to be keys are what a message or a log line is checked against.
+ */
+export const looksLikeCredentialValue = (value: string): boolean => value.length >= 8 && looksReal(value)
+
 const SECRET_NAME =
   "(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|credentials?)"
 
