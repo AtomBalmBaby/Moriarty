@@ -5,7 +5,14 @@ import { formatCount, logger } from "../../common/logger"
 import { ChatCompletionMessage, ReplyChangesView, ReplyMeta, TwinnyProvider } from "../../common/types"
 import { diagnosticEvent } from "../diagnostics"
 import { GenerationRun, GenerationTracker, StopInitiator } from "../generations"
-import { ChatRequest, InferenceClient, isCancelled } from "../inference"
+import {
+  ChatRequest,
+  InferenceClient,
+  inferenceProgressSignature,
+  InferenceProgressSnapshot,
+  InferenceProgressTracker,
+  isCancelled
+} from "../inference"
 import { InferenceError } from "../inference/errors"
 import {
   cancelInferenceOperation,
@@ -17,6 +24,14 @@ import {
 import { ExtensionBridge } from "../messaging/bridge"
 import { describeProviderError, describeProviderErrorPlain, isAbortError } from "../providers/errors"
 import { redactEvidence } from "../todos/evidence"
+
+import {
+  CooperativeReasoningInterrupt,
+  CooperativeReasoningMonitor,
+  DEFAULT_REASONING_INTERRUPTION_CONFIG,
+  ReasoningInterruptionConfig,
+  ReasoningInterruptionMetrics
+} from "./reasoning-interruption"
 
 /** Message content is a string, or text parts alongside images. */
 const contentText = (content: ChatCompletionMessage["content"]): string => {
@@ -53,6 +68,14 @@ toolTranscript?(): ChatCompletionMessage[] | undefined
   changes?(): ReplyChangesView | undefined
   /** Told when the reply ended in a failure, not a stop; what arrived is still kept. */
   onFailure?(error: unknown): void
+  /** Live cooperative reasoning interruption settings. */
+  reasoningInterruption?(): ReasoningInterruptionConfig
+  /** The tool loop already owns interruption dispatch, so a direct stream must not dispatch twice. */
+  reasoningInterruptionHandled?(): boolean
+  /** Experiment metrics from an interruption dispatch or continuation settlement. */
+  onReasoningInterruption?(metrics: ReasoningInterruptionMetrics): void
+  /** Live provider-independent inference progress for the chat status UI. */
+  onProgress?(progress: InferenceProgressSnapshot): void
 }
 
 /**
@@ -142,7 +165,8 @@ export class ChatGeneration {
     request: ChatRequest,
     provider: TwinnyProvider,
     prefix = "",
-    extras: ReplyExtras = {}
+    extras: ReplyExtras = {},
+    existingMonitor?: CooperativeReasoningMonitor
   ): Promise<string> {
     if (this._cancelled) return ""
     const run = this._generations.start("chat")
@@ -152,6 +176,21 @@ export class ChatGeneration {
       : "sdk-managed"
     const trace = createInferenceTrace({ operationKind: "chat", provider: provider.provider, endpoint })
     this._trace = trace
+    const progressTracker = new InferenceProgressTracker({
+      requestId: trace.requestId,
+      providerId: provider.provider,
+      modelId: provider.modelName
+    }, Date.now)
+    let lastProgressSignature: string | undefined
+    const emitProgress = () => {
+      const snapshot = progressTracker.snapshot()
+      const signature = inferenceProgressSignature(snapshot)
+      if (signature === lastProgressSignature) return
+      lastProgressSignature = signature
+      extras.onProgress?.(snapshot)
+    }
+    progressTracker.setPhase("connecting")
+    emitProgress()
     let operationState = "completed"
     inferenceEvent("operation.started", {
       operation_id: trace.operationId,
@@ -177,6 +216,15 @@ export class ChatGeneration {
     const started = Date.now()
     const holding = extras.hold?.() ?? false
     const meta: ReplyMeta = { model: provider.modelName, provider: provider.label }
+    const interruptionEnabled = !extras.reasoningInterruptionHandled?.()
+    const interruptionMonitor = interruptionEnabled
+      ? existingMonitor ?? new CooperativeReasoningMonitor(
+          extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG,
+          Date.now
+        )
+      : undefined
+    let interrupted = false
+    let interruptedReasoning = ""
     const finish = (): ReplyMeta => ({
       ...meta,
       ...extras.meta?.(),
@@ -201,12 +249,49 @@ export class ChatGeneration {
           streamChunks++
           streamedContentChars += chunk.content.length
           reasoningChars += chunk.reasoning?.length ?? 0
+          interruptionMonitor?.updateConfig(
+            extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+          )
+          if (chunk.promptProgress) {
+            progressTracker.applyPromptProgress(chunk.promptProgress)
+            interruptionMonitor?.recordPrefill(
+              chunk.promptProgress.processed,
+              chunk.promptProgress.total,
+              chunk.promptProgress.cache,
+              chunk.promptProgress.timeMs
+            )
+          }
+          if (chunk.usage?.promptTokens) {
+            interruptionMonitor?.recordPromptUsage(chunk.usage.promptTokens)
+            progressTracker.recordUsage(chunk.usage.completionTokens)
+          }
+          if (chunk.toolCalls?.length) {
+            interruptionMonitor?.protectToolOrResponse()
+            progressTracker.recordToolCall(chunk.toolCalls[0]?.name)
+          }
+          if (chunk.content) {
+            interruptionMonitor?.recordContinuationContent(chunk.content)
+            interruptionMonitor?.protectToolOrResponse()
+            progressTracker.fallbackActivity("response")
+          }
           if (chunk.reasoning) {
+            interruptionMonitor?.recordContinuationReasoning(chunk.reasoning)
+            progressTracker.fallbackActivity("reasoning")
             this._bridge.emit(EVENT_NAME.twinnyOnReasoning, {
               round: `${reasoningRun}:${chunk.reasoningStep ?? 0}`,
               text: redactEvidence(chunk.reasoning)
             })
+            const interruption = interruptionMonitor?.observeReasoning(chunk.reasoning)
+            if (interruption?.kind === "dispatch") {
+              interrupted = true
+              interruptedReasoning = interruptedReasoning + chunk.reasoning
+              extras.onReasoningInterruption?.(interruption.metrics)
+              run.abort(new CooperativeReasoningInterrupt())
+              break
+            }
+            interruptedReasoning += chunk.reasoning
           }
+          emitProgress()
           if (chunk.finishReason) finishReason = chunk.finishReason
           if (chunk.usage?.completionTokens) {
             meta.completionTokens = chunk.usage.completionTokens
@@ -217,14 +302,37 @@ export class ChatGeneration {
           text += chunk.content
           if (!holding) {
             this._bridge.emit(EVENT_NAME.twinnyOnCompletion, {
-              content: text.trimStart() || " ",
+              content: text || " ",
               role: ASSISTANT
             })
           }
         }
       } catch (error) {
         // Stopping is not a failure: what arrived is the reply.
+        progressTracker.cancel()
+        emitProgress()
         if (!isCancelled(error)) throw error
+      }
+
+      if (interrupted && interruptionMonitor) {
+        const config = extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+        if (config.uninterruptedSeconds > 0 && interruptedReasoning.trim()) {
+          interruptionMonitor.beginContinuation()
+          const continuationRequest: ChatRequest = {
+            ...request,
+            messages: [
+              ...request.messages,
+              {
+                role: ASSISTANT,
+                content: "",
+                reasoning: interruptedReasoning.trim(),
+                reasoning_content: interruptedReasoning.trim()
+              },
+              { role: "user", content: config.prompt }
+            ]
+          }
+          return await this.generate(inference, continuationRequest, provider, prefix, extras, interruptionMonitor)
+        }
       }
 
       const reply = text.trim()
@@ -258,6 +366,8 @@ export class ChatGeneration {
       // A discarded reply is nobody's: not shown, and not part of the conversation.
       if (this._discarded.has(run)) return ""
       if (reply || extras.keepEmpty?.()) this.present(holding, reply, finish(), extras.toolNotes?.(), extras.changes?.(), extras.toolTranscript?.())
+      progressTracker.complete()
+      emitProgress()
       diagnosticEvent("agent", "agent.final_answer.persisted", {
         operationId: trace.operationId,
         requestId: trace.requestId,
@@ -280,6 +390,9 @@ export class ChatGeneration {
       await extras.settle?.().catch(() => undefined)
       if (partial || extras.keepEmpty?.()) this.present(holding, partial, finish(), extras.toolNotes?.(), extras.changes?.(), extras.toolTranscript?.())
       if (!run.signal.aborted) extras.onFailure?.(error)
+      if (run.signal.aborted) progressTracker.cancel()
+      else progressTracker.providerError(error instanceof Error ? error.message : String(error))
+      emitProgress()
       this.report(error, provider)
       return partial
     } finally {

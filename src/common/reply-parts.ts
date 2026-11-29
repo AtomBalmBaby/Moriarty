@@ -173,7 +173,7 @@ const replyRows = (
     } else if ("steps" in part) {
       push(`steps:${part.steps[0].id}`, { kind: "steps", steps: part.steps })
     } else {
-      if (part.text.trim()) push(`text:${offset}`, { kind: "text", text: part.text.trim() })
+      if (part.text) push(`text:${offset}`, { kind: "text", text: part.text })
       offset += part.text.length
     }
   }

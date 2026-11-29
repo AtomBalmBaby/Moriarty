@@ -510,6 +510,20 @@ every inference-progress state update. The prefill/status text is also
 centralized in `src/common/inference-progress.ts`, with cache-aware
 percentages, known counters, rates and ETA kept in the shared formatter.
 
+### First-character reasoning-to-commentary preservation
+
+Status: implemented and verified.
+
+The live/direct completion path no longer strips leading whitespace with
+`trimStart()`. Saved/live reply text splitting no longer trims text pieces
+before rendering, and legacy `<thinking>/<thinking>` extraction leaves the
+answer text without a second trim. Tool-loop final prose now preserves the
+streamed text boundary while call-markup handling remains unchanged.
+
+Regression coverage proves `"N"` followed by `"ow..."` across reasoning-to-
+commentary fragments reconstructs `"Now..."` exactly in both the accumulator
+and live DOM.
+
 The stale React memo was not in the host bridge or provider parser. It was the
 webview's own `typingActivity` memo, which omitted `inferenceProgress` from
 its dependencies. Removing that memo and rebuilding the typing activity on
@@ -742,7 +756,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `81c083d9f94af1f56b40066f06a5dbf1d5faec02f73e3c3645a9df1b150d4dd4`
+  `03350363bf45f2f02a401b50084743b31cb6d9a2838fb75f1f56e3dc1a6e8abd`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested

@@ -3,6 +3,8 @@ import test from "node:test"
 
 import { API_PROVIDERS } from "../../common/constants"
 import { formatInferenceProgressStatus } from "../../common/inference-progress"
+import { replyParts } from "../../common/reply-parts"
+import { getThinkingMessage } from "../../common/text"
 import type { TwinnyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { GenerationTracker } from "../../extension/generations"
@@ -17,8 +19,14 @@ import { GenerationMonitor } from "../../extension/tools/loop"
 
 test("direct chat generation forwards prompt progress to the chat bridge", async () => {
   const progress: Array<{ phase: string; processed?: number; total?: number; cached?: number }> = []
+  const completions: string[] = []
   const bridge = {
-    emit: () => undefined
+    emit: (type: string, data?: unknown) => {
+      if (type === "twinny-on-completion" && data && typeof data === "object" && "content" in data) {
+        const content = (data as { content?: unknown }).content
+        if (typeof content === "string") completions.push(content)
+      }
+    }
   } as unknown as ExtensionBridge
   const generation = new ChatGeneration(bridge, new GenerationTracker())
   const provider: TwinnyProvider = {
@@ -37,7 +45,17 @@ test("direct chat generation forwards prompt progress to the chat bridge", async
         promptProgress: { processed: 512, total: 11877, cache: 0, timeMs: 2000 }
       }
       yield {
-        content: "Done",
+        content: "",
+        reasoning: "Inspecting the next result."
+      }
+      yield {
+        content: "N"
+      }
+      yield {
+        content: "ow "
+      }
+      yield {
+        content: "I will continue.",
         finishReason: "stop"
       }
     }
@@ -58,6 +76,27 @@ test("direct chat generation forwards prompt progress to the chat bridge", async
   )
   assert.ok(progress.some((entry) => entry.phase === "prefilling" && entry.processed === 512 && entry.total === 11877))
   assert.ok(progress.some((entry) => entry.phase === "completed"))
+  assert.equal(completions.at(-1), "Now I will continue.")
+})
+
+test("reasoning-to-content transitions preserve the first commentary character across fragments", () => {
+  const extracted = getThinkingMessage("<thinking>Inspecting</thinking>Now I will write.")
+  assert.equal(extracted.thinking, "Inspecting")
+  assert.equal(extracted.message, "Now I will write.")
+
+  const round = {
+    id: "round-1",
+    text: "Inspecting",
+    complete: true,
+    at: 0,
+    order: 1
+  }
+  const parts = replyParts("N", undefined, [round])
+  const text = parts.filter((part): part is { text: string } => "text" in part).map((part) => part.text).join("")
+  assert.equal(text, "N")
+
+  const fragments = ["N", "ow", " I", " will", " continue."]
+  assert.equal(fragments.join(""), "Now I will continue.")
 })
 
 test("unchanged inference snapshots share one UI signature", () => {

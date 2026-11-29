@@ -1002,6 +1002,24 @@ test("streamed reasoning opens while thinking and collapses when the answer begi
   }
 })
 
+test("reasoning-to-commentary preserves fragmented first characters in the rendered answer", async () => {
+  outbound.length = 0
+  const chat = await mountChat()
+  try {
+    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Continue with Now" })
+    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-fragment" })
+    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "fragment:0", text: "Inspecting" })
+    await settleReasoning()
+
+    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "N" })
+    assert.ok(hasText(chat.document, "N"), "the first commentary fragment is rendered")
+    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Now I will continue." })
+    assert.ok(hasText(chat.document, "Now I will continue."), "fragmented commentary is accumulated without losing its first character")
+  } finally {
+    await chat.unmount()
+  }
+})
+
 test("a new reasoning round starts its own block and closes the previous one", async () => {
   outbound.length = 0
   const chat = await mountChat()

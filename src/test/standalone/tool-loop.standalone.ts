@@ -97,6 +97,29 @@ const workspace = (files: Record<string, string>) => {
   return root
 }
 
+test("reasoning-to-commentary fragments preserve the first content character", async () => {
+  const root = workspace({ "a.ts": "export const a = 1\n" })
+  try {
+    const client = {
+      id: "fragmented",
+      capabilities: () => ["chat" as const],
+      chat: async function* () {
+        yield { content: "", reasoning: "I checked the next step." }
+        yield { content: "N" }
+        yield { content: "ow " }
+        yield { content: "I will continue.", finishReason: "stop" }
+      }
+    } as unknown as InferenceClient
+    const result = await collect(withTools(client, workspaceTools(root)).chat({
+      model: "test",
+      messages: [{ role: "user", content: "Continue." }]
+    }))
+    assert.equal(result.text, "Now I will continue.")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 const read = (id: string, file: string): Call => ({ id, name: "read_file", arguments: JSON.stringify({ path: file }) })
 const ask = (content: string): ChatRequest => ({ model: "m", messages: [{ role: "user", content }] })
 
