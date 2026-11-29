@@ -530,6 +530,12 @@ activity: 18 px inside saved activity rows and the equivalent
 `pad + gutter + 4px` live value. Thinking headers and tool/checkmark row content
 keep their existing horizontal positions.
 
+All transcript disclosure chevrons are anchored to fixed right-edge slots:
+
+- Tool rows use a 16 px `chevronSlot` as the final grid column.
+- Reasoning headers place the chevron 16 px from the right edge.
+- Task and reply-change disclosures use right-anchored chevron classes.
+
 ### Transcript copy and action presentation
 
 Status: implemented and verified.
@@ -555,7 +561,7 @@ toggle disclosure rows.
 - Final copy/action VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `7760877fb1eaebb52c407faa27046b218b36621a4425e829514c5cf3a8a735af`
+  `bf895beaa618f07b2fb849f807b8737cf16b878a6ea6fe7bfc91a707d80fa536`
 
 The final copy correction adds a complete tool-detail copy containing the tool
 name, status, summary, full arguments, full output, command and observation.

@@ -45,6 +45,7 @@ test("tool terminal and copy actions sit before a rightmost chevron", () => {
   assert.match(toolStyles, /\.head\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\) 66px 16px;/)
   assert.match(toolStyles, /\.headActions\s*\{[^}]*opacity: 0;/)
   assert.match(toolStyles, /\.chevronSlot\s*\{[^}]*margin: 0;/)
+  assert.match(toolStyles, /\.chevronSlot\s*\{[^}]*width: 16px;/)
   assert.match(toolStyles, /\.expandedCopy\s*\{[^}]*position: absolute;/)
 
   const toolOutput = source("src/webview/tool-output.tsx")
@@ -65,7 +66,8 @@ test("context actions reserve space and nested hover does not reveal parent acti
   assert.doesNotMatch(messageStyles, /\.message:hover \.messageOptions/)
 
   const reasoningStyles = source("src/webview/styles/message.module.css")
-  assert.match(reasoningStyles, /\.thinkingActions\s*\{[^}]*width: 44px;/)
+  assert.match(reasoningStyles, /\.thinkingActions\s*\{[^}]*right: 0;/)
+  assert.match(reasoningStyles, /\.reasoningChevron\s*\{[^}]*right: 0;/)
   assert.match(reasoningStyles, /\.reasoningCopy\s*\{[^}]*visibility: hidden;/)
   assert.match(reasoningStyles, /\.thinkingHeader:hover \.reasoningCopy/)
 

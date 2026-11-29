@@ -12,6 +12,7 @@
 }
 
 .header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -80,6 +81,8 @@
 }
 
 .chevron {
+  position: absolute;
+  right: 0;
   flex-shrink: 0;
   width: 16px;
   margin-left: auto;

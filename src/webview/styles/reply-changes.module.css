@@ -20,6 +20,7 @@
 
 .toggle {
   display: flex;
+  position: relative;
   flex: 1 1 auto;
   align-items: center;
   gap: 6px;
@@ -51,7 +52,8 @@
 }
 
 .disclosureChevron {
-  margin-left: auto;
+  position: absolute;
+  right: 0;
   flex: 0 0 16px;
   text-align: right;
 }
