@@ -101,9 +101,8 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
 
   assert.match(chat, /initialTopMostItemIndex=\{Math\.max\(0, rows\.length - 1\)\}/)
   assert.match(hook, /if \(!programmaticRef\.current\)/)
-  assert.match(hook, /checkCollapsedToolClear/)
-  assert.match(hook, /liveOperationKind/)
-  assert.match(hook, /data-reasoning-state/)
+  assert.match(hook, /align: "end"/)
+  assert.match(hook, /data-live-operation-id/)
   assert.match(hook, /behavior: "auto"/)
   assert.match(hook, /top: Infinity/)
   assert.doesNotMatch(hook, /scrollBehavior\(prefersReducedMotion\(\)\)/)
@@ -148,8 +147,17 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
     } | undefined
     const virtuosoRef = {
       current: {
-        scrollTo: () => undefined,
-        scrollToIndex: () => undefined
+        scrollTo: (options: { top: number }) =>
+          (() => {
+            const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
+            if (scroller) scroller.scrollTop = options.top === Infinity
+              ? scroller.scrollHeight - scroller.clientHeight
+              : options.top
+          })(),
+        scrollToIndex: () => {
+          const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
+          if (scroller) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight
+        }
       }
     }
     const Harness = () =>
