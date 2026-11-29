@@ -76,7 +76,7 @@ const Step = ({ step }: { step: ToolStepView }) => {
               className={cx("codicon", waiting && step.approval === "change" ? "codicon-question" : STATUS_ICON[step.status])}
             />
           </span>
-          <span className={styles.summary}>
+          <span className={styles.summary} title={step.summary}>
             <Summary text={step.summary} />
           </span>
         </button>

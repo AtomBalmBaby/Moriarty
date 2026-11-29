@@ -578,6 +578,11 @@ Thought/reasoning copy is positioned 16 px left of the fixed right-edge
 chevron, reserving a distinct copy slot so copy and disclosure controls never
 overlap.
 
+Tool-call summaries no longer use a fixed 66 px action reservation or single-line
+ellipsis. The action column is 44 px, large enough for copy plus one terminal
+or stop action, while the chevron remains in a 16 px final column. Summaries
+wrap and preserve the complete text in a native hover tooltip.
+
 ### Transcript copy and action presentation
 
 Status: implemented and verified.
@@ -603,7 +608,7 @@ toggle disclosure rows.
 - Final copy/action VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `fa65fafd42d94f2c83a938847375d36ebb46daacb5ccca8ab110ede2b25d7cc8`
+  `6fc647e1943e2448ca35a78305f16f56402ecd778dd587bf67665662c0d8a466`
 
 The final copy correction adds a complete tool-detail copy containing the tool
 name, status, summary, full arguments, full output, command and observation.

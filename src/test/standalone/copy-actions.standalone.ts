@@ -40,9 +40,10 @@ test("tool terminal and copy actions sit before a rightmost chevron", () => {
   const toolSteps = source("src/webview/tool-steps.tsx")
   const head = toolSteps.slice(toolSteps.indexOf("className={styles.head}"), toolSteps.indexOf("{waiting &&"))
   assert.ok(head.indexOf("styles.headActions") < head.indexOf("styles.chevronSlot"))
+  assert.match(toolSteps, /className=\{styles\.summary\} title=\{step\.summary\}/)
 
   const toolStyles = source("src/webview/styles/tool-steps.module.css")
-  assert.match(toolStyles, /\.head\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\) 66px 16px;/)
+  assert.match(toolStyles, /\.head\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\) 44px 16px;/)
   assert.match(toolStyles, /\.headActions\s*\{[^}]*opacity: 0;/)
   assert.match(toolStyles, /\.chevronSlot\s*\{[^}]*margin: 0;/)
   assert.match(toolStyles, /\.chevronSlot\s*\{[^}]*width: 16px;/)
