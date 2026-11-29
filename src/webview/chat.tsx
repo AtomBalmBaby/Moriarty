@@ -618,11 +618,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
   })
 
   useServerEvent(EVENT_NAME.twinnyOnCompletion, (incoming) => {
-    const previous = String(completionRef.current?.content ?? "").trim()
+    const previous = String(completionRef.current?.content ?? "")
     completionRef.current = incoming
     // The content is the whole reply so far, repeated on every reasoning delta. Only visible
     // text that is new ends the reasoning round; repeats must not, or each later round closes on its first token.
-    const visible = typeof incoming?.content === "string" ? incoming.content.trim() : ""
+    const visible = typeof incoming?.content === "string"
+      ? incoming.content
+      : ""
     if (visible && visible !== previous) reasoningRounds.close(true)
     setCompletion(incoming)
   })

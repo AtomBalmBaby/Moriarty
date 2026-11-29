@@ -514,6 +514,21 @@ percentages, known counters, rates and ETA kept in the shared formatter.
 
 Status: implemented and verified.
 
+The raw SSE parser and tool/direct-generation accumulators preserve
+`reasoning_content` and `content` separately. The loss occurred at
+presentation/state boundaries that trimmed live or saved text and at
+reply-row placement offsets that could place the first content piece after
+the reasoning round rather than at the exact current text boundary.
+
+The fix removes leading/trailing trimming from live and saved assistant text
+pieces, keeps reasoning round offsets clamped to the actual visible text
+length, and proves fragmented `"N"`/`"ow..."` commentary reconstructs exactly
+in direct generation, tool-loop, reply-row and DOM rendering tests.
+
+### First-character reasoning-to-commentary preservation
+
+Status: implemented and verified.
+
 The live/direct completion path no longer strips leading whitespace with
 `trimStart()`. Saved/live reply text splitting no longer trims text pieces
 before rendering, and legacy `<thinking>/<thinking>` extraction leaves the
@@ -756,7 +771,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `03350363bf45f2f02a401b50084743b31cb6d9a2838fb75f1f56e3dc1a6e8abd`
+  `122d462df63a509a7ba87ba524c180559c5f2a76db911413ecda285344871f88`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
