@@ -98,6 +98,8 @@ export class InferenceProgressTracker {
   private completion: InferenceProgressSnapshot["completion"] = "active"
   private providerFailure?: string
   private previousPromptTimeMs?: number
+  private previousEffectivePromptProcessed?: number
+  private previousEffectivePromptTimeMs?: number
 
   constructor(
     private readonly identity: InferenceProgressIdentity,
@@ -179,9 +181,32 @@ export class InferenceProgressTracker {
       sample.processingRate >= 0
     ) {
       this.processingRate = sample.processingRate
-    } else if (time !== undefined && time > 0 && effectiveProcessed > 0) {
-      this.processingRate = effectiveProcessed / (time / 1000)
+    } else if (time !== undefined && time > 0) {
+      const reset =
+        this.previousPromptTimeMs !== undefined &&
+        time < this.previousPromptTimeMs
+      if (reset) {
+        this.processingRate = effectiveProcessed / (time / 1000)
+      } else if (
+        this.previousEffectivePromptProcessed !== undefined &&
+        this.previousEffectivePromptTimeMs !== undefined &&
+        effectiveProcessed > this.previousEffectivePromptProcessed &&
+        time > this.previousEffectivePromptTimeMs
+      ) {
+        const processedDelta = effectiveProcessed - this.previousEffectivePromptProcessed
+        const timeDeltaMs = time - this.previousEffectivePromptTimeMs
+        if (processedDelta > 0 && timeDeltaMs > 0) {
+          this.processingRate = processedDelta / (timeDeltaMs / 1000)
+        }
+      } else if (
+        this.previousEffectivePromptProcessed === undefined &&
+        effectiveProcessed > 0
+      ) {
+        this.processingRate = effectiveProcessed / (time / 1000)
+      }
     }
+    this.previousEffectivePromptProcessed = effectiveProcessed
+    this.previousEffectivePromptTimeMs = time
 
     this.phase = "prefilling"
     if (processedChanged || !countersEqual) {

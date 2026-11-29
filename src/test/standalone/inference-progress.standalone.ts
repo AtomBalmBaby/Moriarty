@@ -4,13 +4,61 @@ import test from "node:test"
 import { API_PROVIDERS } from "../../common/constants"
 import { formatInferenceProgressStatus } from "../../common/inference-progress"
 import type { TwinnyProvider } from "../../common/types"
+import { ChatGeneration } from "../../extension/chat/generation"
+import { GenerationTracker } from "../../extension/generations"
 import { buildStreamingRequest, fluencyChat } from "../../extension/inference/adapters/fluency"
 import {
   effectivePrefillProgress,
   inferenceProgressSignature,
   InferenceProgressTracker
 } from "../../extension/inference/progress"
+import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import { GenerationMonitor } from "../../extension/tools/loop"
+
+test("direct chat generation forwards prompt progress to the chat bridge", async () => {
+  const progress: Array<{ phase: string; processed?: number; total?: number; cached?: number }> = []
+  const bridge = {
+    emit: () => undefined
+  } as unknown as ExtensionBridge
+  const generation = new ChatGeneration(bridge, new GenerationTracker())
+  const provider: TwinnyProvider = {
+    id: "strata-test",
+    label: "Strata",
+    provider: API_PROVIDERS.OpenAICompatible,
+    modelName: "qwen3.8-flash-next-iq2_xs",
+    type: "chat"
+  }
+  const inference = {
+    id: "strata-test",
+    capabilities: () => ["chat" as const],
+    async *chat() {
+      yield {
+        content: "",
+        promptProgress: { processed: 512, total: 11877, cache: 0, timeMs: 2000 }
+      }
+      yield {
+        content: "Done",
+        finishReason: "stop"
+      }
+    }
+  }
+  await generation.generate(
+    inference as unknown as Parameters<ChatGeneration["generate"]>[0],
+    { model: provider.modelName, messages: [{ role: "user", content: "Start." }] },
+    provider,
+    "",
+    {
+      onProgress: (snapshot) => progress.push({
+        phase: snapshot.phase,
+        processed: snapshot.processedPromptTokens,
+        total: snapshot.totalPromptTokens,
+        cached: snapshot.cachedPromptTokens
+      })
+    }
+  )
+  assert.ok(progress.some((entry) => entry.phase === "prefilling" && entry.processed === 512 && entry.total === 11877))
+  assert.ok(progress.some((entry) => entry.phase === "completed"))
+})
 
 test("unchanged inference snapshots share one UI signature", () => {
   const tracker = new InferenceProgressTracker({
@@ -307,6 +355,37 @@ test("chat status formats provider prefill without inventing unknown totals", ()
     completion: "active"
   }, 1000)
   assert.equal(unknown, "Waiting for model output · Provider progress unavailable")
+})
+
+test("ETA uses stable seconds, minutes and hours instead of coarse upward estimates", () => {
+  const snapshot = {
+    phase: "prefilling" as const,
+    processedPromptTokens: 100,
+    totalPromptTokens: 1000,
+    cachedPromptTokens: 0,
+    lastConfirmedProgressMs: 1000,
+    lastProviderCommunicationMs: 1000,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active" as const
+  }
+  assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 10 }, 2000), /ETA 1m 30s/)
+  assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 1 }, 2000), /ETA 15m/)
+  assert.match(formatInferenceProgressStatus({ ...snapshot, processedPromptTokens: 950, totalPromptTokens: 1000, processingRate: 1 }, 2000), /ETA 50s/)
+  assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 0.2 }, 2000), /ETA 1h 15m/)
+})
+
+test("processing rate uses each prompt interval instead of the cumulative average", () => {
+  let now = 0
+  const tracker = new InferenceProgressTracker({ requestId: "rate" }, () => now)
+  now = 1000
+  tracker.applyPromptProgress({ processed: 100, total: 1000, cached: 0, timeMs: 1000 })
+  now = 3000
+  tracker.applyPromptProgress({ processed: 300, total: 1000, cached: 0, timeMs: 3000 })
+  assert.equal(tracker.snapshot().processingRate, 100)
+  now = 4000
+  tracker.applyPromptProgress({ processed: 400, total: 1000, cached: 0, timeMs: 4000 })
+  assert.equal(tracker.snapshot().processingRate, 100)
 })
 
 test("unknown or invalid totals remain unknown", () => {

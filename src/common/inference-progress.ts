@@ -43,6 +43,24 @@ const rateLabel = (value: number | undefined): string | undefined =>
     ? `${value.toFixed(1)} tok/s`
     : undefined
 
+const etaLabel = (seconds: number): string | undefined => {
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined
+  const total = Math.ceil(seconds)
+  if (total < 60) return `ETA ${total}s`
+  if (total < 3600) {
+    const minutes = Math.floor(total / 60)
+    const remainingSeconds = total % 60
+    return remainingSeconds
+      ? `ETA ${minutes}m ${remainingSeconds}s`
+      : `ETA ${minutes}m`
+  }
+  const hours = Math.floor(total / 3600)
+  const remainingMinutes = Math.floor((total % 3600) / 60)
+  return remainingMinutes
+    ? `ETA ${hours}h ${remainingMinutes}m`
+    : `ETA ${hours}h`
+}
+
 export const formatInferenceProgressStatus = (
   snapshot: InferenceProgressView,
   now: number = Date.now()
@@ -59,10 +77,8 @@ export const formatInferenceProgressStatus = (
     const rate = rateLabel(snapshot.processingRate)
     if (rate) parts.push(rate)
     if (prefill.total > prefill.processed && snapshot.processingRate) {
-      const seconds = Math.ceil((prefill.total - prefill.processed) / snapshot.processingRate)
-      if (Number.isFinite(seconds) && seconds >= 0) {
-        parts.push(seconds < 60 ? `ETA ${seconds}s` : `ETA ~${Math.ceil(seconds / 60)}m`)
-      }
+      const eta = etaLabel((prefill.total - prefill.processed) / snapshot.processingRate)
+      if (eta) parts.push(eta)
     }
     const noConfirmedMs = now - snapshot.lastConfirmedProgressMs
     if (noConfirmedMs >= 30_000 && snapshot.telemetryAvailable) {

@@ -413,6 +413,44 @@ by port/label/hostname, routes those streams through the raw SSE parser,
 normalizes `prompt_progress`, emits typed progress snapshots to the chat
 webview, and accepts legitimate counter resets while rejecting stale samples.
 
+### Direct chat prompt-progress bridge
+
+Status: implemented and verified.
+
+The direct `ChatGeneration.generate()` path streamed Strata
+`prompt_progress` chunks but did not construct and emit an
+`InferenceProgressTracker` snapshot. The tool-loop path did so, which allowed
+terminal/log counters to advance while the chat status stayed at reasoning or
+generating.
+
+The direct path now:
+
+- creates a request/provider/model-correlated progress tracker;
+- applies structured prompt counters on each `promptProgress` chunk;
+- records reasoning, response and tool-call fallback activity;
+- emits only changed typed snapshots through `twinny-inference-progress`;
+- emits terminal completed/cancelled/failed snapshots.
+
+A focused test proves a direct Strata-style 512/11877 prompt sample produces a
+`prefilling` snapshot and then a `completed` snapshot.
+
+### Prefill ETA and processing-rate stability
+
+Status: implemented and verified.
+
+The ETA no longer derives a rate from the entire provider-elapsed cumulative
+average. It uses each provider interval's effective processed-token delta and
+time delta, with provider counter resets starting a new interval baseline.
+
+ETA formatting now uses:
+
+- seconds below one minute;
+- minutes and remaining seconds below one hour;
+- hours and remaining minutes for longer estimates.
+
+Near-completion remaining work therefore decreases instead of a cumulative
+rate changing in a way that makes ETA grow upward.
+
 ### Chat window rendering fix
 
 The host bridge was receiving and logging progress snapshots, but the chat
@@ -565,7 +603,7 @@ toggle disclosure rows.
 - Final copy/action VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `c1659761b6bc5aa64f5f1b2beb50a3c77834a3ce4d856d1219807877152f121d`
+  `fa65fafd42d94f2c83a938847375d36ebb46daacb5ccca8ab110ede2b25d7cc8`
 
 The final copy correction adds a complete tool-detail copy containing the tool
 name, status, summary, full arguments, full output, command and observation.
@@ -652,7 +690,7 @@ command manifest. The final progress package is:
 
 - `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `af3b3b8b70e4fcff54e0faf0272e83a2091ab3bd0ebcc77565cd7fd6f96cf6c3`
+  `ef874390bdbe88381e62e51c53dc025a6f591570eb8cfd11b03d5acf324ec348`
 
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
