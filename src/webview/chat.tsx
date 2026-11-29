@@ -1835,7 +1835,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
               ref={virtuosoRef}
               data={rows}
               computeItemKey={(_index, row) => row.key}
-              initialTopMostItemIndex={rows.length}
+              initialTopMostItemIndex={Math.max(0, rows.length - 1)}
               defaultItemHeight={120}
               itemContent={itemContent}
               components={viewport.components}

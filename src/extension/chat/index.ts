@@ -1626,6 +1626,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (progress.phase === "generating-tool-call") {
+          const names = progress.toolCallNames?.length
+            ? progress.toolCallNames
+            : progress.toolCallName
+              ? [progress.toolCallName]
+              : []
+          for (const name of names) {
+            this._steps.prepare(name, progress.toolCallTokens, progress.processingRate)
+          }
+        }
         const signature = inferenceProgressSignature(progress)
         if (signature === this._lastInferenceProgressSignature) return
         this._lastInferenceProgressSignature = signature

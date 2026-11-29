@@ -158,8 +158,8 @@ export class GenerationMonitor {
   }
 
   /** Reasoning, response or tool-call fallback activity confirms real streaming activity. */
-  activity(activity: "reasoning" | "response" | "tool-call", toolName?: string): void {
-    this.tracker?.fallbackActivity(activity, toolName)
+  activity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): void {
+    this.tracker?.fallbackActivity(activity, toolName, toolNames)
     this.output()
   }
 
@@ -963,18 +963,19 @@ class ToolLoop {
             }
             emitProgress()
           }
-          if (typeof chunk.reasoning === "string" && chunk.reasoning) {
+          if (typeof chunk.reasoning === "string" && chunk.reasoning && !chunk.toolCalls?.length) {
             monitor.activity("reasoning")
           }
-          if (chunk.content) {
+          if (chunk.content && !chunk.toolCalls?.length) {
             monitor.activity("response")
             interruptionMonitor.recordContinuationContent(chunk.content)
             interruptionMonitor.protectToolOrResponse()
           }
           if (chunk.toolCalls?.length) {
             const first = chunk.toolCalls[0]
-            tracker.recordToolCall(first?.name)
-            monitor.activity("tool-call", first?.name)
+            const names = chunk.toolCalls.map((call) => call.name).filter((name): name is string => !!name)
+            tracker.recordToolCall(first?.name, undefined, names)
+            monitor.activity("tool-call", first?.name, names)
             interruptionMonitor.protectToolOrResponse()
           }
           if (chunk.usage) {

@@ -239,10 +239,18 @@ export interface ToolResultIntegrity {
   observationId?: string
 }
 
+export interface ToolCallPreparationView {
+  toolName: string
+  toolCallTokens?: number
+  processingRate?: number
+}
+
 /** One tool call as the chat shows it: collapsed to a line, open to what went in and came out. */
 export interface ToolStepView {
   id: string
   name: string
+  /** Tool-call generation telemetry associated with this call, when the provider supplied it. */
+  preparation?: ToolCallPreparationView
   /** What it did, in a line: "searched for `foo` · 3 matches". */
   summary: string
   args?: Record<string, string>
@@ -377,6 +385,7 @@ export interface InferenceProgressView {
   generatedOutputTokens?: number
   toolCallTokens?: number
   toolCallName?: string
+  toolCallNames?: readonly string[]
   processingRate?: number
   lastConfirmedProgressMs: number
   lastProviderCommunicationMs: number

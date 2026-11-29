@@ -110,6 +110,29 @@ test("one live operation status renders prefill and all fallback operations", ()
   assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
 })
 
+test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {
+  const generation = source("src/extension/chat/generation.ts")
+  assert.match(generation, /if \(chunk\.toolCalls\?\.length\)[\s\S]*?progressTracker\.recordToolCall/)
+  assert.match(generation, /if \(!chunk\.toolCalls\?\.length\) progressTracker\.fallbackActivity\("reasoning"\)/)
+
+  const loop = source("src/extension/tools/loop.ts")
+  assert.match(loop, /reasoning.*!chunk\.toolCalls\?\.length/)
+  assert.match(loop, /chunk\.content && !chunk\.toolCalls\?\.length/)
+
+  const status = source("src/common/inference-progress.ts")
+  assert.match(status, /Creating tool call: \$\{snapshot\.toolCallName\}/)
+  assert.doesNotMatch(status, /name: "Tool call"/)
+
+  const toolSteps = source("src/extension/chat/tool-steps.ts")
+  assert.match(toolSteps, /public prepare/)
+  assert.match(toolSteps, /matching.*shift/)
+
+  const details = source("src/webview/tool-steps.tsx")
+  assert.match(details, /Creating tool call: \$\{step\.preparation\.toolName\}/)
+  assert.match(details, /data-tool-status=\{step\.status\}/)
+  assert.match(details, /data-tool-id=\{step\.id\}/)
+})
+
 test("context actions reserve space and nested hover does not reveal parent actions", () => {
   const messageStyles = source("src/webview/styles/message.module.css")
   assert.match(messageStyles, /\.rowHovered \.messageOptions/)

@@ -41,6 +41,7 @@ export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   generatedOutputTokens?: number
   toolCallTokens?: number
   toolCallName?: string
+  toolCallNames?: readonly string[]
   processingRate?: number
   lastConfirmedProgressMs: number
   lastProviderCommunicationMs: number
@@ -64,6 +65,7 @@ export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot):
     snapshot.generatedOutputTokens ?? "",
     snapshot.toolCallTokens ?? "",
     snapshot.toolCallName ?? "",
+    snapshot.toolCallNames?.join(",") ?? "",
     snapshot.processingRate ?? "",
     snapshot.telemetryAvailable ? "1" : "0",
     snapshot.telemetryFresh ? "1" : "0",
@@ -90,6 +92,7 @@ export class InferenceProgressTracker {
   private generatedOutputTokens?: number
   private toolCallTokens?: number
   private toolCallName?: string
+  private toolCallNames?: readonly string[]
   private processingRate?: number
   private readonly startedMs: number
   private lastConfirmedProgressMs: number
@@ -121,6 +124,7 @@ export class InferenceProgressTracker {
     this.generatedOutputTokens = undefined
     this.toolCallTokens = undefined
     this.toolCallName = undefined
+    this.toolCallNames = undefined
     this.processingRate = undefined
     this.completion = "active"
     this.providerFailure = undefined
@@ -237,7 +241,7 @@ export class InferenceProgressTracker {
     return false
   }
 
-  fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string): boolean {
+  fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): boolean {
     const now = this.clock()
     this.lastProviderCommunicationMs = now
     if (activity === "reasoning") {
@@ -245,6 +249,7 @@ export class InferenceProgressTracker {
     } else if (activity === "tool-call") {
       this.phase = "generating-tool-call"
       this.toolCallName = toolName
+      this.toolCallNames = toolNames?.length ? [...toolNames] : toolName ? [toolName] : undefined
     } else {
       this.phase = "generating-response"
     }
@@ -268,9 +273,14 @@ export class InferenceProgressTracker {
     return changed
   }
 
-  recordToolCall(toolName?: string, toolCallTokens?: number): boolean {
+  recordToolCall(toolName?: string, toolCallTokens?: number, toolNames?: readonly string[]): boolean {
     let changed = false
     this.phase = "generating-tool-call"
+    const names = toolNames?.filter((name) => !!name)
+    if (names?.length && JSON.stringify(names) !== JSON.stringify(this.toolCallNames)) {
+      this.toolCallNames = [...names]
+      changed = true
+    }
     if (toolName && toolName !== this.toolCallName) {
       this.toolCallName = toolName
       changed = true
@@ -313,6 +323,7 @@ export class InferenceProgressTracker {
       ...(this.generatedOutputTokens !== undefined ? { generatedOutputTokens: this.generatedOutputTokens } : {}),
       ...(this.toolCallTokens !== undefined ? { toolCallTokens: this.toolCallTokens } : {}),
       ...(this.toolCallName !== undefined ? { toolCallName: this.toolCallName } : {}),
+      ...(this.toolCallNames?.length ? { toolCallNames: [...this.toolCallNames] } : {}),
       ...(this.processingRate !== undefined ? { processingRate: this.processingRate } : {}),
       lastConfirmedProgressMs: this.lastConfirmedProgressMs,
       lastProviderCommunicationMs: this.lastProviderCommunicationMs,

@@ -467,6 +467,25 @@ test("unified live status maps real telemetry and omits unavailable fields", () 
   assert.equal(thinking.totalTokens, undefined)
   assert.equal(thinking.progressPercentage, undefined)
 
+  const toolCall = liveOperationStatusFromInference({
+    requestId: "request-tool-call",
+    phase: "generating-tool-call",
+    toolCallName: "create_file",
+    toolCallTokens: 2066,
+    processingRate: 14.8,
+    lastConfirmedProgressMs: 1000,
+    lastProviderCommunicationMs: 1000,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active"
+  })
+  assert.equal(toolCall.kind, "tool-call-generation")
+  assert.equal(toolCall.name, "Creating tool call: create_file")
+  assert.equal(toolCall.icon, "codicon-tools")
+  assert.equal(toolCall.currentTokens, 2066)
+  assert.equal(toolCall.processingRate, 14.8)
+  assert.equal(toolCall.progressPercentage, undefined)
+
   const unknown = liveOperationStatusFromInference({
     requestId: "request-waiting",
     phase: "waiting-for-telemetry",

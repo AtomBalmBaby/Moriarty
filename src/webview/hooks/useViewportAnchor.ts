@@ -2,28 +2,22 @@ import { createElement, type RefObject, useCallback, useEffect, useMemo, useRef,
 import { type Components, type VirtuosoHandle } from "react-virtuoso"
 
 import {
+  advanceToLive,
   anchorResponse,
-  anchorSpacer,
+  collapsedToolHeightSinceClear,
   followingViewport,
   followLatest,
+  liveCanvasAdvanceAllowed,
   scrollAway,
-  scrollBehavior,
   shouldFollow,
-  type ViewportAnchor
-} from "../viewport-anchor"
+  type ViewportAnchor,
+  viewportIsAtBottom} from "../viewport-anchor"
 
-const ITEM_LIST = "[data-testid=\"virtuoso-item-list\"]"
 /** Distance from the end that still counts as following the latest content. */
 const BOTTOM_THRESHOLD = 20
 
-const prefersReducedMotion = () =>
-  typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-
 const isNearBottom = (scroller: HTMLElement) =>
-  scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= BOTTOM_THRESHOLD
-
-const rowElement = (scroller: HTMLElement, index: number) =>
-  index < 0 ? null : scroller.querySelector<HTMLElement>(`[data-index="${index}"]`)
+  viewportIsAtBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight, BOTTOM_THRESHOLD)
 
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"])
 const SCROLL_KEYS = new Set([...SCROLL_UP_KEYS, "ArrowDown", "PageDown", "End", " "])
@@ -42,11 +36,16 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
   const scrollerRef = useRef<HTMLElement | null>(null)
   const spacerRef = useRef<HTMLDivElement | null>(null)
   const observerRef = useRef<ResizeObserver | null>(null)
-  const rowCountRef = useRef(0)
   const anchorRowRef = useRef(0)
   const contentHeightRef = useRef(0)
   const frameRef = useRef<number | null>(null)
+  const programmaticRef = useRef(false)
+  const programmaticFrameRef = useRef<number | null>(null)
+  const userScrollRef = useRef(false)
+  const advancedRef = useRef(false)
   const scrollTopRef = useRef(0)
+  const spacerModeRef = useRef<"normal" | "advanced" | "manual">("normal")
+  const clearedToolIdsRef = useRef(new Set<string>())
 
   const commit = useCallback((next: ViewportAnchor) => {
     stateRef.current = next
@@ -57,72 +56,164 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     const scrollerElement = scrollerRef.current
     const spacer = spacerRef.current
     if (!scrollerElement || !spacer) return
-    const list = scrollerElement.querySelector<HTMLElement>(ITEM_LIST)
-    const anchor = rowElement(scrollerElement, anchorRowRef.current)
-    const last = rowElement(scrollerElement, rowCountRef.current - 1)
-    if (list) observerRef.current?.observe(list)
-    if (anchor) observerRef.current?.observe(anchor)
-    if (last) observerRef.current?.observe(last)
-    // Measured from the anchored row's top, so the spacer only fills the viewport the response has not reached yet.
-    // An anchor or last row that is not mounted means the response already overflows the viewport.
-    const fill =
-      stateRef.current.anchoredKey && anchor && last
-        ? anchorSpacer(
-            scrollerElement.clientHeight,
-            last.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top
-          )
-        : 0
-    // A collapse can shrink the content below the reader's scroll position, and the browser then clamps it.
-    // Reserving just the missing space keeps the reader where it was. Scrolling up releases the reservation.
+    if (spacerModeRef.current !== "manual") return
     const contentHeight = scrollerElement.scrollHeight - spacer.offsetHeight
     const reserve = stateRef.current.following
       ? 0
       : Math.max(0, scrollTopRef.current + scrollerElement.clientHeight - contentHeight)
-    spacer.style.height = `${Math.max(fill, reserve)}px`
+    spacer.style.height = `${reserve}px`
+  }, [])
+
+  const markProgrammatic = useCallback(() => {
+    programmaticRef.current = true
+    if (programmaticFrameRef.current !== null) cancelAnimationFrame(programmaticFrameRef.current)
+    programmaticFrameRef.current = requestAnimationFrame(() => {
+      programmaticFrameRef.current = requestAnimationFrame(() => {
+        programmaticFrameRef.current = null
+        programmaticRef.current = false
+      })
+    })
   }, [])
 
   const scrollToEnd = useCallback(() => {
     if (frameRef.current !== null) return
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null
-      virtuosoRef.current?.scrollTo({ top: Infinity, behavior: scrollBehavior(prefersReducedMotion()) })
+      markProgrammatic()
+      virtuosoRef.current?.scrollTo({
+        top: Infinity,
+        behavior: "auto"
+      })
     })
-  }, [virtuosoRef])
+  }, [markProgrammatic, virtuosoRef])
+
+  const checkCollapsedToolClear = useCallback((): boolean => {
+    const scrollerElement = scrollerRef.current
+    if (!scrollerElement || !stateRef.current.following) return false
+    const liveStatus = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
+    if (!liveStatus) {
+      advancedRef.current = false
+      return false
+    }
+    const activeReasoning = !!scrollerElement.querySelector<HTMLElement>("[data-reasoning-state=\"active\"]")
+    if (!liveCanvasAdvanceAllowed(liveStatus.dataset.liveOperationKind, activeReasoning)) return false
+
+    const collapsedStatuses = new Set(["done", "failed", "skipped", "stopped"])
+    const scrollerRect = scrollerElement.getBoundingClientRect()
+    const rows = [...scrollerElement.querySelectorAll<HTMLElement>(
+      "[data-action-row=\"tool\"][data-tool-status]"
+    )].filter((row) => {
+      const status = row.dataset.toolStatus
+      if (!status || !collapsedStatuses.has(status)) return false
+      if (row.querySelector("[data-action-row=\"tool-detail\"]")) return false
+      const rowRect = row.getBoundingClientRect()
+      return rowRect.bottom > scrollerRect.top && rowRect.top < scrollerRect.bottom
+    })
+    const currentIds = new Set(rows.map((row) => row.dataset.toolId).filter((id): id is string => !!id))
+    const newRows = rows.filter((row) => {
+      const id = row.dataset.toolId
+      return id !== undefined && !clearedToolIdsRef.current.has(id)
+    })
+    if (!newRows.length) return false
+    const heights = newRows.map((row) => row.getBoundingClientRect().height)
+    if (!collapsedToolHeightSinceClear(scrollerElement.clientHeight, heights, 0)) return false
+
+    clearedToolIdsRef.current = currentIds
+    const liveRect = liveStatus.getBoundingClientRect()
+    commit(advanceToLive(stateRef.current))
+    advancedRef.current = true
+    spacerModeRef.current = "advanced"
+    if (spacerRef.current) {
+      spacerRef.current.style.height = `${Math.max(
+        0,
+        scrollerElement.clientHeight - liveRect.height
+      )}px`
+    }
+    const top = liveRect.top - scrollerRect.top + scrollerElement.scrollTop
+    markProgrammatic()
+    requestAnimationFrame(() => {
+      scrollerElement.scrollTop = Math.max(
+        0,
+        Math.min(top, scrollerElement.scrollHeight - scrollerElement.clientHeight)
+      )
+      scrollTopRef.current = scrollerElement.scrollTop
+      fitSpacer()
+    })
+    return true
+  }, [commit, fitSpacer, markProgrammatic])
 
   useEffect(() => {
     if (!scroller) return
-    const away = () => commit(scrollAway(stateRef.current))
-    // Checked after the scroll applies, so a wheel or drag that reaches the end keeps following.
-    const awayUnlessAtEnd = () =>
-      requestAnimationFrame(() => {
-        if (!isNearBottom(scroller)) away()
-      })
     const onKey = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key)) awayUnlessAtEnd()
+      if (!SCROLL_KEYS.has(event.key)) return
+      userScrollRef.current = true
+      if (SCROLL_UP_KEYS.has(event.key)) {
+        advancedRef.current = false
+        spacerModeRef.current = "manual"
+        commit(scrollAway(stateRef.current))
+      } else if (isNearBottom(scroller)) {
+        advancedRef.current = false
+        if (spacerModeRef.current === "manual") spacerModeRef.current = "normal"
+        commit(followLatest(stateRef.current))
+      }
+      requestAnimationFrame(() => { userScrollRef.current = false })
     }
     const onScroll = () => {
       const top = scroller.scrollTop
-      const max = scroller.scrollHeight - scroller.clientHeight
-      // Landing on the maximum from beyond it can only be the browser clamping after content shrank, not a user scroll.
-      const clamped = top >= max && top < scrollTopRef.current
-      if (clamped) {
-        fitSpacer()
-        scroller.scrollTop = scrollTopRef.current
-        return
-      }
       scrollTopRef.current = top
+      if (!programmaticRef.current) {
+        if (isNearBottom(scroller)) {
+          advancedRef.current = false
+          if (spacerModeRef.current === "manual") spacerModeRef.current = "normal"
+          commit(followLatest(stateRef.current))
+        } else if (userScrollRef.current) {
+          advancedRef.current = false
+          commit(scrollAway(stateRef.current))
+        }
+      }
       fitSpacer()
     }
     const onWheel = (event: WheelEvent) => {
-      if (event.deltaY !== 0) awayUnlessAtEnd()
+      if (event.deltaY === 0) return
+      userScrollRef.current = true
+      if (event.deltaY < 0) {
+        advancedRef.current = false
+        spacerModeRef.current = "manual"
+        commit(scrollAway(stateRef.current))
+      } else if (isNearBottom(scroller)) {
+        advancedRef.current = false
+        if (spacerModeRef.current === "manual") spacerModeRef.current = "normal"
+        commit(followLatest(stateRef.current))
+      }
+      requestAnimationFrame(() => { userScrollRef.current = false })
     }
-    const onDrag = () => awayUnlessAtEnd()
+    const onDrag = () => {
+      userScrollRef.current = true
+      spacerModeRef.current = "manual"
+      requestAnimationFrame(() => { userScrollRef.current = false })
+    }
 
     const observer = new ResizeObserver(() => {
-      fitSpacer()
       const spacerHeight = spacerRef.current?.offsetHeight ?? 0
       const height = scroller.scrollHeight - spacerHeight
-      if (shouldFollow(stateRef.current, contentHeightRef.current, height, scroller.clientHeight)) {
+      if (checkCollapsedToolClear()) {
+        contentHeightRef.current = height
+        return
+      }
+      if (spacerModeRef.current === "normal" && spacerRef.current && height >= scroller.clientHeight) {
+        spacerRef.current.style.height = "0px"
+        scrollToEnd()
+      }
+      if (
+        shouldFollow(stateRef.current, contentHeightRef.current, height, scroller.clientHeight) &&
+        !advancedRef.current
+      ) {
+        scrollToEnd()
+      } else if (
+        stateRef.current.following &&
+        height < contentHeightRef.current &&
+        isNearBottom(scroller)
+      ) {
         scrollToEnd()
       }
       contentHeightRef.current = height
@@ -147,8 +238,11 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       scroller.removeEventListener("scroll", onScroll)
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
       frameRef.current = null
+      if (programmaticFrameRef.current !== null) cancelAnimationFrame(programmaticFrameRef.current)
+      programmaticFrameRef.current = null
+      programmaticRef.current = false
     }
-  }, [scroller, commit, fitSpacer, scrollToEnd])
+  }, [checkCollapsedToolClear, scroller, commit, fitSpacer, scrollToEnd])
 
   const attachScroller = useCallback((element: HTMLElement | Window | null) => {
     const next = element instanceof HTMLElement ? element : null
@@ -170,8 +264,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
 
   /** Records how many rows the list shows and which row the newest response starts at. */
   const setLayout = useCallback(
-    (rowCount: number, anchorRow: number) => {
-      rowCountRef.current = rowCount
+    (_rowCount: number, anchorRow: number) => {
       anchorRowRef.current = anchorRow
       fitSpacer()
     },
@@ -183,29 +276,62 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     (key: string) => {
       const next = anchorResponse(stateRef.current, key)
       if (next === stateRef.current) return
+      advancedRef.current = false
+      spacerModeRef.current = "normal"
+      clearedToolIdsRef.current = new Set()
       commit(next)
+      markProgrammatic()
       requestAnimationFrame(() => {
         fitSpacer()
+        if (spacerRef.current && scrollerRef.current) {
+          const liveStatus = scrollerRef.current.querySelector<HTMLElement>("[data-live-operation-id]")
+          spacerRef.current.style.height = `${Math.max(
+            0,
+            scrollerRef.current.clientHeight - (liveStatus?.getBoundingClientRect().height ?? 18)
+          )}px`
+        }
         virtuosoRef.current?.scrollToIndex({
           index: anchorRowRef.current,
           align: "start",
-          behavior: scrollBehavior(prefersReducedMotion())
+          behavior: "auto"
         })
       })
     },
-    [commit, fitSpacer, virtuosoRef]
+    [commit, fitSpacer, markProgrammatic, virtuosoRef]
   )
 
-  const scrolledAway = useCallback(() => commit(scrollAway(stateRef.current)), [commit])
+  const scrolledAway = useCallback(() => {
+    spacerModeRef.current = "manual"
+    commit(scrollAway(stateRef.current))
+  }, [commit])
 
-  const resume = useCallback(() => commit(followLatest(stateRef.current)), [commit])
+  const resume = useCallback(() => {
+    advancedRef.current = false
+    spacerModeRef.current = "normal"
+    commit(followLatest(stateRef.current))
+  }, [commit])
 
   const jumpToLatest = useCallback(() => {
     resume()
-    virtuosoRef.current?.scrollTo({ top: Infinity, behavior: scrollBehavior(prefersReducedMotion()) })
-  }, [resume, virtuosoRef])
+    const scrollerElement = scrollerRef.current
+    if (spacerRef.current) spacerRef.current.style.height = "0px"
+    markProgrammatic()
+    requestAnimationFrame(() => {
+      virtuosoRef.current?.scrollTo({ top: Infinity, behavior: "auto" })
+      scrollTopRef.current = scrollerElement?.scrollTop ?? 0
+      fitSpacer()
+      requestAnimationFrame(() => {
+        if (!scrollerElement) return
+        virtuosoRef.current?.scrollTo({ top: Infinity, behavior: "auto" })
+        fitSpacer()
+      })
+    })
+  }, [commit, fitSpacer, markProgrammatic, resume, virtuosoRef])
 
   const reset = useCallback(() => {
+    advancedRef.current = false
+    spacerModeRef.current = "normal"
+    clearedToolIdsRef.current = new Set()
     commit(followingViewport)
     fitSpacer()
   }, [commit, fitSpacer])

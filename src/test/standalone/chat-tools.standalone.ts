@@ -660,6 +660,33 @@ test("ToolSteps shows each call as it starts and ends, and holds a command for R
   assert.deepStrictEqual(steps.steps, [])
 })
 
+test("tool-call preparation is attached by name to the matching historical tool step", () => {
+  const steps = new ToolSteps(() => undefined)
+  steps.prepare("create_file", 2066, 14.8)
+  steps.prepare("edit_file", 900, 12.0)
+  steps.prepare("create_file", 120, 15.2)
+
+  steps.start({ id: "0.0", name: "create_file", args: { path: "a.ts", content: "one" } })
+  steps.start({ id: "0.1", name: "edit_file", args: { path: "b.ts", find: "x", replace: "y" } })
+  steps.start({ id: "0.2", name: "create_file", args: { path: "c.ts", content: "three" } })
+
+  assert.equal(steps.steps[0].preparation?.toolName, "create_file")
+  assert.equal(steps.steps[0].preparation?.toolCallTokens, 2066)
+  assert.equal(steps.steps[0].preparation?.processingRate, 14.8)
+  assert.equal(steps.steps[1].preparation?.toolName, "edit_file")
+  assert.equal(steps.steps[1].preparation?.toolCallTokens, 900)
+  assert.equal(steps.steps[2].preparation?.toolName, "create_file")
+  assert.equal(steps.steps[2].preparation?.toolCallTokens, 120)
+
+  steps.finish({ id: "0.0", index: 0, mode: "native", name: "create_file", summary: "created `a.ts`", output: "created", promptChars: 0 })
+  steps.finish({ id: "0.1", index: 1, mode: "native", name: "edit_file", summary: "edited `b.ts`", output: "edited", promptChars: 0 })
+  steps.finish({ id: "0.2", index: 2, mode: "native", name: "create_file", summary: "created `c.ts`", output: "created", promptChars: 0 })
+
+  assert.equal(steps.steps.length, 3)
+  assert.equal(steps.steps[0].preparation?.toolCallTokens, 2066)
+  assert.equal(steps.steps[2].preparation?.toolCallTokens, 120)
+})
+
 test("a running command can be stopped on its own: its step says stopped and the model is told", async () => {
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}:${s.stoppable ? "stop" : "-"}`)))

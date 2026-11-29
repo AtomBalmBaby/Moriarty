@@ -293,16 +293,19 @@ export class ChatGeneration {
           }
           if (chunk.toolCalls?.length) {
             interruptionMonitor?.protectToolOrResponse()
-            progressTracker.recordToolCall(chunk.toolCalls[0]?.name)
-          }
-          if (chunk.content) {
+            progressTracker.recordToolCall(
+              chunk.toolCalls[0]?.name,
+              undefined,
+              chunk.toolCalls.map((call) => call.name).filter((name): name is string => !!name)
+            )
+          } else if (chunk.content) {
             interruptionMonitor?.recordContinuationContent(chunk.content)
             interruptionMonitor?.protectToolOrResponse()
             progressTracker.fallbackActivity("response")
           }
           if (chunk.reasoning) {
             interruptionMonitor?.recordContinuationReasoning(chunk.reasoning)
-            progressTracker.fallbackActivity("reasoning")
+            if (!chunk.toolCalls?.length) progressTracker.fallbackActivity("reasoning")
             this._bridge.emit(EVENT_NAME.twinnyOnReasoning, {
               round: `${reasoningRun}:${chunk.reasoningStep ?? 0}`,
               text: redactEvidence(chunk.reasoning)

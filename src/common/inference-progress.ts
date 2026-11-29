@@ -103,7 +103,11 @@ export const formatInferenceProgressStatus = (
     return parts.join(" · ")
   }
   if (snapshot.phase === "generating-tool-call") {
-    const parts = [`Tool call${snapshot.toolCallName ? `: ${snapshot.toolCallName}` : ""}`]
+    const parts = [
+      snapshot.toolCallName
+        ? `Creating tool call: ${snapshot.toolCallName}`
+        : "Creating tool call"
+    ]
     const tokens = countLabel(snapshot.toolCallTokens)
     if (tokens) parts.push(`${tokens} tokens`)
     const rate = rateLabel(snapshot.processingRate)
@@ -232,8 +236,9 @@ export const liveOperationStatusFromInference = (
     return {
       ...base,
       kind: "tool-call-generation",
-      name: "Tool call",
-      ...(snapshot.toolCallName ? { description: snapshot.toolCallName } : {}),
+      name: snapshot.toolCallName
+        ? `Creating tool call: ${snapshot.toolCallName}`
+        : "Creating tool call",
       ...(countLabel(snapshot.toolCallTokens)
         ? { currentTokens: snapshot.toolCallTokens }
         : {}),

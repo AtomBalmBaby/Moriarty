@@ -61,8 +61,24 @@ const Step = ({ step }: { step: ToolStepView }) => {
   // A command that has had its turn can be copied, or put in the user's terminal to run again.
   const finishedCommand =
     step.name === "run_command" && step.status !== "running" && step.status !== "waiting" ? step.args?.command?.trim() : undefined
+    const preparationText = step.preparation
+      ? [
+          `Creating tool call: ${step.preparation.toolName}`,
+          step.preparation.toolCallTokens !== undefined
+            ? `${step.preparation.toolCallTokens.toLocaleString("en-US")} tool-call tokens`
+            : "",
+          step.preparation.processingRate !== undefined
+            ? `${step.preparation.processingRate.toFixed(1)} tok/s`
+            : ""
+        ].filter(Boolean).join(" · ")
+      : ""
   return (
-    <li className={cx(styles.step, styles[step.status])} data-action-row="tool">
+    <li
+      className={cx(styles.step, styles[step.status])}
+      data-action-row="tool"
+      data-tool-id={step.id}
+      data-tool-status={step.status}
+    >
       <div className={styles.head}>
         <button
           type="button"
@@ -190,6 +206,7 @@ const Step = ({ step }: { step: ToolStepView }) => {
             copiedTitle={t("copied-to-clipboard")}
             className={styles.detailCopy}
           />
+          {preparationText && <div className={styles.note}>{preparationText}</div>}
           <ToolOutput step={step} />
         </div>
       )}

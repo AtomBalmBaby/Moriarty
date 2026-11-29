@@ -37,6 +37,16 @@ export const toolStepCompleteCopyText = (step: ToolStepView): string => {
     `Status: ${step.status}`,
     `Summary: ${step.summary}`
   ]
+  if (step.preparation) {
+    const preparation = [`Preparation: Creating tool call: ${step.preparation.toolName}`]
+    if (step.preparation.toolCallTokens !== undefined) {
+      preparation.push(`${step.preparation.toolCallTokens.toLocaleString("en-US")} tool-call tokens`)
+    }
+    if (step.preparation.processingRate !== undefined) {
+      preparation.push(`${step.preparation.processingRate.toFixed(1)} tok/s`)
+    }
+    sections.push(preparation.join(" · "))
+  }
   if (Object.keys(step.args ?? {}).length) {
     sections.push(`Input:\n${JSON.stringify(step.args, null, 2)}`)
   }
@@ -150,6 +160,7 @@ const Label = ({ children }: { children: React.ReactNode }) => (
 
 /** The recorded observation this step is an account of, shown only when there is a real one to name. */
 const Observation = ({ observationId }: { observationId?: string }) => (observationId ? <div className={styles.note}>Observation {observationId}</div> : null)
+
 
 const Plain = ({ text }: { text: string }) => (
   <div className={styles.expandedSection} data-action-row="tool-detail">

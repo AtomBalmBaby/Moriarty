@@ -4,7 +4,7 @@
  * waits in it for the user's Run or Skip. The webview gets the whole list
  * each time something changes and keeps it with the reply.
  */
-import { ToolStepView } from "../../common/types"
+import { ToolCallPreparationView, ToolStepView } from "../../common/types"
 import { ToolStart, ToolStep } from "../tools/loop"
 
 /**
@@ -41,6 +41,7 @@ const startSummary = ({ name, args }: ToolStart) => {
 
 export class ToolSteps {
   private _steps: ToolStepView[] = []
+  private readonly _preparations = new Map<string, ToolCallPreparationView[]>()
   private readonly _waiting = new Map<string, (run: boolean) => void>()
   private readonly _skipped = new Set<string>()
   private readonly _stoppers = new Map<string, () => void>()
@@ -57,6 +58,7 @@ export class ToolSteps {
     this.cancelWaiting()
     this._muted = false
     this._steps = []
+    this._preparations.clear()
     this._skipped.clear()
     this._stoppers.clear()
     this._stopped.clear()
@@ -69,13 +71,35 @@ export class ToolSteps {
     return this._steps
   }
 
+  /** Real generation telemetry for a call, queued until that call starts execution. */
+  public prepare(toolName: string | undefined, toolCallTokens?: number, processingRate?: number) {
+    if (!toolName) return
+    const preparation: ToolCallPreparationView = {
+      toolName,
+      ...(typeof toolCallTokens === "number" && Number.isFinite(toolCallTokens) && toolCallTokens >= 0
+        ? { toolCallTokens }
+        : {}),
+      ...(typeof processingRate === "number" && Number.isFinite(processingRate) && processingRate > 0
+        ? { processingRate }
+        : {})
+    }
+    const queue = this._preparations.get(toolName) ?? []
+    queue.push(preparation)
+    this._preparations.set(toolName, queue)
+  }
+
   public start(start: ToolStart) {
     const argsOmitted = Object.values(start.args).reduce((total, value) => total + omitted(value, MAX_SHOWN_ARG), 0)
+    const matching = this._preparations.get(start.name)
+    const preparation = matching?.shift()
+    if (matching?.length) this._preparations.set(start.name, matching)
+    else this._preparations.delete(start.name)
     this._steps = [
       ...this._steps,
       {
         id: start.id,
         name: start.name,
+        ...(preparation ? { preparation } : {}),
         args: shownArgs(start.args),
         summary: startSummary(start),
         status: "running",
@@ -145,6 +169,7 @@ export class ToolSteps {
    */
   public handOff() {
     this._steps = []
+    this._preparations.clear()
     this._skipped.clear()
     this._stoppers.clear()
     this._stopped.clear()
@@ -252,6 +277,7 @@ export class ToolSteps {
     this.cancelWaiting()
     this._muted = true
     this._steps = []
+    this._preparations.clear()
   }
 
   private send() {
