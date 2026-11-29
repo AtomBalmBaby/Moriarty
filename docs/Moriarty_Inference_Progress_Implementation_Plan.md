@@ -455,15 +455,6 @@ rate changing in a way that makes ETA grow upward.
 
 Status: implemented and verified.
 
-The tool loop keeps one progress tracker for the turn but resets it at every
-new model/request step. This makes ingestion between thinking and tool calls
-start a fresh `connecting` phase and then a request-specific `prefilling`
-snapshot instead of only reporting the first request of the turn.
-
-### Subsequent tool-loop prompt rounds
-
-Status: implemented and verified.
-
 The tool loop now keeps one progress tracker for the whole turn but resets it
 at every new model/request step. This gives ingestion between reasoning and tool
 calls a fresh `connecting` state followed by request-specific `prefilling`
@@ -630,7 +621,7 @@ toggle disclosure rows.
 - Final copy/action VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `a7e17924b9552150caa89c1bec9a7664fc945129483c392f9c583a6ac83b9c2f`
+  `1be93e405ec92caf1f5b1e86409b8e6703e34107837d68ba8931d20710840da8`
 
 The final copy correction adds a complete tool-detail copy containing the tool
 name, status, summary, full arguments, full output, command and observation.
