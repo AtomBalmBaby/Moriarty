@@ -64,10 +64,10 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
     <section className={cx(styles.panel, { [styles.done]: allUndone })} aria-label={t("changes-label")}>
       <div className={styles.head}>
         <button type="button" className={styles.toggle} onClick={() => setOpen((was) => !was)} aria-expanded={open}>
-          <span className={cx("codicon", open ? "codicon-chevron-down" : "codicon-chevron-right")} aria-hidden="true" />
           <span className={styles.title}>{t("changes-files", { count: changes.files.length })}</span>
           <Counts {...totals} />
           {allUndone && <span className={styles.state}>{t("changes-undone")}</span>}
+          <span className={cx("codicon", open ? "codicon-chevron-down" : "codicon-chevron-right", styles.disclosureChevron)} aria-hidden="true" />
         </button>
         {left.length > 1 && (
           <button

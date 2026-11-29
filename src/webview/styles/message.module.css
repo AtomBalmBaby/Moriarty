@@ -20,6 +20,24 @@
   padding-bottom: 0;
 }
 
+.activityRow {
+  position: relative;
+  margin: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  padding-left: 24px !important;
+}
+
+.activityRow::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  bottom: -12px;
+  left: 18px;
+  width: 1px;
+  background: var(--tw-rule);
+}
+
 .rowHead {
   padding-top: 10px;
 }
@@ -68,8 +86,8 @@
   transition: opacity 0.12s ease;
 }
 
-.message:hover .replyActions,
-.message:focus-within .replyActions {
+.rowHovered .replyActions,
+.rowFocused .replyActions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -118,6 +136,7 @@
 }
 
 .taskBoxToggle {
+  position: relative;
   display: flex;
   flex: 1;
   align-items: center;
@@ -143,6 +162,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+
+.taskBoxChevron {
+  position: absolute;
+  right: 6px;
+  flex: 0 0 16px;
+  text-align: right;
+  font-size: 12px !important;
 }
 
 .taskBoxActions {
@@ -174,29 +201,75 @@
   transition: opacity 0.12s ease;
 }
 
-.message:hover .messageOptions,
-.message:focus-within .messageOptions,
+.rowHovered .messageOptions,
+.rowFocused .messageOptions,
 .message:has(.tiptap) .messageOptions {
   opacity: 1;
   pointer-events: auto;
 }
 
+.rowHovered,
+.rowFocused {
+  isolation: isolate;
+}
+
 .thinkingSection {
-  margin-bottom: 12px;
-  padding-left: 10px;
-  border-left: 1px solid var(--tw-rule);
+  margin-bottom: 0;
+  padding-left: 0;
+  border-left: 0;
   color: var(--tw-fg-faint);
   font-size: var(--tw-fs-sm);
 }
 
 .thinkingHeader {
+  position: relative;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
+  gap: 0;
+  min-height: 12px;
+  line-height: 12px;
   font-size: var(--tw-fs-xs);
   cursor: pointer;
   user-select: none;
   transition: color 0.12s ease;
+}
+
+.thinkingActions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 38px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0;
+}
+
+.reasoningCopy {
+  position: absolute;
+  right: 16px;
+  width: 22px;
+  flex: 0 0 22px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.thinkingHeader:hover .reasoningCopy,
+.thinkingHeader:has(:focus-visible) .reasoningCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.reasoningChevron {
+  position: absolute;
+  right: 0;
+  width: 16px;
+  flex: 0 0 16px;
+  text-align: right;
 }
 
 .thinkingHeader:hover {
@@ -420,9 +493,12 @@
 }
 
 .replyUnverified {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 22px;
+  padding-right: 22px;
   margin-bottom: 6px;
   font-weight: 600;
   color: var(--vscode-editorWarning-foreground);
@@ -430,6 +506,21 @@
 
 .replyUnverified .codicon {
   font-size: 12px;
+}
+
+.errorCopy {
+  position: absolute;
+  right: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.replyUnverified:hover .errorCopy,
+.replyUnverified:has(:focus-visible) .errorCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 /* The AGENTS.md agent mode followed: quiet, opens the file. */

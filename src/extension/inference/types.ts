@@ -99,6 +99,14 @@ export interface InferenceUsage {
   completionTokens?: number
 }
 
+/** Provider-reported prompt progress carried by llama.cpp-compatible `prompt_progress` events. */
+export interface InferencePromptProgress {
+  total: number
+  cache: number
+  processed: number
+  timeMs: number
+}
+
 export interface FimChunk {
   text: string
   /** Usually on the last chunk, from backends that count. */
@@ -128,6 +136,8 @@ export interface ChatToolCall {
 export interface ChatRequest {
   model: string
   messages: ChatMessage[]
+  /** Strata-only shared-prefix checkpoint for an experimental continuation. */
+  strataPrefix?: { messages: number }
   /**
    * Tools offered through the server's own tool-calling, on providers that
    * have it (OpenAI-compatible routes). Calls come back as `toolCalls`.
@@ -162,6 +172,8 @@ export interface ChatChunk {
   content: string
   /** Usually on the last chunk, from backends that count. */
   usage?: InferenceUsage
+  /** Structured provider prompt progress, used in place of visible output as a health signal. */
+  promptProgress?: InferencePromptProgress
   /** A reasoning model's thinking, when the backend streams it apart from the answer. */
   reasoning?: string
   /** The tool-loop request a reasoning chunk came from; each request is a separate round of thinking. */

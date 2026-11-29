@@ -190,7 +190,7 @@ export const shieldClient = (
           ...call,
           arguments: mapJsonStrings(call.arguments, (text) => shield.restore(text))
         }))
-        if (content || chunk.usage || chunk.reasoning || chunk.finishReason || toolCalls) {
+        if (content || chunk.usage || chunk.promptProgress || chunk.reasoning || chunk.finishReason || toolCalls) {
           yield { ...chunk, content, ...(toolCalls ? { toolCalls } : {}) }
         }
       }

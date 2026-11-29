@@ -17,8 +17,16 @@
  * through the secret shield like the rest of the conversation.
  */
 import { API_PROVIDERS, ASSISTANT, DEFAULT_AGENT_STEPS, OPEN_AI_COMPATIBLE_PROVIDERS, SYSTEM, USER } from "../../common/constants"
+import { logger } from "../../common/logger"
 import { HOSTED_PROVIDERS } from "../../common/provider-validation"
 import type { ToolResultIntegrity } from "../../common/types"
+import {
+  CooperativeReasoningInterrupt,
+  CooperativeReasoningMonitor,
+  DEFAULT_REASONING_INTERRUPTION_CONFIG,
+  ReasoningInterruptionConfig,
+  ReasoningInterruptionMetrics
+} from "../chat/reasoning-interruption"
 import { diagnosticEvent } from "../diagnostics"
 import {
   ChatChunk,
@@ -29,6 +37,9 @@ import {
   InferenceClient,
   InferenceError,
   InferenceOptions,
+  inferenceProgressSignature,
+  InferenceProgressSnapshot,
+  InferenceProgressTracker,
   isCancelled
 } from "../inference"
 import { hostedTakesTools } from "../inference/adapters/fluency"
@@ -86,60 +97,82 @@ export class GenerationStopped extends Error {
 }
 
 export interface GenerationLimits {
-  /** Longest one request may run, in milliseconds; 0 turns the limit off. */
-  maxDurationMs: number
-  /** Longest silence between chunks of one request, in milliseconds; 0 turns the limit off. */
-  noProgressMs: number
+  /** Longest one request may run, in seconds; 0 turns the limit off. */
+  maxDurationSeconds: number
+  /** Confirmed-progress inactivity, in seconds; 0 turns the limit off. */
+  noProgressSeconds: number
   /** Output tokens asked of the server for one request; 0 keeps the server's own limit. */
   maxOutputTokens: number
 }
 
-export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationMs: 0, noProgressMs: 0, maxOutputTokens: 0 }
+export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0 }
 
 /** Defaults for the `twinny.chatInference*` settings, in whole seconds and tokens. */
 export const GENERATION_LIMIT_DEFAULTS = { durationSeconds: 900, noProgressSeconds: 300, outputTokens: 6144 }
-const MAX_GENERATION_SECONDS = 7200
-const MAX_GENERATION_TOKENS = 1_000_000
 /** How often a running request is compared with its limits. */
 const GENERATION_CHECK_MS = 1000
 
-const wholeSetting = (value: number, fallback: number, max: number) =>
-  Number.isFinite(value) ? Math.min(max, Math.max(0, Math.floor(value))) : fallback
+const wholeSetting = (value: number, fallback: number) =>
+  Number.isSafeInteger(value) && value >= 0 ? value : fallback
 
 export const generationLimitsFrom = (settings: { durationSeconds: number; noProgressSeconds: number; outputTokens: number }): GenerationLimits => ({
-  maxDurationMs: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds, MAX_GENERATION_SECONDS) * 1000,
-  noProgressMs: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds, MAX_GENERATION_SECONDS) * 1000,
-  maxOutputTokens: wholeSetting(settings.outputTokens, GENERATION_LIMIT_DEFAULTS.outputTokens, MAX_GENERATION_TOKENS)
+  maxDurationSeconds: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds),
+  noProgressSeconds: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
+  maxOutputTokens: wholeSetting(settings.outputTokens, GENERATION_LIMIT_DEFAULTS.outputTokens)
 })
 
 /** Tracks one request against its limits. The clock is injected, so the limits test without waiting. */
 export class GenerationMonitor {
   private readonly started: number
-  private lastOutput: number
+  private lastConfirmedProgress: number
 
-  constructor(private readonly limits: GenerationLimits, private readonly clock: () => number = Date.now) {
+  constructor(
+    private readonly limits: GenerationLimits,
+    private readonly clock: () => number = Date.now,
+    private readonly tracker?: InferenceProgressTracker
+  ) {
     this.started = clock()
-    this.lastOutput = this.started
+    this.lastConfirmedProgress = this.started
   }
 
   /** Whether any time limit applies, so a checking timer is needed. */
   get timed(): boolean {
-    return this.limits.maxDurationMs > 0 || this.limits.noProgressMs > 0
+    return this.limits.maxDurationSeconds > 0 || this.limits.noProgressSeconds > 0
   }
 
-  /** Called for every chunk the server sends. */
+  /** Streaming fallback: only actual newly received content or activity calls this. */
   output(): void {
-    this.lastOutput = this.clock()
+    this.lastConfirmedProgress = this.clock()
+  }
+
+  /** Structured prompt progress confirms progress only when a counter advances. */
+  progress(processed: number, total: number, cached: number, timeMs: number): boolean {
+    const changed = this.tracker?.applyPromptProgress({
+      processed,
+      total,
+      cached,
+      timeMs
+    }) ?? false
+    if (changed) this.lastConfirmedProgress = this.clock()
+    return changed
+  }
+
+  /** Reasoning, response or tool-call fallback activity confirms real streaming activity. */
+  activity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): void {
+    this.tracker?.fallbackActivity(activity, toolName, toolNames)
+    this.output()
   }
 
   /** The limit this request has run past, if any. */
   exceeded(): GenerationStopped | undefined {
     const now = this.clock()
-    if (this.limits.maxDurationMs > 0 && now - this.started >= this.limits.maxDurationMs) {
-      return new GenerationStopped("duration_limit", this.limits.maxDurationMs)
+    const elapsedSeconds = (now - this.started) / 1000
+    if (this.limits.maxDurationSeconds > 0 && elapsedSeconds >= this.limits.maxDurationSeconds) {
+      return new GenerationStopped("duration_limit", this.limits.maxDurationSeconds)
     }
-    if (this.limits.noProgressMs > 0 && now - this.lastOutput >= this.limits.noProgressMs) {
-      return new GenerationStopped("no_progress", this.limits.noProgressMs)
+    const noProgressSeconds = (now - this.lastConfirmedProgress) / 1000
+    if (this.limits.noProgressSeconds > 0 && noProgressSeconds >= this.limits.noProgressSeconds) {
+      return new GenerationStopped("no_progress", this.limits.noProgressSeconds)
     }
     return undefined
   }
@@ -149,9 +182,9 @@ export class GenerationMonitor {
 export const generationStopNotice = (stop: GenerationStopped): string => {
   switch (stop.reason) {
     case "duration_limit":
-      return `Stopped: this request ran past its ${stop.limit / 1000} second limit before the model finished. Completed tool results are kept; continue to resume.`
+      return `Stopped: this request ran past its ${stop.limit} second limit before the model finished. Completed tool results are kept; continue to resume.`
     case "no_progress":
-      return `Stopped: the model sent no output for ${stop.limit / 1000} seconds. Completed tool results are kept; continue to resume.`
+      return `Stopped: no confirmed inference progress was observed for ${stop.limit} seconds. Completed tool results are kept; continue to resume.`
     case "output_limit":
       return "Stopped: the model reached its output limit before finishing this reply. A tool call it was still writing was not run; continue to resume."
   }
@@ -307,6 +340,12 @@ export interface ToolLoopOptions {
   generationLimits?(): GenerationLimits
   /** Called when the host stopped a request; the reason is shown to the user in place of a finished reply. */
   onGenerationStop?(stop: GenerationStopped): void
+  /** Live provider-independent inference progress for chat status and watchdog reporting. */
+  onProgress?(progress: InferenceProgressSnapshot): void
+  /** Live cooperative reasoning interruption settings from the project config. */
+  reasoningInterruption?(): ReasoningInterruptionConfig
+  /** Experiment metrics whenever a reasoning interruption is dispatched or a continuation settles. */
+  onReasoningInterruption?(metrics: ReasoningInterruptionMetrics): void
   /**
    * Called when the reply ends, however it ends, with the calls made and
    * what they returned, cut to size: kept with the reply so the next turn
@@ -735,7 +774,17 @@ class ToolLoop {
     let settled = false
     let requestSequence = 0
     let providerRetries = 0
+    let preservedPrefixMessages = request.strataPrefix?.messages
+    let interruptionContinuation = false
+    const interruptionMonitor = new CooperativeReasoningMonitor(
+      this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG,
+      Date.now
+    )
     const operationId = options?.trace?.operationId ?? this._logicalRequestId
+    const tracker = new InferenceProgressTracker({
+      providerId: this._options.provider,
+      modelId: request.model
+    }, Date.now)
     for (let step = 0; ; step++) {
       if (outer?.aborted) {
         inferenceEvent("request.cancelled_before_dispatch", {
@@ -747,6 +796,10 @@ class ToolLoop {
         }, "warn")
         throw cancelled(outer.reason)
       }
+      interruptionMonitor.updateConfig(
+        this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+      )
+      if (step > 0 && !interruptionMonitor.inContinuation()) interruptionMonitor.beginOpportunity()
       if (step > 0) this.steer()
       const last = settled || this._stuck || step >= maxSteps
       const native = this._mode === "native"
@@ -767,6 +820,12 @@ class ToolLoop {
         throw cancelled(outer.reason)
       }
       const sent = withRequestContext(closing ? withClosingPrompt(this._messages) : this._messages, context)
+      if (
+        step === 0 &&
+        preservedPrefixMessages === undefined
+      ) {
+        preservedPrefixMessages = sent.length
+      }
       const promptChars = charsOf(sent) + (tools ? definitionChars : 0)
       const breakdown = this.measure(sent, context, closing, tools ? definitionChars : 0)
       this._options.onRequest?.(promptChars, step, this._mode, this._estimator.tokens(promptChars), breakdown)
@@ -802,7 +861,29 @@ class ToolLoop {
       else outer?.addEventListener("abort", forward, { once: true })
 
       const limits = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
-      const monitor = new GenerationMonitor(limits)
+      tracker.beginRequest({
+        requestId,
+        providerId: this._options.provider,
+        modelId: request.model
+      })
+      logger.info(
+        `Chat inference limits · request=${requestId} · maxDuration=${
+          limits.maxDurationSeconds === 0 ? "disabled" : `${limits.maxDurationSeconds}s`
+        } · noProgress=${
+          limits.noProgressSeconds === 0 ? "disabled" : `${limits.noProgressSeconds}s`
+        } · maxOutputTokens=${limits.maxOutputTokens === 0 ? "server" : limits.maxOutputTokens}`
+      )
+      tracker.setPhase("connecting")
+      let lastProgressSignature: string | undefined
+      const emitProgress = () => {
+        const snapshot = tracker.snapshot()
+        const signature = inferenceProgressSignature(snapshot)
+        if (signature === lastProgressSignature) return
+        lastProgressSignature = signature
+        this._options.onProgress?.(snapshot)
+      }
+      emitProgress()
+      const monitor = new GenerationMonitor(limits, Date.now, tracker)
       const configuredOutput = limits.maxOutputTokens > 0 ? limits.maxOutputTokens : undefined
       // The reply may not take more than the plan kept room for; the window cannot hold more.
       const maxOutputTokens = configuredOutput && this._plan
@@ -826,7 +907,10 @@ class ToolLoop {
             messages: sent,
             ...(this._effort ? { reasoningEffort: this._effort } : {}),
             ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
-            ...(tools ? { tools } : {})
+            ...(tools ? { tools } : {}),
+            ...(interruptionContinuation && preservedPrefixMessages
+              ? { strataPrefix: { messages: preservedPrefixMessages } }
+              : {})
           },
           {
             ...options,
@@ -842,11 +926,70 @@ class ToolLoop {
             }
           }
         )
+        interruptionContinuation = false
         for await (const chunk of chunks) {
-          monitor.output()
+          tracker.communicate()
+          interruptionMonitor.updateConfig(
+            this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+          )
+          if (chunk.promptProgress) {
+            const progressChanged = monitor.progress(
+              chunk.promptProgress.processed,
+              chunk.promptProgress.total,
+              chunk.promptProgress.cache,
+              chunk.promptProgress.timeMs
+            )
+            interruptionMonitor.recordPrefill(
+              chunk.promptProgress.processed,
+              chunk.promptProgress.total,
+              chunk.promptProgress.cache,
+              chunk.promptProgress.timeMs
+            )
+            if (progressChanged) {
+              const confirmed = tracker.snapshot()
+              logger.trace(
+                `Chat inference progress · request=${requestId} · phase=prefilling · processed=${confirmed.processedPromptTokens ?? "unknown"} · total=${confirmed.totalPromptTokens ?? "unknown"} · cached=${confirmed.cachedPromptTokens ?? "unknown"}`
+              )
+              diagnosticEvent("transport", "inference.progress.prefill", {
+                operationId,
+                requestId,
+                step: step + 1
+              }, {
+                processed: confirmed.processedPromptTokens,
+                total: confirmed.totalPromptTokens,
+                cached: confirmed.cachedPromptTokens,
+                processingRate: confirmed.processingRate
+              })
+            }
+            emitProgress()
+          }
+          if (typeof chunk.reasoning === "string" && chunk.reasoning && !chunk.toolCalls?.length) {
+            monitor.activity("reasoning")
+          }
+          if (chunk.content && !chunk.toolCalls?.length) {
+            monitor.activity("response")
+            interruptionMonitor.recordContinuationContent(chunk.content)
+            interruptionMonitor.protectToolOrResponse()
+          }
+          if (chunk.toolCalls?.length) {
+            const first = chunk.toolCalls[0]
+            const names = chunk.toolCalls.map((call) => call.name).filter((name): name is string => !!name)
+            tracker.recordToolCall(first?.name, undefined, names)
+            monitor.activity("tool-call", first?.name, names)
+            interruptionMonitor.protectToolOrResponse()
+          }
+          if (chunk.usage) {
+            tracker.recordUsage(chunk.usage.completionTokens)
+            if (chunk.usage.promptTokens) {
+              interruptionMonitor.recordPromptUsage(chunk.usage.promptTokens)
+            }
+          }
+          emitProgress()
           reply.text += chunk.content
           if (typeof chunk.reasoning === "string" && chunk.reasoning) {
             reply.reasoning += chunk.reasoning
+            interruptionMonitor.recordContinuationReasoning(chunk.reasoning)
+            const interruption = interruptionMonitor.observeReasoning(chunk.reasoning)
             diagnosticEvent("thinking", "provider.reasoning.delta", {
               operationId,
               requestId,
@@ -854,6 +997,10 @@ class ToolLoop {
             }, { delta: chunk.reasoning })
             // Passed on as it arrives, so the chat can show the thinking while it happens.
             yield { content: "", reasoning: chunk.reasoning, reasoningStep: step }
+            if (interruption.kind === "dispatch") {
+              this._options.onReasoningInterruption?.(interruption.metrics)
+              throw new CooperativeReasoningInterrupt()
+            }
           }
           if (chunk.content) diagnosticEvent("transport", "provider.assistant.delta", {
             operationId,
@@ -899,10 +1046,54 @@ class ToolLoop {
         }
         providerRetries = 0
       } catch (error) {
+        if (error instanceof CooperativeReasoningInterrupt) {
+          const config = this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
+          if (config.uninterruptedSeconds > 0) {
+            const accumulated = reply.reasoning.trim()
+            if (accumulated) {
+              this._messages.push({
+                role: "assistant",
+                content: "",
+                reasoning: accumulated,
+                reasoning_content: accumulated
+              } as ChatMessage)
+            }
+            this._messages.push({ role: "user", content: config.prompt })
+            interruptionContinuation = true
+          }
+          const metrics = interruptionMonitor.metrics()
+          this._options.onReasoningInterruption?.(metrics)
+          diagnosticEvent("thinking", "cooperative_reasoning_interruption", {
+            operationId,
+            requestId,
+            step: step + 1
+          }, {
+            reasoningDurationMs: metrics.reasoningDurationMs,
+            naturalBoundaryWaitMs: metrics.naturalBoundaryWaitMs,
+            promptTokensBefore: metrics.promptTokensBefore,
+            promptTokensAfter: metrics.promptTokensAfter,
+            cachedPromptTokensBefore: metrics.cachedPromptTokensBefore,
+            cachedPromptTokensAfter: metrics.cachedPromptTokensAfter,
+            newlyProcessedPromptTokensBefore: metrics.newlyProcessedPromptTokensBefore,
+            newlyProcessedPromptTokensAfter: metrics.newlyProcessedPromptTokensAfter,
+            additionalPrefillMs: metrics.additionalPrefillMs,
+            reasoningResumesCoherently: metrics.reasoningResumesCoherently,
+            commentaryProduced: metrics.commentaryProduced,
+            dispatched: metrics.dispatched,
+            cancelled: metrics.cancelled
+          })
+          interruptionMonitor.beginContinuation()
+          step--
+          continue
+        }
         if (outer?.aborted) {
+          tracker.cancel()
+          emitProgress()
           throw error
         }
         if (stepAbort.signal.reason instanceof GenerationStopped) {
+          tracker.cancel()
+          emitProgress()
           // The host stopped this request. It is not retried, and what it was
           // writing is neither run nor read as a finished reply.
           yield* this.stopped(stepAbort.signal.reason)
@@ -985,6 +1176,8 @@ class ToolLoop {
           step--
           continue
         }
+        tracker.providerError(error instanceof Error ? error.message : String(error))
+        emitProgress()
         if (!isCancelled(error)) throw error
       } finally {
         if (watch) clearInterval(watch)

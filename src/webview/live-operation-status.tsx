@@ -1,0 +1,132 @@
+import React, { useEffect, useState } from "react"
+
+import { formatLiveElapsed, formatLiveEta } from "../common/inference-progress"
+import type { LiveOperationStatusData, PrefillProgressConfig } from "../common/types"
+
+import styles from "./styles/live-operation-status.module.css"
+
+export interface LiveOperationStatusProps {
+  operation: LiveOperationStatusData
+  progressConfig?: PrefillProgressConfig
+}
+
+const DEFAULT_PROGRESS_CONFIG: PrefillProgressConfig = {
+  fillColor: "var(--vscode-progressBar-background)",
+  fillOpacity: 0.32
+}
+
+const countLabel = (value: number): string =>
+  value.toLocaleString("en-US")
+
+const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusProps) => {
+  const [mountedElapsedMs, setMountedElapsedMs] = useState(operation.elapsedMs ?? 0)
+
+  useEffect(() => {
+    if (operation.elapsedMs !== undefined) {
+      setMountedElapsedMs(operation.elapsedMs)
+      return
+    }
+
+    const startedAt = Date.now()
+    setMountedElapsedMs(0)
+    const timer = window.setInterval(() => {
+      setMountedElapsedMs(Date.now() - startedAt)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [operation.operationId, operation.elapsedMs])
+
+  const parts: string[] = [operation.name]
+  if (operation.description) parts.push(operation.description)
+
+  if (
+    typeof operation.progressPercentage === "number" &&
+    Number.isFinite(operation.progressPercentage)
+  ) {
+    parts.push(`${Math.min(100, Math.max(0, operation.progressPercentage)).toFixed(1)}%`)
+  }
+
+  if (
+    typeof operation.currentTokens === "number" &&
+    Number.isFinite(operation.currentTokens)
+  ) {
+    if (
+      typeof operation.totalTokens === "number" &&
+      Number.isFinite(operation.totalTokens) &&
+      operation.totalTokens > 0
+    ) {
+      parts.push(`${countLabel(operation.currentTokens)} / ${countLabel(operation.totalTokens)} tokens`)
+    } else {
+      parts.push(`${countLabel(operation.currentTokens)} tokens`)
+    }
+  }
+
+  if (
+    typeof operation.processingRate === "number" &&
+    Number.isFinite(operation.processingRate) &&
+    operation.processingRate > 0
+  ) {
+    parts.push(`${operation.processingRate.toFixed(1)} tok/s`)
+  }
+
+  if (
+    typeof operation.estimatedTimeRemainingMs === "number" &&
+    Number.isFinite(operation.estimatedTimeRemainingMs)
+  ) {
+    const eta = formatLiveEta(operation.estimatedTimeRemainingMs)
+    if (eta) parts.push(eta)
+  }
+
+  if (mountedElapsedMs >= 0) {
+    parts.push(formatLiveElapsed(mountedElapsedMs))
+  }
+  if (operation.additionalStatus?.length) parts.push(...operation.additionalStatus)
+
+  const text = parts.filter(Boolean).join(" · ")
+  const percentage =
+    typeof operation.progressPercentage === "number" &&
+    Number.isFinite(operation.progressPercentage)
+      ? Math.min(100, Math.max(0, operation.progressPercentage))
+      : undefined
+  const config = progressConfig ?? DEFAULT_PROGRESS_CONFIG
+  const iconClass = operation.icon.startsWith("codicon-")
+    ? `codicon ${operation.icon}`
+    : `codicon codicon-${operation.icon}`
+
+  return (
+    <div
+      className={styles.status}
+      role="status"
+      aria-live="polite"
+      data-live-operation-id={operation.operationId}
+      data-live-operation-kind={operation.kind}
+    >
+      <span className={styles.icon} aria-hidden="true">
+        <span className={`${iconClass} ${operation.icon.includes("loading") ? "codicon-modifier-spin" : ""}`} />
+      </span>
+      {percentage !== undefined ? (
+        <div
+          className={styles.progressBar}
+          role="progressbar"
+          aria-label={text}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(percentage)}
+        >
+          <div
+            className={styles.progressFill}
+            style={{
+              width: `${percentage}%`,
+              backgroundColor: config.fillColor,
+              opacity: config.fillOpacity
+            }}
+          />
+          <div className={styles.progressText}>{text}</div>
+        </div>
+      ) : (
+        <div className={styles.text}>{text}</div>
+      )}
+    </div>
+  )
+}
+
+export default LiveOperationStatus

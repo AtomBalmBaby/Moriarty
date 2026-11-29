@@ -21,6 +21,7 @@ import {
 
 import { useSuggestion } from "./hooks/useSuggestion"
 import CodeBlock from "./code-block"
+import { CopyButton } from "./copy-button"
 import { createCustomImageExtension } from "./image-extension"
 import { MentionExtension } from "./mention-extention"
 import { emit } from "./messaging"
@@ -134,13 +135,21 @@ const ThinkingSection = React.memo(
     }, [onToggle])
 
     return (
-      <div className={styles.thinkingSection}>
+      <div className={styles.thinkingSection} data-action-row="reasoning">
         <div className={styles.thinkingHeader} onClick={handleToggle}>
           <span>{t("thinking")}</span>
-          <span
-            className={`codicon ${isCollapsed ? "codicon-chevron-right" : "codicon-chevron-down"
-              }`}
-          />
+          <div className={styles.thinkingActions}>
+            <CopyButton
+              text={thinking}
+              title={t("copy-code")}
+              copiedTitle={t("copied-to-clipboard")}
+              className={styles.reasoningCopy}
+            />
+            <span
+              className={`codicon ${isCollapsed ? "codicon-chevron-right" : "codicon-chevron-down"} ${styles.reasoningChevron}`}
+              aria-hidden="true"
+            />
+          </div>
         </div>
         <div
           className={`${styles.thinkingContent} ${isCollapsed ? styles.collapsed : ""
@@ -266,13 +275,23 @@ const WithheldBadge = ({ withheld }: { withheld: NonNullable<ReplyMeta["withheld
 /** A reply shown without passing its check: the label says why, and the body is tinted to match. */
 const UnverifiedBanner = ({ unverified }: { unverified: NonNullable<ReplyMeta["unverified"]> }) => {
   const { t } = useTranslation()
+  const text = unverified.detail
+    ? `${t(unverified.reason === "stopped" ? "reply-unverified-stopped" : "reply-unverified-delivery")}\n${unverified.detail}`
+    : t(unverified.reason === "stopped" ? "reply-unverified-stopped" : "reply-unverified-delivery")
   return (
     <div
       className={styles.replyUnverified}
+      data-action-row="error"
       title={unverified.detail ? t("reply-unverified-title", { detail: unverified.detail }) : undefined}
     >
       <span className="codicon codicon-warning" aria-hidden="true" />
       {t(unverified.reason === "stopped" ? "reply-unverified-stopped" : "reply-unverified-delivery")}
+      <CopyButton
+        text={text}
+        title={t("copy-code")}
+        copiedTitle={t("copied-to-clipboard")}
+        className={styles.errorCopy}
+      />
     </div>
   )
 }
@@ -396,8 +415,8 @@ const TaskBox = ({
           title={open ? t("task-box-collapse") : t("task-box-expand")}
           onClick={handleToggle}
         >
-          <span className={`codicon codicon-chevron-${open ? "down" : "right"}`} aria-hidden="true" />
           <span className={styles.taskBoxTitle}>{title}</span>
+          <span className={`codicon codicon-chevron-${open ? "down" : "right"} ${styles.taskBoxChevron}`} aria-hidden="true" />
         </button>
         <div className={styles.taskBoxActions}>{actions}</div>
       </div>
@@ -432,6 +451,8 @@ export const Message: React.FC<MessageProps> = ({
   const { t } = useTranslation()
   const [isThinkingCollapsed, setIsThinkingCollapsed] = React.useState(false)
   const [editing, setEditing] = React.useState<boolean>(false)
+  const [rowHovered, setRowHovered] = React.useState(false)
+  const [rowFocused, setRowFocused] = React.useState(false)
   // A reader's fold or unfold applies to the conversation it was made in; the row is reused when the conversation changes.
   const [taskChoice, setTaskChoice] = React.useState<{ conversationId?: string; open: boolean } | undefined>(undefined)
   const messageRef = useRef<HTMLDivElement>(null)
@@ -737,16 +758,11 @@ export const Message: React.FC<MessageProps> = ({
 
   const options = (
     <div className={styles.messageOptions}>
-      <VSCodeButton
+      <CopyButton
+        text={messageContent}
         title={t("copy-code")}
-        onClick={() => {
-          navigator.clipboard.writeText(messageContent)
-          showToast(t("copied-to-clipboard"))
-        }}
-        appearance="icon"
-      >
-        <span className="codicon codicon-copy"></span>
-      </VSCodeButton>
+        copiedTitle={t("copied-to-clipboard")}
+      />
       {editing && !isAssistant && (
         <>
           <VSCodeButton
@@ -810,7 +826,8 @@ export const Message: React.FC<MessageProps> = ({
           styles.message,
           styles.row,
           part?.kind === "head" && styles.rowHead,
-          part?.kind === "tail" && styles.rowTail
+          part?.kind === "tail" && styles.rowTail,
+          (part?.kind === "round" || part?.kind === "steps") && styles.activityRow
         ]
           .filter(Boolean)
           .join(" ")
@@ -909,8 +926,28 @@ export const Message: React.FC<MessageProps> = ({
     </>
   )
 
+  const directActionRow = (target: EventTarget | null, current: HTMLElement) => {
+    const element = target instanceof Element ? target : null
+    return element?.closest<HTMLElement>("[data-action-row]") === current
+  }
+
   return (
-    <div ref={messageRef} className={rowClass}>
+    <div
+      ref={messageRef}
+      className={`${rowClass}${rowHovered ? ` ${styles.rowHovered}` : ""}${rowFocused ? ` ${styles.rowFocused}` : ""}`}
+      data-action-row="message"
+      onPointerEnter={(event) => {
+        if (directActionRow(event.target, event.currentTarget)) setRowHovered(true)
+      }}
+      onPointerLeave={() => setRowHovered(false)}
+      onFocusCapture={(event) => {
+        const target = event.target instanceof HTMLElement ? event.target : null
+        if (target?.matches(":focus-visible") && directActionRow(event.target, event.currentTarget)) setRowFocused(true)
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRowFocused(false)
+      }}
+    >
       {Toast}
       {isTask ? (
         <TaskBox

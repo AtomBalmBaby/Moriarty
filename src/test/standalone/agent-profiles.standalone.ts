@@ -214,6 +214,72 @@ test("compiled webview exposes one interactive agent selector and its management
   assert.match(settingsStyles, /\.agentAddForm\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
 })
 
+test("reasoning effort uses the same compact selector pattern as agents", () => {
+  const bundlePath = path.resolve(__dirname, "../../sidebar.js")
+  const bundle = fs.readFileSync(bundlePath, "utf8")
+  assert.match(bundle, /"aria-label": "Reasoning effort"/)
+  assert.match(bundle, /"aria-haspopup": "menu"/)
+  assert.match(bundle, /"aria-expanded": reasoningMenuOpen/)
+  assert.match(bundle, /setReasoningMenuOpen/)
+  assert.match(bundle, /role: "menuitemradio"/)
+  assert.match(bundle, /selectedReasoningLabel/)
+
+  const chatSource = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/chat.tsx"), "utf8")
+  const reasoningStart = chatSource.indexOf("data-reasoning-picker")
+  assert.notStrictEqual(reasoningStart, -1)
+  const reasoningControl = chatSource.slice(reasoningStart - 500, reasoningStart + 4000)
+  assert.doesNotMatch(reasoningControl, /VSCodeDropdown/)
+  assert.match(reasoningControl, /styles\.agentSelect/)
+  const settingsIndex = chatSource.indexOf("aria-label=\"Agent settings\"", reasoningStart)
+  assert.notStrictEqual(settingsIndex, -1)
+  assert.ok(settingsIndex > reasoningStart, "Agent settings gear follows the reasoning selector")
+
+  const chatStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/chat.module.css"), "utf8")
+  assert.match(chatStyles, /\.reasoningPicker\s*\{[^}]*position: relative;/)
+  assert.match(chatStyles, /\.reasoningEffort\s*\{[^}]*height: 22px;/)
+})
+
+test("live reasoning and tool activity rows use compact vertical spacing", () => {
+  const typingStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/typing-indicator.module.css"), "utf8")
+  assert.match(typingStyles, /\.pending\s*\{[^}]*padding: 6px/)
+  assert.match(typingStyles, /\.pendingPart\s*\{[^}]*padding: 0 var\(--tw-pad\) 0/)
+  assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*background: var\(--tw-rule\);/)
+  assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*top: -12px;/)
+  assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*bottom: -12px;/)
+  assert.match(typingStyles, /\.pendingPart::before\s*\{[^}]*left: calc\(var\(--tw-pad\) \+ var\(--tw-gutter\) \+ 4px\);/)
+  assert.match(typingStyles, /\.pendingPart \.context\s*\{[^}]*margin-top: 0;/)
+
+  const toolStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/tool-steps.module.css"), "utf8")
+  assert.match(toolStyles, /\.panel\s*\{[^}]*margin: 0;/)
+  assert.match(toolStyles, /\.panel\s*\{[^}]*border-left: 0;/)
+  assert.match(toolStyles, /\.row\s*\{[^}]*min-height: 12px;/)
+  assert.match(toolStyles, /\.row\s*\{[^}]*line-height: 12px;/)
+
+  const messageStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/message.module.css"), "utf8")
+  assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*margin-bottom: 0;/)
+  assert.match(messageStyles, /\.thinkingSection\s*\{[^}]*border-left: 0;/)
+  assert.match(messageStyles, /\.activityRow\s*\{[^}]*padding-bottom: 0 !important;/)
+  assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*background: var\(--tw-rule\);/)
+  assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*top: -12px;/)
+  assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*bottom: -12px;/)
+  assert.match(messageStyles, /\.activityRow::before\s*\{[^}]*left: 18px;/)
+  assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*min-height: 12px;/)
+  assert.match(messageStyles, /\.thinkingHeader\s*\{[^}]*line-height: 12px;/)
+
+  const messageItem = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/message-item.tsx"), "utf8")
+  const liveSteps = messageItem.indexOf("if (part.kind === \"steps\")")
+  assert.notStrictEqual(liveSteps, -1)
+  assert.doesNotMatch(messageItem.slice(liveSteps, liveSteps + 350), /styles\.context/)
+
+  const savedMessage = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/message.tsx"), "utf8")
+  assert.match(savedMessage, /part\?\.kind === "round" \|\| part\?\.kind === "steps"\)/)
+  assert.match(savedMessage, /styles\.activityRow/)
+
+  const toolSource = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/tool-steps.tsx"), "utf8")
+  assert.match(toolSource, /open \? "codicon-chevron-down" : "codicon-chevron-right"/)
+  assert.doesNotMatch(toolSource, /codicon-chevron-up/)
+})
+
 test("agent glyph precedence keeps blocked and failed states visible and celebrates only when idle", () => {
   const idle = { enabled: true, toolsRunning: false, toolsWaiting: false, toolFailed: false, feedbackPlanning: false, feedbackFailed: false, todoBlocked: false, generating: false }
   assert.equal(agentGlyphState(idle), "ready")

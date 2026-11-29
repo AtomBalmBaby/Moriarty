@@ -503,6 +503,11 @@ export class BaseProvider {
           const value = key === PROMPT_COMPILER_ENABLED_KEY ? isPromptCompilerEnabled(configuration) : isFeedbackEnabled(configuration)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
         }
+        for (const key of ["prefillProgressFillColor", "prefillProgressFillOpacity"]) {
+          if (!event.affectsConfiguration("twinny." + key)) continue
+          const value = vscode.workspace.getConfiguration("twinny").get(key)
+          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
+        }
         if (event.affectsConfiguration("twinny.agents")) {
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {
             key: "agents",

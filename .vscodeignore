@@ -16,6 +16,7 @@ deploy
 packages/**
 target
 .vscode-test.json
+twinny/**
 
 # Never in the extension: local state, editor-side tooling, compiled tests, packages.
 .claude/**
@@ -41,6 +42,7 @@ out/test/**
 !node_modules/bare-events/**
 !node_modules/events-universal/**
 
+!node_modules/better-sqlite3/**
 !node_modules/better-sqlite3/lib/**
 !node_modules/better-sqlite3/prebuilds/**
 !node_modules/better-sqlite3/package.json

@@ -45,6 +45,37 @@ export const getFluencyProvider = (provider: TwinnyProvider): LLMProvider =>
     ? API_PROVIDERS.OpenAICompatible
     : provider.provider) as LLMProvider
 
+/** Strata's OpenAI-compatible endpoint can be configured directly or through the llama.cpp provider. */
+export const isStrataProvider = (provider: TwinnyProvider): boolean => {
+  if (
+    provider.provider !== API_PROVIDERS.LlamaCpp &&
+    !isOpenAICompatibleProvider(provider.provider)
+  ) {
+    return false
+  }
+  return (
+    provider.apiPort === 8081 ||
+    /strata/i.test(provider.label ?? "") ||
+    /strata/i.test(provider.apiHostname ?? "")
+  )
+}
+
+/** Count the compatibility-system message exactly as the provider body will count it. */
+export const strataPrefixForRequest = (
+  provider: TwinnyProvider,
+  messages: ChatMessage[]
+): ChatRequest["strataPrefix"] =>
+  isStrataProvider(provider)
+    ? {
+        messages:
+          messages.length +
+          (requiresCompatibilitySystemMessage(provider) &&
+          !messages.some((message) => message.role === "system")
+            ? 1
+            : 0)
+      }
+    : undefined
+
 /** Some hosted models refuse `stream: true`; the catalogue says which. */
 export const supportsStreaming = (provider: TwinnyProvider): boolean => {
   const entry = catalogue[provider.provider as keyof typeof catalogue]
@@ -115,7 +146,7 @@ export const parsableToolArguments = (messages: ChatMessage[]): ChatMessage[] =>
 
 type ChatParameters = Pick<
   ChatRequest,
-  "maxTokens" | "temperature" | "think" | "tools" | "reasoningEffort" | "responseFormat"
+  "maxTokens" | "temperature" | "think" | "tools" | "reasoningEffort" | "responseFormat" | "strataPrefix"
 >
 
 const llamaCppSchema = (
@@ -252,6 +283,11 @@ const requestParameters = (
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
       : {}),
+    ...(isStrataProvider(provider) &&
+    Number.isInteger(request.strataPrefix?.messages) &&
+    (request.strataPrefix?.messages ?? 0) > 0
+      ? { strata_prefix: { messages: request.strataPrefix!.messages } }
+      : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(request.responseFormat === "json" && supportsJsonObjectMode(provider)
       ? { response_format: { type: "json_object" as const } }
@@ -327,6 +363,34 @@ const reasoningOf = (delta: unknown): string | undefined => {
   }
   const text = part.reasoning ?? part.reasoning_content ?? part.thinking
   return typeof text === "string" && text ? text : undefined
+}
+
+/** Normalize llama.cpp-compatible prompt progress without inventing missing counters. */
+const promptProgressOf = (part: unknown): ChatChunk["promptProgress"] | undefined => {
+  if (!part || typeof part !== "object") return undefined
+  const progress = (part as { prompt_progress?: unknown }).prompt_progress
+  if (!progress || typeof progress !== "object") return undefined
+  const value = progress as { total?: unknown; cache?: unknown; processed?: unknown; time_ms?: unknown }
+  if (
+    typeof value.total !== "number" ||
+    typeof value.cache !== "number" ||
+    typeof value.processed !== "number" ||
+    typeof value.time_ms !== "number" ||
+    !Number.isFinite(value.total) ||
+    !Number.isFinite(value.cache) ||
+    !Number.isFinite(value.processed) ||
+    !Number.isFinite(value.time_ms) ||
+    value.total <= 0 ||
+    value.cache < 0 ||
+    value.processed < 0 ||
+    value.time_ms < 0
+  ) return undefined
+  return {
+    total: Math.floor(value.total),
+    cache: Math.floor(value.cache),
+    processed: Math.floor(value.processed),
+    timeMs: Math.floor(value.time_ms)
+  }
 }
 
 /** One server, as far as what it accepts goes. */
@@ -415,6 +479,7 @@ const llamaCppChat = async function* (
       })
       const toolCalls = toolCallCollector()
       for await (const part of lines) {
+        const promptProgress = promptProgressOf(part)
         const choice = part.choices?.[0] as unknown as
           | {
               delta?: { content?: string; tool_calls?: unknown }
@@ -428,12 +493,14 @@ const llamaCppChat = async function* (
         const finishReason = finishReasonOf(choice?.finish_reason)
         const calls = finishReason ? toolCalls.take() : undefined
         const extras = {
+          ...(promptProgress ? { promptProgress } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(finishReason ? { finishReason } : {}),
           ...(calls ? { toolCalls: calls } : {})
         }
         if (usage) yield { content: delta?.content || "", usage, ...extras }
         else if (delta?.content) yield { content: delta.content, ...extras }
+        else if (promptProgress) yield { content: "", ...extras }
         else if (reasoning || finishReason) yield { content: "", ...extras }
       }
       const unfinished = toolCalls.take()
@@ -617,6 +684,10 @@ export const buildStreamingRequest = (
     ...(asksForUsage(provider)
       ? { stream_options: { include_usage: true } }
       : {}),
+    ...(provider.provider === API_PROVIDERS.LlamaCpp ||
+      provider.provider === API_PROVIDERS.OpenAICompatible
+      ? { return_progress: true }
+      : {}),
     ...requestParameters(provider, parameters, omitReasoningEffort)
   } as CompletionStreaming<LLMProvider>
 }
@@ -675,7 +746,17 @@ export async function* fluencyChat(
   options?: InferenceOptions
 ): AsyncGenerator<ChatChunk> {
   const messages = request.messages
-  if (config.provider === API_PROVIDERS.LlamaCpp) {
+  const directPromptProgress =
+    config.provider === API_PROVIDERS.LlamaCpp ||
+    (
+      isOpenAICompatibleProvider(config.provider) &&
+      (
+        config.apiPort === 8081 ||
+        /strata/i.test(config.label ?? "") ||
+        /strata/i.test(config.apiHostname ?? "")
+      )
+    )
+  if (directPromptProgress) {
     yield* llamaCppChat(config, request, options)
     return
   }
@@ -867,6 +948,7 @@ export async function* fluencyChat(
             ?.tool_calls
         )
         const reasoning = reasoningOf(part.choices[0]?.delta)
+        const promptProgress = promptProgressOf(part)
         if (reasoning) diagnosticEvent("thinking", "provider.reasoning.delta", {
           operationId: trace.operationId,
           requestId: trace.requestId,
@@ -893,12 +975,14 @@ export async function* fluencyChat(
           step: trace.toolLoopStep
         }, { toolCalls: calls })
         const extras = {
+          ...(promptProgress ? { promptProgress } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(finishReason ? { finishReason } : {}),
           ...(calls ? { toolCalls: calls } : {})
         }
         if (usage) yield { content: delta || "", usage, ...extras }
         else if (delta) yield { content: delta, ...extras }
+        else if (promptProgress) yield { content: "", ...extras }
         else if (reasoning || finishReason) yield { content: "", ...extras }
       }
       // A server that ends the stream without a finish reason still made its calls.

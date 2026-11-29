@@ -51,6 +51,5 @@ export const getThinkingMessage = (
     .join("\n\n")
   const message = content
     .replace(/<(?:think|thinking)>[\s\S]*?(?:<\/(?:think|thinking)>|$)/g, "")
-    .trim()
   return { thinking, message }
 }

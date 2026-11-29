@@ -239,10 +239,18 @@ export interface ToolResultIntegrity {
   observationId?: string
 }
 
+export interface ToolCallPreparationView {
+  toolName: string
+  toolCallTokens?: number
+  processingRate?: number
+}
+
 /** One tool call as the chat shows it: collapsed to a line, open to what went in and came out. */
 export interface ToolStepView {
   id: string
   name: string
+  /** Tool-call generation telemetry associated with this call, when the provider supplied it. */
+  preparation?: ToolCallPreparationView
   /** What it did, in a line: "searched for `foo` · 3 matches". */
   summary: string
   args?: Record<string, string>
@@ -319,6 +327,77 @@ export interface ReplyTask {
   /** Absent on a legacy reply that was stopped before tasks were recorded. */
   operationId?: string
   state: "paused" | "stopped"
+}
+
+export type InferencePhase =
+  | "connecting"
+  | "queued"
+  | "prefilling"
+  | "thinking"
+  | "generating-response"
+  | "generating-tool-call"
+  | "waiting-for-telemetry"
+  | "completed"
+  | "cancelled"
+  | "failed"
+
+export type LiveOperationKind =
+  | "prefill"
+  | "thinking"
+  | "response-generation"
+  | "tool-call-generation"
+  | "tool-execution"
+  | "context-compaction"
+  | "waiting"
+  | "processing"
+
+/**
+ * Presentation data for one live chat operation. Optional fields are omitted
+ * unless the operation supplies real telemetry or lifecycle information.
+ */
+export interface LiveOperationStatusData {
+  operationId: string
+  kind: LiveOperationKind
+  /** A Codicon class name or icon name; the widget adds the `codicon` base class. */
+  icon: string
+  name: string
+  description?: string
+  elapsedMs?: number
+  currentTokens?: number
+  totalTokens?: number
+  processingRate?: number
+  progressPercentage?: number
+  estimatedTimeRemainingMs?: number
+  additionalStatus?: readonly string[]
+}
+
+/** Live inference status sent to the chat. Historical reply metadata never uses this shape. */
+export interface InferenceProgressView {
+  requestId?: string
+  providerId?: string
+  modelId?: string
+  slotId?: string
+  phase: InferencePhase
+  processedPromptTokens?: number
+  totalPromptTokens?: number
+  cachedPromptTokens?: number
+  reasoningTokens?: number
+  generatedOutputTokens?: number
+  toolCallTokens?: number
+  toolCallName?: string
+  toolCallNames?: readonly string[]
+  processingRate?: number
+  lastConfirmedProgressMs: number
+  lastProviderCommunicationMs: number
+  telemetryAvailable: boolean
+  telemetryFresh: boolean
+  completion: "active" | "completed" | "cancelled" | "failed"
+  providerError?: string
+}
+
+export interface PrefillProgressConfig {
+  fillColor: string
+  fillOpacity: number
 }
 
 export interface ReplyMeta {

@@ -37,6 +37,7 @@ export const EVENT_NAME = {
   twinnyNotification: "twinny-notification",
   twinnyOnCompletion: "twinny-on-completion",
   twinnyOnLoading: "twinny-on-loading",
+  twinnyInferenceProgress: "twinny-inference-progress",
   twinnyOnReasoning: "twinny-on-reasoning",
   twinnyOpenFile: "twinny-open-file",
   twinnyOpenProviders: "twinny-open-providers",

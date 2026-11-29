@@ -38,6 +38,13 @@ export interface StreamResponse {
   created_at: string
   response: string
   content: string
+  /** llama.cpp and Strata structured prompt-prefill progress. */
+  prompt_progress?: {
+    total: number
+    cache: number
+    processed: number
+    time_ms: number
+  }
   message: {
     content: string
     role: "assistant"

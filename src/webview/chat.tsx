@@ -4,7 +4,7 @@ import { Virtuoso, VirtuosoHandle } from "react-virtuoso"
 import Placeholder from "@tiptap/extension-placeholder"
 import { Editor, EditorContent, JSONContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
-import { VSCodeButton, VSCodeDropdown, VSCodeOption, VSCodePanelView } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeButton, VSCodePanelView } from "@vscode/webview-ui-toolkit/react"
 import * as cheerio from "cheerio"
 import cx from "classnames"
 import { Markdown as TiptapMarkdown } from "tiptap-markdown"
@@ -27,7 +27,9 @@ import {
   AnyContextItem,
   ChatCompletionMessage,
   ImageAttachment,
+  InferenceProgressView,
   MentionType,
+  PrefillProgressConfig,
   ReplyChangesView,
   TodoFeedbackStatus,
   TodoListSnapshot,
@@ -172,6 +174,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const contextWindow = useContextWindow(chatProvider, messages.length)
   const chatDisabled = providersReady && !chatProvider
   const [completion, setCompletion] = useState<ChatCompletionMessage | null>()
+  const [inferenceProgress, setInferenceProgress] = useState<InferenceProgressView>()
+  const [prefillProgressConfig, setPrefillProgressConfig] = useState<PrefillProgressConfig>({
+    fillColor: "var(--vscode-progressBar-background)",
+    fillOpacity: 0.32
+  })
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const { contextItems, removeContextItem } = useWorkspaceContext()
   const {
@@ -218,9 +225,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const lastSyncedConversationId = useRef<string | undefined>(undefined)
   const [agentPickerError, setAgentPickerError] = useState("")
   const [agentMenuOpen, setAgentMenuOpen] = useState(false)
+  const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false)
   const agentPickerRef = useRef<HTMLDivElement>(null)
   const agentPickerButtonRef = useRef<HTMLButtonElement>(null)
   const agentMenuItemsRef = useRef<Array<HTMLButtonElement | null>>([])
+  const reasoningPickerRef = useRef<HTMLDivElement>(null)
+  const reasoningPickerButtonRef = useRef<HTMLButtonElement>(null)
+  const reasoningMenuItemsRef = useRef<Array<HTMLButtonElement | null>>([])
   const agentModeRef = useRef(agentMode)
   agentModeRef.current = agentMode
   const { autoRun, autoRunAvailable, setAutoRun } = useAutoRun(teamAgentRules)
@@ -234,8 +245,30 @@ export const Chat = (props: ChatProps): JSX.Element => {
       .then((answer) => setPromptCompilerEnabled(answer?.value === true))
       .catch(() => undefined)
   }, [])
+  useEffect(() => {
+    bridge
+      .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillColor" })
+      .then(({ value }) => {
+        if (typeof value === "string") setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
+      })
+      .catch(() => undefined)
+    bridge
+      .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillOpacity" })
+      .then(({ value }) => {
+        if (typeof value === "number" && Number.isFinite(value)) {
+          setPrefillProgressConfig((current) => ({ ...current, fillOpacity: Math.max(0, Math.min(1, value)) }))
+        }
+      })
+      .catch(() => undefined)
+  }, [])
   useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
+    if (key === "prefillProgressFillColor" && typeof value === "string") {
+      setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
+    }
+    if (key === "prefillProgressFillOpacity" && typeof value === "number" && Number.isFinite(value)) {
+      setPrefillProgressConfig((current) => ({ ...current, fillOpacity: Math.max(0, Math.min(1, value)) }))
+    }
   })
   /** The explicit compilation of the draft, and what came of it. */
   const [compileState, setCompileState] = useState<
@@ -256,6 +289,41 @@ export const Chat = (props: ChatProps): JSX.Element => {
       .map((profile) => ({ value: profile.id as AgentSelection, label: profile.name }))
   ], [agentProfiles])
   const selectedAgentLabel = agentMenuOptions.find((option) => option.value === agentSelection)?.label ?? "Agent off"
+  const reasoningEffortOptions = useMemo(() => {
+    if (!chatProvider) return []
+    const options: Array<{ value: "" | TwinnyProvider["reasoningEffort"]; label: string }> = [
+      { value: "", label: "Auto" }
+    ]
+    if (
+      isChatGPTPlanProvider(chatProvider.provider) ||
+      chatProvider.provider === API_PROVIDERS.OpenAI ||
+      chatProvider.provider === API_PROVIDERS.Ollama
+    ) {
+      options.push({ value: "none", label: "Off" })
+    }
+    if (isChatGPTPlanProvider(chatProvider.provider)) {
+      options.push({ value: "minimal", label: "Minimal" })
+    }
+    options.push(
+      { value: "low", label: "Low" },
+      { value: "medium", label: "Medium" },
+      {
+        value: "high",
+        label: chatProvider.provider === API_PROVIDERS.OpenAICompatible ? "High / xhigh" : "High"
+      },
+      { value: "xhigh", label: "Extra high / xhigh" }
+    )
+    if (isChatGPTPlanProvider(chatProvider.provider)) {
+      options.push({ value: "max", label: "Maximum" })
+    }
+    return options
+  }, [chatProvider])
+  const selectedReasoningLabel =
+    reasoningEffortOptions.find((option) =>
+      chatProvider?.reasoningEffortAuto
+        ? option.value === ""
+        : option.value === (chatProvider?.reasoningEffort || "")
+    )?.label ?? "Auto"
   const focusAgentMenuItem = useCallback((index: number) => {
     const count = agentMenuOptions.length + 1
     const next = (index + count) % count
@@ -271,6 +339,20 @@ export const Chat = (props: ChatProps): JSX.Element => {
     document.addEventListener("pointerdown", closeOnOutsidePointer)
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer)
   }, [agentMenuOpen, agentMenuOptions, agentSelection])
+  useEffect(() => {
+    if (!reasoningMenuOpen) return
+    const selectedIndex = reasoningEffortOptions.findIndex((option) =>
+      chatProvider?.reasoningEffortAuto
+        ? option.value === ""
+        : option.value === (chatProvider?.reasoningEffort || "")
+    )
+    reasoningMenuItemsRef.current[selectedIndex >= 0 ? selectedIndex : 0]?.focus()
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!reasoningPickerRef.current?.contains(event.target as Node)) setReasoningMenuOpen(false)
+    }
+    document.addEventListener("pointerdown", closeOnOutsidePointer)
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer)
+  }, [reasoningMenuOpen, reasoningEffortOptions, chatProvider])
   const handleAgentMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
     const currentIndex = Number(event.currentTarget.dataset.menuIndex)
     if (event.key === "ArrowDown") {
@@ -293,6 +375,33 @@ export const Chat = (props: ChatProps): JSX.Element => {
       setAgentMenuOpen(false)
     }
   }, [agentMenuOptions.length, focusAgentMenuItem])
+  const focusReasoningMenuItem = useCallback((index: number) => {
+    const count = reasoningEffortOptions.length
+    const next = count ? (index + count) % count : 0
+    reasoningMenuItemsRef.current[next]?.focus()
+  }, [reasoningEffortOptions.length])
+  const handleReasoningMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const currentIndex = Number(event.currentTarget.dataset.menuIndex)
+    if (event.key === "ArrowDown") {
+      event.preventDefault()
+      focusReasoningMenuItem(currentIndex + 1)
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault()
+      focusReasoningMenuItem(currentIndex - 1)
+    } else if (event.key === "Home") {
+      event.preventDefault()
+      focusReasoningMenuItem(0)
+    } else if (event.key === "End") {
+      event.preventDefault()
+      focusReasoningMenuItem(reasoningEffortOptions.length - 1)
+    } else if (event.key === "Escape") {
+      event.preventDefault()
+      setReasoningMenuOpen(false)
+      reasoningPickerButtonRef.current?.focus()
+    } else if (event.key === "Tab") {
+      setReasoningMenuOpen(false)
+    }
+  }, [reasoningEffortOptions.length, focusReasoningMenuItem])
   const chooseAgentSelection = useCallback((next: import("../common/agents").AgentSelection, source = "dropdown") => {
     if (!setAgentSelection(next, source)) return
     if (conversation?.id) {
@@ -509,11 +618,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
   })
 
   useServerEvent(EVENT_NAME.twinnyOnCompletion, (incoming) => {
-    const previous = String(completionRef.current?.content ?? "").trim()
+    const previous = String(completionRef.current?.content ?? "")
     completionRef.current = incoming
     // The content is the whole reply so far, repeated on every reasoning delta. Only visible
     // text that is new ends the reasoning round; repeats must not, or each later round closes on its first token.
-    const visible = typeof incoming?.content === "string" ? incoming.content.trim() : ""
+    const visible = typeof incoming?.content === "string"
+      ? incoming.content
+      : ""
     if (visible && visible !== previous) reasoningRounds.close(true)
     setCompletion(incoming)
   })
@@ -524,9 +635,18 @@ export const Chat = (props: ChatProps): JSX.Element => {
     // A continuation of the same operation keeps its reasoning; a new operation starts with none.
     if (operationId === undefined || operationId !== activeOperationIdRef.current) reasoningRounds.clear()
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
+    const sameOperation = operationId !== undefined && operationId === activeOperationIdRef.current
     activeOperationIdRef.current = operationId
+    if (!sameOperation) setInferenceProgress(undefined)
     if (operationId) viewport.anchorOperation(operationId)
     dispatchOperation({ type: "started" })
+  })
+
+  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => {
+    if (!update) return
+    if (update.operationId && closedOperationsRef.current.has(update.operationId)) return
+    if (!update.operationId || !activeOperationIdRef.current || update.operationId !== activeOperationIdRef.current) return
+    setInferenceProgress(update.progress)
   })
 
   useServerEvent(EVENT_NAME.twinnyNewConversation, () => {
@@ -553,6 +673,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
     if (stop?.operationId && activeOperationIdRef.current && stop.operationId !== activeOperationIdRef.current) return
     activeOperationIdRef.current = undefined
     dispatchOperation({ type: "terminal", paused: stop?.paused === true })
+    setInferenceProgress(undefined)
     // Reasoning that was cut short by a pause or cancel is not finished, and says so.
     reasoningRounds.close(!(stop?.paused === true || stop?.cancelled === true))
     setCompletion(null)
@@ -1604,17 +1725,15 @@ export const Chat = (props: ChatProps): JSX.Element => {
     generating: isLoading,
     celebration
   })
-  const typingActivity = useMemo<TypingActivity>(
-    () => ({
-      reasoning,
-      continuation,
-      activeTask,
-      feedbackPlanning,
-      status: AGENT_GLYPHS[glyphState],
-      verified: { done: verifiedDone, total: verifiedTotal }
-    }),
-    [reasoning, continuation, activeTask, feedbackPlanning, glyphState, verifiedDone, verifiedTotal]
-  )
+  const typingActivity: TypingActivity = {
+    reasoning,
+    continuation,
+    activeTask,
+    inference: inferenceProgress,
+    feedbackPlanning,
+    status: AGENT_GLYPHS[glyphState],
+    verified: { done: verifiedDone, total: verifiedTotal }
+  }
 
   const chatRows = useMemo(
     () => buildChatRows({
@@ -1622,9 +1741,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
       completion,
       reasoning,
       steps: toolSteps,
-      pending: isLoading && !completion
+      pending: isLoading
     }),
-    [messages, completion, reasoning, toolSteps, isLoading]
+    [messages, completion, reasoning, toolSteps, isLoading, inferenceProgress]
   )
   const { rows, anchor } = chatRows
   const { setLayout } = viewport
@@ -1643,6 +1762,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
         context={searchReport}
         steps={toolSteps}
         activity={typingActivity}
+        prefillProgressConfig={prefillProgressConfig}
         handleDeleteImage={handleDeleteImage}
         handleDeleteMessage={handleDeleteMessage}
         handleEditMessage={handleEditMessage}
@@ -1670,6 +1790,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
       searchReport,
       toolSteps,
       typingActivity,
+      prefillProgressConfig,
       handleDeleteImage,
       taskTitle,
       taskConversationId,
@@ -1714,7 +1835,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
               ref={virtuosoRef}
               data={rows}
               computeItemKey={(_index, row) => row.key}
-              initialTopMostItemIndex={rows.length}
+              initialTopMostItemIndex={Math.max(0, rows.length - 1)}
               defaultItemHeight={120}
               itemContent={itemContent}
               components={viewport.components}
@@ -1946,58 +2067,79 @@ export const Chat = (props: ChatProps): JSX.Element => {
                       </button>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    className={styles.agentSettingsButton}
-                    aria-label="Agent settings"
-                    title="Agent settings"
-                    onClick={() => {
-                      setAgentMenuOpen(false)
-                      setAgentSettingsOpen(true)
-                    }}
-                  >
-                    <span className="codicon codicon-gear" aria-hidden="true" />
-                  </button>
                   <span className={styles.switchKey}>{t("agent-mode-key")}</span>
                 </div>
                 {(agentPickerError || agentPreferenceError) && <span id="agent-picker-status" className={styles.agentPickerError} role="status" title={agentPickerError || agentPreferenceError}>{agentPickerError || agentPreferenceError}</span>}
                 {chatProvider && supportsReasoningEffort(chatProvider.provider) && (
-                  <VSCodeDropdown
-                    className={styles.reasoningEffort}
-                    aria-label="Reasoning effort"
-                    title="Reasoning effort"
-                    value={chatProvider.reasoningEffortAuto ? "" : chatProvider.reasoningEffort || ""}
-                    onChange={(event: unknown) => {
-                      const value = (event as React.ChangeEvent<HTMLSelectElement>).target.value
-                      void updateProvider({
-                        ...chatProvider,
-                        reasoningEffort: value
-                          ? (value as TwinnyProvider["reasoningEffort"])
-                          : undefined,
-                        reasoningEffortAuto: value ? undefined : true
-                      })
-                    }}
-                  >
-                    <VSCodeOption value="">Auto</VSCodeOption>
-                    {(isChatGPTPlanProvider(chatProvider.provider) ||
-                      chatProvider.provider === API_PROVIDERS.OpenAI ||
-                      chatProvider.provider === API_PROVIDERS.Ollama) && (
-                      <VSCodeOption value="none">Off</VSCodeOption>
+                  <div className={styles.reasoningPicker} ref={reasoningPickerRef} data-reasoning-picker>
+                    <button
+                      ref={reasoningPickerButtonRef}
+                      type="button"
+                      className={cx(styles.agentSelect, styles.reasoningEffort)}
+                      aria-label="Reasoning effort"
+                      aria-haspopup="menu"
+                      aria-expanded={reasoningMenuOpen}
+                      aria-controls="twinny-reasoning-menu"
+                      title={`Reasoning effort: ${selectedReasoningLabel}`}
+                      onClick={() => setReasoningMenuOpen((open) => !open)}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                          event.preventDefault()
+                          setReasoningMenuOpen(true)
+                        }
+                      }}
+                    >
+                      <span>{selectedReasoningLabel}</span>
+                      <span className="codicon codicon-chevron-down" aria-hidden="true" />
+                    </button>
+                    {reasoningMenuOpen && (
+                      <div className={styles.agentMenu} id="twinny-reasoning-menu" role="menu" aria-label="Reasoning effort">
+                        {reasoningEffortOptions.map((option, index) => (
+                          <button
+                            key={option.value || "auto"}
+                            ref={(element) => { reasoningMenuItemsRef.current[index] = element }}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={
+                              chatProvider.reasoningEffortAuto
+                                ? option.value === ""
+                                : option.value === (chatProvider.reasoningEffort || "")
+                            }
+                            data-menu-index={index}
+                            className={styles.agentMenuOption}
+                            onKeyDown={handleReasoningMenuKeyDown}
+                            onClick={() => {
+                              void updateProvider({
+                                ...chatProvider,
+                                reasoningEffort: option.value
+                                  ? option.value as TwinnyProvider["reasoningEffort"]
+                                  : undefined,
+                                reasoningEffortAuto: option.value ? undefined : true
+                              })
+                              setReasoningMenuOpen(false)
+                              reasoningPickerButtonRef.current?.focus()
+                            }}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
                     )}
-                    {isChatGPTPlanProvider(chatProvider.provider) && (
-                      <VSCodeOption value="minimal">Minimal</VSCodeOption>
-                    )}
-                    <VSCodeOption value="low">Low</VSCodeOption>
-                    <VSCodeOption value="medium">Medium</VSCodeOption>
-                    <VSCodeOption value="high">
-                      {chatProvider.provider === API_PROVIDERS.OpenAICompatible ? "High / xhigh" : "High"}
-                    </VSCodeOption>
-                    <VSCodeOption value="xhigh">Extra high / xhigh</VSCodeOption>
-                    {isChatGPTPlanProvider(chatProvider.provider) && (
-                      <VSCodeOption value="max">Maximum</VSCodeOption>
-                    )}
-                  </VSCodeDropdown>
+                  </div>
                 )}
+                <button
+                  type="button"
+                  className={styles.agentSettingsButton}
+                  aria-label="Agent settings"
+                  title="Agent settings"
+                  onClick={() => {
+                    setAgentMenuOpen(false)
+                    setReasoningMenuOpen(false)
+                    setAgentSettingsOpen(true)
+                  }}
+                >
+                  <span className="codicon codicon-gear" aria-hidden="true" />
+                </button>
 
               </div>
               <div className={styles.chatButtons}>

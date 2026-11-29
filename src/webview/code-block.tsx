@@ -119,7 +119,7 @@ export const CodeBlock = (props: CodeBlockProps) => {
   if (!code.trim()) return null
 
   return (
-    <div className={styles.codeBlock}>
+    <div className={styles.codeBlock} data-action-row="code">
       <div className={styles.codeBar}>
         <span className={styles.codeLang}>{lang || t("code")}</span>
         <div className={styles.codeOptions}>

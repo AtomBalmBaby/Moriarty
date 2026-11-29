@@ -219,6 +219,17 @@ const logStartup = (context: ExtensionContext, startedAt: number) => {
 }
 
 export async function activate(context: ExtensionContext) {
+  logger.info(`Twinny activation entered · entry=${context.extension.packageJSON.main ?? "unknown"} · mode=${context.extensionMode}`)
+  try {
+    await activateInner(context)
+    logger.info("Twinny activation completed")
+  } catch (error) {
+    logger.error("Twinny activation failed: " + messageOf(error))
+    throw error
+  }
+}
+
+async function activateInner(context: ExtensionContext) {
   setContentHashAlgorithmProvider(() => {
     const algorithm = workspace.getConfiguration("twinny").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
     if (!isContentHashAlgorithm(algorithm)) {

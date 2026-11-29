@@ -1,4 +1,8 @@
 {
+  "reasoningInterruption": {
+    "uninterruptedSeconds": 0,
+    "prompt": "Give a brief in-progress status commentary to the user, then continue the same task without changing scope or intent."
+  },
   "evidence": {
     "storage": {
       "maxProjectBytes": 64000000,

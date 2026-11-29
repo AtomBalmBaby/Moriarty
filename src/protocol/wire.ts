@@ -379,7 +379,7 @@ export const parseFimRequest = (input: unknown): FimRequest => {
 
 export const parseChatRequest = (input: unknown): ChatRequest => {
   const body = requireRecord(input)
-  rejectUnknownFields(body, ["model", "messages", "maxTokens", "temperature", "tools", "think", "reasoningEffort"])
+  rejectUnknownFields(body, ["model", "messages", "strataPrefix", "maxTokens", "temperature", "tools", "think", "reasoningEffort"])
   const { think, reasoningEffort } = body
   if (think !== undefined && think !== null && typeof think !== "boolean") {
     throw new RemoteRequestError("\"think\" must be true or false.")
@@ -387,12 +387,25 @@ export const parseChatRequest = (input: unknown): ChatRequest => {
   if (reasoningEffort !== undefined && reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort as string)) {
     throw new RemoteRequestError(`"reasoningEffort" must be one of ${REASONING_EFFORTS.join(", ")}.`)
   }
+  const strataPrefix = body.strataPrefix
+  if (
+    strataPrefix !== undefined &&
+    (typeof strataPrefix !== "object" ||
+      strataPrefix === null ||
+      !Number.isInteger((strataPrefix as { messages?: unknown }).messages) ||
+      ((strataPrefix as { messages: number }).messages <= 0))
+  ) {
+    throw new RemoteRequestError("\"strataPrefix.messages\" must be a positive whole number.")
+  }
   const tools = parseTools(body.tools)
   return {
     model: requireModel(body),
     messages: parseMessages(body.messages, true),
     maxTokens: optionalNumber(body, "maxTokens"),
     temperature: optionalNumber(body, "temperature"),
+    ...(strataPrefix
+      ? { strataPrefix: { messages: (strataPrefix as { messages: number }).messages } }
+      : {}),
     // Left out when absent, so a plain chat reaches the backend as it always did.
     ...(tools ? { tools } : {}),
     ...(typeof think === "boolean" ? { think } : {}),

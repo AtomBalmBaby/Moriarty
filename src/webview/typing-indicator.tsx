@@ -1,9 +1,15 @@
-import React, { useEffect, useState } from "react"
+import React from "react"
 
-import { TWINNY } from "../common/constants"
+import { liveOperationStatusFromInference } from "../common/inference-progress"
 import { WorkspaceSearchReport } from "../common/messaging/protocol"
+import type {
+  InferenceProgressView,
+  LiveOperationStatusData,
+  PrefillProgressConfig
+} from "../common/types"
 import { ToolStepView } from "../common/types"
 
+import LiveOperationStatus from "./live-operation-status"
 import type { ReasoningView } from "./reasoning-rounds"
 import WorkspaceContext from "./workspace-context"
 
@@ -23,6 +29,8 @@ export interface TypingActivity {
   status?: { glyph: string; label: string }
   /** TODO items verified complete, out of all items in the list. */
   verified?: { done: number; total: number }
+  /** Live provider progress for this operation; absent until the provider or fallback reports it. */
+  inference?: InferenceProgressView
 }
 
 interface TypingIndicatorProps {
@@ -31,40 +39,87 @@ interface TypingIndicatorProps {
   /** Tools the model is using before it has written anything. */
   steps?: ToolStepView[]
   activity?: TypingActivity
+  prefillProgressConfig?: PrefillProgressConfig
 }
 
-const phaseOf = (steps: ToolStepView[] | undefined, activity: TypingActivity | undefined): string => {
+const operationOf = (
+  steps: ToolStepView[] | undefined,
+  activity: TypingActivity | undefined
+): LiveOperationStatusData => {
+  const additionalStatus: string[] = []
+  if (activity?.continuation) additionalStatus.push(`continuation ${activity.continuation}`)
+  if (activity?.activeTask) additionalStatus.push(`task: ${activity.activeTask}`)
+  if (activity?.verified?.total) {
+    additionalStatus.push(`verified ${activity.verified.done}/${activity.verified.total}`)
+  }
+
   const waiting = steps?.find((step) => step.status === "waiting")
-  if (waiting) return "Waiting for your approval"
+  if (waiting) {
+    return {
+      operationId: waiting.id,
+      kind: "waiting",
+      icon: "codicon-terminal",
+      name: "Waiting for approval",
+      description: waiting.summary,
+      ...(additionalStatus.length ? { additionalStatus } : {})
+    }
+  }
   const running = steps?.find((step) => step.status === "running")
-  if (running) return `Running ${running.name}`
-  if (activity?.feedbackPlanning) return "Feedback is reviewing the plan"
-  return activity?.reasoning.activeId ? "Thinking" : "Generating"
+  if (running) {
+    return {
+      operationId: running.id,
+      kind: "tool-execution",
+      icon: "codicon-loading",
+      name: "Running tool",
+      description: running.summary,
+      ...(additionalStatus.length ? { additionalStatus } : {})
+    }
+  }
+
+  if (activity?.inference) {
+    return liveOperationStatusFromInference(
+      activity.inference,
+      undefined,
+      additionalStatus
+    )
+  }
+  if (activity?.feedbackPlanning) {
+    return {
+      operationId: "feedback-plan",
+      kind: "processing",
+      icon: "codicon-search",
+      name: "Feedback",
+      description: "Reviewing the plan",
+      ...(additionalStatus.length ? { additionalStatus } : {})
+    }
+  }
+  if (activity?.reasoning.activeId) {
+    return {
+      operationId: activity.reasoning.activeId,
+      kind: "thinking",
+      icon: "codicon-brain",
+      name: "Thinking",
+      ...(additionalStatus.length ? { additionalStatus } : {})
+    }
+  }
+  return {
+    operationId: activity?.inference?.requestId ?? "chat-generation",
+    kind: "response-generation",
+    icon: "codicon-comment-discussion",
+    name: "Generating",
+    ...(additionalStatus.length ? { additionalStatus } : {})
+  }
 }
 
-const TypingIndicator = ({ context, steps, activity }: TypingIndicatorProps) => {
-  const [seconds, setSeconds] = useState(0)
-
-  useEffect(() => {
-    const started = Date.now()
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
+const TypingIndicator = ({ context, steps, activity, prefillProgressConfig }: TypingIndicatorProps) => {
+  if (activity?.inference && activity.inference.completion !== "active") return null
 
   return (
     <div className={styles.pending}>
-      <div className={styles.label}>
-        <span>{TWINNY}</span>
-        <span className={styles.cursor} aria-hidden="true" />
-      </div>
-      <div className={styles.activity}>
-        {activity?.status && <span title={activity.status.label} aria-label={activity.status.label}>{activity.status.glyph}</span>}
-        <span>{phaseOf(steps, activity)}</span>
-        <span>{seconds}s</span>
-        {!!activity?.continuation && <span>continuation {activity.continuation}</span>}
-        {activity?.activeTask && <span>task: {activity.activeTask}</span>}
-        {!!activity?.verified?.total && <span>verified {activity.verified.done}/{activity.verified.total}</span>}
-      </div>
+      <LiveOperationStatus
+        operation={operationOf(steps, activity)}
+        progressConfig={prefillProgressConfig}
+      />
       {context && (
         <div className={styles.context}>
           <WorkspaceContext report={context} />

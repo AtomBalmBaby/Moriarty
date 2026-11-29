@@ -1,14 +1,25 @@
+import React, { act } from "react"
+import { createRoot } from "react-dom/client"
+import { JSDOM } from "jsdom"
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
 
+import { useViewportAnchor } from "../../webview/hooks/useViewportAnchor"
 import {
+  advanceToLive,
   anchorResponse,
   anchorSpacer,
+  collapsedToolHeightSinceClear,
+  followAfterScroll,
   followingViewport,
   followLatest,
+  liveCanvasAdvanceAllowed,
   scrollAway,
   scrollBehavior,
-  shouldFollow
+  shouldFollow,
+  viewportIsAtBottom
 } from "../../webview/viewport-anchor"
 
 test("a new response anchors once while following", () => {
@@ -47,7 +58,187 @@ test("following chases only overflowing growth", () => {
   assert.equal(shouldFollow({ following: false }, 400, 700, 600), false, "a scrolled-away viewport is not followed")
 })
 
+test("the live viewport advances only after measured content fills the viewport", () => {
+  assert.equal(collapsedToolHeightSinceClear(600, [220, 220, 220], 0), true)
+  assert.equal(collapsedToolHeightSinceClear(600, [180, 180], 0), false)
+  assert.equal(collapsedToolHeightSinceClear(600, [220, 220, 220], 660), false)
+  assert.equal(liveCanvasAdvanceAllowed("thinking", false), false)
+  assert.equal(liveCanvasAdvanceAllowed("response-generation", true), false)
+  assert.equal(liveCanvasAdvanceAllowed("processing", false), true)
+
+  const following = { following: true, anchoredKey: "op-1" }
+  assert.deepEqual(advanceToLive(following), {
+    following: true,
+    anchoredKey: "op-1",
+    advanced: true
+  })
+  assert.equal(advanceToLive({ following: false, anchoredKey: "op-1" }).advanced, undefined)
+})
+
+test("bottom detection and manual scroll restore independent following state", () => {
+  assert.equal(viewportIsAtBottom(980, 1600, 600), true)
+  assert.equal(viewportIsAtBottom(900, 1600, 600), false)
+  assert.deepEqual(
+    followAfterScroll({ following: false, anchoredKey: "op-1" }, true),
+    { following: true, anchoredKey: "op-1" }
+  )
+  assert.deepEqual(
+    followAfterScroll({ following: true, anchoredKey: "op-1" }, false),
+    { following: false, anchoredKey: "op-1" }
+  )
+})
+
 test("scroll behavior respects reduced motion", () => {
   assert.equal(scrollBehavior(true), "auto")
   assert.equal(scrollBehavior(false), "smooth")
+})
+
+test("chat and viewport hook use measured live-following instead of stale one-shot scrolling", () => {
+  const source = (file: string) =>
+    fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
+  const chat = source("src/webview/chat.tsx")
+  const hook = source("src/webview/hooks/useViewportAnchor.ts")
+
+  assert.match(chat, /initialTopMostItemIndex=\{Math\.max\(0, rows\.length - 1\)\}/)
+  assert.match(hook, /if \(!programmaticRef\.current\)/)
+  assert.match(hook, /align: "end"/)
+  assert.match(hook, /data-live-operation-id/)
+  assert.match(hook, /behavior: "auto"/)
+  assert.match(hook, /top: Infinity/)
+  assert.doesNotMatch(hook, /scrollBehavior\(prefersReducedMotion\(\)\)/)
+})
+
+test("the live viewport hook resumes at bottom and a jump reveals the status row", async () => {
+  const dom = new JSDOM("<!doctype html><html><body><div id=\"root\"></div></body></html>", {
+    pretendToBeVisual: true
+  })
+  const { window } = dom
+  class InertResizeObserver {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    ResizeObserver: globalThis.ResizeObserver,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
+  }
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    ResizeObserver: InertResizeObserver,
+    requestAnimationFrame: (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => window.clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true
+  })
+
+  try {
+    let exposed: {
+      following: boolean
+      scrolledAway: () => void
+      jumpToLatest: () => void
+      scrollerRef: (element: HTMLElement | Window | null) => void
+      components: { Footer?: React.ComponentType<{ context?: unknown }> }
+    } | undefined
+    const virtuosoRef = {
+      current: {
+        scrollTo: (options: { top: number }) =>
+          (() => {
+            const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
+            if (scroller) scroller.scrollTop = options.top === Infinity
+              ? scroller.scrollHeight - scroller.clientHeight
+              : options.top
+          })(),
+        scrollToIndex: () => {
+          const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
+          if (scroller) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight
+        }
+      }
+    }
+    const Harness = () =>
+      React.createElement(() => {
+        const viewport = useViewportAnchor<unknown>(virtuosoRef as never)
+        exposed = viewport
+        return React.createElement(
+          "div",
+          { ref: (element: HTMLElement | null) => viewport.scrollerRef(element), "data-testid": "virtuoso-scroller" },
+          React.createElement("div", { "data-index": "0" }, "Historical"),
+          React.createElement("div", { "data-index": "1" },
+            React.createElement("div", { "data-live-operation-id": "operation-1", "data-live-operation-kind": "thinking" }, "Thinking")
+          ),
+          React.createElement(viewport.components.Footer!)
+        )
+      })
+
+    const root = createRoot(window.document.getElementById("root")!)
+    await act(async () => {
+      root.render(React.createElement(Harness))
+    })
+    const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")!
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 })
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1000 })
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 0 })
+    scroller.getBoundingClientRect = () => ({
+      top: 0,
+      bottom: 600,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    })
+    const liveStatus = scroller.querySelector<HTMLElement>("[data-live-operation-id]")!
+    liveStatus.getBoundingClientRect = () => ({
+      top: 500,
+      bottom: 520,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: 20,
+      x: 0,
+      y: 500,
+      toJSON: () => ({})
+    })
+
+    await act(async () => {
+      const wheel = new window.Event("wheel") as WheelEvent
+      Object.defineProperty(wheel, "deltaY", { value: -10 })
+      scroller.dispatchEvent(wheel)
+    })
+    assert.equal(exposed?.following, false)
+
+    await act(async () => {
+      scroller.scrollTop = 400
+      scroller.dispatchEvent(new window.Event("scroll"))
+    })
+    assert.equal(exposed?.following, true)
+
+    await act(async () => {
+      exposed?.scrolledAway()
+      exposed?.jumpToLatest()
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
+    })
+    assert.equal(exposed?.following, true)
+    assert.equal(scroller.scrollTop, 400)
+
+    await act(async () => root.unmount())
+  } finally {
+    dom.window.close()
+    Object.assign(globalThis, {
+      window: previous.window,
+      document: previous.document,
+      HTMLElement: previous.HTMLElement,
+      ResizeObserver: previous.ResizeObserver,
+      requestAnimationFrame: previous.requestAnimationFrame,
+      cancelAnimationFrame: previous.cancelAnimationFrame,
+      IS_REACT_ACT_ENVIRONMENT: previous.IS_REACT_ACT_ENVIRONMENT
+    })
+  }
 })
