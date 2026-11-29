@@ -45,6 +45,37 @@ export const getFluencyProvider = (provider: TwinnyProvider): LLMProvider =>
     ? API_PROVIDERS.OpenAICompatible
     : provider.provider) as LLMProvider
 
+/** Strata's OpenAI-compatible endpoint can be configured directly or through the llama.cpp provider. */
+export const isStrataProvider = (provider: TwinnyProvider): boolean => {
+  if (
+    provider.provider !== API_PROVIDERS.LlamaCpp &&
+    !isOpenAICompatibleProvider(provider.provider)
+  ) {
+    return false
+  }
+  return (
+    provider.apiPort === 8081 ||
+    /strata/i.test(provider.label ?? "") ||
+    /strata/i.test(provider.apiHostname ?? "")
+  )
+}
+
+/** Count the compatibility-system message exactly as the provider body will count it. */
+export const strataPrefixForRequest = (
+  provider: TwinnyProvider,
+  messages: ChatMessage[]
+): ChatRequest["strataPrefix"] =>
+  isStrataProvider(provider)
+    ? {
+        messages:
+          messages.length +
+          (requiresCompatibilitySystemMessage(provider) &&
+          !messages.some((message) => message.role === "system")
+            ? 1
+            : 0)
+      }
+    : undefined
+
 /** Some hosted models refuse `stream: true`; the catalogue says which. */
 export const supportsStreaming = (provider: TwinnyProvider): boolean => {
   const entry = catalogue[provider.provider as keyof typeof catalogue]
@@ -115,7 +146,7 @@ export const parsableToolArguments = (messages: ChatMessage[]): ChatMessage[] =>
 
 type ChatParameters = Pick<
   ChatRequest,
-  "maxTokens" | "temperature" | "think" | "tools" | "reasoningEffort" | "responseFormat"
+  "maxTokens" | "temperature" | "think" | "tools" | "reasoningEffort" | "responseFormat" | "strataPrefix"
 >
 
 const llamaCppSchema = (
@@ -251,6 +282,11 @@ const requestParameters = (
     ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
+      : {}),
+    ...(isStrataProvider(provider) &&
+    Number.isInteger(request.strataPrefix?.messages) &&
+    (request.strataPrefix?.messages ?? 0) > 0
+      ? { strata_prefix: { messages: request.strataPrefix!.messages } }
       : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(request.responseFormat === "json" && supportsJsonObjectMode(provider)

@@ -31,9 +31,8 @@ export const useReasoningRounds = (replyText: () => string = () => "") => {
   }, [])
 
   useServerEvent(EVENT_NAME.twinnyOnReasoning, ({ round, text }) => {
-    const visibleTextLength = Math.max(0, replyText().length)
     const next = appendReasoning(roundsRef.current, round, text, Date.now(), () => ({
-      at: visibleTextLength,
+      at: replyText().length,
       order: nextActivityOrder()
     }))
     if (next === roundsRef.current) return

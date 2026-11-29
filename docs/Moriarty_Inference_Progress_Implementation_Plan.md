@@ -776,3 +776,28 @@ command manifest. The final progress package is:
 The clean package was force-installed into the primary VS Code profile. It
 contains the root Linux x64 better-sqlite3 prebuild and no nested
 `twinny/node_modules` copy.
+
+### Experimental reasoning-interruption Strata prefix pin
+
+Source-backed cache investigation found that ordinary tool-loop continuations
+preserve the original assistant/tool-result history, but cooperative reasoning
+interruption rewrites the continuation with a synthetic assistant reasoning
+message and synthetic user status prompt. Strata's exact leading-token slot
+matching cannot reuse the original 287K prefix when that rendered suffix differs.
+
+Moriarty now carries a typed, internal `strataPrefix: { messages: K }` field on
+chat requests created by the experimental interruption path:
+
+- The tool loop records the outgoing message count of the original first request
+  and attaches that boundary only to the synthetic continuation request.
+- Direct generation resolves the original outgoing message count through the
+  provider adapter, including the compatibility system message that it adds.
+- The Fluency/HTTP adapter serializes `strata_prefix: { messages: K }` only for
+  detected Strata endpoints. It does not affect unrelated providers or ordinary
+  tool-loop continuations.
+- Existing accumulated reasoning, configurable interruption prompt, automatic
+  continuation and interruption telemetry remain unchanged.
+
+The mocked-stream and request-construction tests verify that the first request
+has no prefix marker, the synthetic continuation has the original boundary,
+and the wire body contains `strata_prefix` for a Strata-style provider only.

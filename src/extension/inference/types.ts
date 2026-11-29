@@ -136,6 +136,8 @@ export interface ChatToolCall {
 export interface ChatRequest {
   model: string
   messages: ChatMessage[]
+  /** Strata-only shared-prefix checkpoint for an experimental continuation. */
+  strataPrefix?: { messages: number }
   /**
    * Tools offered through the server's own tool-calling, on providers that
    * have it (OpenAI-compatible routes). Calls come back as `toolCalls`.

@@ -774,6 +774,8 @@ class ToolLoop {
     let settled = false
     let requestSequence = 0
     let providerRetries = 0
+    let preservedPrefixMessages = request.strataPrefix?.messages
+    let interruptionContinuation = false
     const interruptionMonitor = new CooperativeReasoningMonitor(
       this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG,
       Date.now
@@ -818,6 +820,12 @@ class ToolLoop {
         throw cancelled(outer.reason)
       }
       const sent = withRequestContext(closing ? withClosingPrompt(this._messages) : this._messages, context)
+      if (
+        step === 0 &&
+        preservedPrefixMessages === undefined
+      ) {
+        preservedPrefixMessages = sent.length
+      }
       const promptChars = charsOf(sent) + (tools ? definitionChars : 0)
       const breakdown = this.measure(sent, context, closing, tools ? definitionChars : 0)
       this._options.onRequest?.(promptChars, step, this._mode, this._estimator.tokens(promptChars), breakdown)
@@ -899,7 +907,10 @@ class ToolLoop {
             messages: sent,
             ...(this._effort ? { reasoningEffort: this._effort } : {}),
             ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
-            ...(tools ? { tools } : {})
+            ...(tools ? { tools } : {}),
+            ...(interruptionContinuation && preservedPrefixMessages
+              ? { strataPrefix: { messages: preservedPrefixMessages } }
+              : {})
           },
           {
             ...options,
@@ -915,6 +926,7 @@ class ToolLoop {
             }
           }
         )
+        interruptionContinuation = false
         for await (const chunk of chunks) {
           tracker.communicate()
           interruptionMonitor.updateConfig(
@@ -1045,6 +1057,7 @@ class ToolLoop {
               } as ChatMessage)
             }
             this._messages.push({ role: "user", content: config.prompt })
+            interruptionContinuation = true
           }
           const metrics = interruptionMonitor.metrics()
           this._options.onReasoningInterruption?.(metrics)

@@ -13,6 +13,7 @@ import {
   InferenceProgressTracker,
   isCancelled
 } from "../inference"
+import { strataPrefixForRequest } from "../inference/adapters/fluency"
 import { InferenceError } from "../inference/errors"
 import {
   cancelInferenceOperation,
@@ -46,6 +47,30 @@ const contentText = (content: ChatCompletionMessage["content"]): string => {
 
 const contentLength = (content: ChatCompletionMessage["content"]) =>
   contentText(content).length
+
+/** Build only the synthetic continuation created by experimental reasoning interruption. */
+export const buildReasoningInterruptionContinuationRequest = (
+  request: ChatRequest,
+  provider: TwinnyProvider,
+  reasoning: string,
+  prompt: string
+): ChatRequest => {
+  const strataPrefix = request.strataPrefix ?? strataPrefixForRequest(provider, request.messages)
+  return {
+    ...request,
+    ...(strataPrefix ? { strataPrefix } : {}),
+    messages: [
+      ...request.messages,
+      {
+        role: ASSISTANT,
+        content: "",
+        reasoning,
+        reasoning_content: reasoning
+      },
+      { role: "user", content: prompt }
+    ]
+  }
+}
 
 /** What a feature adds to a reply as it ends. */
 export interface ReplyExtras {
@@ -318,19 +343,12 @@ export class ChatGeneration {
         const config = extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
         if (config.uninterruptedSeconds > 0 && interruptedReasoning.trim()) {
           interruptionMonitor.beginContinuation()
-          const continuationRequest: ChatRequest = {
-            ...request,
-            messages: [
-              ...request.messages,
-              {
-                role: ASSISTANT,
-                content: "",
-                reasoning: interruptedReasoning.trim(),
-                reasoning_content: interruptedReasoning.trim()
-              },
-              { role: "user", content: config.prompt }
-            ]
-          }
+          const continuationRequest = buildReasoningInterruptionContinuationRequest(
+            request,
+            provider,
+            interruptedReasoning.trim(),
+            config.prompt
+          )
           return await this.generate(inference, continuationRequest, provider, prefix, extras, interruptionMonitor)
         }
       }

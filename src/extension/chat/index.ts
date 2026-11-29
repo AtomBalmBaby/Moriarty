@@ -77,6 +77,7 @@ import { type SourceEvent } from "../todos/dependency-index"
 import { EVIDENCE_BUDGET, fitForSection, projectEvidence, renderRecentObservations, renderRequiredEvidence, unresolvedFailures } from "../todos/evidence-context"
 import { type AcceptedFactStatus, assessProvenTodo, type CurrentSource, dependenciesComplete, evaluateTodoReview, EVIDENCE_CHECK_TOOL, type EvidenceAssessment, evidenceCheckRecord, evidencePreflight, feedbackContext, hostDecidesReview, isEvidenceFirstRequest, renderEvidencePreflight, reviewCandidates, taskHasVerifiedMutation, taskRequiresWorkspaceChanges, TodoEvaluationProviderError, todoObservationSystemPrompt, todoReviewInput, todoReviewSystemPrompt } from "../todos/feedback"
 import { authoritativeExecutionReport, renderPlanContext } from "../todos/plan-context"
+import { createDocumentSource, DocumentSource } from "../todos/project-config"
 import { currentProjectTodoStorage } from "../todos/project-storage"
 import { editDigest, PROJECT_FINGERPRINT, TodoRepository } from "../todos/repository"
 import { toPosixPath } from "../todos/source-roots"
@@ -108,6 +109,12 @@ import { ChatGeneration } from "./generation"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
+import {
+  DEFAULT_REASONING_INTERRUPTION_CONFIG,
+  parseReasoningInterruptionConfig,
+  ReasoningInterruptionConfig,
+  ReasoningInterruptionMetrics
+} from "./reasoning-interruption"
 import { ChangeStore, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
 import { type RoleReply, type RoleResolution,structuredReply } from "./role-inference"
@@ -366,6 +373,10 @@ export class Chat extends Base {
   private _evidencePreflight: string | undefined
   private _editRecoveryNotes: string[] = []
   private _editOwnerHeartbeat?: ReturnType<typeof setInterval>
+  private _reasoningInterruptionHeartbeat?: ReturnType<typeof setInterval>
+  private _reasoningInterruptionSource?: DocumentSource
+  private _reasoningInterruptionConfig: ReasoningInterruptionConfig = { ...DEFAULT_REASONING_INTERRUPTION_CONFIG }
+  private _lastReasoningInterruptionProblem?: string
   /** Request ID of this turn's accepted-evidence preflight, recorded as a host observation once a task is active. */
   private _evidencePreflightCheck: string | undefined
   /** Open operations (planning, replies, reviews, continuations); Stop stays available while any is open. */
@@ -498,6 +509,15 @@ export class Chat extends Base {
       const scope = this.activeTodoScope()
       if (scope) void this._todoRepository?.heartbeatEditOwner(scope, this._editOwnerId, this._activeConversationId)
     }, 30 * 1000)
+    try {
+      this._reasoningInterruptionSource = createDocumentSource(currentProjectTodoStorage().home)
+      void this.refreshReasoningInterruptionConfig()
+      this._reasoningInterruptionHeartbeat = setInterval(() => {
+        void this.refreshReasoningInterruptionConfig()
+      }, 1000)
+    } catch {
+      this._reasoningInterruptionConfig = { ...DEFAULT_REASONING_INTERRUPTION_CONFIG }
+    }
 
 this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   logger.debug("twinny-tool-inventory requested");
@@ -711,6 +731,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   public dispose() {
     this.abortAll()
     if (this._editOwnerHeartbeat) clearInterval(this._editOwnerHeartbeat)
+    if (this._reasoningInterruptionHeartbeat) clearInterval(this._reasoningInterruptionHeartbeat)
     super.dispose()
     this._stopSubscription.dispose()
     this._steps.cancelWaiting()
@@ -718,6 +739,54 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._mcp.dispose()
     this._generation.dispose()
     for (const subscription of this._sourceEventSubscriptions) subscription.dispose()
+  }
+
+  private async refreshReasoningInterruptionConfig(): Promise<void> {
+    if (!this._reasoningInterruptionSource) return
+    const reading = await this._reasoningInterruptionSource.effective()
+    const parsed = parseReasoningInterruptionConfig(reading)
+    this._reasoningInterruptionConfig = parsed.config
+    const problem = parsed.problem ? `${parsed.problem.path}: ${parsed.problem.reason}` : undefined
+    if (problem && problem !== this._lastReasoningInterruptionProblem) {
+      logger.warn(`[Reasoning interruption] ${problem}; feature will use ${parsed.config.uninterruptedSeconds === 0 ? "the disabled default" : "the safest available value"}`)
+    } else if (!problem && this._lastReasoningInterruptionProblem) {
+      logger.info("[Reasoning interruption] project config is valid again")
+    }
+    this._lastReasoningInterruptionProblem = problem
+  }
+
+  private recordReasoningInterruptionMetrics(metrics: ReasoningInterruptionMetrics): void {
+    logger.info(
+      `[Cooperative interruption] dispatched=${metrics.dispatched} cancelled=${metrics.cancelled}` +
+      ` reasoning=${metrics.reasoningDurationMs}ms boundaryWait=${metrics.naturalBoundaryWaitMs}ms` +
+      ` promptBefore=${metrics.promptTokensBefore}` +
+      ` promptAfter=${metrics.promptTokensAfter ?? "unknown"}` +
+      ` cachedBefore=${metrics.cachedPromptTokensBefore}` +
+      ` cachedAfter=${metrics.cachedPromptTokensAfter ?? "unknown"}` +
+      ` newBefore=${metrics.newlyProcessedPromptTokensBefore}` +
+      ` newAfter=${metrics.newlyProcessedPromptTokensAfter ?? "unknown"}` +
+      ` prefillAdditional=${metrics.additionalPrefillMs ?? "unknown"}ms` +
+      ` resumed=${metrics.reasoningResumesCoherently === undefined ? "unknown" : metrics.reasoningResumesCoherently}` +
+      ` commentary=${metrics.commentaryProduced}`
+    )
+    diagnosticEvent("thinking", "cooperative_reasoning_interruption.metrics", {
+      operationId: this._lifecycle.operationId,
+      conversationId: this._activeConversationId
+    }, {
+      reasoningDurationMs: metrics.reasoningDurationMs,
+      naturalBoundaryWaitMs: metrics.naturalBoundaryWaitMs,
+      promptTokensBefore: metrics.promptTokensBefore,
+      promptTokensAfter: metrics.promptTokensAfter,
+      cachedPromptTokensBefore: metrics.cachedPromptTokensBefore,
+      cachedPromptTokensAfter: metrics.cachedPromptTokensAfter,
+      newlyProcessedPromptTokensBefore: metrics.newlyProcessedPromptTokensBefore,
+      newlyProcessedPromptTokensAfter: metrics.newlyProcessedPromptTokensAfter,
+      additionalPrefillMs: metrics.additionalPrefillMs,
+      reasoningResumesCoherently: metrics.reasoningResumesCoherently,
+      commentaryProduced: metrics.commentaryProduced,
+      dispatched: metrics.dispatched,
+      cancelled: metrics.cancelled
+    })
   }
 
   public resetConversation() {
@@ -2554,6 +2623,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       {
         toolNotes: () => toolNotes,
         toolTranscript: () => toolTranscript,
+        reasoningInterruption: () => {
+          void this.refreshReasoningInterruptionConfig()
+          return this._reasoningInterruptionConfig
+        },
+        reasoningInterruptionHandled: () => !!view || todoOnly,
+        onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
+        onProgress: (progress) => this.generationOptions().onProgress?.(progress),
         keepEmpty: () => ((!!view || todoOnly) && this._steps.steps.length > 0) || this.replyTask()?.state === "paused",
         // A reply that must state verified values is held until the delivery gate has checked it.
         hold: () => !!todoScope && isFeedbackEnabled(workspace.getConfiguration("twinny")) && !!(intentAtStart ?? this.awaitingDeliveryIntent(execution))?.answer?.length,
@@ -2715,6 +2791,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
+      reasoningInterruption: () => {
+        void this.refreshReasoningInterruptionConfig()
+        return this._reasoningInterruptionConfig
+      },
+      onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
       maxResultChars,
       reasoningEffort: await this.reasoningEffortFor(provider),
       contextWindow: () => this.contextCapacity(provider),
@@ -2959,6 +3040,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
+      reasoningInterruption: () => {
+        void this.refreshReasoningInterruptionConfig()
+        return this._reasoningInterruptionConfig
+      },
+      onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
       maxResultChars,
       reasoningEffort: await this.reasoningEffortFor(provider),
       contextWindow: () => this.contextCapacity(provider),
