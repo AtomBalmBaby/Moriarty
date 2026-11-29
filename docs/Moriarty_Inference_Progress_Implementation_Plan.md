@@ -555,7 +555,13 @@ toggle disclosure rows.
 - Final copy/action VSIX:
   `/home/stark/source/moriarty-inference/twinny-4.3.17.vsix`
 - SHA-256:
-  `e6ba08dc3e612db39cedd14a6035240dfe928978064eb06e962e43f7b3f1fe45`
+  `7760877fb1eaebb52c407faa27046b218b36621a4425e829514c5cf3a8a735af`
+
+The final copy correction adds a complete tool-detail copy containing the tool
+name, status, summary, full arguments, full output, command and observation.
+Tool output sections also have output-specific copy buttons. Copy/checkmark
+visibility now follows pointer hover or keyboard focus-visible state, clears on
+mouse leave or blur, and nested detail hover cannot reveal parent-row actions.
 
 ### Inference UI log de-duplication
 

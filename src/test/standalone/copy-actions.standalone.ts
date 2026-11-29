@@ -13,6 +13,8 @@ test("copy controls copy full content and never bubble their click", () => {
   assert.match(copyButton, /event\.stopPropagation\(\)/)
   assert.match(copyButton, /copied \? "check" : "copy"/)
   assert.match(copyButton, /COPIED_MS = 1500/)
+  assert.match(copyButton, /onMouseLeave=\{clearCopied\}/)
+  assert.match(copyButton, /onBlur=\{clearCopied\}/)
 
   const message = source("src/webview/message.tsx")
   assert.match(message, /<CopyButton[\s\S]*?text=\{messageContent\}/)
@@ -27,7 +29,7 @@ test("copy controls copy full content and never bubble their click", () => {
 
   const toolSteps = source("src/webview/tool-steps.tsx")
   assert.match(toolSteps, /data-action-row="tool"/)
-  assert.match(toolSteps, /text=\{errorCopyText\}/)
+  assert.match(toolSteps, /text=\{toolStepCompleteCopyText\(step\)\}/)
   assert.match(toolSteps, /data-action-row="tool-detail"/)
 
   const replyChanges = source("src/webview/reply-changes.tsx")
@@ -50,6 +52,10 @@ test("tool terminal and copy actions sit before a rightmost chevron", () => {
   assert.match(toolOutput, /text=\{lines\.map/)
   assert.match(toolOutput, /text=\{text\}/)
   assert.match(toolOutput, /JSON\.stringify\(args, null, 2\)/)
+  assert.match(toolOutput, /text=\{output\.trimEnd\(\)\}/)
+
+  assert.match(toolSteps, /toolStepCompleteCopyText\(step\)/)
+  assert.match(toolSteps, /className=\{styles\.detailCopy\}/)
 })
 
 test("context actions reserve space and nested hover does not reveal parent actions", () => {

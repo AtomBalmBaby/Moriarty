@@ -83,7 +83,7 @@ pre code * {
 }
 
 .codeBlock:hover .codeOptions,
-.codeBlock:focus-within .codeOptions {
+.codeBlock:has(:focus-visible) .codeOptions {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;

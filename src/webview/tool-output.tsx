@@ -31,6 +31,27 @@ interface CodeProps {
   startLine?: number
 }
 
+export const toolStepCompleteCopyText = (step: ToolStepView): string => {
+  const sections = [
+    `Tool: ${step.name}`,
+    `Status: ${step.status}`,
+    `Summary: ${step.summary}`
+  ]
+  if (Object.keys(step.args ?? {}).length) {
+    sections.push(`Input:\n${JSON.stringify(step.args, null, 2)}`)
+  }
+  if (step.output?.trim()) {
+    sections.push(`Output:\n${step.output.trimEnd()}`)
+  }
+  if (step.command?.trim()) {
+    sections.push(`Command:\n${step.command.trim()}`)
+  }
+  if (step.observationId) {
+    sections.push(`Observation: ${step.observationId}`)
+  }
+  return sections.join("\n\n")
+}
+
 /** Room for a line number and the space after it. */
 const GUTTER = "3.6em"
 
@@ -250,12 +271,20 @@ export const ToolOutput = ({ step }: { step: ToolStepView }) => {
       return (
         <>
           <Args args={args} />
-          <div className={styles.located}>
-            {files.map((file) => (
-              <div key={file}>
-                <FileLink path={file} />
-              </div>
-            ))}
+          <div className={styles.expandedSection} data-action-row="tool-detail">
+            <CopyButton
+              text={output.trimEnd()}
+              title="Copy tool output"
+              copiedTitle="Copied to clipboard"
+              className={styles.expandedCopy}
+            />
+            <div className={styles.located}>
+              {files.map((file) => (
+                <div key={file}>
+                  <FileLink path={file} />
+                </div>
+              ))}
+            </div>
           </div>
           {output.split("\n").filter((line) => line.startsWith("… ")).map((line) => (
             <div key={line} className={styles.note}>{line.slice(2)}</div>
@@ -274,18 +303,26 @@ export const ToolOutput = ({ step }: { step: ToolStepView }) => {
       return (
         <>
           <Args args={args} />
-          <div className={styles.located}>
-            {groupByFile(lines).map((group, g) => (
-              <div key={`${group.path}:${g}`} className={styles.locatedFile}>
-                <FileLink path={group.path} />
-                {group.lines.map((line, i) => (
-                  <div key={i} className={cx(styles.locatedLine, line.context && styles.locatedContext)}>
-                    <FileLink path={line.path} line={line.line} label={String(line.line)} />
-                    <code>{line.text}</code>
-                  </div>
-                ))}
-              </div>
-            ))}
+          <div className={styles.expandedSection} data-action-row="tool-detail">
+            <CopyButton
+              text={output.trimEnd()}
+              title="Copy tool output"
+              copiedTitle="Copied to clipboard"
+              className={styles.expandedCopy}
+            />
+            <div className={styles.located}>
+              {groupByFile(lines).map((group, g) => (
+                <div key={`${group.path}:${g}`} className={styles.locatedFile}>
+                  <FileLink path={group.path} />
+                  {group.lines.map((line, i) => (
+                    <div key={i} className={cx(styles.locatedLine, line.context && styles.locatedContext)}>
+                      <FileLink path={line.path} line={line.line} label={String(line.line)} />
+                      <code>{line.text}</code>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
           </div>
           {extra.map((line) => (
             <div key={line} className={styles.note}>{line.slice(2)}</div>

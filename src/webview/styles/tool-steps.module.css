@@ -58,7 +58,7 @@
 }
 
 .head:hover .headActions,
-.head:focus-within .headActions {
+.head:has(:focus-visible) .headActions {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -158,6 +158,28 @@
   border-left: 1px solid var(--tw-rule-soft);
 }
 
+.detail {
+  position: relative;
+  padding-right: 22px;
+}
+
+.detailCopy {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 3;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.detail:hover .detailCopy,
+.detail:has(:focus-visible) .detailCopy {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
 .expandedSection {
   position: relative;
   padding-right: 22px;
@@ -174,7 +196,7 @@
 }
 
 .expandedSection:hover .expandedCopy,
-.expandedSection:focus-within .expandedCopy {
+.expandedSection:has(:focus-visible) .expandedCopy {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;

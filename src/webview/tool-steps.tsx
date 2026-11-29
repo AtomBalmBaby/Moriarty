@@ -7,7 +7,7 @@ import { ToolStepView } from "../common/types"
 
 import { CopyButton } from "./copy-button"
 import { emit } from "./messaging"
-import { Code, ToolOutput } from "./tool-output"
+import { Code, ToolOutput,toolStepCompleteCopyText } from "./tool-output"
 
 import styles from "./styles/tool-steps.module.css"
 
@@ -61,15 +61,6 @@ const Step = ({ step }: { step: ToolStepView }) => {
   // A command that has had its turn can be copied, or put in the user's terminal to run again.
   const finishedCommand =
     step.name === "run_command" && step.status !== "running" && step.status !== "waiting" ? step.args?.command?.trim() : undefined
-  const toolCallCopyText = step.command?.trim()
-    ? step.command.trim()
-    : Object.keys(step.args ?? {}).length
-      ? JSON.stringify(step.args, null, 2)
-      : step.summary
-  const errorCopyText = step.status === "failed"
-    ? [step.summary, step.output?.trim()].filter(Boolean).join("\n")
-    : toolCallCopyText
-
   return (
     <li className={cx(styles.step, styles[step.status])} data-action-row="tool">
       <div className={styles.head}>
@@ -91,7 +82,7 @@ const Step = ({ step }: { step: ToolStepView }) => {
         </button>
         <div className={styles.headActions}>
           <CopyButton
-            text={errorCopyText}
+            text={toolStepCompleteCopyText(step)}
             title={step.status === "failed" ? t("copy-code") : t("tool-copy-command")}
             copiedTitle={t("copied-to-clipboard")}
             className={styles.rowCopy}
@@ -193,6 +184,12 @@ const Step = ({ step }: { step: ToolStepView }) => {
       )}
       {open && !waiting && (
         <div className={styles.detail}>
+          <CopyButton
+            text={toolStepCompleteCopyText(step)}
+            title={t("copy-code")}
+            copiedTitle={t("copied-to-clipboard")}
+            className={styles.detailCopy}
+          />
           <ToolOutput step={step} />
         </div>
       )}

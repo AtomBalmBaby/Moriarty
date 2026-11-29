@@ -248,7 +248,7 @@
 }
 
 .thinkingHeader:hover .reasoningCopy,
-.thinkingHeader:focus-within .reasoningCopy {
+.thinkingHeader:has(:focus-visible) .reasoningCopy {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -505,7 +505,7 @@
 }
 
 .replyUnverified:hover .errorCopy,
-.replyUnverified:focus-within .errorCopy {
+.replyUnverified:has(:focus-visible) .errorCopy {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;

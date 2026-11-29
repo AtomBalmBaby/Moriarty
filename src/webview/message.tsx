@@ -941,7 +941,8 @@ export const Message: React.FC<MessageProps> = ({
       }}
       onPointerLeave={() => setRowHovered(false)}
       onFocusCapture={(event) => {
-        if (directActionRow(event.target, event.currentTarget)) setRowFocused(true)
+        const target = event.target instanceof HTMLElement ? event.target : null
+        if (target?.matches(":focus-visible") && directActionRow(event.target, event.currentTarget)) setRowFocused(true)
       }}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRowFocused(false)

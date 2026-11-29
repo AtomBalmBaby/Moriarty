@@ -34,6 +34,12 @@ export const CopyButton = ({ text, title, className, copiedTitle }: CopyButtonPr
     }
   }
 
+  const clearCopied = () => {
+    if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
+    timerRef.current = undefined
+    setCopied(false)
+  }
+
   return (
     <button
       type="button"
@@ -42,6 +48,8 @@ export const CopyButton = ({ text, title, className, copiedTitle }: CopyButtonPr
       aria-label={copied ? copiedTitle ?? title : title}
       aria-live="polite"
       onClick={(event) => void copy(event)}
+      onMouseLeave={clearCopied}
+      onBlur={clearCopied}
     >
       <span className={`codicon codicon-${copied ? "check" : "copy"}`} aria-hidden="true" />
     </button>
