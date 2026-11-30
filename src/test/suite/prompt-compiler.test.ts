@@ -89,6 +89,8 @@ const roleProvider = {
 
 const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string, unknown> = { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider }) => ({
   extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+  globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-prompt-compiler-global")),
+  storageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-prompt-compiler-storage")),
   globalState: { get: (key: string) => globals[key], update: async () => undefined },
   workspaceState: { get: () => undefined, update: async () => undefined },
   subscriptions: [],

@@ -6,6 +6,48 @@ Revision: `4c5889e5d95a98d85fd4a84b56da991776c6f034`
 
 Result: 1,075 discovered/executed, 983 passing, 81 failing, 11 pending, 0 skipped.
 
+## Workspace-context fixture correction
+
+Post-correction run: `moriarty-2026-11-30T21-02-26-781Z-c965cfd3`
+
+Result: 1,075 discovered/executed, 987 passing, 77 failing, 11 pending, 0 skipped.
+
+Established root cause: invalid integration fixtures omitted `globalStorageUri` and `storageUri` from `vscode.ExtensionContext` objects passed to `Chat`. Real VS Code supplies these URIs; the fixtures violated that context contract. Production behavior was not changed.
+
+Before the correction, 16 of the 81 failures contained the exact exception `Cannot read properties of undefined (reading 'fsPath')`:
+
+- Prompt Compiler and Feedback: 12
+- Inference layer chat: 4
+
+The 12 affected Prompt Compiler titles were:
+
+- the compiler is a disabled capability by default and never calls a provider then
+- compiling returns only text for the composer: it creates no TODOs and sends no chat
+- a compiler failure is reported on its own and leaves Feedback working
+- Feedback plans TODOs for an ordinary prompt with the compiler disabled, without duplicates
+- an ordinary chat with agent mode off still gets Feedback TODOs
+- a compiled execution prompt still starts Feedback and the first chat request sees the plan
+- Feedback disabled plans nothing and calls no provider
+- a Feedback provider error is visible and does not masquerade as an empty plan
+- compilation resolves default, custom, and None instructions while enforcing JSON
+- chat effective prompt preview uses only chat instructions
+- legacy base-instruction settings are still honored
+- includes bounded prior prompt/response history as context only
+
+The 4 affected Inference chat titles were:
+
+- the chat feature resolves its provider through the registry
+- stopping all generations cancels a one-shot chat request
+- a command's attached code stays in the conversation for the follow-up
+- a template after a new conversation carries none of the old one
+
+The post-correction suite contains 0 failures with `fsPath` in the diagnostic. Net suite reduction: 4 failures. The title-level set shows 4 Prompt titles resolved; the remaining 12 affected identities now expose separate downstream fixtures/assertions or no longer fail with `fsPath`. The 4 Inference chat identities remain in the suite with a different bridge-fixture diagnostic and are outside this correction.
+
+Changed fixtures:
+
+- `src/test/suite/prompt-compiler.test.ts`: default `makeContext()` now supplies `globalStorageUri` and `storageUri`.
+- `src/test/suite/inference.test.ts`: `contextWith()` and `chatContext()` now supply `globalStorageUri` and `storageUri`.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

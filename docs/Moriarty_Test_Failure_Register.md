@@ -187,3 +187,26 @@ The first corrective assignment should start with one high-frequency, well-defin
 2. Reproduce with one title and the 14-title suite.
 3. Repair workspace/context fixture isolation only if the host fixture is confirmed contaminated.
 4. Then pursue Read-file controller failures and edit recovery as separate assignments.
+
+## Workspace-context fixture correction (2026-11-30)
+
+This correction did not modify production code or the shared test harness.
+
+Before: 81 failures, including 16 exact `Cannot read properties of undefined (reading 'fsPath')` failures.
+
+After: 77 failures, 987 passing, 11 pending. The full suite has 0 failures with `fsPath` in the assertion.
+
+- Exact affected suite identities: 12 Prompt Compiler and Feedback titles and 4 Inference layer chat titles.
+- Root cause: fixture `ExtensionContext` objects omitted `globalStorageUri` and `storageUri`.
+- Fixture correction: added real file URIs for storage directories in `src/test/suite/prompt-compiler.test.ts` and `src/test/suite/inference.test.ts`.
+- Isolated reproduction before correction: run `moriarty-2026-11-30T20-56-05-098Z-808a1e4a`, 1 discovered, 1 failing.
+- Relevant suite results:
+  - Prompt suite dirty before final correction: `20-58-32-104Z-dd111618`, 16 discovered, 6 passing, 10 failing.
+  - Prompt suite with corrected prompt fixture: `21-00-37-155Z-f6f4b45e`, 16 discovered, 6 passing, 10 failing.
+  - Inference suite before inference fixture correction: `20-59-25-858Z-845a7715`, 39 discovered, 34 passing, 5 failing.
+  - Inference suite after inference fixture correction: `21-01-19-015Z-f4d7db7e`, 39 discovered, 34 passing, 5 failing.
+- Complete post-correction run: `moriarty-2026-11-30T21-02-26-781Z-c965cfd3`, 1075 discovered/executed, 987 passing, 77 failing, 11 pending.
+- Net integration failure reduction: 4 failures (81 to 77).
+- Remaining `fsPath` failures: 0.
+- Remaining Prompt suite failures: 10.
+- Remaining Inference suite failures: 5, including 4 bridge-fixture failures and 1 unrelated reasoning/model fixture failure.

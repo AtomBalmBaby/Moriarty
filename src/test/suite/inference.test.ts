@@ -5,6 +5,7 @@
 import * as assert from "assert"
 import * as http from "http"
 import { AddressInfo } from "net"
+import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
@@ -202,6 +203,8 @@ const stubBridge = () => {
 const contextWith = (active: Record<string, TwinnyProvider>) =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+    globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-global")),
+    storageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-storage")),
     globalState: {
       get: (key: string) => active[key],
       update: async () => undefined
@@ -213,6 +216,8 @@ const contextWith = (active: Record<string, TwinnyProvider>) =>
 const chatContext = () =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+    globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-chat-global")),
+    storageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-chat-storage")),
     globalState: {
       get: (key: string) => (key === ACTIVE_CHAT_PROVIDER_STORAGE_KEY ? fakeChatConfig : undefined),
       update: async () => undefined
