@@ -140,8 +140,10 @@ export const applyDevelopmentProviders = async (
   if (!file) return false
 
   const providers = readDevelopmentProviders(file)
-  for (const provider of providers) {
-    await isProviderReachable(provider)
+  if (env.TWINNY_TEST_DETERMINISTIC !== "1") {
+    for (const provider of providers) {
+      await isProviderReachable(provider)
+    }
   }
 
   const all = await store.getProviders()

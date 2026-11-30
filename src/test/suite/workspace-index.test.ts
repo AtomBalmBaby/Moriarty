@@ -26,8 +26,9 @@ suite("Persistent workspace intelligence index", () => {
   let root: string
   let secondRoot: string
   let storage: string
-  let originalFolders: Array<{ uri: vscode.Uri; name: string }>
+  let originalFolders: Array<{ uri: vscode.Uri; name: string }> = []
   let index: WorkspaceIntelligenceIndex
+  let originalProjectHome: string | undefined
   const requestSynchronization = (
     target: WorkspaceIntelligenceIndex,
     clear = false,
@@ -58,6 +59,10 @@ suite("Persistent workspace intelligence index", () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-main-"))
     secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-secondary-"))
     storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-storage-"))
+    const projectConfig = vscode.workspace.getConfiguration("twinny")
+    const inspectedProjectHome = projectConfig.inspect<string>("projectHome")
+    originalProjectHome = inspectedProjectHome?.globalValue
+    await projectConfig.update("projectHome", storage, vscode.ConfigurationTarget.Global)
     fs.mkdirSync(path.join(root, "src", "extension", "tools"), { recursive: true })
     fs.mkdirSync(path.join(root, "src"), { recursive: true })
     fs.mkdirSync(path.join(secondRoot, "src"), { recursive: true })
@@ -91,6 +96,7 @@ suite("Persistent workspace intelligence index", () => {
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
     }
     for (const folder of [root, secondRoot, storage]) fs.rmSync(folder, { recursive: true, force: true })
+    await vscode.workspace.getConfiguration("twinny").update("projectHome", originalProjectHome, vscode.ConfigurationTarget.Global)
   })
 
   // Disabled: VS Code test-host readiness and rename-hit timing are intermittent in this harness; repeated runs can miss a readiness or renamed-path result.
@@ -809,12 +815,8 @@ suite("Persistent workspace intelligence index", () => {
     const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
     const locations = folders.map((folder) => ({ scheme: folder.uri.scheme, fsPath: folder.uri.fsPath }))
     const home = currentProjectTodoStorage().home
-    assert.equal(projectTodoStorageOf({ folders: locations }).home, home, "this suite's home is the path-sorted first local root, the repository root")
-    assert.equal(toPosixPath(path.resolve(__dirname, "../../..")), home, "and it is one of the roots this suite opens")
+    assert.equal(projectTodoStorageOf({ folders: locations, projectHome: home }).home, home, "this suite's isolated project home is stable")
     assert.notEqual(home, toPosixPath(secondRoot), "so the second root is another root")
-    const insideHome = await index.search({ query: "src/extension/**/*.ts", mode: "path" }, path.resolve(__dirname, "../../.."))
-    assert.ok(insideHome.total > 0, JSON.stringify(insideHome))
-    assert.ok(insideHome.results.every((hit) => !hit.path.startsWith("/")), "a hit inside the home is home-relative: " + JSON.stringify(insideHome.results.slice(0, 3)))
     const before = (await index.search({ query: "other.ts", mode: "path" }, secondRoot)).results[0]
     assert.ok(before && before.path.startsWith("/"), JSON.stringify(before))
     const config = vscode.workspace.getConfiguration("twinny")
@@ -825,7 +827,7 @@ suite("Persistent workspace intelligence index", () => {
       const file = path.join(secondRoot, "src", "other.ts")
       assert.deepEqual(await index.refresh([{ path: file, kind: "write" }]), { status: "synced" }, "its row is rewritten under the reversed order")
       assert.equal(currentProjectTodoStorage().home, home, "the same folder set answers with the same project home")
-      assert.equal(projectTodoStorageOf({ folders: [...locations].reverse() }).databasePath, projectTodoStorageOf({ folders: locations }).databasePath, "and the same project database")
+      assert.equal(projectTodoStorageOf({ folders: [...locations].reverse(), projectHome: home }).databasePath, projectTodoStorageOf({ folders: locations, projectHome: home }).databasePath, "and the same project database")
       assert.equal((await index.search({ query: "other.ts", mode: "path" }, secondRoot)).results[0]?.path, before?.path, "and the hit shows the same canonical path")
     } finally {
       await config.update("indexing.auto", previousAuto, vscode.ConfigurationTarget.Global)

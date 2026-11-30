@@ -3,6 +3,7 @@ dist
 node_modules
 .vscode-test/
 *.vsix
+/test-results/
 
 # built by `npm run build`; published from packages/twinny-server, never committed
 packages/twinny-server/cli.js
@@ -11,7 +12,6 @@ packages/twinny-server/*.tgz
 # local Claude Code settings and worktrees
 .claude/
 twinny.gateway.json
-src/test/twinny-providers.json
 .maxential/
 .github/copilot-instructions.md
 .twinny/

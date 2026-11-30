@@ -1,0 +1,547 @@
+import { spawn, spawnSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import process from "node:process"
+import { fileURLToPath } from "node:url"
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url))
+const repositoryRoot = path.resolve(scriptDir, "..")
+const args = process.argv.slice(2)
+
+const optionValue = (name) => {
+  const direct = args.find((arg) => arg === `--${name}`)
+  if (direct) return args[args.indexOf(direct) + 1]
+  const equals = args.find((arg) => arg.startsWith(`--${name}=`))
+  return equals?.slice(name.length + 3)
+}
+
+const hasOption = (name) => args.includes(`--${name}`) || args.some((arg) => arg.startsWith(`--${name}=`))
+const repeatedOption = (name) => args.flatMap((arg, index) =>
+  arg === `--${name}` ? [args[index + 1]] : arg.startsWith(`--${name}=`) ? [arg.slice(name.length + 3)] : []
+).filter(Boolean)
+
+const mode = optionValue("mode") || (hasOption("live") ? "live" : "all")
+const providerFileOption = optionValue("provider-file")
+const workers = Number(optionValue("workers") || process.env.TWINNY_TEST_WORKERS || "8")
+const timeoutMs = Number(optionValue("timeout") || process.env.TWINNY_TEST_TIMEOUT_MS || "0")
+const scratchRoot = path.resolve(optionValue("scratch-root") || process.env.TWINNY_TEST_SCRATCH_ROOT || path.join(os.tmpdir(), "moriarty-tests"))
+const reportRoot = path.resolve(optionValue("report-root") || process.env.TWINNY_TEST_REPORT_ROOT || path.join(repositoryRoot, "test-results"))
+const retainFailed = hasOption("retain-failed")
+const allowParallel = hasOption("parallel")
+const statusRunId = optionValue("status")
+const cancelRunId = optionValue("cancel")
+const jsonOnly = hasOption("json")
+const now = () => new Date().toISOString()
+const randomSuffix = () => Math.random().toString(16).slice(2, 10)
+
+const runId = optionValue("run-id") || process.env.TWINNY_TEST_RUN_ID || `moriarty-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomSuffix()}`
+const runScratch = path.join(scratchRoot, runId)
+const runReport = path.join(reportRoot, runId)
+const manifestPath = path.join(runReport, "run.json")
+const scratchManifestPath = path.join(runScratch, "manifest.json")
+const eventsPath = path.join(runReport, "events.jsonl")
+const activeDir = path.join(scratchRoot, "active")
+const lockPath = path.join(activeDir, `${runId}.lock`)
+
+const writeJson = (file, value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
+const appendEvent = (event) => {
+  fs.mkdirSync(runReport, { recursive: true })
+  fs.appendFileSync(eventsPath, `${JSON.stringify(event)}\n`)
+}
+
+const getRevision = () => {
+  try {
+    return fs.existsSync(path.join(repositoryRoot, ".git"))
+      ? (spawnSync("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot, encoding: "utf8" }).stdout?.trim() || "unknown")
+      : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
+
+const processAlive = (pid) => {
+  if (!pid) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"))
+  } catch {
+    return undefined
+  }
+}
+
+const findReport = (id) => id
+  ? path.join(reportRoot, id, "run.json")
+  : path.join(reportRoot, "latest.json")
+
+if (statusRunId || hasOption("status")) {
+  const id = statusRunId
+  const file = id ? findReport(id) : findReport(undefined)
+  if (!fs.existsSync(file)) {
+    console.error(`No test run found${id ? ` for ${id}` : ""}.`)
+    process.exit(2)
+  }
+  console.log(fs.readFileSync(file, "utf8"))
+  process.exit(0)
+}
+
+if (cancelRunId || hasOption("cancel")) {
+  const id = cancelRunId
+  const file = id ? findReport(id) : findReport(undefined)
+  const manifest = readJson(file)
+  if (!manifest) {
+    console.error(`No test run found${id ? ` for ${id}` : ""}.`)
+    process.exit(2)
+  }
+  if (!processAlive(manifest.pid)) {
+    console.log(`Run ${manifest.runId} is not active (status=${manifest.status}).`)
+    process.exit(0)
+  }
+  try {
+    process.kill(manifest.pid, "SIGTERM")
+    console.log(`Cancellation signal sent to run ${manifest.runId}.`)
+  } catch (error) {
+    console.error(`Could not cancel run ${manifest.runId}: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  }
+  process.exit(0)
+}
+
+const sourceRevision = getRevision()
+let standaloneFiles = fs.existsSync(path.join(repositoryRoot, "out/test/standalone"))
+  ? fs.readdirSync(path.join(repositoryRoot, "out/test/standalone")).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(repositoryRoot, "out/test/standalone", file))
+  : []
+let suiteFiles = fs.existsSync(path.join(repositoryRoot, "out/test/suite"))
+  ? fs.readdirSync(path.join(repositoryRoot, "out/test/suite")).filter((file) => file.endsWith(".test.js")).map((file) => path.join(repositoryRoot, "out/test/suite", file))
+  : []
+
+if (hasOption("list")) {
+  console.log(JSON.stringify({
+    standalone: { files: standaloneFiles.length, paths: standaloneFiles.map((file) => path.relative(repositoryRoot, file)) },
+    integration: { files: suiteFiles.length, paths: suiteFiles.map((file) => path.relative(repositoryRoot, file)) }
+  }, null, 2))
+  process.exit(0)
+}
+
+if (!Number.isInteger(workers) || workers < 1) {
+  console.error(`Invalid worker count: ${optionValue("workers") || workers}`)
+  process.exit(2)
+}
+
+if (!["all", "standalone", "vscode", "live"].includes(mode)) {
+  console.error(`Invalid mode: ${mode}`)
+  process.exit(2)
+}
+
+fs.mkdirSync(runScratch, { recursive: true })
+fs.mkdirSync(runReport, { recursive: true })
+fs.mkdirSync(activeDir, { recursive: true })
+fs.mkdirSync(path.join(runScratch, "user-data"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "extensions"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "workspace"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "storage"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "databases"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "logs"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "repos"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "providers"), { recursive: true })
+
+const existingLocks = fs.readdirSync(activeDir).filter((file) => file.endsWith(".lock")).map((file) => readJson(path.join(activeDir, file))).filter(Boolean)
+if (!allowParallel) {
+  const active = existingLocks.find((lock) => processAlive(lock.pid))
+  if (active) {
+    console.error(`Another test run is active: ${active.runId} (PID ${active.pid}). Use --parallel only for deliberately isolated runs.`)
+    process.exit(3)
+  }
+}
+
+writeJson(lockPath, { runId, pid: process.pid, startedAt: now(), scratch: runScratch, report: runReport })
+
+const manifest = {
+  schemaVersion: 1,
+  runId,
+  sourceRevision,
+  testConfiguration: {
+    mode,
+    workers,
+    scratchRoot: runScratch,
+    reportRoot: runReport,
+    live: mode === "live" || process.env.TWINNY_LIVE === "1"
+  },
+  requestedSelection: {
+    mode,
+    files: repeatedOption("file"),
+    suite: optionValue("suite"),
+    title: optionValue("title"),
+    grep: optionValue("grep") || process.env.TWINNY_TEST_GREP,
+    live: mode === "live"
+  },
+  inventory: {
+    standaloneFiles: standaloneFiles.length,
+    integrationFiles: suiteFiles.length
+  },
+  status: "starting",
+  phase: "initializing",
+  pid: process.pid,
+  startTime: now(),
+  completionTime: undefined,
+  durationMs: 0,
+  discovered: 0,
+  selected: 0,
+  executed: 0,
+  pass: 0,
+  fail: 0,
+  pending: 0,
+  skip: 0,
+  tests: [],
+  processResults: [],
+  infrastructureErrors: [],
+  cleanup: { status: "pending", removed: [], retained: false, errors: [] }
+}
+writeJson(manifestPath, manifest)
+writeJson(scratchManifestPath, manifest)
+writeJson(path.join(reportRoot, "latest.json"), manifest)
+appendEvent({ time: now(), runId, event: "run_started", phase: manifest.phase })
+
+const updateManifest = (patch) => {
+  Object.assign(manifest, patch)
+  writeJson(manifestPath, manifest)
+  writeJson(scratchManifestPath, manifest)
+  writeJson(path.join(reportRoot, "latest.json"), manifest)
+}
+
+const childLog = path.join(runReport, "harness.log")
+const appendLog = (text) => fs.appendFileSync(childLog, text)
+appendLog(`run=${runId}\nphase=initializing\nmode=${mode}\n`)
+
+const terminateProcessGroup = (child) => {
+  if (!child.pid) return
+  try {
+    if (process.platform === "win32") child.kill("SIGTERM")
+    else process.kill(-child.pid, "SIGTERM")
+  } catch {
+    child.kill?.("SIGTERM")
+  }
+}
+
+const runProcess = (label, command, commandArgs, env = {}) => new Promise((resolve) => {
+  updateManifest({ phase: label, status: "running" })
+  appendEvent({ time: now(), runId, event: "phase_started", phase: label, command })
+  appendLog(`phase=${label}\ncommand=${command} ${commandArgs.join(" ")}\n`)
+  const child = spawn(command, commandArgs, {
+    cwd: repositoryRoot,
+    env: { ...process.env, ...env, TWINNY_TEST_RUN_ID: runId, TWINNY_TEST_SCRATCH_ROOT: runScratch, TWINNY_TEST_REPORT_ROOT: runReport, TWINNY_TEST_LOCKED: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32"
+  })
+  activeChild = child
+  manifest.pid = process.pid
+  writeJson(lockPath, { runId, pid: process.pid, startedAt: now(), scratch: runScratch, report: runReport })
+  updateManifest({ pid: process.pid })
+
+  let timeout
+  const progress = setInterval(() => {
+    const elapsedSeconds = Math.round((Date.now() - new Date(manifest.startTime).getTime()) / 1000)
+    if (!jsonOnly) console.log(`[${runId}] phase=${label} elapsed=${elapsedSeconds}s status=running`)
+  }, 10000)
+
+  if (timeoutMs > 0) {
+    timeout = setTimeout(() => {
+      appendEvent({ time: now(), runId, event: "test_timeout", phase: label, timeoutMs })
+      manifest.infrastructureErrors.push(`Test timeout after ${timeoutMs} ms in phase ${label}`)
+      terminateProcessGroup(child)
+    }, timeoutMs)
+  }
+
+  child.stdout?.on("data", (chunk) => {
+    const text = chunk.toString("utf8")
+    appendLog(text)
+    if (!jsonOnly) process.stdout.write(text)
+  })
+  child.stderr?.on("data", (chunk) => {
+    const text = chunk.toString("utf8")
+    appendLog(text)
+    if (!jsonOnly) process.stderr.write(text)
+  })
+  child.on("error", (error) => {
+    appendEvent({ time: now(), runId, event: "process_launch_error", phase: label, message: error.message })
+    manifest.infrastructureErrors.push(`Process launch failed in ${label}: ${error.message}`)
+  })
+  let settled = false
+  const settle = (code, signal) => {
+    if (settled) return
+    settled = true
+    clearInterval(progress)
+    if (timeout) clearTimeout(timeout)
+    const result = { label, pid: child.pid, startTime: manifest.startTime, completionTime: now(), exitCode: code, signal }
+    manifest.processResults.push(result)
+    appendEvent({ time: now(), runId, event: "process_exit", ...result })
+    resolve(result)
+  }
+  child.on("exit", settle)
+  child.on("close", settle)
+})
+
+const orphanRecovery = () => {
+  if (!fs.existsSync(scratchRoot)) return
+  for (const name of fs.readdirSync(scratchRoot)) {
+    const root = path.join(scratchRoot, name)
+    if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) continue
+    const manifestFile = path.join(root, "manifest.json")
+    if (!fs.existsSync(manifestFile)) continue
+    const old = readJson(manifestFile)
+    if (!old?.runId || old.runId === runId) continue
+    if (processAlive(old.pid)) continue
+    try {
+      fs.rmSync(root, { recursive: true, force: true })
+      appendEvent({ time: now(), runId, event: "orphan_recovered", recoveredRunId: old.runId, root })
+    } catch (error) {
+      manifest.infrastructureErrors.push(`Could not recover orphan run ${old.runId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+orphanRecovery()
+
+const buildIfNeeded = async () => {
+  if (standaloneFiles.length || suiteFiles.length) return
+  const result = await runProcess("compile-tests", "npm", ["run", "build-tests"], {})
+  if (result.exitCode !== 0) throw new Error(`Test compilation failed with exit code ${result.exitCode}`)
+  const standaloneDir = path.join(repositoryRoot, "out/test/standalone")
+  const suiteDir = path.join(repositoryRoot, "out/test/suite")
+  standaloneFiles = fs.existsSync(standaloneDir)
+    ? fs.readdirSync(standaloneDir).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(standaloneDir, file))
+    : []
+  suiteFiles = fs.existsSync(suiteDir)
+    ? fs.readdirSync(suiteDir).filter((file) => file.endsWith(".test.js")).map((file) => path.join(suiteDir, file))
+    : []
+}
+
+const runStandalone = async () => {
+  await buildIfNeeded()
+  let files = standaloneFiles
+  const selectedFiles = repeatedOption("file")
+  if (selectedFiles.length) {
+    files = selectedFiles.map((file) => path.resolve(repositoryRoot, file))
+      .map((file) => file.endsWith(".standalone.js") ? file : path.join(repositoryRoot, "out/test/standalone", `${path.basename(file, path.extname(file)).replace(/\.standalone$/, "")}.standalone.js`))
+      .filter((file) => fs.existsSync(file))
+    if (!files.length) throw new Error("Invalid test file selection: no matching standalone test file.")
+  }
+  const tapReport = path.join(runReport, "standalone.tap")
+  const commandArgs = [
+    "--test",
+    `--test-concurrency=${workers}`,
+    ...(optionValue("grep") ? [`--test-name-pattern=${optionValue("grep")}`] : []),
+    "--test-reporter=tap",
+    `--test-reporter-destination=${tapReport}`,
+    ...files
+  ]
+  const result = await runProcess("standalone", process.execPath, commandArgs, {
+    TWINNY_TEST_RUN_ID: runId,
+    TWINNY_TEST_RESULTS_FILE: path.join(runReport, "standalone-results.jsonl")
+  })
+  if (fs.existsSync(tapReport)) {
+    const text = fs.readFileSync(tapReport, "utf8")
+    const summaryCount = (label) => {
+      const match = text.match(new RegExp(`^# ${label}\\s+(\\d+)\\s*$`, "m"))
+      return match ? Number(match[1]) : 0
+    }
+    const subtestNames = Array.from(text.matchAll(/^# Subtest:\s*(.+)$/gm))
+      .map((match) => match[1].trim())
+      .filter((title) => !/\.standalone\.js$/.test(title))
+    const resultLines = Array.from(text.matchAll(/^(?:\s*)(ok|not ok)\s+\d+\s+-\s+(.+)$/gm))
+      .map((match) => ({ state: match[1] === "ok" ? "pass" : "fail", title: match[2].trim() }))
+      .filter((result) => !/\.standalone\.js$/.test(result.title))
+    const pass = optionValue("grep")
+      ? resultLines.filter((result) => result.state === "pass").length
+      : summaryCount("pass")
+    const fail = optionValue("grep")
+      ? resultLines.filter((result) => result.state === "fail").length
+      : summaryCount("fail")
+    const pending = summaryCount("todo")
+    const skip = summaryCount("skipped")
+    const selected = optionValue("grep")
+      ? subtestNames.length
+      : (summaryCount("tests") || subtestNames.length)
+    const executed = pass + fail + pending + skip
+    const tests = subtestNames.map((title) => ({
+      title,
+      state: resultLines.find((result) => result.title === title)?.state || "pending"
+    }))
+    updateManifest({
+      discovered: selected,
+      selected,
+      executed,
+      pass,
+      fail,
+      pending,
+      skip,
+      tests
+    })
+    if (!jsonOnly) {
+      console.log(`\n[${runId}] standalone: ${pass} passing, ${fail} failing, ${pending} pending, ${skip} skipped`)
+    }
+    if ((selected || executed) === 0) {
+      throw new Error(optionValue("grep")
+        ? `No tests selected by filter: ${optionValue("grep")}`
+        : "No standalone tests were discovered")
+    }
+  }
+  return result
+}
+
+const runVscode = async () => {
+  await buildIfNeeded()
+  const grep = optionValue("grep") || optionValue("suite") || optionValue("title")
+  const files = repeatedOption("file")
+  const live = mode === "live" || process.env.TWINNY_LIVE === "1"
+  const designatedProviderFile = path.join(repositoryRoot, ".vscode-test/twinny-providers.json")
+  const legacyProviderFile = path.join(os.homedir(), ".twinny/twinny-providers.json")
+  const liveProviderFile = providerFileOption ||
+    process.env.TWINNY_DEV_PROVIDERS_FILE ||
+    (fs.existsSync(designatedProviderFile) ? designatedProviderFile : legacyProviderFile)
+  const deterministicProviderFile = providerFileOption ||
+    path.join(repositoryRoot, "src/test/twinny-providers.json")
+  const result = await runProcess("vscode-integration", process.execPath, [path.join(repositoryRoot, "out/test/runTest.js")], {
+    TWINNY_TEST_RUN_ID: runId,
+    TWINNY_TEST_PARENT_RUN: "1",
+    TWINNY_TEST_MODE: mode,
+    TWINNY_TEST_GREP: grep || process.env.TWINNY_TEST_GREP || "",
+    TWINNY_TEST_FILES: files.join(","),
+    TWINNY_LIVE: live ? "1" : "0",
+    TWINNY_TEST_DETERMINISTIC: live ? "0" : "1",
+    TWINNY_DEV_PROVIDERS_FILE: live ? liveProviderFile : deterministicProviderFile,
+    TWINNY_DEV_PROVIDERS_OVERRIDE: live
+      ? (process.env.TWINNY_DEV_PROVIDERS_OVERRIDE || "1")
+      : "1"
+  })
+  const hostManifest = readJson(manifestPath)
+  if (hostManifest?.infrastructureErrors?.length) {
+    updateManifest({
+      infrastructureErrors: Array.from(new Set([
+        ...manifest.infrastructureErrors,
+        ...hostManifest.infrastructureErrors
+      ]))
+    })
+  }
+  const integrationResultFile = path.join(runReport, "integration-results.jsonl")
+  if (fs.existsSync(integrationResultFile)) {
+    const tests = []
+    for (const line of fs.readFileSync(integrationResultFile, "utf8").split(/\r?\n/)) {
+      if (!line.trim()) continue
+      try {
+        const event = JSON.parse(line)
+        if (event.event === "test_result") {
+          tests.push(event)
+        }
+      } catch {
+        manifest.infrastructureErrors.push("Could not parse an integration test result line")
+      }
+    }
+    const pass = tests.filter((test) => test.state === "pass").length
+    const fail = tests.filter((test) => test.state === "fail").length
+    const pending = tests.filter((test) => test.state === "pending").length
+    const skip = tests.filter((test) => test.state === "skip").length
+    const executed = pass + fail + pending + skip
+    updateManifest({
+      discovered: executed,
+      selected: executed,
+      executed,
+      pass,
+      fail,
+      pending,
+      skip,
+      tests
+    })
+    if (executed === 0) {
+      throw new Error(grep
+        ? `No tests selected by filter: ${grep}`
+        : "No VS Code integration tests were discovered")
+    }
+  }
+  return result
+}
+
+const cleanup = () => {
+  let cleanupError
+  const removed = []
+  if (!retainFailed || manifest.status === "passed") {
+    try {
+      fs.rmSync(runScratch, { recursive: true, force: true })
+      removed.push(runScratch)
+    } catch (error) {
+      cleanupError = error instanceof Error ? error.message : String(error)
+      manifest.infrastructureErrors.push(`Cleanup failed: ${cleanupError}`)
+    }
+  }
+  try {
+    fs.rmSync(lockPath, { force: true })
+  } catch (error) {
+    manifest.infrastructureErrors.push(`Lock cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  manifest.cleanup = {
+    status: cleanupError ? "failed" : "complete",
+    removed,
+    retained: retainFailed && manifest.status !== "passed",
+    errors: cleanupError ? [cleanupError] : []
+  }
+  manifest.completionTime = now()
+  manifest.durationMs = Date.now() - new Date(manifest.startTime).getTime()
+  writeJson(manifestPath, manifest)
+  writeJson(path.join(reportRoot, "latest.json"), manifest)
+  appendEvent({ time: now(), runId, event: "run_completed", status: manifest.status, cleanup: manifest.cleanup.status })
+}
+
+let interrupted = false
+let activeChild
+const onSignal = (signal) => {
+  if (interrupted) return
+  interrupted = true
+  if (activeChild) terminateProcessGroup(activeChild)
+  manifest.infrastructureErrors.push(`Run interrupted by ${signal}`)
+  appendEvent({ time: now(), runId, event: "interruption", signal })
+  updateManifest({ status: "interrupted", phase: "cancelling" })
+  cleanup()
+  process.exit(signal === "SIGINT" ? 130 : 143)
+}
+process.on("SIGINT", () => onSignal("SIGINT"))
+process.on("SIGTERM", () => onSignal("SIGTERM"))
+
+try {
+  let finalExitCode = 0
+  let finalSignal
+  if (mode === "standalone" || mode === "all") {
+    const result = await runStandalone()
+    finalExitCode = result.exitCode || 0
+    finalSignal = result.signal
+  }
+  if ((mode === "vscode" || mode === "live" || mode === "all") && finalExitCode === 0) {
+    const result = await runVscode()
+    finalExitCode = result.exitCode || 0
+    finalSignal = result.signal
+  }
+  manifest.status = finalExitCode === 0 && !finalSignal ? "passed" : "failed"
+  manifest.phase = "complete"
+  updateManifest({
+    status: manifest.status,
+    phase: "complete",
+    fail: finalExitCode === 0 ? manifest.fail : Math.max(manifest.fail, 1)
+  })
+  cleanup()
+  process.exit(finalExitCode || 0)
+} catch (error) {
+  manifest.status = "failed"
+  manifest.phase = "failed"
+  manifest.infrastructureErrors.push(error instanceof Error ? error.message : String(error))
+  updateManifest({ status: "failed", phase: "failed" })
+  cleanup()
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+}
