@@ -122,6 +122,10 @@ export type GitRefusalCode =
   | "git_push_branch_not_on_remote"
   | "git_push_interrupted"
   | "git_auth_environment_missing"
+  | "git_branch_name_invalid"
+  | "git_branch_exists"
+  | "git_worktree_dirty"
+  | "git_branch_not_authorized"
 /** Which shared tool code a Git condition reports under, so existing consumers read the same class; undefined when only the Git condition can be named.
  */
 export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined => {
@@ -137,11 +141,11 @@ export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined =>
 
 /** The typed operations the same `git` tool answers for. Stage 3 runs the ones that read; Stage 4 stages,
  * commits and recovers; Stage 5 sends to a destination and settles an answer that was lost by reading what the ref holds. */
-export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover"
+export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover" | "create_branch" | "switch_branch"
 
-export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover"]
+export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
 /** The operations this stage runs; the rest are named and refused before anything runs. */
-export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover"]
+export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
 
 export const READ_ONLY_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "recover"]
 
@@ -237,6 +241,15 @@ const permissionBasis = (mode: GitWorkflowMode): string => `git.workflow.mode=${
 /** A restriction the host recorded for this task, named as it was given. It reads above every preset, and nothing here infers one from what a model wrote. */
 const restrictionNote = (restrictions: GitTaskRestrictions | undefined): string => `${restrictions?.noCommit === true ? "; this task does not allow a commit" : ""}${restrictions?.noPush === true ? "; this task does not allow a push" : ""}`
 
+
+export interface GitBranchReading {
+  kind: "git_branch_created" | "git_branch_switched"
+  succeeded: true
+  branch: string
+  previousBranch: string | null
+  head: string
+  basis: string
+}
 
 /** A status reading, as §7.2 shapes it. */
 export interface GitStatusReading {
@@ -355,6 +368,10 @@ export interface GitExecutionService {
   commit(operationId: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitCommitReading | GitRunRefusal>
   /** Stage 5: sends one commit to the destination the effective config names, with no force option, and settles a lost answer from what the ref holds. */
   push(call: GitPushCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitPushReading | GitRunRefusal>
+  /** Creates a local branch ref without switching to it. */
+  createBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
+  /** Switches a local branch without force and refuses a dirty working tree or index. */
+  switchBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
   /** The ref a remote holds for a destination branch, as it was read. A failed read is named as a failed read. */
   remoteRef(top: string, remote: string, branch: string, signal?: AbortSignal): Promise<{ ok: boolean; sha: string | null; read: string }>
   /** Reads what an interrupted operation came to, from repository state, and never runs anything itself. */
@@ -1679,5 +1696,70 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     return { kind: "git_recovered", succeeded: true, operationId: settled.id, state: settled.state, inspected: `the private index copy ${record.scratchIndex} was removed; nothing was committed; read for call ${info?.executionId ?? "unnamed"}`, reason: `cancelled: ${reason}` }
   }
 
-  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, remoteRef, recover, cancelCommit }
+  const validateBranch = async (top: string, branch: string, signal?: AbortSignal): Promise<GitRefusal | undefined> => {
+    const name = branch.trim()
+    if (name === "" || name.startsWith("-"))
+      return refuse("git_branch_name_invalid", "Branch refused: invalid branch name", "Name one local branch without a leading dash or whitespace.")
+    const checked = await runGit(top, ["check-ref-format", "--branch", name], signal)
+    if (!checked.ok)
+      return refuse("git_branch_name_invalid", "Branch refused: invalid branch name", "Git rejected the branch name as invalid.")
+    return undefined
+  }
+
+  const createBranch = async (branch: string, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRefusal> => {
+    const name = branch.trim()
+    const repository = await resolveRepository(options.view.root, signal)
+    if ("code" in repository) return repository
+    const invalid = await validateBranch(repository.top, name, signal)
+    if (invalid) return invalid
+    const request = { kind: "create_branch" as const, absolute: path.resolve(repository.top), branch: name }
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+      return refuse("git_branch_not_authorized", "Branch refused: no authorization covers this call", "The approval must name this repository and branch.")
+    const before = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
+    const previousBranch = before.ok ? before.stdout.toString("utf8").trim() : null
+    const created = await runGit(repository.top, ["branch", "--", name], signal)
+    if (!created.ok)
+      return refuse("git_branch_exists", "Branch refused: the branch could not be created", "Git left the repository unchanged; the name may already exist.")
+    const head = await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)
+    return {
+      kind: "git_branch_created",
+      succeeded: true,
+      branch: name,
+      previousBranch,
+      head: head.ok ? head.stdout.toString("utf8").trim() : "",
+      basis: `created local branch ${name}; HEAD was not switched`
+    }
+  }
+
+  const switchBranch = async (branch: string, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRefusal> => {
+    const name = branch.trim()
+    const repository = await resolveRepository(options.view.root, signal)
+    if ("code" in repository) return repository
+    const invalid = await validateBranch(repository.top, name, signal)
+    if (invalid) return invalid
+    const request = { kind: "switch_branch" as const, absolute: path.resolve(repository.top), branch: name }
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+      return refuse("git_branch_not_authorized", "Branch refused: no authorization covers this call", "The approval must name this repository and branch.")
+    const status = await runGit(repository.top, ["status", "--porcelain", "--untracked-files=all"], signal)
+    if (!status.ok)
+      return refuse("git_worktree_dirty", "Switch refused: repository state could not be checked safely", "No branch was changed.")
+    if (status.stdout.toString("utf8").trim() !== "")
+      return refuse("git_worktree_dirty", "Switch refused: the working tree or index is not clean", "Commit, stash or otherwise settle changes before switching; no force option is used.")
+    const before = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
+    const previousBranch = before.ok ? before.stdout.toString("utf8").trim() : null
+    const switched = await runGit(repository.top, ["switch", "--", name], signal)
+    if (!switched.ok)
+      return refuse("git_branch_name_invalid", "Switch refused: Git could not switch safely", "The branch may not exist or the repository could not switch it without rewriting work.")
+    const head = await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)
+    return {
+      kind: "git_branch_switched",
+      succeeded: true,
+      branch: name,
+      previousBranch,
+      head: head.ok ? head.stdout.toString("utf8").trim() : "",
+      basis: `switched local branch from ${previousBranch ?? "detached HEAD"} to ${name}`
+    }
+  }
+
+  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, createBranch, switchBranch, remoteRef, recover, cancelCommit }
 }
