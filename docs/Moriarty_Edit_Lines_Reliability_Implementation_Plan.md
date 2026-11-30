@@ -29,3 +29,11 @@ Strata support must be probed separately; no live benchmark or provider modifica
 JRS is not enabled. It is rejected from production dispatch and schemas. See the proposal for feasibility and grammar requirements.
 
 The v6 benchmark script and offline codecs are present. Its offline self-test passes. The JSONL contains no v6 live benchmark rows, so no provider-preservation or statistical conclusion is available.
+
+## Recommended operation-schema corrective assignment
+
+The smallest evidence-backed follow-up is to preserve operation constraints at provider conversion boundaries and improve model-facing descriptions. In particular, the llama.cpp adapter currently removes `oneOf`, `anyOf`, `not`, `additionalProperties`, and `pattern`; a subsequent change should verify which constraints a provider grammar can actually represent before adding them.
+
+Add complete per-operation examples and explicit forbidden-field statements. Keep standard JSON, native dispatch and atomic multi-range batching unchanged. Do not add separate tools or remove `line` shorthand as the first change; those are larger compatibility changes.
+
+Proposed benchmark cases should include the 12 unexpected-field patterns, 12 multiline operand patterns, 4 ambiguous-range patterns, 4 missing-operation patterns, and 22 wrong-line/missing-match patterns. The benchmark should distinguish schema-generation improvements from stale-coordinate problems.

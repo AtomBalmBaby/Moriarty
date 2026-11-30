@@ -51,6 +51,83 @@ No implementation defect or valid-range false rejection was established. The evi
 
 The user supplied a one-trial live comparison for `qwen3.8-flash-next-iq2_xs` at `localhost:8081/v1`. JRS-square reported 7/7 exact versus standard JSON 5/7 exact, with 8,194 versus 38,409 completion tokens and 271.3 versus 1,428.1 seconds. These are reported observations, not statistically significant claims or native tool-call compatibility evidence.
 
+## edit_lines operation schema investigation
+
+### Exact model-facing inventory
+
+The top-level `edit_lines` schema requires `expected_hash` and `edits`, permits optional `path` and `save`, and rejects additional top-level properties. `edits` is a nonempty array. Each item requires `operation`, whose enum is `replace`, `delete`, `insert_before`, `insert_after`, and `replace_text`.
+
+- `replace`: one of `line` as a one-line shorthand or both `start_line` and `end_line`; neither combination may mix `line` with a range field. Requires `content`, a nonempty array of newline-free complete strings.
+- `delete`: one of `line` or both `start_line` and `end_line`; forbids `content`, `old_text`, and `new_text`. The same line/range ambiguity rules apply.
+- `insert_before`: requires `line` from 1 through `total_lines + 1` and `content`, a nonempty array of newline-free complete strings.
+- `insert_after`: requires `line`; 0 is allowed for an empty document and otherwise 1 through `total_lines`, plus `content`.
+- `replace_text`: requires `line` from 1, `old_text` nonempty and newline-free, and `new_text` newline-free. It forbids `content`, `start_line`, and `end_line`. `old_text` must occur exactly once on the named line.
+
+All coordinates are 1-based and refer to the original whole-document snapshot in a batch. `replace_text` is the only operation designed to address a substring within one line.
+
+### Schema accuracy
+
+The `oneOf` branches already express operation-specific required and forbidden properties for providers that preserve the full schema. The item additionally retains a common `properties` map and runtime code performs the same validation again. This is more implementation than schema; providers that ignore or flatten `oneOf` can see every field as a common optional collection.
+
+The llama.cpp adapter is a concrete compatibility limitation: `llamaCppSchema` preserves type, enum, description, properties and required, but drops `oneOf`, `anyOf`, `not`, `additionalProperties`, `pattern`, numeric limits and array constraints beyond items. Consequently the operation branches are not available to that provider's tool grammar. Runtime rejection remains correct, but the model receives less operation-specific guidance.
+
+Text protocol fallback presents `edit_lines {path?, expected_hash, edits, save?}` and a large description, not a machine-readable nested schema. It is therefore fully standard JSON and dispatch-compatible, but operation conventions are primarily prose.
+
+MCP dispatches MCP schemas independently and native `edit_lines` is not an MCP tool. MCP-converted native tools preserve their own input schema when the server supplies it; Moriarty's native dispatch still validates standard JSON objects. Standard JSON and existing native call assembly remain compatible with a corrected/discriminated native schema.
+
+### Candidate designs
+
+1. **Clear existing schema:** retain `oneOf`, add complete examples and shorter operation descriptions. Lowest risk, but provider support for `oneOf` remains uneven.
+2. **Discriminated operation objects:** use explicit branches as already done, with a top-level `operation` discriminator and separate properties. This is the current shape semantically, but provider-specific `oneOf` support must be established.
+3. **Reduced redundancy:** for `replace`/`delete`, standardize on `start_line` and `end_line` and remove `line` shorthand. This reduces 4 ambiguous-line cases but changes an existing convenience.
+4. **Separate tools:** `replace_lines`, `delete_lines`, `insert_lines`, `replace_text`; atomic multi-range batching would need to remain in a batch tool or become a separate workflow. Highest compatibility cost and no evidence that this is needed.
+
+### Complete examples
+
+```json
+{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"replace","start_line":10,"end_line":12,"content":["one","two"]}]}
+```
+
+```json
+{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"delete","line":3}]}
+```
+
+```json
+{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"insert_before","line":4,"content":["before"]}]}
+```
+
+```json
+{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"insert_after","line":0,"content":["top"]}]}
+```
+
+```json
+{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"replace_text","line":8,"old_text":"oldName","new_text":"newName"}]}
+```
+
+### Comparative benchmark methodology
+
+Run repeated, fixed-temperature trials comparing:
+
+- existing schema plus prose,
+- existing schema with operation examples and shorter descriptions,
+- fully discriminated `oneOf` schema,
+- optionally a line/range simplification.
+
+Fixtures should include all five operations, multiple ranges, empty strings, trailing newlines, CRLF, Unicode, quotes, backslashes, regex, nested JSON, TypeScript, shell/heredocs, ambiguous ranges, missing operations, multiline operands and wrong-line/wrong-bounds cases. Measure syntactic validity, schema validity, exact argument text, exact resulting bytes, first-attempt success, retry count, completion/reasoning tokens and elapsed time.
+
+Do not benchmark isolated strings only; benchmark complete `edit_lines` argument objects and verify resulting file bytes.
+
+### Recommendation
+
+The smallest evidence-backed corrective assignment is:
+
+1. Improve provider-schema conversion, especially llama.cpp, to retain supported operation constraints or provide a provider-compatible flattened branch description.
+2. Add concise per-operation examples and explicit forbidden-field guidance to the native and text descriptions.
+3. Keep `replace_text` semantics and all atomic fingerprint/range guarantees unchanged.
+4. Defer removing `line` shorthand or splitting tools until trials show the ambiguity is worth the compatibility cost.
+
+This is expected to help 12 unexpected-field and 4 missing-operation cases. It should not be assumed to prevent 22 wrong-line/missing-match cases or stale-coordinate failures.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.

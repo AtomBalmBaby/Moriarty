@@ -90,6 +90,16 @@ Any later successful `edit_lines` call on the same target was found for 58/59 ob
 - Ambiguous range: `{"operation":"replace","line":10,"start_line":10,"end_line":12,"content":["x"]}` is refused.
 - Missing operation: `{"old_text":"old","new_text":"new","line":12}` is refused for lacking `operation`.
 
+## Operation schema correlation
+
+- 12 unexpected-field failures are consistent with providers that flatten the item schema or model that mixes conventions from multiple operations.
+- 12 multiline `replace_text` operand failures are semantically invalid under the existing JSON Schema and runtime. Clearer examples can help, but the schema already forbids carriage returns/newlines.
+- 4 ambiguous range failures combine `line` with `start_line`/`end_line`; removing the shorthand or simplifying to ranges only could eliminate this ambiguity.
+- 4 missing-operation failures are direct model generation failures. The outer item schema requires `operation`, but text-mode and provider-converted schemas must present it clearly.
+- 22 wrong-line/missing-match failures are not evidence of operation-schema ambiguity. They remain stale-coordinate, wrong-source-line or exact-match problems and require separate diagnostics/benchmarking.
+
+The llama.cpp adapter currently drops `oneOf`, `anyOf`, `not`, `additionalProperties`, and `pattern` from schemas, reducing operation discrimination for that provider. This is established code behavior, but provider/model attribution is unavailable in historical observations.
+
 ### User-supplied live v6 benchmark
 
 The user supplied one live v6 comparison for `qwen3.8-flash-next-iq2_xs` at `http://localhost:8081/v1`:
