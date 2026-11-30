@@ -138,6 +138,27 @@ The reduction was therefore likely a broad compatibility guard, not an establish
 
 The revised native and text guidance explicitly separates whole-line/line-block operations from surgical `replace_text`, lists required/forbidden fields and newline constraints, and gives complete JSON examples. Prompt size decreased from 3,610 combined characters to 2,552, a 29.3% reduction.
 
+## Operational guidance preservation
+
+The revised guidance explicitly preserves:
+
+1. Reusing `content_hash`/`next_expected_hash` for subsequent edits and rereading only after `stale_hash` or unavailable lines.
+2. Empty `new_text` removes `replace_text.old_text`.
+3. Terminal newline is not an extra source line.
+4. EOF insertion preserves the final-newline convention.
+5. Background editing does not take focus.
+6. `save false` leaves disk unchanged.
+7. `persisted` and `content_source` distinguish disk and buffer results.
+8. `save_failed` with `current_hash` identifies an unpersisted buffer.
+9. Exact overlap and touching-insertion boundary restrictions, while allowing adjacent non-overlapping ranges.
+10. Complete examples for replace, delete, insert_before, insert_after and replace_text.
+
+Tool results already communicate `next_expected_hash`, `persisted`, `content_source`, `current_hash` and `save_failed`; guidance duplicates only the concise rules needed before execution.
+
+Final effective model-facing text measured 1,652 description characters and 1,242 guidance characters, 2,894 combined. This is compared with the original 3,610; the restored revision is 716 characters (19.8%) smaller and preserves all operational facts.
+
+The native provider request test constructs the real `buildStreamingRequest` payload with `toolInstructions(..., native=true)` in the system message and `toolDefinition(tool).parameters` in the native tool. A separate text-protocol request uses `toolInstructions(..., native=false)` as the system payload. Both paths include all five operation examples.
+
 ## Provider constraint preservation correction
 
 Strata is configured directly or through the llama.cpp provider identity, but the `Strata` OpenAI-compatible path uses `provider: "openai-compatible"` and is routed through the generic OpenAI-compatible request builder. It does not call `llamaCppSchema`; it receives the full `tool.parameters` object unchanged.

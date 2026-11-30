@@ -888,4 +888,50 @@ test("native and text guidance distinguish whole-line and surgical replacements 
   }
 })
 
+test("the actual native provider request receives edit_lines description and guidance with restored operational facts", () => {
+  const f = fixture("a\n")
+  const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
+  const nativePrompt = toolInstructions([tool], "", true)
+  const request = buildStreamingRequest(
+    { id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never,
+    [{ role: "system", content: nativePrompt }, { role: "user", content: "Edit panel.tsx." }],
+    { tools: [toolDefinition(tool)] }
+  ) as unknown as {
+    messages: Array<{ role: string; content: string }>
+    tools: Array<{ function: { description: string; parameters: unknown } }>
+  }
+  const functionDescription = request.tools[0].function.description
+  const system = request.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n")
+  for (const needle of [
+    "content_hash",
+    "stale_hash",
+    "terminal newline",
+    "final-newline",
+    "background",
+    "save false",
+    "persisted",
+    "content_source",
+    "save_failed",
+    "current_hash",
+    "non-overlapping",
+    "touching"
+  ]) assert.ok(`${functionDescription}\n${system}`.includes(needle), `actual provider request names ${needle}`)
+
+  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) {
+    assert.ok(system.includes(`"operation":"${operation}"`), `actual native guidance includes ${operation} example`)
+  }
+
+  const textPrompt = toolInstructions([tool], "", false)
+  const textRequest = buildStreamingRequest(
+    { id: "openai", label: "OpenAI-compatible", provider: "openai-compatible", type: "chat", modelName: "m" } as never,
+    [{ role: "system", content: textPrompt }, { role: "user", content: "Edit panel.tsx." }],
+    {}
+  ) as unknown as { messages: Array<{ role: string; content: string }> }
+  const textSystem = textRequest.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n")
+  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) {
+    assert.ok(textSystem.includes(`"operation":"${operation}"`), `actual text-protocol guidance includes ${operation} example`)
+  }
+  assert.ok(textSystem.includes("save_failed") && textSystem.includes("persisted"), "actual text-protocol guidance includes save/result states")
+})
+
 

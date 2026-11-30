@@ -42,15 +42,15 @@ Proposed benchmark cases should include the 12 unexpected-field patterns, 12 mul
 
 The revised native/text guidance preserves all five operations, atomic mixed-operation batches, fingerprint verification and runtime validation. It distinguishes whole-line/line-block operations from surgical `replace_text`.
 
-Measured guidance size:
+Measured effective guidance size:
 
-- Baseline description: 2,840 characters
-- Revised description: 1,684 characters
-- Baseline guidance: 770 characters
-- Revised guidance: 868 characters
-- Baseline combined: 3,610 characters
-- Revised combined: 2,552 characters
-- Combined reduction: 1,058 characters, 29.3%
+- Original: description 2,840 + guidance 770 = 3,610 characters
+- First revision: description 1,684 + guidance 868 = 2,552 characters
+- Final restored revision: description 1,652 + guidance 1,242 = 2,894 characters
+
+The final revision restores the operational facts and all five examples while remaining 716 characters (19.8%) below the original combined size.
+
+The actual provider-payload test builds a real native and text-protocol request. It verifies that the native function description and native/text system guidance carry the examples and save/stale/line-state instructions.
 
 ## Provider verification evidence
 

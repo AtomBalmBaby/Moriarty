@@ -851,20 +851,21 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   name: "edit_lines",
   description:
     "Change an existing source file atomically with the whole-file expected_hash from read_file. " +
-    "All coordinates are 1-based and refer to the original snapshot; ranges may be listed in any order and are applied bottom-to-top. " +
-    "Whole-line/line-block operations: replace needs start_line/end_line or line, plus content; delete needs start_line/end_line or line and forbids content; insert_before/insert_after need line and content. " +
-    "For replace/delete, line is shorthand only for replacing/deleting one line; never combine line with start_line or end_line. " +
-    "insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines, or 0 for an empty document. " +
-    "Surgical within-line operation: replace_text needs line, old_text and new_text; it forbids content, start_line and end_line. Use it for small changes in long lines. Do not reproduce the complete line. " +
-    "A replace/delete range is inclusive. content is an array of complete lines with no carriage returns or newline characters; use [''] for a blank line. old_text/new_text must contain no carriage return or newline, old_text must occur exactly once on its named original-snapshot line, and matching is literal and case-sensitive. " +
-    "Overlapping ranges, touching boundaries and insertions at replaced/deleted boundaries are refused. A stale_hash returns current_hash and leaves the file unchanged; reread and retry with the current snapshot. " +
-    "Edits apply to the editor buffer and preserve unsaved content. save defaults true and saves the complete document; save false is allowed only in visible mode when task instructions request it. " +
+    "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
+    "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
+    "Whole-line/line-block operations: replace needs start_line/end_line or line plus content; delete needs start_line/end_line or line and forbids content; insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
+    "Surgical replace_text needs line, old_text and new_text, forbids content/start_line/end_line, and is for long-line edits; Do not reproduce the complete line. old_text occurs once on that original-snapshot line; old_text/new_text forbid newline/CR, and empty new_text removes the match. " +
+    "Ranges are inclusive. content is newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
+    "A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is visible-mode-only and leaves disk unchanged; background editing avoids taking focus. " +
+    "persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. " +
     "Uses existing permissions and workspace scope; protected/review files require approval.",
   guidance:
     "Read read_file first and send its content_hash as expected_hash. " +
-    "Use whole-line/line-block operations for complete line changes: replace {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}, delete {\"operation\":\"delete\",\"line\":3}, or insert_before/insert_after with line and content. " +
-    "Use replace_text for a surgical within-line change: {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}. Do not reproduce the complete line. old_text must occur once on the original-snapshot line and neither operand may contain newline characters. " +
-    "For an empty file use insert_before line=1 or insert_after line=0. Combine multiple operations in one edits array; every coordinate addresses the same original snapshot. " +
+    "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
+    "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}. Do not reproduce the complete line. " +
+    "Empty new_text removes old_text. replace_text targets one exact old_text on the original-snapshot line and neither operand may contain newline/CR. " +
+    "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
+    "save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. " +
     "A file may be named by path or uniquely resolved by expected_hash. When more than one file matches, ambiguous_hash is returned and no file is chosen.",
     // A fingerprint read_file gave can name the file on its own, when it matches exactly one.
     hashAddressable: true,
