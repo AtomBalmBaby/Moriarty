@@ -142,3 +142,48 @@ No failure cluster has been hidden or removed from discovery.
 - VS Code integration executed and remains red.
 - Acceptance is withheld and `week49` was not modified or pushed.
 - No unresolved acceptance defect was hidden: the remaining integration gate is documented as a material limitation.
+
+## 2026-11-30 integration-failure investigation
+
+### Standalone reconciliation
+
+The inconsistent standalone reports are both retained in structured results:
+
+| Run | Revision | Invocation | Result | Cause |
+|---|---|---|---|---|
+| `moriarty-2026-11-30T19-35-41-298Z-fd86bbcc` | `d9272dc06ab0c95ae9d82e37a64edd080d3732ab` | `npm run test:sqlite`, no file/grep selection | 1,532 passing, 0 failing | No clean step ran before `build-tests`; stale compiled `out/test/standalone/*.standalone.js` artifacts were discovered |
+| `moriarty-2026-11-30T19-45-16-437Z-0d534c41` | `4c5889e5d95a98d85fd4a84b56da991776c6f034` | `npm test` pretest: clean, build-tests, build, lint, then standalone? and complete integration | 1,487 passing, 0 failing | Clean rebuild removed stale JavaScript; both the PR-tip and corrected source trees lack 45 title names seen only in the stale run |
+
+The 45-run difference is not 45 real source tests: 45 names in the 1,532 TAP result are absent from `d9272dc0` and `4c5889e5` source trees. The file-name inventory remained 72 in both clean comparisons. The reconciled standalone count is therefore 1,487 for the exact acceptance revision. The final run had 72 test files, 1,487 tests, 0 pending and 0 skipped.
+
+### Integration run and matrix
+
+- Completed run: `moriarty-2026-11-30T19-46-17-631Z-a1b5d135`
+- Exact revision: `4c5889e5d95a98d85fd4a84b56da991776c6f034`
+- 1,075 executed, 983 passing, 81 failing, 11 pending, 0 skipped.
+- Structured JSONL: `test-results/moriarty-2026-11-30T19-46-17-631Z-a1b5d135/integration-results.jsonl`
+- Full matrix: `docs/Moriarty_Integration_Failure_Access_Matrix.md`
+
+The complete suite did launch and execute. It was not a DNS/launcher/discovery failure.
+
+### Regression comparison
+
+The historical baseline is 80 failures with 983 passing and 11 pending. The acceptance run is 81 failures with the same 983 passing and 11 pending. The historical run's exact title JSONL is not retained, so the extra Read-file cluster count (`28` versus `27`) is not classified as confirmed-new, confirmed-resolved or changed behavior. It is documented as a title-count discrepancy requiring historical title-level evidence.
+
+At cluster level:
+
+- Pre-existing: 80 established cluster failures in the historical register.
+- Newly introduced: none confirmed.
+- Resolved: none confirmed.
+- Changed behavior: none confirmed at title level.
+- Environment-dependent: live, VS Code undo/editor, settings and workspace-fixture contamination are suspected candidates.
+- Not yet understood: controller/read/edit recovery and agent sequencing clusters require focused reproduction.
+
+### Recommendation
+
+The first corrective assignment should start with one high-frequency, well-defined fixture cluster:
+
+1. Prompt Compiler and Feedback (`14` failures), because one representative has an exact `fsPath` fixture diagnostic and isolation can be checked directly.
+2. Reproduce with one title and the 14-title suite.
+3. Repair workspace/context fixture isolation only if the host fixture is confirmed contaminated.
+4. Then pursue Read-file controller failures and edit recovery as separate assignments.

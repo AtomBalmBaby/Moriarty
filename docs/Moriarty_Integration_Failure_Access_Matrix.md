@@ -1,0 +1,186 @@
+# Moriarty Integration Failure Acceptance Matrix
+
+Source run: `moriarty-2026-11-30T19-46-17-631Z-a1b5d135`
+
+Revision: `4c5889e5d95a98d85fd4a84b56da991776c6f034`
+
+Result: 1,075 discovered/executed, 983 passing, 81 failing, 11 pending, 0 skipped.
+
+## Regression comparison
+
+The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.
+
+| Classification | Count | Basis |
+|---|---:|---|
+| Pre-existing by established cluster | 80 | The historical register lists the same suite clusters and counts, except the Read-file count delta |
+| Newly introduced | 0 confirmed | No historical title-level JSONL is available; no title is marked confirmed-new |
+| Resolved | 0 confirmed | The acceptance run has no net resolved suite-cluster count |
+| Changed in behaviour | 0 confirmed | No historical title-level structured diagnostic set is available for exact comparison |
+| Environment-dependent | suspected | Prompt context, editor/undo, VS Code settings and live completion cases need environment classification |
+| Not yet understood | 36+ | Read-file controller/edit recovery, agent reply and editor clusters need focused reproduction |
+
+The `28 versus 27` Read-file difference is not assigned as a confirmed new regression. It is a title-count discrepancy that requires a retained historical title inventory.
+
+## Failure-group distribution
+
+### 1. Read-file acceptance, production controller
+
+- Failures: 28
+- Historical: 27
+- Representative diagnostics: `Cannot read properties of undefined (reading 'fsPath')` contamination in some tests; controller/fixture assertions show wrong state or missing evidence in others.
+- Relevant code: `src/extension/chat/index.ts`, `src/extension/todos/feedback.ts`, `src/extension/todos/source-validity.ts`, `src/test/suite/chat-turn.test.ts`.
+- Confirmed: all 28 failures execute in the Read-file acceptance suite and are genuine suite failures in this run.
+- Suspected cause: shared context/workspace fixtures, stale accepted facts or persisted-state setup may be feeding false negative controller states. Not enough evidence to assign one root cause across all titles.
+- Focused reproduction: run `src/test/suite/chat-turn.test.ts --grep='Read-file acceptance, production controller'` and split by title; capture `fsPath`, workspace roots and persisted Todo scope for one pass and one fail.
+- Recommended action: classify fixtures first, then repair only confirmed controller defects. Preserve existing behavioural assertions.
+- Affected tests:
+  - the read_file investigation is controller-verified, persisted, reused after reopen, and isolated by project
+  - an answer that also quotes a superseded fingerprint is delivered on the first reply, with the authoritative fingerprint
+  - a placeholder answer is not delivered after the tasks complete; the authoritative read_file fingerprint is delivered instead
+  - a planner path that contradicts current accepted evidence is repaired before the implementer runs, and the trusted fact is assessed without completing the task
+  - a fresh accepted fact that satisfies the request is delivered with its exact values, without another source read
+  - with no accepted fact, discovery locates the source and captures authoritative evidence without inventing a path
+  - a successful read of the correct source does not satisfy criteria that name another path, and the controller stops instead of looping
+  - repeated unchanged Feedback rejection stops on the no-progress budget, however often the model claims completion
+  - an invalid full_line range read is rejected with corrective guidance, and a corrected ranged read succeeds
+  - an answer missing its fingerprint is withheld from the webview and corrected before delivery
+  - an answer that never supplies its required values exhausts the correction budget, is shown marked unverified, and stops the turn
+  - an invalid verification identity is repaired from its exact diagnostic, then the real read_file implementation is located
+  - a planner that keeps returning invalid contracts stops at the planning budget with the exact diagnostic and changes nothing
+  - a retryable provider parser failure resumes the same task without another user message
+  - a provider timeout is not retried and stops the task with the provider error
+  - stopping during a provider parser failure starts no retry and no resume
+  - repeated failed tool calls with no new evidence stop the task with a no-progress reason
+  - a restarted conversation reuses the persisted read and resumes the blocked task without re-reading
+  - a none lookup does not satisfy an accepted-fact existence requirement
+  - a recorded fact is not reused after the declaration it proved changes
+  - an unresolved user approval is not bypassed by a satisfied plan or a model completion claim
+  - a command run after activation proves a fresh-execution requirement, with causal order persisted across reopen
+  - an explicit renewal demands a new execution, and repeated reviews without renewal rerun nothing
+  - a longer command that shares a planned command's first 500 characters does not satisfy it; the exact planned command does
+  - the webview renewal handler dispatches an authorized renewal to the repository, and no other route can renew
+  - a source change invalidates command proof that covered the previous source revision
+  - a trusted approval runs the command, an always-approved exact command is not prompted again, and the requirement is then proven
+  - dispatches a git read, an approved commit and a denied send through the real agent turn
+
+### 2. Prompt Compiler and Feedback
+
+- Failures: 14
+- Representative diagnostic: `Cannot read properties of undefined (reading 'fsPath')` at `src/extension/chat/index.ts:288`.
+- Relevant code: `src/test/suite/prompt-compiler.test.ts`, `src/extension/chat/index.ts`, `src/extension/chat/prompt-compiler.ts`, `src/extension/chat/context.ts`.
+- Confirmed: the suite has a shared `Chat` context that lacks a usable `workspace.workspaceFolders[0].uri` in at least one representative failure.
+- Suspected cause: contaminated or incomplete VS Code workspace/context fixture, plus possibly stale state between cases.
+- Focused reproduction: run one representative title in isolation, then the full 14-title suite; compare the context fixture and host `fsPath`.
+- Recommended action: repair the workspace/context fixture and isolate state. Only then decide whether any remaining assertion is an application defect.
+- Affected tests: all 14 titles under this suite in the structured failure inventory.
+
+### 3. Read-file edit-operation recovery
+
+- Failures: 10
+- Representative diagnostic: lost/replay reconciliation assertions such as edit dispatch, settled state or replay counts remaining wrong.
+- Relevant code: `src/extension/chat/line-edit.ts`, `src/extension/chat/edit-sinks.ts`, `src/extension/chat/tool-sinks.ts`, `src/extension/todos/repository.ts`, `src/test/suite/chat-turn.test.ts`.
+- Confirmed: all 10 recovery titles fail under the acceptance run.
+- Suspected cause: shared persisted edit-operation state or lost-response/editor timing contamination.
+- Focused reproduction: run the 10 titles individually, resetting durable project storage and editor state before each.
+- Recommended action: distinguish lost before dispatch, lost after dispatch and diverged-target cases before changing reconciliation logic.
+
+### 4. Chat edit_file
+
+- Failures: 10
+- Representative diagnostic: editor state, undo, save-time formatting or diagnostics differ from assertions.
+- Relevant code: `src/test/suite/chat-edit.test.ts`, `src/extension/chat/tool-sinks.ts`, `src/extension/tools/workspace.ts`, `src/extension/edit`.
+- Suspected cause: VS Code test-host editor timing, unsaved buffer state or workspace-fixture isolation.
+- Environment-dependent: high confidence because editor undo/save/reveal behavior is host-test dependent.
+- Focused reproduction: run each Chat edit_file title in a fresh isolated workspace with visible and hidden editor instrumentation.
+- Recommended action: repair host fixtures before source changes; preserve apply/review and stale-range guarantees.
+
+### 5. Agent reply, end to end
+
+- Failures: 7
+- Representative diagnostic: continuation, corrective turns or recovery counts differ from the scripted sequence.
+- Relevant code: `src/extension/chat/index.ts`, `src/extension/agent`, `src/extension/todos/feedback.ts`, `src/test/suite/agent-reply.test.ts`.
+- Suspected cause: shared planner/plan state, context contamination or obsolete sequencing fixtures.
+- Focused reproduction: run titles with a fresh Todo repository and deterministic scripted model turns.
+- Recommended action: first verify plan IDs and pending state; correct fixtures or production sequencing only after reproduction.
+
+### 6. Inference chat
+
+- Failures: 4
+- Representative diagnostic: provider registry resolution and cancellation/template-follow-up state differ.
+- Relevant code: `src/extension/chat/index.ts`, `src/extension/generations.ts`, `src/test/suite/inference.test.ts`.
+- Suspected cause: provider bootstrap/registry isolation or shared operation state.
+- Focused reproduction: run `src/test/suite/inference.test.ts` with deterministic provider fixture and isolated operation IDs.
+- Recommended action: validate provider registry setup and per-operation cancellation isolation before changing inference code.
+
+### 7. Inline edit region
+
+- Failures: 2
+- Representative diagnostic: merged diff and hunk settlement differ from editor state.
+- Relevant code: `src/test/suite/inline-edit-region.test.ts`, `src/extension/chat/inline-edit.ts`.
+- Environment-dependent: suspected due VS Code document/editor timing.
+- Focused reproduction: run both titles after a fresh document open and instrument accepted hunk ranges.
+
+### 8. Provider validation normalizeProvider
+
+- Failures: 1
+- Representative diagnostic: expected `reasoningEffortAuto` to be `true`; actual `reasoningEffort` was `medium` and the auto flag assertion was wrong.
+- Relevant code: `src/extension/providers/validation.ts`, `src/test/suite/provider-validation.test.ts`.
+- Suspected cause: normalization contract mismatch or stale/incorrect test expectation.
+- Focused reproduction: run `src/test/suite/provider-validation.test.ts --grep='unsupported reasoning'`.
+- Recommended action: verify normalized provider contract against `normalizeProvider`, then correct code or fixture, not the assertion without evidence.
+
+### 9. Gateway policy
+
+- Failures: 1
+- Representative diagnostic: agent policy permits/refuses a request differently from fixture expectation.
+- Relevant code: `src/test/suite/gateway.test.ts`, `src/extension/gateway`.
+- Suspected cause: fixture-policy or isolated process state.
+- Environment-dependent: possible.
+- Focused reproduction: run `src/test/suite/gateway.test.ts --grep='agent rules'` in a fresh harness instance.
+
+### 10. Inference cancellation
+
+- Failures: 1
+- Representative diagnostic: native OpenAI chat does not expose expected explicit reasoning effort forwarding.
+- Relevant code: `src/test/suite/llama-chat-cancellation.test.ts` or the named suite, `src/extension/inference`.
+- Historical: same single cluster is recorded as live/inference cancellation in the register.
+- Environment-dependent: suspected provider protocol/fixture differences.
+- Focused reproduction: run native chat fixture without live inference and compare reasoning-effort payload.
+
+### 11. Git dispatch
+
+- Failures: 1
+- Representative diagnostic: real repository read/approval/dispatch expectation differs.
+- Relevant code: `src/extension/tools/more.ts`, `src/test/suite/git.test.ts`.
+- Historical: register recorded this as a Git dispatch cluster.
+- Suspected cause: stale Git fixture or incorrect host fact/attribution.
+- Focused reproduction: run the Git dispatch suite in an isolated repository and local bare remote.
+
+### 12. Generation tracker
+
+- Failures: 1
+- Representative diagnostic: stop command/review continuation state differs from the streaming chat expectation.
+- Relevant code: `src/extension/generations.ts`, `src/test/suite/generations.test.ts`.
+- Suspected cause: operation-state or stop-event fixture.
+- Focused reproduction: run the named generation tracker title with one streaming operation and no queue contamination.
+
+### 13. Custom agent registry
+
+- Failures: 1
+- Representative diagnostic: `startupSelection` remains `default` rather than `lastUsed`.
+- Relevant code: `src/extension/agents/registry.ts`, `src/extension/chat/index.ts:1470`, `src/test/suite/agents.test.ts`.
+- Confirmed: VS Code workspace configuration and registry persistence are in scope.
+- Suspected cause: workspace/global settings contamination or dotted-key update behavior.
+- Focused reproduction: run the title alone with original settings restored before and after, inspecting the `agents.startupSelection` key.
+
+## Pending tests
+
+Total: 11.
+
+| Count | Suite | Reason |
+|---:|---|---|
+| 4 | Live completion provider | Explicitly skipped unless `TWINNY_LIVE=1`; ordinary integration run sets live inference off |
+| 6 | Hash-verified native line edits | Explicit `test.skip` entries; disabled because VS Code undo stacks or test-host save/undo behavior are unreliable |
+| 1 | Persistent workspace intelligence index | Explicit `test.skip`; disabled because test-host readiness and rename-hit timing are intermittent |
+
+No pending test was a discovery failure or launcher failure. They are explicit source skips or live-only skips.
