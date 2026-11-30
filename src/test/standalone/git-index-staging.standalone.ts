@@ -14,7 +14,7 @@ import { test } from "node:test"
 
 import { contentDigest, createGitBaselineStore, GitRefusal } from "../../extension/git/baseline"
 import { createGitConfigSource } from "../../extension/git/config"
-import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
+import { ABSENT_STATE_DIGEST, createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
 import { createGitExecutionService, GitExecutionService, GitStagingCall } from "../../extension/git/service"
 import { createGitTransactionStore, GitPreparedReading, GitRunRefusal } from "../../extension/git/transaction"
 import { accessTargetsOf } from "../../extension/tools/access-preflight"
@@ -266,5 +266,67 @@ test("a commit is refused when the user's index changed after the scope was prep
     assert.ok("code" in committed, JSON.stringify(committed))
     assert.equal((committed as GitRefusal).code, "git_real_index_changed")
     assert.equal(git(repo, ["log", "-1", "--format=%s"]).trim(), "first", "nothing was committed")
+  })
+})
+
+test("successful commit reconciliation leaves creation files untracked, not staged as deletions", async () => {
+  await withProject({ "a.ts": "original\n" }, async ({ repo, service, index, approve }) => {
+    const file = "created.ts"
+    fs.writeFileSync(path.join(repo, file), "agent created\n")
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: file,
+      provenance: "native_edit",
+      preDigest: ABSENT_STATE_DIGEST,
+      postDigest: contentDigest("agent created\n")
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    const before = realIndex(repo)
+    const call = { paths: [file], message: "add the created file" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-create-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-create-2" })
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.equal(realIndex(repo).equals(before), true)
+    assert.match(git(repo, ["status", "--porcelain"]), /\?\? created\.ts/)
+  })
+})
+
+test("successful commit reconciliation leaves deletions unstaged and preserves the real index", async () => {
+  await withProject({ "deleted.ts": "delete me\n" }, async ({ repo, service, index, approve }) => {
+    fs.rmSync(path.join(repo, "deleted.ts"))
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: "deleted.ts",
+      provenance: "native_edit",
+      preDigest: contentDigest("delete me\n"),
+      postDigest: ABSENT_STATE_DIGEST
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    const before = realIndex(repo)
+    const call = { paths: ["deleted.ts"], message: "delete the file" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-delete-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-delete-2" })
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.equal(realIndex(repo).equals(before), true)
+    assert.equal(git(repo, ["status", "--porcelain"]).trim(), " D deleted.ts")
+  })
+})
+
+test("successful commit reconciliation preserves partial staging without rewriting unrelated entries", async () => {
+  await withProject({ "partial.ts": "one\ntwo\nthree\n", "other.ts": "other\n" }, async ({ repo, service, note, approve }) => {
+    fs.writeFileSync(path.join(repo, "partial.ts"), "one\nuser staged\ntwo\nthree\n")
+    git(repo, ["add", "partial.ts"])
+    fs.writeFileSync(path.join(repo, "partial.ts"), "one\nuser staged\nagent change\nthree\n")
+    fs.writeFileSync(path.join(repo, "other.ts"), "other staged by user\n")
+    git(repo, ["add", "other.ts"])
+    const before = realIndex(repo)
+    note("partial.ts", contentDigest("one\ntwo\nthree\n"), contentDigest("one\nuser staged\nagent change\nthree\n"))
+    const call = { paths: ["partial.ts"], message: "commit the agent hunk" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-partial-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-partial-2" })
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.equal(realIndex(repo).equals(before), true)
+    assert.equal(git(repo, ["show", "--format=", "HEAD:other.ts"]), "other staged by user\n")
+    assert.match(git(repo, ["status", "--porcelain"]), /M  other\.ts/)
   })
 })

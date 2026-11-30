@@ -883,6 +883,18 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
   }
 
+  /** Reconcile after a successful local commit without resetting or rebuilding the user's index.
+   * The index is kept exactly as it was; a change that happened concurrently is never overwritten. */
+  const reconcileRealIndexAfterCommit = async (
+    gitDir: string,
+    preparedDigest: string
+  ): Promise<{ reconciled: true; digest: string } | { reconciled: false; digest: string; reason: "concurrent_index_change" }> => {
+    const digest = await indexDigestOf(gitDir)
+    return digest === preparedDigest
+      ? { reconciled: true, digest }
+      : { reconciled: false, digest, reason: "concurrent_index_change" }
+  }
+
   /** One entry as `ls-files -s -z` names it: mode, blob, stage and path, stage 0 only. */
   interface IndexEntry { path: string; mode: string; blob: string }
 
@@ -1566,10 +1578,14 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (!updated.ok) {
       // The response is ambiguous: read what the repository actually holds before anything is claimed.
       const outcome = reconcileCommit(running, head, await logCandidates(repository.top, signal))
+      const reconciliation = outcome.state === "succeeded"
+        ? await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest)
+        : undefined
       const settled = await move(running.id, outcome.state, running.invocationId, `git update-ref failed in ${repository.top}; ${proofOf(outcome)}`, { sha })
       if ("code" in settled) return settled
-      return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}` }
+      return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}; ${reconciliation?.reconciled === true ? "the real index was preserved" : reconciliation?.reason === "concurrent_index_change" ? "the real index changed concurrently and was not overwritten" : "the real index was not reconciled because no successful commit was proved"}` }
     }
+    const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest)
     const files = await namesOfCommit(repository.top, sha, signal)
     await persistOwnership(running)
     // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).
@@ -1591,7 +1607,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         message,
         files
       },
-      basis: `${permission.basis}; ${describeCommitAttribution(running.attribution)}`
+      basis: `${permission.basis}; ${describeCommitAttribution(running.attribution)}; ${reconciliation.reconciled ? "the real index was preserved exactly as it stood at preparation" : "the real index changed concurrently and was not overwritten"}`
     }
   }
 
@@ -1630,6 +1646,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     // A prepared operation that never ran has nothing to settle; it stays as it was.
     if (record.state === "prepared")
       return { kind: "git_recovered", succeeded: true, operationId: record.id, state: "prepared", inspected, reason: proofOf(outcome) }
+    const reconciliation = outcome.state === "succeeded"
+      ? await reconcileRealIndexAfterCommit(repository.gitDir, record.realIndexDigest)
+      : undefined
     const settled = await move(record.id, outcome.state, record.invocationId, proofOf(outcome))
     if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }
     return {
@@ -1639,7 +1658,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       state: settled.state,
       inspected,
       ...(outcome.state === "succeeded" ? { commit: { sha: outcome.commit.sha, parents: outcome.commit.parents, tree: outcome.commit.tree } } : {}),
-      reason: proofOf(outcome)
+      reason: `${proofOf(outcome)}; ${reconciliation?.reconciled === true ? "the real index was preserved" : reconciliation?.reason === "concurrent_index_change" ? "the real index changed concurrently and was not overwritten" : "the real index was not reconciled because no successful commit was proved"}`
     }
   }
 
