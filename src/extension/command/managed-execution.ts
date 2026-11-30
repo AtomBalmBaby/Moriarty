@@ -208,7 +208,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
           current.state === "resetting" ||
           current.state === "closing" ||
           this.sessions.transport(sessionId) !== transport) return
-      if (state === "lost" || state === "failed_to_start") {
+      if (state === "lost" || state === "failed_to_start" || completion.reuseEstablished === false) {
         void this.sessions.close(sessionId, "host_shutdown")
       } else {
         this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle", cwd: completion.cwd })

@@ -34,6 +34,9 @@ interface PendingDispatch {
   captureHelpers: ChildProcess[]
   cleanupState: "verified" | "unresolved"
   settlementPromise?: Promise<TransportCompletion>
+  reuseBoundaryPromise: Promise<void>
+  resolveReuseBoundary: () => void
+  reuseEstablished: boolean
 }
 
 function requireMkfifo(fifo: string): void {
@@ -111,7 +114,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         stdoutFile: pending.request.stdoutFile,
         stderrFile: pending.request.stderrFile,
         stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
-        stderrBytes: this.safeFileSize(pending.request.stderrFile)
+        stderrBytes: this.safeFileSize(pending.request.stderrFile),
+        reuseEstablished: false
       }
       void (pending.settlementPromise
         ? pending.settlementPromise
@@ -135,6 +139,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     const fields = line.trim().split(/\s+/)
     if (fields[2] !== pending.nonce) return
     if (fields[1] === "READY") {
+      pending.reuseEstablished = true
+      pending.resolveReuseBoundary()
       if (!pending.completion) return
       clearTimeout(pending.timeout)
       const completion = pending.completion
@@ -173,7 +179,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       stdoutFile: request.stdoutFile,
       stderrFile: request.stderrFile,
       stdoutBytes,
-      stderrBytes
+      stderrBytes,
+      reuseEstablished: true
     }
   }
 
@@ -249,6 +256,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
     const nonce = encodeShellArgument(`${request.executionId}:${Date.now()}:${Math.random()}`)
     return new Promise(resolve => {
+      let resolveReuseBoundary!: () => void
+      const reuseBoundaryPromise = new Promise<void>(done => { resolveReuseBoundary = done })
       const pending: PendingDispatch = {
         executionId: request.executionId,
         nonce,
@@ -262,7 +271,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         stdoutFifo,
         stderrFifo,
         captureHelpers: [],
-        cleanupState: "verified"
+        cleanupState: "verified",
+        reuseBoundaryPromise,
+        resolveReuseBoundary,
+        reuseEstablished: false
       }
       this.pending = pending
       pending.captureHelpers.push(
@@ -324,7 +336,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         stderrBytes: this.safeFileSize(pending.request.stderrFile),
         stdoutTruncated: fs.existsSync(`${pending.request.stdoutFile}.truncated`),
         stderrTruncated: fs.existsSync(`${pending.request.stderrFile}.truncated`),
-        cleanupState: pending.cleanupState
+        cleanupState: pending.cleanupState,
+        reuseEstablished: completion.reuseEstablished ?? pending.reuseEstablished
       }
       pending.resolve(finalCompletion)
       this.pending = undefined
@@ -342,6 +355,13 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     clearTimeout(pending.timeout)
     return this.beginSettlement(pending, async () => {
       pending.cleanupState = await this.killOwnedDescendants()
+      const reuseEstablished = await this.waitForReuseBoundary(pending, 500)
+      if (!reuseEstablished) {
+        pending.cleanupState = "unresolved"
+        this.closed = true
+        try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+        await this.waitForOwnedProcesses([this.pid], 500)
+      }
       return {
         terminationReason: reason,
         cwd: pending.request.cwd,
@@ -350,9 +370,20 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         stdoutFile: pending.request.stdoutFile,
         stderrFile: pending.request.stderrFile,
         stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
-        stderrBytes: this.safeFileSize(pending.request.stderrFile)
+        stderrBytes: this.safeFileSize(pending.request.stderrFile),
+        reuseEstablished
       }
     })
+  }
+
+  private async waitForReuseBoundary(pending: PendingDispatch, timeoutMs: number): Promise<boolean> {
+    if (pending.reuseEstablished && pending.completion) return true
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (pending.reuseEstablished && pending.completion) return true
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    return pending.reuseEstablished
   }
 
   private async waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<void> {
@@ -515,7 +546,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       stdoutFile: request.stdoutFile,
       stderrFile: request.stderrFile,
       stdoutBytes: this.safeFileSize(request.stdoutFile),
-      stderrBytes: this.safeFileSize(request.stderrFile)
+      stderrBytes: this.safeFileSize(request.stderrFile),
+      reuseEstablished: false
     }
   }
 

@@ -202,6 +202,52 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
   }
 })
 
+test("explicit foreground cancellation reaches READY boundary and reuses shell state", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-cancel-"))
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-cancel-other-"))
+  const transport = new LinuxPersistentShellTransport("session-foreground-cancel" as never, cwd, undefined)
+  const started = barrier()
+  try {
+    const first = transport.dispatch({
+      executionId: "execution-foreground-cancel" as never,
+      sessionId: "session-foreground-cancel" as never,
+      command: `builtin cd -- ${shellQuote(other)}; export MI_FOREGROUND_KEEP=yes; printf foreground-start; sleep 30`,
+      cwd,
+      stdoutFile: path.join(cwd, "foreground-cancel.out"),
+      stderrFile: path.join(cwd, "foreground-cancel.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024,
+      onOutput: (_stream, bytes) => {
+        if (Buffer.from(bytes).toString().includes("foreground-start")) started.resolve()
+      }
+    })
+    await started.promise
+    const cancelled = await transport.cancelActive("cancel")
+    assert.equal(cancelled.terminationReason, "cancel")
+    const original = await first
+    assert.equal(original.terminationReason, "cancel")
+
+    const reused = await transport.dispatch({
+      executionId: "execution-foreground-reused" as never,
+      sessionId: "session-foreground-cancel" as never,
+      command: `printf '%s|%s|%s' "$PWD" "$MI_FOREGROUND_KEEP" reused`,
+      cwd,
+      stdoutFile: path.join(cwd, "foreground-reuse.out"),
+      stderrFile: path.join(cwd, "foreground-reuse.err"),
+      timeoutMs: 3000,
+      maxBytes: 1024
+    })
+    assert.equal(reused.terminationReason, "exit")
+    assert.equal(reused.exitCode, 0)
+    assert.equal(reused.reuseEstablished, true)
+    assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), `${other}|yes|reused`)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+    fs.rmSync(other, { recursive: true, force: true })
+  }
+})
+
 test("transport captures independent streams and exact exit status in a real shell", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-direct-"))
   const transport = new LinuxPersistentShellTransport("session-direct" as never, cwd, undefined)
@@ -249,21 +295,77 @@ test("timeout, cancellation and wait timeout are distinct from shell exit", asyn
       executionTimeoutMs: 100,
       authorization
     })
-    await new Promise(resolve => setTimeout(resolve, 180))
-    const settled = await engine.status(timeout.executionId)
-    assert.equal(settled.state, "timed_out")
     const wait = await engine.wait({
       invocationId: "inv-wait" as ExecutionRequest["invocationId"],
       scope,
       executionIds: [timeout.executionId],
       condition: "one",
-      hostWaitTimeoutMs: 20
+      hostWaitTimeoutMs: 2000
     })
     assert.equal(wait.state, "satisfied")
+    const settled = await engine.status(timeout.executionId)
+    assert.equal(settled.state, "timed_out")
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("foreground timeout reaches READY boundary and reuses shell cwd export state", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-timeout-"))
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-timeout-other-"))
+  fs.mkdirSync(other, { recursive: true })
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  const started = barrier()
+  try {
+    const unsub = engine.subscribe(event => {
+      if (event.type === "output" && event.chunk?.bytes &&
+          Buffer.from(event.chunk.bytes).toString().includes("timeout-start")) started.resolve()
+    })
+    const timed = await engine.start({
+      invocationId: "inv-foreground-timeout" as ExecutionRequest["invocationId"],
+      scope,
+      command: `builtin cd -- ${shellQuote(other)}; export MI_TIMEOUT_KEEP=yes; printf timeout-start; sleep 30`,
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 100,
+      authorization
+    })
+    await started.promise
+    await engine.wait({
+      invocationId: "inv-foreground-timeout-wait" as ExecutionRequest["invocationId"],
+      scope,
+      executionIds: [timed.executionId],
+      condition: "one",
+      hostWaitTimeoutMs: 2000
+    })
+    unsub()
+    const settled = await engine.status(timed.executionId)
+    assert.equal(settled.state, "timed_out")
+
+    const reused = await engine.start({
+      invocationId: "inv-foreground-timeout-reuse" as ExecutionRequest["invocationId"],
+      scope,
+      sessionId: timed.sessionId,
+      command: `printf '%s|%s|%s' "$PWD" "$MI_TIMEOUT_KEEP" reused`,
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(reused.state, "exited")
+    assert.equal(reused.sessionId, timed.sessionId)
+    assert.notEqual(reused.executionId, timed.executionId)
+    const page = await engine.readOutput(reused.executionId)
+    const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    assert.equal(stdout, `${other}|yes|reused`)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+    fs.rmSync(other, { recursive: true, force: true })
   }
 })
 
@@ -485,6 +587,68 @@ test("public close awaits cancellation authoritative result", async () => {
     assert.equal(cancelled.terminationReason, "cancel")
     assert.strictEqual(cancelled, originalCompletion)
   } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("cancel settlement waits for persistent-shell READY boundary", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ready-boundary-"))
+  const transport = new LinuxPersistentShellTransport("session-ready-boundary" as never, cwd, undefined)
+  try {
+    void transport.dispatch({
+      executionId: "execution-ready-boundary" as never,
+      sessionId: "session-ready-boundary" as never,
+      command: "sleep 30",
+      cwd,
+      stdoutFile: path.join(cwd, "boundary.out"),
+      stderrFile: path.join(cwd, "boundary.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024
+    })
+    const internals = transport as unknown as {
+      pending: {
+        nonce: string
+        completion?: TransportCompletion
+        reuseEstablished: boolean
+        reuseBoundaryPromise: Promise<void>
+        resolveReuseBoundary: () => void
+      } | undefined
+      killOwnedDescendants(): Promise<"verified" | "unresolved">
+      waitForCaptureHelpers(processes: readonly unknown[], timeoutMs: number): Promise<boolean>
+      onControl(chunk: Buffer): void
+    }
+    const pending = internals.pending
+    assert.ok(pending)
+    let resolveReuseBoundary!: () => void
+    pending.reuseBoundaryPromise = new Promise<void>(resolve => { resolveReuseBoundary = resolve })
+    pending.resolveReuseBoundary = resolveReuseBoundary
+    pending.reuseEstablished = false
+    internals.killOwnedDescendants = async () => "verified"
+    internals.waitForCaptureHelpers = async () => true
+    pending.completion = {
+      terminationReason: "cancel",
+      cwd,
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: path.join(cwd, "boundary.out"),
+      stderrFile: path.join(cwd, "boundary.err"),
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      cleanupState: "verified"
+    }
+    let settled = false
+    const cancellation = transport.cancelActive("cancel").then(completion => {
+      settled = true
+      return completion
+    })
+    await Promise.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(settled, false)
+    internals.onControl(Buffer.from(`MI1 READY ${pending.nonce}\n`))
+    const completion = await cancellation
+    assert.equal(completion.terminationReason, "cancel")
+  } finally {
+    await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

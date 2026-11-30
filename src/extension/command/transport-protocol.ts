@@ -14,6 +14,7 @@ export interface TransportCompletion {
   stdoutTruncated?: boolean
   stderrTruncated?: boolean
   cleanupState?: "verified" | "unresolved"
+  reuseEstablished?: boolean
 }
 
 export interface TransportDispatchResult {

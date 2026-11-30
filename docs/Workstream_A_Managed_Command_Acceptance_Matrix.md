@@ -31,6 +31,7 @@
 | Authoritative transport settlement (private race) | private competing settlement and dispatch-boundary barrier test | Passing |
 | Public cancellation lifecycle | real public dispatch/cancel/close/reuse barrier tests | Passing |
 | Capture helper sibling cleanup | nonzero/signal/active/deadline sibling cleanup verification | Passing |
+| Foreground cancellation reuse | explicit cancel and timeout foreground READY-boundary reuse tests | Passing |
 
 ## Known Limits
 
