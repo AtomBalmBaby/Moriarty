@@ -10,7 +10,12 @@ Result: 1,075 discovered/executed, 983 passing, 81 failing, 11 pending, 0 skippe
 
 Post-correction run: `moriarty-2026-11-30T21-02-26-781Z-c965cfd3`
 
-Result: 1,075 discovered/executed, 987 passing, 77 failing, 11 pending, 0 skipped.
+Dirty-tree result: 1,075 discovered/executed, 987 passing, 77 failing, 11 pending, 0 skipped.
+
+Authoritative clean-commit run: `moriarty-2026-11-30T21-09-53-024Z-14a61909`
+
+Result: 1,075 discovered/executed, 986 passing, 78 failing, 11 pending, 0 skipped.
+Revision: `b0019e16b8bcb8b1b6544c191c42e5145149951c`.
 
 Established root cause: invalid integration fixtures omitted `globalStorageUri` and `storageUri` from `vscode.ExtensionContext` objects passed to `Chat`. Real VS Code supplies these URIs; the fixtures violated that context contract. Production behavior was not changed.
 
@@ -41,7 +46,7 @@ The 4 affected Inference chat titles were:
 - a command's attached code stays in the conversation for the follow-up
 - a template after a new conversation carries none of the old one
 
-The post-correction suite contains 0 failures with `fsPath` in the diagnostic. Net suite reduction: 4 failures. The title-level set shows 4 Prompt titles resolved; the remaining 12 affected identities now expose separate downstream fixtures/assertions or no longer fail with `fsPath`. The 4 Inference chat identities remain in the suite with a different bridge-fixture diagnostic and are outside this correction.
+The post-correction suites contain 0 failures with `fsPath` in the diagnostic. The dirty-tree suite run showed 77 failures (a 4-failure reduction), while the authoritative clean-commit run showed 78 failures (a 3-failure reduction) because one additional Hash-verified native line-edit title failed in that run. The title-level set shows 4 Prompt titles resolved; the remaining 12 affected identities now expose separate downstream fixtures/assertions or no longer fail with `fsPath`. The 4 Inference chat identities remain in the suite with a different bridge-fixture diagnostic and are outside this correction.
 
 Changed fixtures:
 

@@ -205,8 +205,9 @@ After: 77 failures, 987 passing, 11 pending. The full suite has 0 failures with 
   - Prompt suite with corrected prompt fixture: `21-00-37-155Z-f6f4b45e`, 16 discovered, 6 passing, 10 failing.
   - Inference suite before inference fixture correction: `20-59-25-858Z-845a7715`, 39 discovered, 34 passing, 5 failing.
   - Inference suite after inference fixture correction: `21-01-19-015Z-f4d7db7e`, 39 discovered, 34 passing, 5 failing.
-- Complete post-correction run: `moriarty-2026-11-30T21-02-26-781Z-c965cfd3`, 1075 discovered/executed, 987 passing, 77 failing, 11 pending.
-- Net integration failure reduction: 4 failures (81 to 77).
+- Dirty-tree post-correction run: `moriarty-2026-11-30T21-02-26-781Z-c965cfd3`, 1075 discovered/executed, 987 passing, 77 failing, 11 pending.
+- Authoritative clean-commit run: `moriarty-2026-11-30T21-09-53-024Z-14a61909`, revision `b0019e16b8bcb8b1b6544c191c42e5145149951c`, 1075 discovered/executed, 986 passing, 78 failing, 11 pending.
+- Net integration failure reduction at the clean commit: 3 failures (81 to 78).
 - Remaining `fsPath` failures: 0.
 - Remaining Prompt suite failures: 10.
 - Remaining Inference suite failures: 5, including 4 bridge-fixture failures and 1 unrelated reasoning/model fixture failure.
