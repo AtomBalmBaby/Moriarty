@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import type {
   AuthorizationSnapshot,
+  ExecutionLifecycleEvent,
   ExecutionRequest,
   ManagedCommandConfig,
   ManagedCommandScope
@@ -79,7 +80,9 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
     assert.equal(state.exitCode, 7)
     assert.equal(state.capturedComplete, "complete")
     const page = await engine.readOutput(state.executionId)
+    const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
+    assert.equal(stdout, "kept")
     assert.equal(stderr, "err")
   } finally {
     const sessions = await engine.sessions.list(scope)
@@ -191,6 +194,35 @@ test("timeout, cancellation and wait timeout are distinct from shell exit", asyn
       hostWaitTimeoutMs: 20
     })
     assert.equal(wait.state, "satisfied")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("terminal lifecycle events are emitted once despite completion and cancel races", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-lifecycle-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const events: ExecutionLifecycleEvent[] = []
+    const unsub = engine.subscribe(event => events.push(event))
+    const execution = await engine.start({
+      invocationId: "inv-lifecycle" as ExecutionRequest["invocationId"],
+      scope,
+      command: "sleep 0.05",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    await engine.cancel(execution.executionId)
+    await engine.cancel(execution.executionId)
+    unsub()
+    const terminal = events.filter(event =>
+      ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type))
+    assert.equal(terminal.length <= 1, true)
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")

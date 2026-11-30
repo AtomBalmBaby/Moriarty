@@ -13,6 +13,7 @@ export class ExecutionRegistry {
   private readonly chunks = new Map<ExecutionId, Map<OutputStream, OutputChunk[]>>()
   private readonly listeners = new Set<(event: ExecutionLifecycleEvent) => void>()
   private readonly terminalStates = new Set<ExecutionState>(["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"])
+  private readonly terminalEventsEmitted = new Set<ExecutionId>()
   private sequenceByExecution = new Map<ExecutionId, number>()
 
   accept(record: EngineExecutionRecord): void {
@@ -47,6 +48,10 @@ export class ExecutionRegistry {
     const current = this.records.get(event.executionId)
     if (!current) return
     if (this.terminalStates.has(current.state) && event.type !== "output") return
+    if (["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) {
+      if (this.terminalEventsEmitted.has(event.executionId)) return
+      this.terminalEventsEmitted.add(event.executionId)
+    }
     this.listeners.forEach(listener => listener(event))
   }
 
