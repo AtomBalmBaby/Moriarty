@@ -1,11 +1,30 @@
 # Moriarty: Managed `run_command` and Reusable Shell Sessions
-**Design proposal | 2026-11-22 | Branch: `context-management` | Status: design only**
+**Design proposal | 2026-11-30 | Branch: `run-command` | Status: Stage 0 architecture review**
 
 **Companion:** [Moriarty: Evidence Reuse and Context Management](Moriarty_Context_Management_and_Evidence_Reuse_Design.md)
+
+**Implementation companion:** [Moriarty Managed Run Command Implementation Plan](Moriarty_Managed_Run_Command_Implementation_Plan.md)
 
 ## 0. Intent and decisions
 
 Replace the current one-shot, command-string-centric `run_command` interface with a **managed execution service** that owns shell/session lifecycle, working directory, environment, output streams, exit status, cancellation, and durable evidence. Give the agent reliable, low-token commands and deliberate reuse of shells. Do **not** require repeated `cd`, manual stdout/stderr redirection, polling by re-executing commands, or ad hoc backgrounding.
+
+### 0.1 Current implementation reconciliation
+
+The design below is not a description of current production behavior. As of HEAD `68daae7dce94424894c0f11b5215f6389f1bdd0e`:
+
+- `run_command` is registered in `src/extension/tools/workspace.ts` and dispatched through `CommandSink`.
+- `src/extension/chat/tool-sinks.ts` has two execution routes: shell integration in the VS Code tools terminal and a `child_process.spawn` background route.
+- The terminal route uses `TerminalShellIntegration.executeCommand`, `onDidEndTerminalShellExecution`, and `TerminalShellExecution.read()`. It can provide a shell execution and merged terminal stream, but it does not itself provide authoritative independent OS stdout/stderr streams.
+- The background route uses a shell and independently attaches `stdout` and `stderr`, and has exit/signal/timeout handling. It does not retain a persistent shell session.
+- The existing tool waits at most 120 seconds, captures a bounded 200,000-character tail, and leaves a timed-out server running in terminal mode. This is an output-lifecycle fact, not a durable managed execution.
+- `src/extension/terminal/history.ts` retains only five `TerminalRun` records per terminal and is a live UI/history source, not durable project evidence.
+- `src/extension/chat/command-snapshot.ts` takes alternate-index Git tree snapshots before and after commands. It is reusable as a host observation, but cannot alone prove attribution when another command or human mutates the same paths concurrently.
+- `src/extension/todos/evidence-store.ts` already accepts invocation identity, execution/session/batch identity, separate stream buffers, lifecycle status, truncation, redaction and storage state. It is the one evidence authority and must be extended, not replaced.
+- `src/common/types.ts` already freezes `ExecutionState`, `TerminationReason`, `CaptureMode`, `CaptureCompleteness`, `ResultCapture`, and storage completeness concepts.
+- The unified live status contract in `src/common/types.ts` already has `tool-execution` and lifecycle fields. It must be extended or adapted for command/session detail, not replaced by a command-specific widget.
+
+The Stage 0 implementation decision is to create a persistent, process-managed shell transport for actual managed sessions. VS Code shell integration may present and help drive a terminal, but independent `stdout`/`stderr` capture requires a host-owned child process/pipe transport or an explicit shell protocol that each engine can verify. A VS Code PTY should not be claimed to provide separate OS streams.
 
 This document defines a separate implementation track from context-management. **The context-management branch must establish the common evidence records and range-retrieval interfaces now**; this managed-command implementation can follow in its own stages. Nothing here asserts these features already work.
 
@@ -59,7 +78,7 @@ Current code paths must be audited independently: the VS Code terminal `executio
 
 ## 2. Scope and non-goals
 
-**In scope:** persistent named shell sessions; explicit cwd and environment semantics; structured command execution and ordered batches; background/detached execution; stdout/stderr capture and query; exact exit/signal/timeout status; cancellation and process-tree cleanup; approval/preflight; native-tool soft-refusal; evidence integration; stable identifiers; bounded result delivery; future concurrency primitives.
+**In scope:** persistent named shell sessions; explicit cwd and environment semantics; structured command execution and ordered batches; background/detached execution; stdout/stderr capture and query; exact exit/signal/timeout status; cancellation and process-tree cleanup; approval/preflight; native-tool soft-refusal; evidence integration; stable identifiers; bounded result delivery; experimental concurrent sessions.
 
 **Out of scope for initial delivery:** a general shell language parser, unrestricted terminal multiplexing, arbitrary remote host management, an embedded terminal UI replacement, cross-project shared shells, speculative parallel writes, automatic correction of failed commands, or implementing full agent Pause/Continue/Stop in this patch. Define integration points instead.
 
@@ -252,12 +271,63 @@ A command yielding exit 1 with useful grep matches, or a test suite with failure
 ## 7. Background, timeouts, pause, cancellation
 
 - Configurable foreground wait period, per-command timeouts, maximum runtime and resource budgets; timeout policy must never masquerade as exit 0.
-- Long-running jobs return an execution handle. Future requests can poll/wait/attach and fetch retained output without restarting.
+- Distinguish a command timeout (`execution_state=timed_out`) from a synchronous tool-call waiting duration. A tool call may stop waiting and return a running execution handle without ending or interrupting the process.
+- Long-running jobs return an execution handle. Native wait/read/cancel operations retrieve or attach to the job without restarting it.
 - Cancellation is explicit and idempotent. Define graceful termination, escalation deadline, process-group/tree kill, reaping, and residual/orphan detection on Linux; don't kill unrelated processes.
 - If an agent pauses, execution policy determines whether child processes continue. Show this in status and preserve evidence; agent Stop should have a clearly defined policy, not silently kill/relaunch commands.
 - Session close with active jobs requires a documented decision: drain, reject, or explicit cancel. Never orphan silently.
 - Interrupted host process/restart must reconcile persisted “running” state with OS reality. Mark `lost` / `unknown` if not verifiable; never infer success.
 - Notifications on completion, failure, approval-needed or step limit remain a separate feature, consuming durable execution-state events with duplicate suppression.
+
+### 7.1 Generalized inter-step host events
+
+Moriarty already supports queued user steering messages, injected before a later provider/tool-loop step. The managed-command implementation should generalize this existing step-boundary injection into a typed host-event delivery queue rather than converting host events into synthetic user text.
+
+- User steering remains `kind:"user_steering"`, attributed to the queued user message and identified by the steering message ID.
+- Host events remain `kind:"host_event"`, attributed to the host subsystem and identified by a durable event ID.
+- Command completion is a host event with type `command.completed`, execution ID, session ID, exit status, duration, termination reason and evidence references.
+- Host event text is observational context, never an instruction. It must not claim that the host is a user or that a command result is an authorization or user request.
+- Large output is not included in the event. It remains separately queryable through evidence/range APIs.
+- At each appropriate tool-loop/provider step boundary, drain newly delivered events and merge them into the context through the existing inter-step mechanism.
+- Events arriving during inference or another tool call are queued and do not interrupt the current provider response or tool call.
+- The queue is per conversation/operation and retains delivery state. `queued`, `offered`, `delivered`, `acknowledged` and `expired` are explicit delivery states.
+- A host event is acknowledged only after it is included in a model-visible provider step. Display or UI receipt is not model acknowledgment.
+- Stable event IDs prevent duplicate injection and duplicate continuation. Repeated lifecycle notifications are idempotent.
+- Window reload or host restart may replay retained events with the same event ID; ack state must survive where durable delivery is claimed.
+- Host events received after the reply finishes but before any later provider step may start a continuation only under the existing chat lifecycle rules.
+
+### 7.2 Agent lifecycle behavior
+
+- **Idle:** retained events are not silently converted into a new turn. The host may expose/queue them and resume only if an active wait condition explicitly authorizes continuation.
+- **Active agent:** deliver command completion events at the next step boundary; if no inference/tool step remains useful, the host may terminate or suspend the turn and wait.
+- **Paused:** queue events and do not start inference. If the user explicitly continues later, pending events may be delivered in that continuation.
+- **Stopped:** cancel or retain executions according to the stop policy, but never automatically restart or continue the agent because a command completes.
+- **Closed:** persist terminal evidence; invalidate live wait continuations; do not deliver events to a closed agent.
+- **Agent wait:** waiting is host-owned state, not agent prose, inference or a tool-call polling loop.
+
+### 7.3 Native event-driven wait
+
+Add native wait operations that combine execution identities and completion conditions:
+
+```json
+{"execution_ids":["exec-a","exec-b"],"condition":"any"}
+{"execution_ids":["exec-a","exec-b"],"condition":"all"}
+{"execution_id":"exec-a"}
+```
+
+Semantics:
+
+- `condition:"one"`/`specified` waits for the named execution to complete.
+- `condition:"any"` completes when at least one named execution reaches a terminal state.
+- `condition:"all"` completes when every named execution reaches a terminal state.
+- Other named executions remain running and are not cancelled.
+- The operation returns terminal execution summaries and evidence references, not complete large logs.
+- Waiting is event-driven and bounded by an optional host wait policy.
+- A wait may remain suspended across provider steps, but it must not consume a tool-loop inference request repeatedly.
+- The wait operation creates no command, no shell process and no rerun.
+- Wait timeout is a host-wait outcome; it does not imply command timeout or command completion.
+- If no useful agent work remains, the host may suspend the turn and resume it only when the wait condition or an explicit lifecycle continuation is satisfied.
+- Explicit pause/stop cancels or supersedes wait continuation; completion alone must not revive it.
 
 ## 8. Prevent model-generated shell anti-patterns
 
@@ -313,21 +383,20 @@ Synchronous persistence should make terminal exit status and final output chunk 
 
 **Favourites and pruning:** command observations are unfavourited by default. A model may favourite an execution/observation by UUID through the shared evidence API. On pressure, prune obsolete nonfavourite command-result projections before current ones; DB records remain intact. Do not include meaningless defaults or duplicate whole logs in model messages.
 
-## 11. Future concurrency: design for it now, implement deliberately later
+## 11. Experimental concurrent sessions
 
-Do not couple an execution record to “the only command currently running.” Use independent IDs, jobs and stream cursors from day one:
+Concurrent sessions are a requirement of the initial implementation, not deferred work. They remain experimental and conservative:
 
-- **Per-session serialization** for persistent interactive shells: one foreground command at a time so cwd, exported state and `$?` remain well-defined. Every serialized command has a separate observation and execution identity, independent of the session's long-lived identity.
-- **Across-session concurrency** later: separate sessions may run commands concurrently, subject to global/project/user quotas and authorization.
-- **Managed per-command concurrency** later: isolated child processes may share an immutable session configuration snapshot but never race a mutable interactive shell's cwd/env.
-- **Explicit dependencies** for job graphs: ordered chains, barriers, fan-out/fan-in, cancellation propagation and result aggregation. Future task planner can declare prerequisites rather than shell `&`/`wait` hacks.
-- **Resource control:** per-host and per-project max processes, CPU/memory/I/O budgets, bounded stdout/stderr buffering, job queue fairness and backpressure. Prevent multiple giant build/test suites from exhausting Jarvis.
-- **Mutation safety:** possible write conflicts must be serialized, locked or refused; no unsupervised parallel file edits and no bypass of unified index/evidence invalidation.
-- **Output integrity:** each execution has independent stdout/stderr, exact terminal state and IDs. Interleaved wall-clock events do not merge outputs across jobs.
-- **Process ownership:** durable job registry, child process groups, cancellation scopes, restart reconciliation and cleanup support concurrent children.
-- **Agent scheduling:** future TODO dependency scheduler can start independent jobs in parallel but must not infer independence from mere lack of explicit order. User and task-intent constraints remain authoritative.
+- **Per-session serialization** is mandatory: one foreground command at a time so cwd, exports and shell variables remain attributable.
+- **Across-session concurrency** is allowed through independently identified sessions, subject to configurable global/project/session limits.
+- **Default operation** remains a single implicit session. Models do not need to manage sessions for ordinary commands.
+- **Independent capture** is mandatory. No terminal transcript or wall-clock event may merge one execution's streams with another session's.
+- **Mutation safety** may restrict simultaneous workspace-mutating commands even when sessions differ. The restriction must be based on a host-defined lock or a conservative refuse, not a model declaration.
+- **No automatic scheduling**: ordered batches remain ordered within one session; concurrency is only across separate sessions or explicitly isolated commands.
+- **UI**: reuse one unified operation status surface and show bounded session/execution identity, elapsed time and live preview. Do not add one independent timing widget per command.
+- **Telemetry**: session maxima, queueing and process limits are configuration, not evidence of execution.
 
-Concurrency must be opt-in and separately tested. The initial implementation can remain serialized while adopting these identities and scheduler abstractions.
+The session count, output limits and concurrent mutation policy are experimental defaults with explicit project configuration. Sophisticated scheduling, affinity optimisation, resource balancing and dashboards are deferred.
 
 ## 11.1 Implementation ordering and evidence handoff
 
@@ -337,7 +406,7 @@ Concurrency must be opt-in and separately tested. The initial implementation can
 - Context Stage 1: store exact bytes and event metadata generically, tested with synthetic independent streams. No claim that the current production command sink already separates streams.
 - Context Stages 2–3: expose read-only **`query_evidence`** with range, search, filter and continuation modes. Searching derived text never changes the authoritative bytes.
 - Context Stage 10: wire the existing one-shot runner into that contract, proving a single launch and appropriate real stdout/stderr or merged-terminal capture. **Before context Stage 11 begins**, perform the Stage 10 evidence-adapter work and, if its existing transport cannot satisfy mandatory separation/attribution, implement the smallest required managed-command execution transport first. This is an explicit permitted cross-track dependency, not a waiver of evidence guarantees.
-- Managed-command implementation later: replace command transport deliberately as required for persistent shells, explicit stdin, reusable cwd/env, managed jobs and future concurrency. The evidence DB remains reusable.
+- Managed-command implementation: the implementation plan replaces command transport deliberately as required for persistent shells, explicit stdin, reusable cwd/env, managed jobs and experimental concurrent sessions. The evidence DB remains reusable and is not redesigned.
 
 No duplicated command run, no silent post-hoc splitting of merged output, and no second evidence database are acceptable shortcuts.
 
@@ -375,7 +444,7 @@ Suggested checks: TypeScript, ESLint, build-tests, build, SQLite suite, diff che
 15. Repeated identical tool-call ID must not duplicate non-idempotent effects; a genuinely new request is distinct.
 16. Failed preflight/permission request has `executed:false` and an audit event, never a fabricated exit code.
 17. Evidence search for text in stderr returns zero or matches without running command again.
-18. Future two-session parallel executions have independent stream/exit attribution and obey quota; persistent one-shell commands remain serialized.
+18. Two-session parallel executions have independent stream/exit attribution and obey quota; persistent one-shell commands remain serialized.
 19. Output contains spoofed completion markers or hostile instructions; host status and approval policy are not corrupted.
 20. Storage full/secret-redacted output is explicitly incomplete; never claim content can be recovered if unavailable.
 21. Controlled stdin write records time, length and completion/failure; raw sensitive input follows retention policy; fd 3+ remains unobserved unless explicitly provisioned.
