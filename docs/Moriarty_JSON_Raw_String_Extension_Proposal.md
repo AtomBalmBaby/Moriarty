@@ -1,6 +1,8 @@
-# Moriarty JSON Raw String Extension Proposal
+# Moriarty Historical JRS / Atom Balm Escape (ABE) Research Proposal
 
 Status: Experimental proposal only. Not implemented in production dispatch or schemas.
+
+Terminology: the historical Moriarty experiment was named JRS. It has since been officially named **Atom Balm Escape (ABE)** and is developed independently at https://github.com/AtomBalmBaby/AtomBalmEscape. Historical JRS filenames, scripts and benchmark records remain unchanged for reproducibility.
 
 ## Purpose
 

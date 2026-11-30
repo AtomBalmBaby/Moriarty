@@ -29,6 +29,8 @@ These counts describe recorded tool observations, not provider generation or ret
 | Retry/recovery | First malformed call, then standard JSON | Model recovery | No authentic trace available | No success frequency available |
 | Shell modification | Model invokes shell instead of edit_lines | Model strategy, not parser evidence | No authentic trace available | Host shell writes remain outside Moriarty edit audit |
 
+Historical JRS benchmark records keep the JRS name for reproducibility. The technique is now officially **Atom Balm Escape (ABE)** and remains an independent project not enabled in Moriarty.
+
 ## Benchmark evidence
 
 The local JSONL contains 28 rows and no v6 results. It records:

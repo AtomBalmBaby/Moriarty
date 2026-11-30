@@ -9,7 +9,7 @@ import { parseReadFile } from "../../common/tool-output"
 import { resolveAgentToolSelection } from "../../extension/agents/tool-selection"
 import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
 import { contentHash, LINE_EDIT_OPERATIONS, lineEditFailure, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit } from "../../extension/tools/line-edit"
-import { findToolCall, toolDefinition } from "../../extension/tools/protocol"
+import { findToolCall, toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 
 const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
@@ -864,6 +864,28 @@ test("the edit_lines schema and instructions advertise replace_text with its own
   assert.deepEqual(deletion.required, ["operation"])
   assert.ok((deletion as unknown as { anyOf: unknown[] }).anyOf, "delete accepts range fields or line shorthand")
   assert.ok(!deletion.properties.content, "delete neither requires nor accepts content")
+})
+
+test("native and text guidance distinguish whole-line and surgical replacements with complete examples", () => {
+  const f = fixture("a\n")
+  const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
+  const native = `${tool.description}\n${tool.guidance ?? ""}`
+  for (const needle of [
+    "Whole-line/line-block",
+    "replace_text",
+    "old_text",
+    "new_text",
+    "newline",
+    "1-based",
+    "original snapshot"
+  ]) assert.ok(native.includes(needle), `native guidance names ${needle}`)
+  assert.ok(native.includes("{\"operation\":\"replace_text\""), "native guidance includes a replace_text JSON example")
+  assert.ok(native.includes("{\"operation\":\"replace\""), "native guidance includes a whole-line replace JSON example")
+
+  const text = toolInstructions([tool], "", false)
+  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "new_text", "newline", "1-based", "original snapshot"]) {
+    assert.ok(text.includes(needle), `text guidance names ${needle}`)
+  }
 })
 
 

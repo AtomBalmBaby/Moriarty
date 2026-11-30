@@ -128,6 +128,16 @@ The smallest evidence-backed corrective assignment is:
 
 This is expected to help 12 unexpected-field and 4 missing-operation cases. It should not be assumed to prevent 22 wrong-line/missing-match cases or stale-coordinate failures.
 
+## llamaCppSchema Git history
+
+The reduced converter was introduced by commit `2a09de30ade0f346f0eb3df7c9d02c4279dac4f7` ("todos functional"). It first appeared as a general compatibility adapter for tool parameter schemas, not specifically for `edit_lines`. Commit `acbd7cb` retained and reformatted the converter during llama.cpp cancellation and inference-correlation work. The commit history contains no edit_lines-specific rationale or documented provider test demonstrating why nested constraints had to be removed.
+
+The reduction was therefore likely a broad compatibility guard, not an established requirement from a provider grammar test. It introduced a real schema-information loss: nested `oneOf`, forbidden properties and operation bounds were absent. The current lossless clone is consistent with the local llama.cpp JSON-Schema grammar's support for those constructs. Unsupported provider patterns remain an upstream grammar limitation.
+
+## Operation guidance revision
+
+The revised native and text guidance explicitly separates whole-line/line-block operations from surgical `replace_text`, lists required/forbidden fields and newline constraints, and gives complete JSON examples. Prompt size decreased from 3,610 combined characters to 2,552, a 29.3% reduction.
+
 ## Provider constraint preservation correction
 
 Strata is configured directly or through the llama.cpp provider identity, but the `Strata` OpenAI-compatible path uses `provider: "openai-compatible"` and is routed through the generic OpenAI-compatible request builder. It does not call `llamaCppSchema`; it receives the full `tool.parameters` object unchanged.
@@ -136,7 +146,7 @@ The llama.cpp provider path used `llamaCppSchema`, which only preserved type, en
 
 The local llama.cpp JSON-Schema grammar implementation establishes support for `oneOf`, `anyOf`, `object/properties`, `additionalProperties`, arrays, patterns, string lengths and integer bounds. Unsupported patterns can still be reported by the upstream grammar as unsupported and remain a provider-side limitation. Runtime Moriarty validation is unchanged and continues to reject forbidden fields, malformed ranges and stale fingerprints.
 
-Ordinary tool calls and Strata full-schema calls are unaffected. Native and MCP dispatch remain standard JSON. No JRS, Strata modification or live inference was used.
+Ordinary tool calls and Strata full-schema calls are unaffected. Native and MCP dispatch remain standard JSON. No historical JRS/Atom Balm Escape (ABE) activation, Strata modification or live inference was used.
 
 ### Research-only search-based replace_text
 

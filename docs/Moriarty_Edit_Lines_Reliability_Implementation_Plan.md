@@ -24,9 +24,9 @@ Moriarty currently supports hosted JSON-object mode and has llama.cpp grammar fa
 
 Strata support must be probed separately; no live benchmark or provider modification was performed for this assignment.
 
-## JRS
+## Historical JRS / Atom Balm Escape (ABE)
 
-JRS is not enabled. It is rejected from production dispatch and schemas. See the proposal for feasibility and grammar requirements.
+The historical experiment was named JRS and is now officially **Atom Balm Escape (ABE)**. ABE is not enabled in Moriarty and is developed independently. Historical JRS scripts, filenames and results remain unchanged. See the Moriarty proposal for feasibility and grammar requirements.
 
 The v6 benchmark script and offline codecs are present. Its offline self-test passes. The JSONL contains no v6 live benchmark rows, so no provider-preservation or statistical conclusion is available.
 
@@ -37,6 +37,20 @@ The provider constraint correction is now implemented as lossless recursive sche
 Add complete per-operation examples and explicit forbidden-field statements. Keep standard JSON, native dispatch and atomic multi-range batching unchanged. Do not add separate tools or remove `line` shorthand as the first change; those are larger compatibility changes.
 
 Proposed benchmark cases should include the 12 unexpected-field patterns, 12 multiline operand patterns, 4 ambiguous-range patterns, 4 missing-operation patterns, 22 wrong-line/missing-match patterns, and long-line `replace_text` cases that verify exact resulting bytes. The benchmark should distinguish schema-generation improvements from stale-coordinate problems.
+
+## Operation guidance revision
+
+The revised native/text guidance preserves all five operations, atomic mixed-operation batches, fingerprint verification and runtime validation. It distinguishes whole-line/line-block operations from surgical `replace_text`.
+
+Measured guidance size:
+
+- Baseline description: 2,840 characters
+- Revised description: 1,684 characters
+- Baseline guidance: 770 characters
+- Revised guidance: 868 characters
+- Baseline combined: 3,610 characters
+- Revised combined: 2,552 characters
+- Combined reduction: 1,058 characters, 29.3%
 
 ## Provider verification evidence
 

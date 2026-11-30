@@ -38,3 +38,5 @@
 - Historical snapshot verification: 20 target paths, 18 with document metadata/text, 2 absent; reported line counts differ on 52/59 observations.
 - Provider constraint preservation: generic and edit_lines provider regressions pass; llama.cpp receives full nested schema and Strata/OpenAI-compatible receives it unchanged.
 - Provider correction before/after: pre-correction 1 pass/2 fail; post-correction context 22/22, line-edit 105/105, chat-tools 49/49.
+- Operation guidance: native and text protocol test passes; combined prompt guidance is 2,552 characters versus 3,610 baseline (29.3% reduction).
+- Final guidance verification: context 22/22, line-edit 106/106, chat-tools 49/49; TypeScript, lint, build and diff checks pass.
