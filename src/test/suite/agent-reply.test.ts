@@ -1582,8 +1582,9 @@ suite("Read-file acceptance, production controller", function () {
     const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-acceptance-storage-"))
     const closeWorkspace = await openWorkspace(root)
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled")
     await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
+    await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Workspace)
     try {
       await run({
         root,
@@ -1592,7 +1593,8 @@ suite("Read-file acceptance, production controller", function () {
         projectFingerprint: PROJECT_FINGERPRINT
       })
     } finally {
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await settings.update("feedback.enabled", previousFeedback?.globalValue, vscode.ConfigurationTarget.Global)
+      await settings.update("feedback.enabled", previousFeedback?.workspaceValue, vscode.ConfigurationTarget.Workspace)
       await closeWorkspace()
       fs.rmSync(root, { recursive: true, force: true })
       fs.rmSync(storage, { recursive: true, force: true })
