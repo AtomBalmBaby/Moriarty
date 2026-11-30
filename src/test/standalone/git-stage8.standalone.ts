@@ -543,6 +543,7 @@ test("an explicit no-commit or no-push instruction reads above every preset", as
     assert.equal(commitsIn(rig.repo), 1, "and nothing was committed")
   })
   await withRig({ mode: "autonomous", remote: true, restrictions: { noPush: true }, approve: async () => true }, async (rig) => {
+    const remoteBaseline = ground(rig.remote as string, ["rev-parse", `refs/heads/${rig.branch}`]).trim()
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "commit allowed, publish is not" }, "inv-nopush-prepare"))
@@ -551,7 +552,7 @@ test("an explicit no-commit or no-push instruction reads above every preset", as
     const sent = jsonOf(await rig.call({ operation: "push", operationId: prepared.operationId as string }, "inv-nopush-send"))
     assert.equal((sent.error as Json).code, "git_task_restriction", JSON.stringify(sent))
     assert.match(JSON.stringify(sent), /does not allow a push/, JSON.stringify(sent))
-    assert.equal(ground(rig.remote as string, ["rev-parse", `refs/heads/${rig.branch}`]).trim(), prepared.head as string, "the remote still holds the commit the test published before the session started")
+    assert.equal(ground(rig.remote as string, ["rev-parse", `refs/heads/${rig.branch}`]).trim(), remoteBaseline, "the remote still holds the commit it held before the session")
   })
 })
 

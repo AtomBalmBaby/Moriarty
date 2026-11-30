@@ -215,6 +215,7 @@ const startWebview = async () => {
     window,
     document: window.document,
     navigator: window.navigator,
+    localStorage: window.localStorage,
     MessageEvent: window.MessageEvent,
     MouseEvent: window.MouseEvent,
     HTMLElement: window.HTMLElement,

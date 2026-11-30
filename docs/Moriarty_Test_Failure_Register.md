@@ -1,5 +1,26 @@
 # Moriarty Test Failure Register
 
+## Current baseline and fixture repairs
+
+Baseline branch: `week49-test-repair`
+
+Starting `week49` commit: `703a3f9ed98f4d3f7d596fbc87f34aae84dfd147`
+
+Baseline structured standalone run: `test-results/moriarty-2026-11-30T13-23-21-261Z-cf53921c`
+
+- 72 standalone files
+- 1486 test instances: 1317 passing, 169 failing, 0 pending
+- VS Code integration: blocked before launch by DNS failure resolving `update.code.visualstudio.com` (`EAI_AGAIN`)
+
+Confirmed infrastructure fixtures:
+
+- Standalone Git fixtures inherited remote commit-signing configuration. The harness now clears injected `GIT_CONFIG_COUNT` entries and uses an isolated global/system Git configuration.
+- Webview standalone tests lacked `localStorage`. The composer fixture now installs JSDOM's `window.localStorage` in the test globals.
+- Reproduction: `npm run test:sqlite -- --file=command-snapshot.standalone.ts --file=composer-operation.standalone.ts`
+- Result: 51 passing, 0 failing.
+- Changed files: `scripts/test-harness.mjs`, `src/test/standalone/composer-operation.standalone.ts`
+- Commit: not yet created for this fixture repair.
+
 Source: the latest post-fix structured run at `test-results/moriarty-2026-11-30T00-43-10-486Z-7c4352e3`.
 
 Counts: 1074 test instances, 983 passing, 80 failing, 11 pending, 1073 unique full titles.
