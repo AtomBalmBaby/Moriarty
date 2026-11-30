@@ -306,7 +306,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
       stderrBytes: this.safeFileSize(pending.request.stderrFile),
       stdoutTruncated: fs.existsSync(`${pending.request.stdoutFile}.truncated`),
-      stderrTruncated: fs.existsSync(`${pending.request.stderrFile}.truncated`)
+      stderrTruncated: fs.existsSync(`${pending.request.stderrFile}.truncated`),
+      cleanupState: pending.cleanupState
     }
     pending.resolve(finalCompletion)
     this.pending = undefined

@@ -13,6 +13,7 @@ export interface TransportCompletion {
   stderrBytes: number
   stdoutTruncated?: boolean
   stderrTruncated?: boolean
+  cleanupState?: "verified" | "unresolved"
 }
 
 export interface TransportDispatchResult {

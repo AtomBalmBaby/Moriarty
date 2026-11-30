@@ -191,6 +191,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       signal: completion.signal,
       terminationReason: completion.terminationReason as TerminationReason,
       capturedComplete: completion.capturedComplete,
+      cleanupState: completion.cleanupState ?? "unresolved",
       captureLimitReached: !!completion.stdoutTruncated || !!completion.stderrTruncated,
       capturedBytes: {
         stdout: stdoutBytes,

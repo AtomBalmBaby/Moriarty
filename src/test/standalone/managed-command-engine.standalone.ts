@@ -69,6 +69,7 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
     const cd = await engine.start(request(`cd ${shellQuote(cwd)} && export MI_MANAGED=kept`))
     assert.equal(cd.state, "exited")
     assert.equal(cd.exitCode, 0)
+    assert.equal((await engine.status(cd.executionId)).cleanupState, "verified")
     const state = await engine.start(request("printf '%s' \"$MI_MANAGED\"; printf 'err' >&2; exit 7"))
     await engine.wait({
       invocationId: state.invocationId,
@@ -129,6 +130,7 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
     })
     assert.equal(third.exitCode, 7)
     assert.equal(third.capturedComplete, "partial")
+    assert.equal((await engine.status(third.executionId)).cleanupState, "unresolved")
     const reused = await engine.start({
       invocationId: "inv-state-4" as ExecutionRequest["invocationId"],
       scope,
@@ -254,6 +256,7 @@ test("terminal lifecycle events are emitted once despite completion and cancel r
     })
     await engine.cancel(execution.executionId)
     await engine.cancel(execution.executionId)
+    assert.equal((await engine.status(execution.executionId)).cleanupState, "verified")
     unsub()
     const terminal = events.filter(event =>
       ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type))
