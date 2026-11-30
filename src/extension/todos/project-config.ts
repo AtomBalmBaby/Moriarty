@@ -89,7 +89,8 @@ export const createDocumentSource = (projectHome: string): DocumentSource => {
       try {
         const stat = await fs.stat(file)
         if (stat.isDirectory()) return { state: "invalid", path: file, reason: "is a folder, not a config file; nothing was changed" }
-        stampNow = `${stat.size}:${stat.mtimeMs}`
+        const text = await fs.readFile(file, "utf8")
+        stampNow = `${stat.size}:${Buffer.from(text).toString("base64")}`
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT")
           return { state: "invalid", path: file, reason: `could not be checked: ${messageOf(error)}` }

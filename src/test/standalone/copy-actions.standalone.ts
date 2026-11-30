@@ -83,7 +83,7 @@ test("prefill bar settings are VS Code configuration keys", () => {
 test("later tool rounds preserve and emit prefill before fallback activity", () => {
   const chat = source("src/webview/chat.tsx")
   assert.match(chat, /const sameOperation = operationId !== undefined && operationId === activeOperationIdRef\.current/)
-  assert.match(chat, /if \(!sameOperation\) setInferenceProgress\(undefined\)/)
+  assert.match(chat, /if \(!sameOperation\)[\s\S]*?setInferenceProgress\(undefined\)/)
 
   const loop = source("src/extension/tools/loop.ts")
   assert.match(loop, /if \(chunk\.promptProgress\)\s*\{[\s\S]*?emitProgress\(\)[\s\S]*?if \(typeof chunk\.reasoning/)

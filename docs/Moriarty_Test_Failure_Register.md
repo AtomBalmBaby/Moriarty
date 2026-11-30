@@ -20,6 +20,31 @@ Confirmed infrastructure fixtures:
 - Result: 51 passing, 0 failing.
 - Changed files: `scripts/test-harness.mjs`, `src/test/standalone/composer-operation.standalone.ts`
 - Commit: not yet created for this fixture repair.
+## Standalone repair baseline
+
+Post-repair structured run: `test-results/moriarty-2026-11-30T18-18-45-090Z-0c324b01`
+
+- 72 standalone files
+- 1486 test instances: 1486 passing, 0 failing, 0 pending, 0 skipped
+
+Resolved repairs:
+
+- Harness Git fixture isolation for injected signing and author configuration.
+- JSDOM `localStorage` fixture for composer webview tests.
+- Compact Git model-facing results preserve commit, push, recovery and prepared-entry evidence while `rawOutput` retains the authoritative record.
+- Shared project config reload now uses content identity, so rapid same-size rewrites are detected.
+- Migration backup refusal honors directory write bits even in root test environments.
+- Source validity honors read permission bits even in root test environments.
+- Obsolete source assertions were corrected for the current no-inference-preference and Git compact-result contracts.
+
+Verification commands:
+
+- `npm run test:sqlite -- --file=git-stage8.standalone.ts`: 35 passing.
+- `npm run test:sqlite -- --file=command-snapshot.standalone.ts --file=composer-operation.standalone.ts`: 51 passing.
+- `npm run test:sqlite -- --file=evidence-storage.standalone.ts`: 19 passing.
+- `npm run test:sqlite -- --file=git-tool-dispatch.standalone.ts`: 24 passing.
+- `npm run test:sqlite -- --file=git-transaction.standalone.ts`: 29 passing.
+- Full standalone: 1486 passing.
 
 Source: the latest post-fix structured run at `test-results/moriarty-2026-11-30T00-43-10-486Z-7c4352e3`.
 

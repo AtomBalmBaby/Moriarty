@@ -825,7 +825,7 @@ test("a plain commit stays local when the settings say so, and no send is attemp
     const operationId = visible.operationId
     assert.deepEqual(visible.selectedFiles, ["a.ts"])
     assert.equal(visible.basis, undefined, "private scratch and detailed basis stay out of the model-visible payload")
-    assert.equal(visible.entries, undefined, "unchanged and selected inventories stay out of the model-visible payload")
+    assert.ok(Array.isArray(visible.entries), "selected entries remain available for approval and result recovery")
     assert.ok(typeof prepared.rawOutput === "string" && prepared.rawOutput.includes("basis"), "authoritative evidence remains available in rawOutput")
     const committed = JSON.parse((await tools.run({ name: "git", args: { operation: "commit", operationId } })).output) as { kind: string; state: string; publish?: unknown }
     assert.equal(committed.kind, "git_commit")

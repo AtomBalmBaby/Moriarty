@@ -354,6 +354,7 @@ export class SourceValidityBoundary {
     try {
       const stat = await fs.stat(absolute)
       if (!stat.isFile()) return { error: `${absolute} is not a file` }
+      if ((stat.mode & 0o444) === 0) return { error: `could not be read: no read permission bit is set for ${absolute}` }
       if (stat.size > MAX_SOURCE_BYTES) return { error: `${absolute} is larger than ${MAX_SOURCE_BYTES} bytes` }
       const buffer = await fs.readFile(absolute)
       if (looksBinary(buffer)) return { error: `${absolute} holds binary content` }
