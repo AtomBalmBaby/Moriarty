@@ -249,3 +249,41 @@ Title-level comparison against the 986/78 baseline:
 - The exact committed run is 991/73/11.
 
 Standalone exact-commit run: `moriarty-2026-11-30T21-50-49-189Z-e7a914a9`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
+
+## Read-file workspace-setting correction (2026-11-30)
+
+Authoritative post-correction commit: `0f86b7799abe02d7bb332410e44c79b36a468077`
+
+Complete integration run: `moriarty-2026-11-30T22-27-40-323Z-fc123e58`
+
+- 1,075 discovered/executed
+- 1,027 passing
+- 37 failing
+- 11 pending
+- 0 skipped
+
+The established root was workspace configuration precedence in the Read-file fixture:
+
+- `withWorkspace()` set `twinny.feedback.enabled` only at the global configuration target.
+- A workspace-scoped value could override that global value and leave Feedback disabled.
+- The diagnostic reproduced `feedbackEnabled=false` and `controllerScope=undefined`.
+- The fixture now sets and restores `feedback.enabled` at both Global and Workspace targets.
+
+Regression evidence:
+
+- Representative before: `moriarty-2026-11-30T22-01-16-206Z-d4dbf44c`, 1 failure.
+- Representative after: `moriarty-2026-11-30T22-21-35-767Z-0730ed02`, 1 passing.
+- Complete Agent reply suite after correction: `moriarty-2026-11-30T22-22-25-803Z-2d8767cc`, 73 discovered, 64 passing, 9 failing.
+
+Title-level comparison against the 991/73 baseline:
+
+- 36 Read-file/evidence titles resolved.
+- 0 newly failing titles.
+- 2 Read-file titles remain and are not assigned to this correction:
+  - `the webview renewal handler dispatches an authorized renewal to the repository, and no other route can renew`
+  - `dispatches a git read, an approved commit and a denied send through the real agent turn`
+
+Standalone:
+
+- Initial exact-commit run `moriarty-2026-11-30T22-35-46-959Z-97665c06`: 1,486 passing, 1 failing, stale compiled-webview content in the one-failure run.
+- Rerun after the production build: `moriarty-2026-11-30T22-36-32-382Z-a126eca6`, 1,487 passing, 0 failing, 0 pending, 0 skipped.

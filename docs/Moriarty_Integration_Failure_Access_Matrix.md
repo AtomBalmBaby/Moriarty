@@ -86,6 +86,39 @@ Storage isolation:
 - Prompt Compiler and Inference storage roots are tracked and removed by suite teardown.
 - `stubBridge.handle` is now a no-op registration compatible with the test fixture's emitted-event contract.
 
+## Read-file controller workspace-setting correction
+
+Established root cause:
+
+- The Read-file acceptance fixture updated only `twinny.feedback.enabled` at `ConfigurationTarget.Global`.
+- A workspace-scoped value could override the global value, leaving Feedback disabled and preventing the TODO plan from starting.
+- The diagnostic reproduced `feedbackEnabled=false` and `controllerScope=undefined` before the correction.
+- The fixture now sets and restores `feedback.enabled` at both Global and Workspace targets.
+
+Representative failing-before run:
+
+- `moriarty-2026-11-30T22-01-16-206Z-d4dbf44c`
+- Title: the read_file investigation is controller-verified, persisted, reused after reopen, and isolated by project
+- Result: 1 discovered, 1 failing, 1 model request, no read dispatch.
+
+Post-correction complete Agent reply suite:
+
+- `moriarty-2026-11-30T22-22-25-803Z-2d8767cc`
+- 73 discovered/executed, 64 passing, 9 failing.
+- 36 Read-file/evidence titles resolved across the main Read-file and edit-recovery clusters.
+
+Exact committed full integration run:
+
+- Revision: `0f86b7799abe02d7bb332410e44c79b36a468077`
+- Run: `moriarty-2026-11-30T22-27-40-323Z-fc123e58`
+- 1,075 discovered/executed, 1,027 passing, 37 failing, 11 pending, 0 skipped.
+- Title-level result against the 991/73 baseline: 36 resolved, 0 newly failing.
+
+The 2 remaining Read-file controller failures are separate and not assigned to this correction:
+
+1. `the webview renewal handler dispatches an authorized renewal to the repository, and no other route can renew` - activation remains, but no renewal is recorded.
+2. `dispatches a git read, an approved commit and a denied send through the real agent turn` - the turn keeps mixed Git/edit ownership evidence and does not satisfy the expected host commit request.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.
