@@ -28,7 +28,8 @@
 | Capture helper verification | successful EOF, nonzero, signal, deadline and truncation cases | Passing |
 | Session suite natural termination | all session fixtures close owned managers/transports | Passing |
 | cancelSession stale-state protection | close/reset/failed/replacement cancellation barriers | Passing |
-| Authoritative transport settlement | cancellation/shell-exit competing settlement barrier tests | Passing |
+| Authoritative transport settlement (private race) | private competing settlement and dispatch-boundary barrier test | Passing |
+| Public cancellation lifecycle | real public dispatch/cancel/close/reuse barrier tests | Passing |
 
 ## Known Limits
 

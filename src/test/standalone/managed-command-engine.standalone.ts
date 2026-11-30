@@ -382,6 +382,113 @@ test("binary invalid UTF-8 large output empty streams and capture limits are iso
   }
 })
 
+test("public cancellation lifecycle shares one result and permits later reuse", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-public-cancel-race-"))
+  const transport = new LinuxPersistentShellTransport("session-public-cancel-race" as never, cwd, undefined)
+  try {
+    const original = transport.dispatch({
+      executionId: "execution-public-cancel-race" as never,
+      sessionId: "session-public-cancel-race" as never,
+      command: "sleep 30 &",
+      cwd,
+      stdoutFile: path.join(cwd, "public-race.out"),
+      stderrFile: path.join(cwd, "public-race.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024
+    })
+    const cleanupEntered = barrier()
+    const cleanupRelease = barrier()
+    let cleanupCalls = 0
+    const internals = transport as unknown as {
+      killOwnedDescendants(): Promise<"verified" | "unresolved">
+    }
+    const realKillOwnedDescendants = internals.killOwnedDescendants.bind(transport)
+    internals.killOwnedDescendants = async () => {
+      cleanupCalls++
+      cleanupEntered.resolve()
+      await cleanupRelease.promise
+      return realKillOwnedDescendants()
+    }
+
+    const first = transport.cancelActive("cancel")
+    await cleanupEntered.promise
+    const second = transport.cancelActive("cancel")
+    await assert.rejects(() => transport.dispatch({
+      executionId: "execution-public-cancel-too-soon" as never,
+      sessionId: "session-public-cancel-race" as never,
+      command: "printf too-soon",
+      cwd,
+      stdoutFile: path.join(cwd, "public-too-soon.out"),
+      stderrFile: path.join(cwd, "public-too-soon.err"),
+      timeoutMs: 1000,
+      maxBytes: 1024
+    }), /already has an active execution/)
+
+    cleanupRelease.resolve()
+    const [firstCompletion, secondCompletion, originalCompletion] = await Promise.all([first, second, original])
+    assert.equal(firstCompletion.terminationReason, "cancel")
+    assert.strictEqual(firstCompletion, secondCompletion)
+    assert.strictEqual(firstCompletion, originalCompletion)
+    assert.equal(cleanupCalls, 1)
+
+    const reused = await transport.dispatch({
+      executionId: "execution-public-cancel-reuse" as never,
+      sessionId: "session-public-cancel-race" as never,
+      command: "printf reused",
+      cwd,
+      stdoutFile: path.join(cwd, "public-reuse.out"),
+      stderrFile: path.join(cwd, "public-reuse.err"),
+      timeoutMs: 3000,
+      maxBytes: 1024
+    })
+    assert.equal(reused.terminationReason, "exit")
+    assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), "reused")
+    assert.equal(cleanupCalls, 1)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("public close awaits cancellation authoritative result", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-public-close-race-"))
+  const transport = new LinuxPersistentShellTransport("session-public-close-race" as never, cwd, undefined)
+  try {
+    const original = transport.dispatch({
+      executionId: "execution-public-close-race" as never,
+      sessionId: "session-public-close-race" as never,
+      command: "sleep 30 &",
+      cwd,
+      stdoutFile: path.join(cwd, "close-race.out"),
+      stderrFile: path.join(cwd, "close-race.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024
+    })
+    const cleanupEntered = barrier()
+    const cleanupRelease = barrier()
+    const internals = transport as unknown as {
+      killOwnedDescendants(): Promise<"verified" | "unresolved">
+    }
+    const realKillOwnedDescendants = internals.killOwnedDescendants.bind(transport)
+    internals.killOwnedDescendants = async () => {
+      cleanupEntered.resolve()
+      await cleanupRelease.promise
+      return realKillOwnedDescendants()
+    }
+
+    const cancellation = transport.cancelActive("cancel")
+    await cleanupEntered.promise
+    const closePromise = transport.close()
+    cleanupRelease.resolve()
+    const [cancelled, originalCompletion] = await Promise.all([cancellation, original])
+    await closePromise
+    assert.equal(cancelled.terminationReason, "cancel")
+    assert.strictEqual(cancelled, originalCompletion)
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("competing cancellation and shell exit await one authoritative completion", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-authoritative-race-"))
   const transport = new LinuxPersistentShellTransport("session-authoritative-race" as never, cwd, undefined)
