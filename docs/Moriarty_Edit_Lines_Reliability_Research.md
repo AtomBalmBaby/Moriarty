@@ -29,6 +29,28 @@ Evidence availability:
 
 No normalized argument or output was presented as original provider text.
 
+## invalid_range investigation
+
+All 59 invalid-range observations were examined only by parsed payload JSON and normalized observation fields. The primary measured breakdown is:
+
+- 22 wrong-line/missing `replace_text` matches
+- 12 operation-specific unexpected fields
+- 12 multiline `replace_text` operands
+- 4 ambiguous line range structures
+- 4 missing `operation` fields
+- 2 insertion boundaries
+- 1 line shorthand bound
+- 1 inclusive range bound
+- 1 replace-text line bound
+
+The 22 wrong-line cases comprise 13 cases where the diagnostic names an alternate line and 9 with no alternate match. The 12 multiline cases comprise 4 `old_text` and 8 `new_text` operands. The 59 payloads add no unknown case.
+
+No implementation defect or valid-range false rejection was established. The evidence is strongest for model/schema mistakes and weak for index-origin hypotheses because complete requested arguments and provider fragments are absent.
+
+## Supplied live v6 result
+
+The user supplied a one-trial live comparison for `qwen3.8-flash-next-iq2_xs` at `localhost:8081/v1`. JRS-square reported 7/7 exact versus standard JSON 5/7 exact, with 8,194 versus 38,409 completion tokens and 271.3 versus 1,428.1 seconds. These are reported observations, not statistically significant claims or native tool-call compatibility evidence.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.

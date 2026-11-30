@@ -54,3 +54,5 @@ JRS introduces no shell execution, but raw text is still executable source conte
 Do not enable JRS for Moriarty production. The supplied character-substitution result (2/7, 9536 completion tokens, 311.9 seconds) is evidence against nonstandard model-facing replacement. JRS may only be reconsidered after provider preservation is demonstrated and repeated benchmark trials show a meaningful exact-reproduction improvement.
 
 The v6 benchmark script and offline codec self-test are available. The self-test passes. The local JSONL contains no v6 live-inference rows, so there is currently no evidence that an inference provider preserves JRS delimiters or that JRS improves exact tool arguments.
+
+The user subsequently supplied one live v6 result for `qwen3.8-flash-next-iq2_xs`: JRS-square 7/7 exact and standard JSON 5/7 exact, with JRS-square using 8,194 completion tokens and 271.3 seconds versus 38,409 tokens and 1,428.1 seconds. This improves the benchmark evidence but remains a single invocation; it does not establish native tool-call compatibility or that JRS can safely become Moriarty's production protocol.

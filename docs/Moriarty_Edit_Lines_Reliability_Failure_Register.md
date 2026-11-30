@@ -39,3 +39,69 @@ The local JSONL contains 28 rows and no v6 results. It records:
 - v5 character substitution: 2/7 exact, 9,536 completion tokens, 311.873 seconds.
 
 v6 is prepared and its offline codec self-test passes, including raw-string codec round trips and malformed-input checks. No v6 live inference was run.
+
+## Investigated invalid_range breakdown
+
+All 59 recorded `invalid_range` observations were examined by parsing the stored payload JSON and its `error.code`/`error.message`. The retained normalized `arguments_json` is not a complete edit argument object for these observations; it is generally only `{"path": ...}`. Therefore original full model arguments and provider fragments are unavailable, and no count is inferred from substring matching.
+
+| Subcategory | Count | Establishment |
+|---|---:|---|
+| `replace_text.old_text` on another line or no matching line retained | 22 | Structured diagnostic: 13 identify an alternate line, 9 report no match on the named line |
+| Operation-specific unexpected fields | 12 | Structured unexpected-field diagnostics |
+| `replace_text` operand contains newline/carriage return | 12 | 4 `old_text`, 8 `new_text` |
+| Ambiguous `line` combined with `start_line`/`end_line` | 4 | Structured ambiguity diagnostic |
+| Missing `operation` | 4 | Structured unknown-operation diagnostic |
+| Insertion boundary outside accepted bounds | 2 | Structured `Invalid insertion line` diagnostic |
+| Line shorthand outside file bounds | 1 | Structured `Invalid line shorthand` diagnostic |
+| Inclusive range outside/reversed against file bounds | 1 | Structured `Invalid inclusive range` diagnostic |
+| Line outside bounds with a needs-one-through-N diagnostic | 1 | Structured line-bound diagnostic |
+| Unknown due to unavailable full arguments | 0 | No unclassified retained diagnostics |
+
+The operation-specific field breakdown within 12 cases is:
+
+- `replace_text` with `content`: 4
+- `replace_text` with `end_line`: 2
+- `replace_text` with `start_line` and `end_line`: 1
+- `delete` with `content`: 2
+- `insert_after` with `start_line` and `end_line`: 1
+- `replace` with `old_text` and `new_text`: 1
+- `insert_before` with `start_line` and `end_line`: 1
+
+### Cause assessment
+
+- Model-generation/schema problem: 36 cases are strongly model-side (`replace_text` wrong/missing match 22, missing/unknown operation 4, unexpected fields 12).
+- Semantically invalid model arguments: 12 multiline operand cases and 4 ambiguous range structures. Moriarty rejected them without modification.
+- Moriarty 1-based bounds: 5 line/insertion-bound cases match the implemented bounds. No valid range was proven incorrectly rejected.
+- Insufficient evidence: 22 wrong-line/missing-match cases and 1 out-of-bounds line case do not retain enough requested argument text to prove intent, stale knowledge or index origin.
+
+No implementation defect was established. No `start_line > end_line` diagnostic was established; no zero-based diagnostic was established; no incorrect rejection of a proven valid range was established.
+
+### Snapshot verification
+
+Twenty target paths occurred. Eighteen have retained document metadata/text; 2 have no retained document. Reported `total_lines` matched retained text for 1/59 observations, mismatched for 52/59, and 6/59 had no document text for comparison. The mismatches show snapshot revisions differ, not that Moriarty incorrectly calculated a range.
+
+Any later successful `edit_lines` call on the same target was found for 58/59 observations; 1 had no later success in the record. This association is by target and timestamp only and does not prove the later call corrected the same edit intent.
+
+### Sanitized representative fixtures
+
+- Unexpected fields: `{"operation":"replace_text","line":2,"old_text":"old","new_text":"new","content":["new"]}` is refused for using `content`.
+- Wrong line: `{"operation":"replace_text","line":212,"old_text":"literal","new_text":"replacement"}` can be refused when the literal is on line 209.
+- Multiline operand: `{"operation":"replace_text","line":654,"old_text":"prefix","new_text":"line1\nline2"}` is refused.
+- Ambiguous range: `{"operation":"replace","line":10,"start_line":10,"end_line":12,"content":["x"]}` is refused.
+- Missing operation: `{"old_text":"old","new_text":"new","line":12}` is refused for lacking `operation`.
+
+### User-supplied live v6 benchmark
+
+The user supplied one live v6 comparison for `qwen3.8-flash-next-iq2_xs` at `http://localhost:8081/v1`:
+
+| Case | JSON exact | JSON seconds | JSON tokens | JRS-square exact | JRS seconds | JRS tokens |
+|---|---|---:|---:|---|---:|---:|
+| ASCII | Pass | 6.0 | 165 | Pass | 10.9 | 296 |
+| Quotes | Pass | 5.9 | 170 | Pass | 8.6 | 257 |
+| Escapes | Pass | 69.2 | 2210 | Pass | 25.5 | 876 |
+| Regex | Pass | 341.7 | 9104 | Pass | 26.4 | 653 |
+| Nested JSON | Fail | 927.8 | 24650 | Pass | 37.1 | 1092 |
+| TypeScript | Fail | 56.1 | 1511 | Pass | 140.8 | 4393 |
+| Shell | Pass | 21.3 | 599 | Pass | 22.0 | 627 |
+
+Reported totals: JSON 5/7 exact, JRS-square 7/7 exact, JSON 38,409 completion tokens and 1,428.1 seconds, JRS-square 8,194 tokens and 271.3 seconds. This is one invocation, not statistical evidence, native tool-call compatibility or proof of file modification.

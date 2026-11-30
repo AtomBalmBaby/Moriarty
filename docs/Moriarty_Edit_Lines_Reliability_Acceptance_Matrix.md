@@ -34,3 +34,5 @@
 - Refreshed historical SQLite snapshot: integrity `ok`; 291 edit observations, 127 failed and 164 successful/current.
 - Blob inventory: 1,568 blobs; 13 file-backed, 1,555 inline; 291 edit payload blobs, 286 inline and 5 file-backed.
 - Benchmark JSONL: 28 rows across v4/v5; v5 substitution 2/7 exact; v6 has no live-result rows.
+- `invalid_range` investigation: all 59 observations classified from parsed payload JSON; no valid-range implementation defect established.
+- Historical snapshot verification: 20 target paths, 18 with document metadata/text, 2 absent; reported line counts differ on 52/59 observations.
