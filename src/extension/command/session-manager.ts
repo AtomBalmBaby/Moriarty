@@ -12,6 +12,7 @@ import { type ChildProcessTransport,LinuxPersistentShellTransport } from "./chil
 
 export interface ManagedSessionManagerOptions {
   config: ManagedCommandConfig
+  engineCancelCoordinator?: (sessionId: SessionId) => Promise<readonly EngineExecutionRecord[]>
   transportFactory?: (
     sessionId: SessionId,
     cwd: string,
@@ -26,11 +27,17 @@ export class ManagedSessionManager {
   private readonly experimentalSessionIds = new Set<SessionId>()
   private readonly config: ManagedCommandConfig
   private readonly transportFactory: ManagedSessionManagerOptions["transportFactory"]
+  private engineCancelCoordinator?: ManagedSessionManagerOptions["engineCancelCoordinator"]
   private readonly creationLocks = new Set<string>()
 
   constructor(options: ManagedSessionManagerOptions) {
     this.config = options.config
     this.transportFactory = options.transportFactory
+    this.engineCancelCoordinator = options.engineCancelCoordinator
+  }
+
+  setEngineCancelCoordinator(coordinator: (sessionId: SessionId) => Promise<readonly EngineExecutionRecord[]>): void {
+    this.engineCancelCoordinator = coordinator
   }
 
   async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> {
@@ -42,17 +49,22 @@ export class ManagedSessionManager {
     this.creationLocks.add(lockKey)
     try {
     const matching = await this.list(spec.scope)
+    if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency) {
+      throw new Error("Experimental session concurrency is disabled")
+    }
     const implicit = matching.find(session =>
       session.state !== "closed" &&
       !this.experimentalSessionIds.has(session.sessionId))
     if (!spec.allowExperimentalConcurrency && implicit) return implicit
-    const limit = spec.allowExperimentalConcurrency
-      ? this.config.maxSessionsPerConversation
-      : this.config.maxSessionsPerProject
-    const effectiveCount = spec.allowExperimentalConcurrency
-      ? matching.filter(session => this.experimentalSessionIds.has(session.sessionId)).length
-      : matching.length
-    if (effectiveCount >= limit) throw new Error("Managed shell session limit reached")
+    const projectSessions = [...this.sessions.values()].filter(session =>
+      session.scope.projectId === spec.scope.projectId && session.state !== "closed")
+    const conversationSessions = projectSessions.filter(session =>
+      session.scope.conversationId === spec.scope.conversationId)
+    if (projectSessions.length >= this.config.maxSessionsPerProject ||
+        conversationSessions.length >= this.config.maxSessionsPerConversation ||
+        [...this.sessions.values()].filter(session => session.state !== "closed").length >= this.config.maxConcurrentSessions) {
+      throw new Error("Managed shell session limit reached")
+    }
     const id = `session-${cryptoRandomId()}` as SessionId
     const now = new Date().toISOString()
     const cwd = spec.cwd ?? spec.scope.workspaceRoots[0] ?? os.tmpdir()
@@ -92,6 +104,7 @@ export class ManagedSessionManager {
       session.scope.projectId === scope.projectId &&
       session.scope.conversationId === scope.conversationId &&
       session.scope.ownerId === scope.ownerId &&
+      session.scope.securityContextId === scope.securityContextId &&
       session.state !== "closed")
   }
 
@@ -129,6 +142,10 @@ export class ManagedSessionManager {
   async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
     const record = this.sessions.get(sessionId)
     if (!record) return []
+    if (this.engineCancelCoordinator) {
+      const cancelled = await this.engineCancelCoordinator(sessionId)
+      return cancelled
+    }
     await this.transports.get(sessionId)?.cancelActive("cancel")
     this.sessions.set(sessionId, { ...record, state: "idle", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
     return []

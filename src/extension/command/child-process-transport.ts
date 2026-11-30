@@ -1,4 +1,4 @@
-import { ChildProcess,spawn } from "node:child_process"
+import { ChildProcess,spawn,spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
@@ -29,6 +29,33 @@ interface PendingDispatch {
   stdoutOffset: number
   stderrOffset: number
   watchStarted: boolean
+  stdoutFifo: string
+  stderrFifo: string
+  captureHelpers: ChildProcess[]
+  cleanupState: "verified" | "unresolved"
+}
+
+function requireMkfifo(fifo: string): void {
+  const result = spawnSync("mkfifo", [fifo], { stdio: "ignore" })
+  if (result.status !== 0) throw new Error(`Unable to create capture FIFO ${fifo}`)
+}
+
+function spawnCaptureHelper(fifo: string, outputFile: string, truncatedFile: string, maxBytes: number): ChildProcess {
+  const script = [
+    'const fs=require("node:fs")',
+    'const fifo=process.argv[1]',
+    'const output=process.argv[2]',
+    'const truncated=process.argv[3]',
+    'const max=Number(process.argv[4])',
+    'const fd=fs.openSync(fifo,"r")',
+    'const buf=Buffer.alloc(65536)',
+    'let total=0',
+    'while(true){const n=fs.readSync(fd,buf,0,buf.length,null); if(n===0)break; const remaining=max-total; if(remaining>0){const length=Math.min(n,remaining);fs.appendFileSync(output,buf.subarray(0,length));total+=length;if(n>length){try{fs.writeFileSync(truncated,"1")}catch{}}}else{try{fs.writeFileSync(truncated,"1")}catch{}}}',
+    'fs.closeSync(fd)'
+  ].join(";")
+  return spawn(process.execPath, ["-e", script, fifo, outputFile, truncatedFile, String(maxBytes)], {
+    stdio: "ignore"
+  })
 }
 
 export class LinuxPersistentShellTransport implements ChildProcessTransport {
@@ -70,23 +97,21 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
   private onShellExit(code?: number | null, signal?: NodeJS.Signals | null): void {
     this.closed = true
     if (this.pending && !this.pending.settled) {
-      this.pending.settled = true
-      clearTimeout(this.pending.timeout)
-      const request = this.pending.request
-      this.drainPendingOutput(this.pending)
-      this.pending.resolve({
+      const pending = this.pending
+      clearTimeout(pending.timeout)
+      pending.cleanupState = "unresolved"
+      void this.authoritativeSettle(pending, {
         exitCode: code ?? undefined,
         signal: signal ?? undefined,
-        terminationReason: signal ? "signal" : code === undefined || code === null ? "lost" : "exit",
-        cwd: request.cwd,
+        terminationReason: signal ? "signal" : code === undefined || code === null ? "lost" : "lost",
+        cwd: pending.request.cwd,
         exportedShellState: "",
-        capturedComplete: code !== undefined && code !== null || signal ? "complete" : "partial",
-        stdoutFile: request.stdoutFile,
-        stderrFile: request.stderrFile,
-        stdoutBytes: this.safeFileSize(request.stdoutFile),
-        stderrBytes: this.safeFileSize(request.stderrFile)
+        capturedComplete: "partial",
+        stdoutFile: pending.request.stdoutFile,
+        stderrFile: pending.request.stderrFile,
+        stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
+        stderrBytes: this.safeFileSize(pending.request.stderrFile)
       })
-      this.pending = undefined
     }
   }
 
@@ -108,10 +133,12 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     if (fields[1] === "READY") {
       if (!pending.completion) return
       clearTimeout(pending.timeout)
-      pending.settled = true
       const completion = pending.completion
-      setImmediate(() => pending.resolve(completion))
-      this.pending = undefined
+      if (pending.hostTerminationReason) {
+        void this.cancelActive(pending.hostTerminationReason)
+        return
+      }
+      void this.authoritativeSettle(pending, completion)
       return
     }
     if (fields[1] !== "DONE") return
@@ -130,18 +157,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     const stdoutBytes = this.safeFileSize(request.stdoutFile)
     const stderrBytes = this.safeFileSize(request.stderrFile)
     if (pending.hostTerminationReason) {
-      pending.settled = true
-      pending.resolve({
-        terminationReason: pending.hostTerminationReason,
-        cwd: request.cwd,
-        exportedShellState: exports,
-        capturedComplete: "partial",
-        stdoutFile: request.stdoutFile,
-        stderrFile: request.stderrFile,
-        stdoutBytes: this.safeFileSize(request.stdoutFile),
-        stderrBytes: this.safeFileSize(request.stderrFile)
-      })
-      this.pending = undefined
+      void this.cancelActive(pending.hostTerminationReason)
       return
     }
     pending.completion = {
@@ -218,6 +234,15 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     fs.mkdirSync(path.dirname(request.stdoutFile), { recursive: true })
     fs.writeFileSync(request.stdoutFile, "")
     fs.writeFileSync(request.stderrFile, "")
+    for (const sidecar of [`${request.stdoutFile}.truncated`, `${request.stderrFile}.truncated`]) {
+      try { fs.unlinkSync(sidecar) } catch { /* sidecar may not exist */ }
+    }
+    const stdoutFifo = `${request.stdoutFile}.fifo`
+    const stderrFifo = `${request.stderrFile}.fifo`
+    for (const fifo of [stdoutFifo, stderrFifo]) {
+      try { fs.unlinkSync(fifo) } catch { /* FIFO may not exist */ }
+      requireMkfifo(fifo)
+    }
     const nonce = encodeShellArgument(`${request.executionId}:${Date.now()}:${Math.random()}`)
     return new Promise(resolve => {
       const pending: PendingDispatch = {
@@ -229,12 +254,20 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         timeout: setTimeout(() => this.onTimeout(pending), request.timeoutMs),
         stdoutOffset: 0,
         stderrOffset: 0,
-        watchStarted: true
+        watchStarted: true,
+        stdoutFifo,
+        stderrFifo,
+        captureHelpers: [],
+        cleanupState: "verified"
       }
       this.pending = pending
+      pending.captureHelpers.push(
+        spawnCaptureHelper(stdoutFifo, request.stdoutFile, `${request.stdoutFile}.truncated`, request.maxBytes),
+        spawnCaptureHelper(stderrFifo, request.stderrFile, `${request.stderrFile}.truncated`, request.maxBytes)
+      )
       this.startOutputWatcher(pending)
-      const stdout = encodeShellArgument(request.stdoutFile)
-      const stderr = encodeShellArgument(request.stderrFile)
+      const stdout = encodeShellArgument(stdoutFifo)
+      const stderr = encodeShellArgument(stderrFifo)
       const replay = [
         this.cwdState ? `builtin cd -- "$(printf %s ${encodeShellArgument(this.cwdState)} | base64 --decode)" >/dev/null 2>&1` : "",
         this.exportsState ? `eval "$(printf %s ${encodeShellArgument(this.exportsState)} | base64 --decode)"` : ""
@@ -258,13 +291,35 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     void this.cancelActive("timeout")
   }
 
+  private async authoritativeSettle(pending: PendingDispatch, completion: TransportCompletion): Promise<TransportCompletion> {
+    if (pending.settled) return completion
+    pending.settled = true
+    clearTimeout(pending.timeout)
+    const helperVerified = await this.waitForCaptureHelpers(pending.captureHelpers, 500)
+    if (!helperVerified) pending.cleanupState = "unresolved"
+    this.drainPendingOutput(pending)
+    if (completion.capturedComplete === "complete" && (!helperVerified || this.captureWriterPresent(pending))) {
+      completion = { ...completion, capturedComplete: "partial" }
+    }
+    const finalCompletion = {
+      ...completion,
+      stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
+      stderrBytes: this.safeFileSize(pending.request.stderrFile),
+      stdoutTruncated: fs.existsSync(`${pending.request.stdoutFile}.truncated`),
+      stderrTruncated: fs.existsSync(`${pending.request.stderrFile}.truncated`)
+    }
+    pending.resolve(finalCompletion)
+    this.pending = undefined
+    return finalCompletion
+  }
+
   async cancelActive(reason: "cancel" | "timeout"): Promise<TransportCompletion> {
     if (!this.pending) throw new Error("No active execution")
     const pending = this.pending
     pending.hostTerminationReason = reason
     clearTimeout(pending.timeout)
-    await this.killOwnedDescendants()
-    pending.settled = true
+    const cleanup = await this.killOwnedDescendants()
+    pending.cleanupState = cleanup
     const completion: TransportCompletion = {
       terminationReason: reason,
       cwd: pending.request.cwd,
@@ -275,18 +330,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
       stderrBytes: this.safeFileSize(pending.request.stderrFile)
     }
-    pending.resolve(completion)
-    this.pending = undefined
-    return {
-      terminationReason: reason,
-      cwd: pending.request.cwd,
-      exportedShellState: "",
-      capturedComplete: "partial",
-      stdoutFile: pending.request.stdoutFile,
-      stderrFile: pending.request.stderrFile,
-      stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
-      stderrBytes: this.safeFileSize(pending.request.stderrFile)
-    }
+    return this.authoritativeSettle(pending, completion)
   }
 
   private async waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<void> {
@@ -303,8 +347,51 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
   }
 
-  private async killOwnedDescendants(): Promise<void> {
-    if (!this.pid) return
+  private async waitForCaptureHelpers(processes: readonly ChildProcess[], timeoutMs: number): Promise<boolean> {
+    if (!processes.length) return true
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const exited = processes.every(process => process.exitCode !== null || process.signalCode !== null)
+      if (exited) return true
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    for (const process of processes) {
+      if (process.exitCode === null && process.signalCode === null && process.pid) {
+        try { process.kill("SIGKILL") } catch { /* process already exited */ }
+      }
+    }
+    return false
+  }
+
+  private captureWriterPresent(pending: PendingDispatch): boolean {
+    const targets = [
+      pending.request.stdoutFile,
+      pending.request.stderrFile,
+      pending.stdoutFifo,
+      pending.stderrFifo
+    ]
+    for (const target of targets) {
+      try {
+        const targetStat = fs.statSync(target)
+        for (const name of fs.readdirSync("/proc")) {
+          if (!/^\\d+$/.test(name)) continue
+          const fdDir = `/proc/${name}/fd`
+          try {
+            for (const fd of fs.readdirSync(fdDir)) {
+              try {
+                const stat = fs.statSync(`${fdDir}/${fd}`)
+                if (stat.dev === targetStat.dev && stat.ino === targetStat.ino) return true
+              } catch { /* fd may disappear */ }
+            }
+          } catch { /* process may disappear */ }
+        }
+      } catch { /* target may disappear */ }
+    }
+    return false
+  }
+
+  private async killOwnedDescendants(): Promise<"verified" | "unresolved"> {
+    if (!this.pid) return "verified"
     const descendants = this.descendantPids(this.pid)
     descendants.sort((a, b) => b - a)
     for (const pid of descendants) {
@@ -322,6 +409,13 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         try { process.kill(pid, "SIGKILL") } catch { /* still owned process */ }
       }
     }
+    await this.waitForOwnedProcesses(descendants, 500)
+    for (const pid of descendants) {
+      const start = this.ownedProcessStartTicks.get(pid)
+      const current = this.readProcessStartTicks(pid)
+      if (start !== undefined && current === start) return "unresolved"
+    }
+    return "verified"
   }
 
   private readProcessStartTicks(pid: number): number | undefined {
@@ -394,9 +488,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     if (this.pending && !this.pending.settled) {
       clearTimeout(this.pending.timeout)
       const pending = this.pending
-      pending.settled = true
-      pending.resolve(this.readLostCompletion(pending.request))
-      this.pending = undefined
+      pending.cleanupState = "unresolved"
+      await this.authoritativeSettle(pending, this.readLostCompletion(pending.request))
     }
     await this.killOwnedDescendants()
     try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }

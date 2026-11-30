@@ -158,6 +158,7 @@ export interface EngineExecutionRecord {
   captureMode: import("./types").CaptureMode
   capturedComplete: import("./types").CaptureCompleteness
   captureLimitReached?: boolean
+  cleanupState?: "verified" | "unresolved"
   capturedBytes: {
     stdout: number
     stderr: number

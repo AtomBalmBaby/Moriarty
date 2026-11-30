@@ -15,6 +15,7 @@ import type {
   OutputChunk,
   SessionId} from "../../common/managed-command-contract"
 import type { ExecutionState, TerminationReason } from "../../common/types"
+import type { TransportCompletion } from "./transport-protocol"
 
 import { ExecutionRegistry } from "./execution-registry"
 import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manager"
@@ -28,6 +29,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   readonly registry = new ExecutionRegistry
   readonly sessions: ManagedSessionManager
   private readonly config: ManagedCommandConfig
+  private readonly settledExecutions = new Set<ExecutionId>()
   private readonly waiters = new Set<{
     ids: ReadonlySet<ExecutionId>
     condition: "one" | "any" | "all"
@@ -39,6 +41,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   constructor(options: ManagedExecutionOptions) {
     this.config = options.config
     this.sessions = options.sessions ?? new ManagedSessionManager({ config: options.config })
+    this.sessions.setEngineCancelCoordinator(sessionId => this.cancelSession(sessionId))
   }
 
   async start(request: ExecutionRequest): Promise<EngineExecutionRecord> {
@@ -140,51 +143,19 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       }
     })
 
-    void completionPromise.then(async completion => {
-      await new Promise(resolve => setImmediate(resolve))
-      const recordBefore = this.registry.get(executionId)!
-      const stdoutBytes = recordBefore.capturedBytes.stdout
-      const stderrBytes = recordBefore.capturedBytes.stderr
-      const state: ExecutionState =
-        completion.terminationReason === "timeout" ? "timed_out" :
-        completion.terminationReason === "cancel" ? "cancelled" :
-        completion.terminationReason === "lost" ? "lost" :
-        completion.terminationReason === "spawn_error" ? "failed_to_start" : "exited"
-      const finishedAt = new Date().toISOString()
-      const finalRecord = this.registry.update(executionId, {
-        state,
-        cwd: completion.cwd,
-        finishedAt,
-        exitCode: completion.exitCode,
-        signal: completion.signal,
-        terminationReason: completion.terminationReason as TerminationReason,
-        capturedComplete: completion.capturedComplete,
-        captureLimitReached: stdoutBytes >= this.config.maxOutputCaptureBytesPerExecution ||
-          stderrBytes >= this.config.maxOutputCaptureBytesPerExecution,
-        capturedBytes: {
-          stdout: stdoutBytes,
-          stderr: stderrBytes,
-          terminal: 0
-        }
-      })
-      this.sessions.update(session.sessionId, { activeExecutionId: undefined, state: "idle", cwd: completion.cwd })
-      const lifecycleType =
-        state === "timed_out" ? "timed_out" :
-        state === "cancelled" ? "cancelled" :
-        state === "lost" ? "lost" :
-        state === "failed_to_start" ? "failed_to_start" : "exited"
-      this.emitLifecycle(finalRecord, lifecycleType)
-      this.resolveWaiters()
+    void completionPromise.then(completion => {
+      this.settleExecution(executionId, session.sessionId, transport, completion)
     }).catch(() => {
-      const finalRecord = this.registry.update(executionId, {
-        state: "lost",
-        finishedAt: new Date().toISOString(),
+      this.settleExecution(executionId, session.sessionId, transport, {
         terminationReason: "lost",
-        capturedComplete: "partial"
+        cwd,
+        exportedShellState: "",
+        capturedComplete: "partial",
+        stdoutFile,
+        stderrFile,
+        stdoutBytes: 0,
+        stderrBytes: 0
       })
-      this.sessions.update(session.sessionId, { activeExecutionId: undefined, state: "failed" })
-      this.emitLifecycle(finalRecord, "lost")
-      this.resolveWaiters()
     })
 
     const waitMs = request.toolCallWaitMs ?? this.config.toolCallWaitMs
@@ -193,6 +164,62 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       await new Promise(resolve => setImmediate(resolve))
     }
     return this.registry.get(executionId)!
+  }
+
+  private settleExecution(
+    executionId: ExecutionId,
+    sessionId: SessionId,
+    transport: import("./child-process-transport").ChildProcessTransport,
+    completion: TransportCompletion
+  ): void {
+    if (this.settledExecutions.has(executionId)) return
+    this.settledExecutions.add(executionId)
+    const recordBefore = this.registry.get(executionId)
+    if (!recordBefore) return
+    const stdoutBytes = recordBefore.capturedBytes.stdout
+    const stderrBytes = recordBefore.capturedBytes.stderr
+    const state: ExecutionState =
+      completion.terminationReason === "timeout" ? "timed_out" :
+      completion.terminationReason === "cancel" ? "cancelled" :
+      completion.terminationReason === "lost" ? "lost" :
+      completion.terminationReason === "spawn_error" ? "failed_to_start" : "exited"
+    const finalRecord = this.registry.update(executionId, {
+      state,
+      cwd: completion.cwd,
+      finishedAt: new Date().toISOString(),
+      exitCode: completion.exitCode,
+      signal: completion.signal,
+      terminationReason: completion.terminationReason as TerminationReason,
+      capturedComplete: completion.capturedComplete,
+      captureLimitReached: !!completion.stdoutTruncated || !!completion.stderrTruncated,
+      capturedBytes: {
+        stdout: stdoutBytes,
+        stderr: stderrBytes,
+        terminal: 0
+      }
+    })
+    const currentSession = this.sessions.get(sessionId)
+    void currentSession.then(current => {
+      if (!current ||
+          current.activeExecutionId !== executionId ||
+          current.state === "closed" ||
+          current.state === "failed" ||
+          current.state === "resetting" ||
+          current.state === "closing" ||
+          this.sessions.transport(sessionId) !== transport) return
+      if (state === "lost" || state === "failed_to_start") {
+        void this.sessions.close(sessionId, "host_shutdown")
+      } else {
+        this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle", cwd: completion.cwd })
+      }
+    })
+    const lifecycleType =
+      state === "timed_out" ? "timed_out" :
+      state === "cancelled" ? "cancelled" :
+      state === "lost" ? "lost" :
+      state === "failed_to_start" ? "failed_to_start" : "exited"
+    this.emitLifecycle(finalRecord, lifecycleType)
+    this.resolveWaiters()
   }
 
   private shellCommandForRequest(request: ExecutionRequest): string {
@@ -325,33 +352,38 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     if (!record) throw new Error(`Unknown execution ${executionId}`)
     if (this.isTerminal(record.state)) return record
     const transport = this.sessions.transport(record.sessionId)
-    await transport?.cancelActive("cancel")
-    const finalRecord = this.registry.update(executionId, {
-      state: "cancelled",
-      finishedAt: new Date().toISOString(),
+    const completion = await transport?.cancelActive("cancel")
+    if (completion) this.settleExecution(executionId, record.sessionId, transport!, completion)
+    else this.settleExecution(executionId, record.sessionId, transport!, {
       terminationReason: "cancel",
-      capturedComplete: "partial"
+      cwd: record.cwd,
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: "",
+      stderrFile: "",
+      stdoutBytes: 0,
+      stderrBytes: 0
     })
-    this.sessions.update(record.sessionId, { activeExecutionId: undefined, state: "idle" })
-    this.emitLifecycle(finalRecord, "cancelled")
-    this.resolveWaiters()
-    return finalRecord
+    return this.registry.get(executionId)!
   }
 
   async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
     const transport = this.sessions.transport(sessionId)
-    await transport?.cancelActive("cancel")
     const records = [...this.registryRecords()].filter(record => record.sessionId === sessionId &&
       !this.isTerminal(record.state))
+    const completion = await transport?.cancelActive("cancel")
     for (const record of records) {
-      const finalRecord = this.registry.update(record.executionId, {
-        state: "cancelled",
-        finishedAt: new Date().toISOString(),
+      if (completion) this.settleExecution(record.executionId, sessionId, transport!, completion)
+      else this.settleExecution(record.executionId, sessionId, transport!, {
         terminationReason: "cancel",
-        capturedComplete: "partial"
+        cwd: record.cwd,
+        exportedShellState: "",
+        capturedComplete: "partial",
+        stdoutFile: "",
+        stderrFile: "",
+        stdoutBytes: 0,
+        stderrBytes: 0
       })
-      this.emitLifecycle(finalRecord, "cancelled")
-      this.resolveWaiters()
     }
     this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
     return records.map(record => this.registry.get(record.executionId)!)

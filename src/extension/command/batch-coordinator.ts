@@ -32,7 +32,8 @@ export class BatchCoordinator {
       })
       sessionId = result.sessionId
       executions.push(result)
-      if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(result.state)) {
+      let settled = result
+      if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(settled.state)) {
         await this.engine.wait({
           invocationId: request.invocationId,
           scope: request.scope,
@@ -40,14 +41,14 @@ export class BatchCoordinator {
           condition: "one",
           hostWaitTimeoutMs: request.executionTimeoutMsPerCommand
         })
-        const settled = await this.engine.status(result.executionId)
+        settled = await this.engine.status(result.executionId)
         executions[executions.length - 1] = settled
       }
-      if (request.stopOnFailure && result.state !== "exited") {
+      if (request.stopOnFailure && settled.state !== "exited") {
         stoppedAtSequence = sequence
         break
       }
-      if (request.stopOnFailure && result.exitCode !== 0) {
+      if (request.stopOnFailure && settled.exitCode !== 0) {
         stoppedAtSequence = sequence
         break
       }

@@ -11,6 +11,8 @@ export interface TransportCompletion {
   stderrFile: string
   stdoutBytes: number
   stderrBytes: number
+  stdoutTruncated?: boolean
+  stderrTruncated?: boolean
 }
 
 export interface TransportDispatchResult {

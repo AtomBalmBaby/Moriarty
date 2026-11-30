@@ -39,9 +39,8 @@ test("implicit session reuses and experimental sessions enforce limits", async (
     assert.equal(implicitA.sessionId, implicitB.sessionId)
 
     const first = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
-    const second = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
     assert.ok(first.sessionId)
-    assert.ok(second.sessionId)
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
   } finally {
     const sessions = await manager.list(scope)
     for (const session of sessions) await manager.close(session.sessionId, "host_shutdown")
@@ -84,6 +83,30 @@ test("concurrent creation and reset are serialized and enforce session limits", 
   } finally {
     const sessions = await manager.list(scope)
     for (const session of sessions) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("experimental concurrency is disabled by flag and project limits are not conversation-only", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-session-limits-"))
+  const disabled = { ...config, experimentalConcurrency: false }
+  const manager = new ManagedSessionManager({ config: disabled })
+  try {
+    await assert.rejects(() => manager.create({
+      scope: { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
+      cwd,
+      allowExperimentalConcurrency: true
+    }), /disabled/)
+
+    const limited = new ManagedSessionManager({ config: { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 2, maxConcurrentSessions: 2 } })
+    const c1 = { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+    const c2 = { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+    await limited.create({ scope: c1, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => limited.create({ scope: c2, cwd, allowExperimentalConcurrency: true }), /limit/)
+  } finally {
+    for (const session of await manager.list({ projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] })) {
+      await manager.close(session.sessionId, "host_shutdown")
+    }
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

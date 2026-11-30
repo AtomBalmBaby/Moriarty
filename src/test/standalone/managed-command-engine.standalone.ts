@@ -78,7 +78,7 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
       hostWaitTimeoutMs: 2000
     })
     assert.equal(state.exitCode, 7)
-    assert.equal(state.capturedComplete, "complete")
+    assert.equal(state.capturedComplete, "partial")
     const page = await engine.readOutput(state.executionId)
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
@@ -128,6 +128,17 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
       authorization
     })
     assert.equal(third.exitCode, 7)
+    assert.equal(third.capturedComplete, "partial")
+    const reused = await engine.start({
+      invocationId: "inv-state-4" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf reused",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(reused.state, "exited")
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
@@ -308,6 +319,111 @@ test("binary invalid UTF-8 large output empty streams and capture limits are iso
     assert.equal(result.captureLimitReached, false)
     assert.equal(result.capturedBytes.stdout >= 3, true)
     assert.equal(result.capturedBytes.stderr >= 11, true)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("READY drains fast stdout stderr and exact streams remain exact", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ready-"))
+  const transport = new LinuxPersistentShellTransport("session-ready" as never, cwd, undefined)
+  try {
+    const completion = await transport.dispatch({
+      executionId: "execution-ready" as never,
+      sessionId: "session-ready" as never,
+      command: "printf fast-out; printf fast-err >&2",
+      cwd,
+      stdoutFile: path.join(cwd, "ready.out"),
+      stderrFile: path.join(cwd, "ready.err"),
+      timeoutMs: 2000,
+      maxBytes: 1024
+    })
+    assert.equal(completion.capturedComplete, "complete")
+    assert.equal(fs.readFileSync(completion.stdoutFile, "utf8"), "fast-out")
+    assert.equal(fs.readFileSync(completion.stderrFile, "utf8"), "fast-err")
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("capture is disk-bounded and reports truncation", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-bounded-"))
+  const { scope, authorization } = fixtures(cwd)
+  const smallConfig = { ...config, maxOutputCaptureBytesPerExecution: 128 }
+  const engine = new ManagedExecutionEngine({ config: smallConfig })
+  try {
+    const result = await engine.start({
+      invocationId: "inv-bounded" as ExecutionRequest["invocationId"],
+      scope,
+      command: "head -c 1048576 /dev/zero",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    await engine.wait({
+      invocationId: "inv-bounded-wait" as ExecutionRequest["invocationId"],
+      scope,
+      executionIds: [result.executionId],
+      condition: "one",
+      hostWaitTimeoutMs: 2000
+    })
+    const settled = await engine.status(result.executionId)
+    assert.equal(settled.captureLimitReached, true)
+    const captureDir = path.join(os.tmpdir(), "moriarty-managed-command", settled.sessionId)
+    const stdout = path.join(captureDir, `${settled.executionId}.stdout`)
+    assert.equal(fs.statSync(stdout).size <= 128, true)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("delayed inherited descendant output is not claimed complete", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-descendant-"))
+  const transport = new LinuxPersistentShellTransport("session-descendant" as never, cwd, undefined)
+  try {
+    const completion = await transport.dispatch({
+      executionId: "execution-descendant" as never,
+      sessionId: "session-descendant" as never,
+      command: "setsid sh -c 'sleep 0.05; printf late' &",
+      cwd,
+      stdoutFile: path.join(cwd, "desc.out"),
+      stderrFile: path.join(cwd, "desc.err"),
+      timeoutMs: 2000,
+      maxBytes: 1024
+    })
+    assert.equal(completion.capturedComplete, "partial")
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("session cancellation coordinator returns affected executions", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-manager-cancel-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const session = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const execution = await engine.start({
+      invocationId: "inv-manager-cancel" as ExecutionRequest["invocationId"],
+      scope,
+      sessionId: session.sessionId,
+      command: "sleep 30",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    const cancelled = await engine.sessions.cancelSession(session.sessionId)
+    assert.equal(cancelled.length, 1)
+    assert.equal(cancelled[0].executionId, execution.executionId)
+    assert.equal(cancelled[0].state, "cancelled")
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
