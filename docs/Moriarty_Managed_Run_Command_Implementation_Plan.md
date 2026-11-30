@@ -881,6 +881,7 @@ Acceptance:
 - no live transition bypasses the registry;
 - every record has a stable execution ID;
 - terminal states are immutable.
+- waiting and output reads do not return database/evidence state from the engine.
 
 ### Stage 2: persistent shell transport
 
@@ -1075,6 +1076,10 @@ Do not duplicate the independent comprehensive test repair assignment. Work only
 - paused/stopped/idle agents are not auto-resumed by command completion.
 - pending host events are delivered before provider step zero of a resumed turn;
 - late descendant writes and inherited descriptors cannot cross command-boundary ownership.
+- cancellation/failure before process start produces a completion event without fabricated start or duration fields;
+- output chunks include authoritative per-stream byte offsets;
+- evidence storage completeness is never owned or inferred by the execution engine;
+- notifications occur only after evidence finalization and evidence refs are available.
 
 ### 16.2 Experimental concurrency minimum
 

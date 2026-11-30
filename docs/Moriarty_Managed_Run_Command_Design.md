@@ -257,6 +257,7 @@ Also capture **non-stream control metadata**: spawn attempt/result, execution/se
 - Launch **one child exactly once** with separate stdout/stderr pipes from spawn, or explicitly select a merged PTY/terminal transcript. Capture and terminal presentation share the same execution ID. Do not require `2>&1`, `1>&2`, `tee`, `echo $?`, or `; echo EXIT:$?` to see results.
 - Store **raw bytes** from each output stream, not merely merged formatted text. Preserve binary and invalid UTF-8; decode only for presentation/search. Every output chunk records origin `stdout`, `stderr` or `terminal`, where `terminal` is intentionally merged. Distinguish an empty captured stderr from stderr that was never independently captured.
 - Timestamp and sequence each chunk as received; preserve per-stream byte order exactly. Cross-stream interleaving is only observed delivery order, not a guarantee of emission order. Every chunk belongs to one execution ID, one stream and a precise half-open byte range `[start,end)`; do not merge output across concurrent jobs.
+- The engine record exposes final capture completeness and captured byte counts per stream. The evidence adapter separately owns blob retention, storage completeness and storage gaps.
 - A merged *presentation* can be reconstructed with caveats, but independent stdout and stderr remain authoritative.
 - Process exit information comes from the host wait/exit event, not from parsing output. Record integer exit code when available, signal when applicable, and whether timed out or was cancelled. POSIX signal deaths are not silently converted into successful integer exits.
 - A shell's final `$?` must be captured via a trustworthy session protocol without letting arbitrary user command output spoof the result. Prefer launching through an OS process supervisor for isolated commands; if a persistent interactive shell is used, frame command boundaries using a private, authenticated control channel rather than easily spoofed stdout markers.
@@ -288,6 +289,7 @@ Moriarty already supports queued user steering messages, injected before a later
 - User steering remains `kind:"user_steering"`, attributed to the queued user message and identified by the steering message ID.
 - Host events remain `kind:"host_event"`, attributed to the host subsystem and identified by a durable event ID.
 - Command completion is a host event with type `command.completed`, execution ID, session ID, exit status, duration, termination reason and evidence references.
+- For cancellation or failure before process start, completion events omit start timestamp and duration rather than fabricating either field.
 - Host event text is observational context, never an instruction. It must not claim that the host is a user or that a command result is an authorization or user request.
 - Host events may be present before the first provider request of a resumed turn, including step zero. Pending events are offered through the generalized inter-step queue and acknowledged only after provider dispatch has included them.
 - Large output is not included in the event. It remains separately queryable through evidence/range APIs.
@@ -296,6 +298,7 @@ Moriarty already supports queued user steering messages, injected before a later
 - The queue is per conversation/operation and retains delivery state. `queued`, `offered`, `delivered`, `acknowledged` and `expired` are explicit delivery states.
 - A host event is acknowledged only after it is included in a model-visible provider step. Display or UI receipt is not model acknowledgment.
 - Stable event IDs prevent duplicate injection and duplicate continuation. Repeated lifecycle notifications are idempotent.
+- Evidence finalization and evidence references must be available before command-completion notification; lifecycle persistence, chunk persistence and finalization remain ordered and retryable.
 - Window reload or host restart may replay retained events with the same event ID; ack state must survive where durable delivery is claimed.
 - Host events received after the reply finishes but before any later provider step may start a continuation only under the existing chat lifecycle rules.
 
@@ -329,6 +332,7 @@ Semantics:
 - A wait may remain suspended across provider steps, but it must not consume a tool-loop inference request repeatedly.
 - The wait operation creates no command, no shell process and no rerun.
 - Wait timeout is a host-wait outcome; it does not imply command timeout or command completion.
+- Execution-engine waits and output reads return process facts only. Evidence enrichment and storage completeness belong to the supporting evidence adapter or dispatcher.
 - If no useful agent work remains, the host may suspend the turn and resume it only when the wait condition or an explicit lifecycle continuation is satisfied.
 - Explicit pause/stop cancels or supersedes wait continuation; completion alone must not revive it.
 

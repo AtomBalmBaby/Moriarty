@@ -69,17 +69,22 @@ export type AgentLifecycleState =
   | "stopped"
   | "closed"
 
-export interface Brand<T extends string> {
-  readonly value: T
-}
+declare const sessionIdBrand: unique symbol
+declare const executionIdBrand: unique symbol
+declare const batchIdBrand: unique symbol
+declare const invocationIdBrand: unique symbol
+declare const hostEventIdBrand: unique symbol
+declare const hostEventDeliveryIdBrand: unique symbol
+declare const observationIdBrand: unique symbol
 
-export type SessionId = Brand<string>
-export type ExecutionId = Brand<string>
-export type BatchId = Brand<string>
-export type InvocationId = Brand<string>
-export type HostEventId = Brand<string>
-export type HostEventDeliveryId = Brand<string>
-export type ObservationId = Brand<string>
+export type SessionId = string & { readonly [sessionIdBrand]: "SessionId" }
+export type ExecutionId = string & { readonly [executionIdBrand]: "ExecutionId" }
+export type BatchId = string & { readonly [batchIdBrand]: "BatchId" }
+export type InvocationId = string & { readonly [invocationIdBrand]: "InvocationId" }
+export type HostEventId = string & { readonly [hostEventIdBrand]: "HostEventId" }
+export type HostEventDeliveryId =
+  string & { readonly [hostEventDeliveryIdBrand]: "HostEventDeliveryId" }
+export type ObservationId = string & { readonly [observationIdBrand]: "ObservationId" }
 
 export interface ManagedCommandScope {
   projectId: string
@@ -151,6 +156,13 @@ export interface EngineExecutionRecord {
   signal?: string
   terminationReason?: import("./types").TerminationReason
   captureMode: import("./types").CaptureMode
+  capturedComplete: import("./types").CaptureCompleteness
+  captureLimitReached?: boolean
+  capturedBytes: {
+    stdout: number
+    stderr: number
+    terminal: number
+  }
   liveOutputPreview?: {
     stdout: string
     stderr: string
@@ -168,12 +180,13 @@ export interface OutputChunk {
   sessionId: SessionId
   stream: OutputStream
   sequence: number
+  byteOffset: number
+  byteLength: number
   bytes: Uint8Array
   receivedAt: string
-  captureComplete: import("./types").CaptureCompleteness
 }
 
-export interface OutputPage {
+export interface EngineOutputPage {
   executionId: ExecutionId
   state: import("./types").ExecutionState
   chunks: readonly OutputChunk[]
@@ -183,13 +196,13 @@ export interface OutputPage {
     terminal: number
   }
   capturedComplete: import("./types").CaptureCompleteness
-  storageComplete: import("./types").StorageCompleteness
 }
 
 export interface ExecutionLifecycleEvent {
   executionId: ExecutionId
   sessionId: SessionId
   scope: ManagedCommandScope
+  sequence: number
   type:
     | "accepted"
     | "queued"
@@ -251,7 +264,6 @@ export interface BatchResult {
   sessionId: SessionId
   state: "exited" | "cancelled" | "failed" | "timed_out"
   executions: readonly EngineExecutionRecord[]
-  evidence: readonly EvidenceExecutionRecord[]
   stoppedAtSequence?: number
 }
 
@@ -267,7 +279,6 @@ export interface ExecutionWaitResult {
   condition: WaitCondition
   state: WaitResultState
   executions: readonly EngineExecutionRecord[]
-  evidence: readonly EvidenceExecutionRecord[]
 }
 
 export interface HostGeneratedCommandCompletedEvent {
@@ -285,9 +296,9 @@ export interface HostGeneratedCommandCompletedEvent {
   exitCode?: number
   signal?: string
   terminationReason?: import("./types").TerminationReason
-  startedAt: string
-  finishedAt: string
-  durationMs: number
+  startedAt?: string
+  finishedAt?: string
+  durationMs?: number
   evidenceRefs: readonly EvidenceRef[]
 }
 
@@ -387,7 +398,7 @@ export interface ExecutionEngine {
     executionId: ExecutionId,
     cursor?: { stdout?: number; stderr?: number; terminal?: number },
     limit?: number
-  ): Promise<OutputPage>
+  ): Promise<EngineOutputPage>
   wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult>
   cancel(executionId: ExecutionId): Promise<EngineExecutionRecord>
   cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]>
@@ -407,6 +418,23 @@ export interface EvidenceAdapter {
   recordStarted(execution: EngineExecutionRecord): Promise<ObservationId>
   appendChunk(executionId: ExecutionId, chunk: OutputChunk): Promise<void>
   recordLifecycle(event: ExecutionLifecycleEvent): Promise<void>
+  finalize(
+    executionId: ExecutionId,
+    final: {
+      execution: EngineExecutionRecord
+      evidenceRefs: readonly EvidenceRef[]
+      capture: import("./types").ResultCapture
+      capturedComplete: import("./types").CaptureCompleteness
+    }
+  ): Promise<EvidenceExecutionRecord>
+  reportFailure(
+    executionId: ExecutionId,
+    failure: {
+      stage: "record_start" | "append_chunk" | "record_lifecycle" | "finalize"
+      reason: string
+      retryable: boolean
+    }
+  ): Promise<void>
   recordOwnership(
     executionId: ExecutionId,
     observations: readonly GitOwnershipObservation[]
@@ -415,9 +443,35 @@ export interface EvidenceAdapter {
 }
 
 export interface HostEventDeliveryAdapter {
-  notify(event: ExecutionLifecycleEvent): Promise<HostEventEnvelope>
+  notify(
+    event: ExecutionLifecycleEvent,
+    evidenceReady: EvidenceExecutionRecord
+  ): Promise<HostEventEnvelope>
   offerAtStepBoundary(scope: ManagedCommandScope, operationId?: string): Promise<InterStepInput[]>
   acknowledge(scope: ManagedCommandScope, eventIds: readonly HostEventId[]): Promise<void>
   replay(scope: ManagedCommandScope): Promise<HostEventEnvelope[]>
   lifecycle(scope: ManagedCommandScope, state: AgentLifecycleState): Promise<void>
 }
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends
+  (<T>() => T extends B ? 1 : 2) ? true : false
+
+type Expect<T extends true> = T
+type ExpectFalse<T extends false> = T
+
+type _SessionNotExecution = ExpectFalse<
+  Equal<SessionId, ExecutionId>
+>
+type _ExecutionNotBatch = ExpectFalse<
+  Equal<ExecutionId, BatchId>
+>
+type _InvocationNotExecution = ExpectFalse<
+  Equal<InvocationId, ExecutionId>
+>
+type _EventNotDelivery = ExpectFalse<
+  Equal<HostEventId, HostEventDeliveryId>
+>
+type _ObservationNotExecution = ExpectFalse<
+  Equal<ObservationId, ExecutionId>
+>
