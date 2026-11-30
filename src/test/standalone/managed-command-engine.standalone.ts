@@ -226,6 +226,8 @@ test("explicit foreground cancellation reaches READY boundary and reuses shell s
     assert.equal(cancelled.terminationReason, "cancel")
     const original = await first
     assert.equal(original.terminationReason, "cancel")
+    assert.equal(fs.readFileSync(original.stdoutFile, "utf8"), "foreground-start")
+    assert.equal(fs.readFileSync(original.stderrFile, "utf8"), "Terminated                 sleep 30\n")
 
     const reused = await transport.dispatch({
       executionId: "execution-foreground-reused" as never,
@@ -241,6 +243,7 @@ test("explicit foreground cancellation reaches READY boundary and reuses shell s
     assert.equal(reused.exitCode, 0)
     assert.equal(reused.reuseEstablished, true)
     assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), `${other}|yes|reused`)
+    assert.equal(fs.readFileSync(reused.stderrFile, "utf8"), "")
   } finally {
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
@@ -360,7 +363,9 @@ test("foreground timeout reaches READY boundary and reuses shell cwd export stat
     assert.notEqual(reused.executionId, timed.executionId)
     const page = await engine.readOutput(reused.executionId)
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
     assert.equal(stdout, `${other}|yes|reused`)
+    assert.equal(stderr, "")
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
@@ -610,8 +615,9 @@ test("cancel settlement waits for persistent-shell READY boundary", async () => 
         nonce: string
         completion?: TransportCompletion
         reuseEstablished: boolean
-        reuseBoundaryPromise: Promise<void>
-        resolveReuseBoundary: () => void
+        readyReceived: boolean
+        reuseBoundaryPromise: Promise<boolean>
+        resolveReuseBoundary: (established: boolean) => void
       } | undefined
       killOwnedDescendants(): Promise<"verified" | "unresolved">
       waitForCaptureHelpers(processes: readonly unknown[], timeoutMs: number): Promise<boolean>
@@ -619,10 +625,11 @@ test("cancel settlement waits for persistent-shell READY boundary", async () => 
     }
     const pending = internals.pending
     assert.ok(pending)
-    let resolveReuseBoundary!: () => void
-    pending.reuseBoundaryPromise = new Promise<void>(resolve => { resolveReuseBoundary = resolve })
+    let resolveReuseBoundary!: (established: boolean) => void
+    pending.reuseBoundaryPromise = new Promise<boolean>(resolve => { resolveReuseBoundary = resolve })
     pending.resolveReuseBoundary = resolveReuseBoundary
     pending.reuseEstablished = false
+    pending.readyReceived = false
     internals.killOwnedDescendants = async () => "verified"
     internals.waitForCaptureHelpers = async () => true
     pending.completion = {
@@ -714,6 +721,57 @@ test("competing cancellation and shell exit await one authoritative completion",
   } finally {
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("reuse boundary requires DONE and READY before deadline", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reuse-boundary-order-"))
+  const transport = new LinuxPersistentShellTransport("session-reuse-boundary-order" as never, cwd, undefined)
+  const wait = (transport as unknown as {
+    waitForReuseBoundary(pending: unknown, timeoutMs: number): Promise<boolean>
+  }).waitForReuseBoundary.bind(transport)
+  try {
+    const readyOnly = makeReusePending()
+    readyOnly.reuseEstablished = true
+    assert.equal(await wait(readyOnly, 20), false)
+
+    const doneOnly = makeReusePending()
+    doneOnly.completion = {} as TransportCompletion
+    assert.equal(await wait(doneOnly, 20), false)
+
+    const neither = makeReusePending()
+    assert.equal(await wait(neither, 20), false)
+
+    const shellExit = makeReusePending()
+    shellExit.resolveReuseBoundary(false)
+    assert.equal(await wait(shellExit, 20), false)
+
+    const readyBeforeDone = makeReusePending()
+    readyBeforeDone.reuseEstablished = true
+    readyBeforeDone.completion = {} as TransportCompletion
+    assert.equal(await wait(readyBeforeDone, 20), true)
+
+    const doneBeforeReady = makeReusePending()
+    doneBeforeReady.completion = {} as TransportCompletion
+    const doneFirstWait = wait(doneBeforeReady, 20)
+    await Promise.resolve()
+    doneBeforeReady.reuseEstablished = true
+    doneBeforeReady.resolveReuseBoundary(true)
+    assert.equal(await doneFirstWait, true)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+
+  function makeReusePending(): {
+    reuseEstablished: boolean
+    completion?: TransportCompletion
+    reuseBoundaryPromise: Promise<boolean>
+    resolveReuseBoundary: (established: boolean) => void
+  } {
+    let resolveReuseBoundary!: (established: boolean) => void
+    const reuseBoundaryPromise = new Promise<boolean>(resolve => { resolveReuseBoundary = resolve })
+    return { reuseEstablished: false, reuseBoundaryPromise, resolveReuseBoundary }
   }
 })
 

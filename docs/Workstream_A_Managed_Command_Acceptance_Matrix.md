@@ -32,6 +32,7 @@
 | Public cancellation lifecycle | real public dispatch/cancel/close/reuse barrier tests | Passing |
 | Capture helper sibling cleanup | nonzero/signal/active/deadline sibling cleanup verification | Passing |
 | Foreground cancellation reuse | explicit cancel and timeout foreground READY-boundary reuse tests | Passing |
+| Reuse boundary notification completeness | READY/DONE ordering, missing notifications, shell exit and deadline cases | Passing |
 
 ## Known Limits
 
