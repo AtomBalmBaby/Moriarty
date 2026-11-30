@@ -26,6 +26,7 @@
 | Process cleanup | timeout/cancel isolation tests | Passing |
 | Cleanup state propagation | engine status cleanupState verified/unresolved tests | Passing |
 | Capture helper verification | successful EOF, nonzero, signal, deadline and truncation cases | Passing |
+| Session suite natural termination | all session fixtures close owned managers/transports | Passing |
 
 ## Known Limits
 

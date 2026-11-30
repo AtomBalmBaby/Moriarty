@@ -91,6 +91,7 @@ test("experimental concurrency is disabled by flag and project limits are not co
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-session-limits-"))
   const disabled = { ...config, experimentalConcurrency: false }
   const manager = new ManagedSessionManager({ config: disabled })
+  let limited: ManagedSessionManager | undefined
   try {
     await assert.rejects(() => manager.create({
       scope: { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
@@ -98,14 +99,26 @@ test("experimental concurrency is disabled by flag and project limits are not co
       allowExperimentalConcurrency: true
     }), /disabled/)
 
-    const limited = new ManagedSessionManager({ config: { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 2, maxConcurrentSessions: 2 } })
+    const fixtureManager = new ManagedSessionManager({ config: { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 2, maxConcurrentSessions: 2 } })
+    limited = fixtureManager
     const c1 = { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
     const c2 = { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
-    await limited.create({ scope: c1, cwd, allowExperimentalConcurrency: true })
-    await assert.rejects(() => limited.create({ scope: c2, cwd, allowExperimentalConcurrency: true }), /limit/)
+    await fixtureManager.create({ scope: c1, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => fixtureManager.create({ scope: c2, cwd, allowExperimentalConcurrency: true }), /limit/)
   } finally {
     for (const session of await manager.list({ projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] })) {
       await manager.close(session.sessionId, "host_shutdown")
+    }
+    if (limited) {
+      const fixtureManager = limited
+      for (const scope of [
+        { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
+        { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+      ]) {
+        for (const session of await fixtureManager.list(scope)) {
+          await fixtureManager.close(session.sessionId, "host_shutdown")
+        }
+      }
     }
     fs.rmSync(cwd, { recursive: true, force: true })
   }
