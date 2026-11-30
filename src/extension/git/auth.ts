@@ -78,6 +78,8 @@ export interface GitAuthInput {
   home?: string
   /** Only used for `managed`, and only by a stage that installs one. */
   provider?: GitCredentialProvider
+  /** The remote this project sends to, as a name or a URL. What it names is kept for the ssh command. */
+  remote?: string
   request?: GitCredentialRequest
 }
 
@@ -103,6 +105,34 @@ export const expandHomePath = (value: string, home = process.env.HOME ?? ""): st
   if (!/^[~][\\/]/.test(value)) return value
   return value.replace(/^~/, home)
 }
+/** A path as ssh receives it: one argument whatever its name holds, so a space cannot split it. */
+export const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`
+
+/** The port an ssh remote names. A remote that is only a name carries none, and nothing here guesses ssh's default. */
+export const sshPortOfRemote = (remote: string): string | undefined => {
+  if (!/^ssh:\/\//i.test(remote)) return undefined
+  try {
+    const url = new URL(remote)
+    return url.port === "" ? undefined : url.port
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The ssh command a dedicated identity runs with. What the project already configured for this remote is kept
+ * rather than replaced, so an option such as its port survives; only what is missing is added, and the identity
+ * is quoted so it stays one argument.
+ */
+export const dedicatedSshCommand = (identityFile: string, configuredCommand?: string, remote?: string): string => {
+  const command = configuredCommand === undefined || configuredCommand.trim() === "" ? "ssh" : configuredCommand.trim()
+  const parts = [command]
+  if (!/(?:^|\s)-o\s+IdentitiesOnly=yes/.test(command)) parts.push("-o IdentitiesOnly=yes")
+  const port = remote === undefined ? undefined : sshPortOfRemote(remote)
+  if (port !== undefined && !/(?:^|\s)(?:-p\s+\d+|-o\s+Port=)/.test(command)) parts.push(`-p ${port}`)
+  if (!command.includes(identityFile)) parts.push(`-i ${shellQuote(identityFile)}`)
+  return parts.join(" ")
+}
 
 /** A name that would hold a secret is not an auth setting: the key itself is reported instead of read. */
 export const looksLikeSecretName = (name: string): boolean => /(password|token|secret|passphrase|apikey|privatekey)$/i.test(name)
@@ -115,8 +145,9 @@ export const looksLikeSecretName = (name: string): boolean => /(password|token|s
 export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitProcessCredentials | GitCredentialProblem> => {
   const auth = input.auth
   const base = input.environment ?? process.env
+  const home = input.home ?? process.env.HOME ?? ""
   const report: GitCredentialReport = { mode: auth.mode, terminalPrompt: "0", references: [...GIT_CREDENTIAL_ENV_NAMES].filter((name) => auth.env[name] !== undefined) }
-  if (auth.sshIdentityFile !== undefined) report.sshIdentityFile = expandHomePath(auth.sshIdentityFile, input.home ?? process.env.HOME ?? "")
+  if (auth.sshIdentityFile !== undefined) report.sshIdentityFile = expandHomePath(auth.sshIdentityFile, home)
   if (auth.credentialHelper !== undefined) report.credentialHelper = auth.credentialHelper
   if (auth.username !== undefined) report.username = auth.username
 
@@ -138,7 +169,8 @@ export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitPro
   if (auth.mode === "dedicated") {
     // A helper name and a key path select a credential; they do not say who authored a commit.
     if (auth.credentialHelper !== undefined) gitConfig["credential.helper"] = auth.credentialHelper
-    if (auth.sshIdentityFile !== undefined) environment.GIT_SSH_COMMAND = `ssh -i ${expandHomePath(auth.sshIdentityFile, input.home ?? process.env.HOME ?? "")}`
+    // What the project already set for this remote is kept as it was: its options and its port.
+    if (report.sshIdentityFile !== undefined) environment.GIT_SSH_COMMAND = dedicatedSshCommand(report.sshIdentityFile, environment.GIT_SSH_COMMAND, input.remote)
   }
 
   if (auth.mode === "managed") {

@@ -963,7 +963,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (options.configSource) {
       const reading = await options.configSource.effective()
       if (reading.state !== "invalid") {
-        const credentials = await resolveGitCredentials({ auth: reading.reading.config.auth })
+        const credentials = await resolveGitCredentials({ auth: reading.reading.config.auth, remote: reading.reading.config.destination.remote })
         if (!("code" in credentials)) environment = { ...credentials.environment }
       }
     }
@@ -1324,7 +1324,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
   /** One send, with no force option anywhere in it. Its answer is settled from what the ref holds, not from its exit. */
   const sendPush = async (record: GitPushRecord, permission: CommitPermission, info?: GitCallInfo, signal?: AbortSignal): Promise<GitPushReading | GitRunRefusal> => {
-    const credentials = await resolveGitCredentials({ auth: permission.effective.config.auth })
+    const credentials = await resolveGitCredentials({ auth: permission.effective.config.auth, remote: record.remote })
     if ("code" in credentials) return refuse(credentials.code, `Send refused: ${credentials.summary}`, credentials.output)
     const secrets = Object.entries(credentials.environment).filter(([name]) => credentials.report.references.includes(name)).map(([, value]) => value)
     const moved = await move(record.id, "running", record.invocationId, `sent by call ${info?.executionId ?? "unnamed"}`)
