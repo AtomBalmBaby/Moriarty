@@ -1,0 +1,33 @@
+# Moriarty edit_lines Reliability Acceptance Matrix
+
+| Requirement | Evidence | Status | Remaining limitation |
+|---|---|---|---|
+| Preserve standard JSON | Existing native JSON scalar/array tests | Pass | Provider cannot be controlled outside Moriarty |
+| Escaped quote/backslash | Existing repair and exact-content tests | Pass | A malformed quote is not reconstructed inside arbitrary ambiguous string text |
+| Nested JSON | Exact complex-content replacement test | Pass | Not a JSON nested-argument repair |
+| Regex | Exact complex-content replacement test | Pass | Backslashes are preserved only if the received JSON value is valid |
+| Multiline replacement | Existing line-array and exact-content tests | Pass | `content` values must not contain line separators |
+| Unicode/supplementary plane | Exact Unicode byte regression | Pass | Text encoding is UTF-8 on test fixture |
+| Windows path text | Exact backslash fixture | Pass | No host path conversion |
+| TypeScript template | Exact complex-content fixture | Pass | `${}` is ordinary string content |
+| Shell/heredoc | Exact line-array fixture | Pass | Shell execution is not edited by this tool |
+| Multiple ranges | Existing 104-test line-edit suite | Pass | Original snapshot rules remain |
+| Streaming boundaries | Text-call fragment assertions | Pass | Native fragment accumulator must receive `index` consistently |
+| Duplicate keys | Parser detail and text-call test | Pass | Duplicate keys are never disambiguated |
+| Missing/malformed arguments | Existing argument tests | Pass | Missing content is never guessed |
+| Truncated JSON | Existing cut-off text-call tests | Pass | Native truncated strings depend on provider transport |
+| Excessively large arguments | Existing read/line budgets | Partial | Dedicated argument-size policy remains provider-dependent |
+| No modification on rejection | Fixture transaction assertions | Pass | Sink/authorization failures are separate outcomes |
+| Exact bytes for success | `Buffer.compare`/`fs.readFileSync` fixture | Pass | Sink test does not emulate VS Code disk formatting |
+| Fingerprint and atomic guarantees | Existing line-edit suite | Pass | Save-time external conflicts remain surfaced, not overwritten |
+
+## Initial and final focused results
+
+- Baseline standalone `line-edit`: 102 passing, 0 failing.
+- Final harness `line-edit`: 104 passing, 0 failing.
+- Final harness `chat-tools`: 49 passing, 0 failing.
+- Final direct suites: line-edit 104/104 and chat-tools 49/49.
+- TypeScript compilation: passing.
+- ESLint: passing.
+- Production build: passing.
+- `git diff --check`: passing.

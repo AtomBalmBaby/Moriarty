@@ -104,6 +104,44 @@ test("JSON written loosely is mended before it is refused", () => {
   assert.match(findToolCall("```tool\n{\"name\": \"grep\", \"arguments\": {\"pattern\": 'x'}}\n```")?.error ?? "", /not valid JSON/)
 })
 
+test("edit_lines repairs only a unique extra quote on path and rejects duplicate keys", () => {
+  const repaired = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\"\": \"src/a.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
+  assert.deepStrictEqual(repaired?.call, {
+    name: "edit_lines",
+    args: {
+      path: "src/a.ts",
+      expected_hash: "xxh64:0000000000000000",
+      edits: []
+    }
+  })
+
+  const conflict = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\":\"first.ts\",\"path\"\": \"second.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
+  assert.match(conflict?.error ?? "", /not valid JSON|Duplicate/)
+
+  const duplicate = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\":\"a.ts\",\"path\":\"b.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
+  assert.match(duplicate?.detail ?? "", /Duplicate JSON object key.*path/)
+})
+
+test("streamed text calls remain incomplete until a valid JSON boundary closes", () => {
+  const call = "```tool\n" + JSON.stringify({
+    name: "edit_lines",
+    arguments: {
+      path: "src/a.ts",
+      expected_hash: "xxh64:0000000000000000",
+      edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["const s = \"hello\";\\nconst p = \"C:\\\\tmp\\\\x\";"] }]
+    }
+  }) + "\n```"
+  const escapedBoundary = call.indexOf("\\n")
+  for (const boundary of [escapedBoundary, escapedBoundary + 1, call.indexOf("\\\\"), call.indexOf("hello")]) {
+    assert.strictEqual(findToolCall(call.slice(0, boundary), false), undefined, `unexpected complete call at fragment ${boundary}`)
+  }
+  assert.deepStrictEqual(findToolCall(call)?.call?.name, "edit_lines")
+  const args = findToolCall(call)?.call?.args as {
+    edits: Array<{ content: string[] }>
+  }
+  assert.deepStrictEqual(args.edits[0].content[0], "const s = \"hello\";\\nconst p = \"C:\\\\tmp\\\\x\";")
+})
+
 test("holds back a tail that may become a call, and nothing else", () => {
   assert.strictEqual(displayableLength("The answer is <"), "The answer is ".length)
   assert.strictEqual(displayableLength("See <tool_ca"), "See ".length)

@@ -235,6 +235,66 @@ test("native JSON scalars and arrays keep their types through edit_lines dispatc
   assert.match(read.output, /^panel\.tsx \(full line 2\)\n/)
 })
 
+test("edit_lines preserves exact complex replacement text and Unicode bytes", async () => {
+  const before = [
+    "const quoted = \"old\";",
+    "const regex = /[a-z]+\\\\d/g;",
+    "const nested = '{\"ok\":true}';",
+    "const template = `value: ${1 + 2}`;",
+    "const shell = `placeholder`;",
+    "const windows = \"C:\\\\temp\\\\old.txt\";",
+    "const unicode = \"A😀B\";",
+    ""
+  ].join("\n")
+  const f = fixture(before)
+  const replacements = [
+    [{ operation: "replace", start_line: 1, end_line: 1, content: ["const quoted = \"hello\";"] }],
+    [{ operation: "replace", start_line: 2, end_line: 2, content: ["const regex = /\\\\d+\\\\.(ts|tsx)$/g;"] }],
+    [{ operation: "replace", start_line: 3, end_line: 3, content: ["const nested = '{\"items\":[\"a\",\"b\"]}';"] }],
+    [{ operation: "replace", start_line: 4, end_line: 4, content: ["const template = `price: ${Math.max(1, 2)} ${`nested`} `;"] }],
+    [{ operation: "replace", start_line: 5, end_line: 5, content: ["#!/bin/sh", "cat <<'EOF'", "printf '%s\\\\n' \"${HOME}\"", "EOF"] }],
+    [{ operation: "replace", start_line: 6, end_line: 6, content: ["const windows = \"C:\\\\work\\\\new file.txt\";"] }],
+    [{ operation: "replace", start_line: 7, end_line: 7, content: ["const unicode = \"𠜎😀漢字\";"] }]
+  ]
+  const batch = replacements.flat()
+  const result = await f.edit(batch)
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), [
+    "const quoted = \"hello\";",
+    "const regex = /\\\\d+\\\\.(ts|tsx)$/g;",
+    "const nested = '{\"items\":[\"a\",\"b\"]}';",
+    "const template = `price: ${Math.max(1, 2)} ${`nested`} `;",
+    "#!/bin/sh",
+    "cat <<'EOF'",
+    "printf '%s\\\\n' \"${HOME}\"",
+    "EOF",
+    "const windows = \"C:\\\\work\\\\new file.txt\";",
+    "const unicode = \"𠜎😀漢字\";",
+    ""
+  ].join("\n"))
+  fs.writeFileSync(path.join(f.root, "panel.tsx"), f.text(), "utf8")
+  assert.deepEqual(
+    fs.readFileSync(path.join(f.root, "panel.tsx")),
+    Buffer.from(f.text(), "utf8")
+  )
+})
+
+test("malformed edit_lines structures and ambiguous repairs modify nothing", async () => {
+  const f = fixture("const value = \"old\";\n")
+  const hashValue = await contentHash(f.text())
+  const cases = [
+    { path: "panel.tsx", expected_hash: hashValue, edits: "[]" },
+    { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["unterminated\n"] }] },
+    { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace", start_line: "1", end_line: 1, content: ["x"] }] }
+  ]
+  for (const args of cases) {
+    const result = await f.tools.run({ name: "edit_lines", args })
+    assert.equal(result.failed, true)
+    assert.equal(f.text(), "const value = \"old\";\n")
+    assert.equal(f.transactions(), 0)
+  }
+})
+
 test("explicit null is refused instead of guessed as false or absent", async () => {
   const f = fixture("a\n")
   const hashValue = await contentHash(f.text())
