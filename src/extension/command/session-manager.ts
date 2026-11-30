@@ -1,0 +1,143 @@
+import * as os from "node:os"
+import * as path from "node:path"
+
+import type {
+  EngineExecutionRecord,
+ManagedCommandConfig,  ManagedCommandScope,
+  SessionId,
+  ShellSessionRecord,
+  ShellSessionSpec } from "../../common/managed-command-contract"
+
+import { type ChildProcessTransport,LinuxPersistentShellTransport } from "./child-process-transport"
+
+export interface ManagedSessionManagerOptions {
+  config: ManagedCommandConfig
+  transportFactory?: (
+    sessionId: SessionId,
+    cwd: string,
+    env: Readonly<Record<string, string>> | undefined,
+    shell?: string
+  ) => ChildProcessTransport
+}
+
+export class ManagedSessionManager {
+  private readonly sessions = new Map<SessionId, ShellSessionRecord>()
+  private readonly transports = new Map<SessionId, ChildProcessTransport>()
+  private readonly experimentalSessionIds = new Set<SessionId>()
+  private readonly config: ManagedCommandConfig
+  private readonly transportFactory: ManagedSessionManagerOptions["transportFactory"]
+
+  constructor(options: ManagedSessionManagerOptions) {
+    this.config = options.config
+    this.transportFactory = options.transportFactory
+  }
+
+  async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> {
+    const matching = await this.list(spec.scope)
+    if (!spec.allowExperimentalConcurrency && matching.length >= 1) {
+      const implicit = matching.find(session => session.state !== "closed")
+      if (implicit) return implicit
+    }
+    const limit = spec.allowExperimentalConcurrency
+      ? this.config.maxSessionsPerConversation
+      : this.config.maxSessionsPerProject
+    const effectiveCount = spec.allowExperimentalConcurrency
+      ? matching.filter(session => this.experimentalSessionIds.has(session.sessionId)).length
+      : matching.length
+    if (effectiveCount >= limit) throw new Error("Managed shell session limit reached")
+    const id = `session-${cryptoRandomId()}` as SessionId
+    const now = new Date().toISOString()
+    const cwd = spec.cwd ?? spec.scope.workspaceRoots[0] ?? os.tmpdir()
+    const record: ShellSessionRecord = {
+      sessionId: id,
+      scope: spec.scope,
+      cwd: path.resolve(cwd),
+      state: "initializing",
+      shell: spec.shell,
+      createdAt: now,
+      updatedAt: now
+    }
+    this.sessions.set(id, record)
+    if (spec.allowExperimentalConcurrency) this.experimentalSessionIds.add(id)
+    const factory = this.transportFactory ?? ((sessionId, sessionCwd, env, shell) =>
+      new LinuxPersistentShellTransport(sessionId, sessionCwd, env, shell))
+    try {
+      const transport = factory(id, record.cwd, spec.env, spec.shell)
+      this.transports.set(id, transport)
+      this.sessions.set(id, { ...record, state: "idle", updatedAt: new Date().toISOString() })
+    } catch (error) {
+      this.sessions.set(id, { ...record, state: "failed", updatedAt: new Date().toISOString() })
+      throw error
+    }
+    return this.sessions.get(id)!
+  }
+
+  async get(sessionId: SessionId): Promise<ShellSessionRecord | undefined> {
+    return this.sessions.get(sessionId)
+  }
+
+  async list(scope: ManagedCommandScope): Promise<ShellSessionRecord[]> {
+    return [...this.sessions.values()].filter(session =>
+      session.scope.projectId === scope.projectId &&
+      session.scope.conversationId === scope.conversationId &&
+      session.scope.ownerId === scope.ownerId &&
+      session.state !== "closed")
+  }
+
+  async reset(sessionId: SessionId): Promise<ShellSessionRecord> {
+    const record = this.sessions.get(sessionId)
+    if (!record) throw new Error(`Unknown session ${sessionId}`)
+    this.sessions.set(sessionId, { ...record, state: "resetting", updatedAt: new Date().toISOString() })
+    const transport = this.transports.get(sessionId)
+    await transport?.reset()
+    this.transports.delete(sessionId)
+    const reset: ShellSessionRecord = {
+      ...record,
+      cwd: record.cwd,
+      state: "idle",
+      activeExecutionId: undefined,
+      updatedAt: new Date().toISOString()
+    }
+    const factory = this.transportFactory ?? ((id, cwd, env, shell) =>
+      new LinuxPersistentShellTransport(id, cwd, env, shell))
+    this.transports.set(sessionId, factory(sessionId, reset.cwd, undefined, record.shell))
+    this.sessions.set(sessionId, reset)
+    return reset
+  }
+
+  async close(sessionId: SessionId, reason: "requested" | "conversation_closed" | "host_shutdown"): Promise<void> {
+    void reason
+    const record = this.sessions.get(sessionId)
+    if (!record) return
+    this.sessions.set(sessionId, { ...record, state: "closing", updatedAt: new Date().toISOString() })
+    await this.transports.get(sessionId)?.close()
+    this.transports.delete(sessionId)
+    this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
+  }
+
+  async cancelSession(): Promise<readonly EngineExecutionRecord[]> {
+    return []
+  }
+
+  transport(sessionId: SessionId): ChildProcessTransport | undefined {
+    return this.transports.get(sessionId)
+  }
+
+  update(sessionId: SessionId, patch: Partial<ShellSessionRecord>): ShellSessionRecord {
+    const current = this.sessions.get(sessionId)
+    if (!current) throw new Error(`Unknown session ${sessionId}`)
+    const updated = { ...current, ...patch, updatedAt: new Date().toISOString() }
+    this.sessions.set(sessionId, updated)
+    return updated
+  }
+}
+
+function cryptoRandomId(): string {
+  return `${process.pid.toString(36)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export const managedSessionKey = (scope: ManagedCommandScope, sessionId: SessionId): string =>
+  `${scope.projectId}:${scope.conversationId}:${scope.ownerId}:${sessionId}`
+
+export const managedSessionCaptureDir = (sessionId: SessionId): string =>
+  path.join(os.tmpdir(), "moriarty-managed-command", sessionId)

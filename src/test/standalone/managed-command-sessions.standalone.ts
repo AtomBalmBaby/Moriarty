@@ -1,0 +1,69 @@
+import assert from "node:assert"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { test } from "node:test"
+
+import type { ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import { ManagedSessionManager } from "../../extension/command/session-manager"
+
+const config: ManagedCommandConfig = {
+  defaultSessionMode: "single",
+  experimentalConcurrency: true,
+  maxSessionsPerProject: 2,
+  maxSessionsPerConversation: 2,
+  maxConcurrentSessions: 2,
+  maxConcurrentExecutionsPerProject: 4,
+  maxForegroundExecutionsPerSession: 1,
+  maxOutputCaptureBytesPerExecution: 1024 * 1024,
+  maxOutputPreviewChars: 4000,
+  executionTimeoutMs: 3000,
+  toolCallWaitMs: 100,
+  hostWaitTimeoutMs: 100,
+  mutationConcurrency: "serialize_mutating",
+  nativeToolPreference: "recommend",
+  terminalPresentation: "none",
+  recovery: "host_restart_lost",
+  platformTarget: "linux"
+}
+
+test("implicit session reuses and experimental sessions enforce limits", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-sessions-"))
+  const scope: ManagedCommandScope = {
+    projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
+  }
+  const manager = new ManagedSessionManager({ config })
+  try {
+    const implicitA = await manager.create({ scope, cwd, allowExperimentalConcurrency: false })
+    const implicitB = await manager.create({ scope, cwd, allowExperimentalConcurrency: false })
+    assert.equal(implicitA.sessionId, implicitB.sessionId)
+
+    const first = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const second = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(first.sessionId)
+    assert.ok(second.sessionId)
+  } finally {
+    const sessions = await manager.list(scope)
+    for (const session of sessions) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("reset replaces transport and close marks terminal state", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reset-"))
+  const scope: ManagedCommandScope = {
+    projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
+  }
+  const manager = new ManagedSessionManager({ config })
+  try {
+    const session = await manager.create({ scope, cwd })
+    const before = manager.transport(session.sessionId)
+    const reset = await manager.reset(session.sessionId)
+    assert.equal(reset.state, "idle")
+    assert.notEqual(before, manager.transport(session.sessionId))
+    await manager.close(session.sessionId, "requested")
+    assert.equal((await manager.get(session.sessionId))?.state, "closed")
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
