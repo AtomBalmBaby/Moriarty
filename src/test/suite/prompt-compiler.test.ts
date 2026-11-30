@@ -1,5 +1,5 @@
 import * as assert from "assert"
-import { promises as fs } from "fs"
+import { mkdtempSync, promises as fs,rmSync  } from "fs"
 import os from "os"
 import path from "path"
 import * as vscode from "vscode"
@@ -87,15 +87,20 @@ const roleProvider = {
   type: "intent" as const
 }
 
-const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string, unknown> = { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider }) => ({
-  extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-  globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-prompt-compiler-global")),
-  storageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-prompt-compiler-storage")),
-  globalState: { get: (key: string) => globals[key], update: async () => undefined },
-  workspaceState: { get: () => undefined, update: async () => undefined },
-  subscriptions: [],
-  ...extra
-}) as unknown as vscode.ExtensionContext
+const promptStorageRoots = new Set<string>()
+const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string, unknown> = { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider }) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moriarty-prompt-compiler-"))
+  promptStorageRoots.add(root)
+  return ({
+    extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+    globalStorageUri: vscode.Uri.file(path.join(root, "global")),
+    storageUri: vscode.Uri.file(path.join(root, "storage")),
+    globalState: { get: (key: string) => globals[key], update: async () => undefined },
+    workspaceState: { get: () => undefined, update: async () => undefined },
+    subscriptions: [],
+    ...extra
+  }) as unknown as vscode.ExtensionContext
+}
 
 const SETTING_KEYS = [
   FEEDBACK_ENABLED_KEY,
@@ -132,7 +137,11 @@ suite("Prompt Compiler and Feedback", () => {
     providerRegistry.register("scripted-role-model", { id: "scripted-role-model", create: () => model })
   })
 
-  teardown(resetSettings)
+  teardown(async () => {
+    await resetSettings()
+    for (const root of promptStorageRoots) rmSync(root, { recursive: true, force: true })
+    promptStorageRoots.clear()
+  })
 
   test("the compiler is a disabled capability by default and never calls a provider then", async () => {
     const chat = new Chat(new GenerationTracker(), undefined, makeContext(), makeBridge(), undefined)

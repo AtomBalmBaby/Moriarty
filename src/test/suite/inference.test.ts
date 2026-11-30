@@ -3,6 +3,7 @@
  * speaking different dialects: the same consumer code runs against each.
  */
 import * as assert from "assert"
+import { mkdtempSync, rmSync } from "fs"
 import * as http from "http"
 import { AddressInfo } from "net"
 import * as os from "os"
@@ -191,10 +192,21 @@ const fakeChatConfig: TwinnyProvider = {
 }
 
 const generations = new GenerationTracker()
+const storageRoots = new Set<string>()
+
+const contextStorageUris = (prefix: string) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), prefix))
+  storageRoots.add(root)
+  return {
+    globalStorageUri: vscode.Uri.file(path.join(root, "global")),
+    storageUri: vscode.Uri.file(path.join(root, "storage"))
+  }
+}
 
 const stubBridge = () => {
   const emitted: { type: string; data: unknown }[] = []
   const bridge = {
+    handle: () => undefined,
     emit: (type: string, data: unknown) => emitted.push({ type, data })
   } as unknown as ExtensionBridge
   return { bridge, emitted }
@@ -203,8 +215,7 @@ const stubBridge = () => {
 const contextWith = (active: Record<string, TwinnyProvider>) =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-    globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-global")),
-    storageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-storage")),
+    ...contextStorageUris("moriarty-inference-global-"),
     globalState: {
       get: (key: string) => active[key],
       update: async () => undefined
@@ -216,8 +227,7 @@ const contextWith = (active: Record<string, TwinnyProvider>) =>
 const chatContext = () =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-    globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-chat-global")),
-    storageUri: vscode.Uri.file(path.join(os.tmpdir(), "moriarty-inference-chat-storage")),
+    ...contextStorageUris("moriarty-inference-chat-"),
     globalState: {
       get: (key: string) => (key === ACTIVE_CHAT_PROVIDER_STORAGE_KEY ? fakeChatConfig : undefined),
       update: async () => undefined
@@ -242,6 +252,8 @@ suite("Inference layer", function () {
   teardown(async () => {
     while (servers.length) await servers.pop()!.close()
     providerRegistry.unregister("fake-chat")
+    for (const root of storageRoots) rmSync(root, { recursive: true, force: true })
+    storageRoots.clear()
   })
 
   suiteTeardown(async () => {
