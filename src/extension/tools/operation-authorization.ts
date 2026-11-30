@@ -30,7 +30,9 @@ export interface GitPrepareRequest { kind: "prepare_commit"; absolute: string; p
 export interface GitCommitRequest { kind: "commit"; absolute: string; operationId: string }
 /** Stage 5's push request, in its own shape. A commit approval never covers a push, and a push approval never covers force: what the call left unnamed stays empty here rather than being guessed later. */
 export interface GitPushRequest { kind: "push"; absolute: string; operationId?: string; remote: string; branch: string; force: false }
-export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest
+export interface GitCreateBranchRequest { kind: "create_branch"; absolute: string; branch: string }
+export interface GitSwitchBranchRequest { kind: "switch_branch"; absolute: string; branch: string }
+export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest
 
 /** What the host decided for one call before it runs - from the settings and the task restriction, never from what a model wrote. `publishes` is what an ordinary commit request does; `git/policy.ts` derives it. */
 export interface GitHostCallDecision {
@@ -68,6 +70,13 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
     return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(args, absolute)] : [{ kind: "commit", absolute, operationId }]
   }
   if (operation === "push") return [pushRequestFromCall(args, absolute)]
+  if (operation === "create_branch" || operation === "switch_branch") {
+    const branch = typeof args.branch === "string" ? args.branch.trim() : ""
+    if (branch === "") return []
+    return [operation === "create_branch"
+      ? { kind: "create_branch", absolute, branch }
+      : { kind: "switch_branch", absolute, branch }]
+  }
   return []
 }
 /** A push request as the call named it. The destination is what the effective config decides at execution time, so a part the call did not name stays empty here instead of being guessed. */
@@ -126,6 +135,8 @@ const matches = (approved: Approved, given: AuthorizedRequest): boolean => {
       if (approvedPush.remote !== givenPush.remote || approvedPush.branch !== givenPush.branch) return false
       return approvedPush.operationId === givenPush.operationId
     }
+    if (approvedRequest.kind === "create_branch" || approvedRequest.kind === "switch_branch")
+      return (approvedRequest as GitCreateBranchRequest | GitSwitchBranchRequest).branch === (givenRequest as GitCreateBranchRequest | GitSwitchBranchRequest).branch
     return (approvedRequest as GitCommitRequest).operationId === (givenRequest as GitCommitRequest).operationId
   }
   return (approved.request as WriteRequest).operation === (given as WriteRequest).operation

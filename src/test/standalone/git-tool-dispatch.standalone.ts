@@ -163,6 +163,34 @@ test("git status reports repository state", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
+test("native branch create and switch preserve worktree safeguards", async () => {
+  const home = projectHome("git-dispatch-branches-")
+  await withRepository({ "a.ts": "one\n" }, async ({ root, write }) => {
+    const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } })
+    const created = await tools.run({ name: "git", args: { operation: "create_branch", branch: "maintenance/test" } })
+    assert.ok(!created.failed, created.output)
+    const createReading = JSON.parse(created.output) as { kind: string; branch: string }
+    assert.equal(createReading.kind, "git_branch_created")
+    assert.equal(createReading.branch, "maintenance/test")
+    assert.equal(gitRunIn(root, ["branch", "--show-current"]).trim(), "master")
+
+    write("a.ts", "dirty work\n")
+    const blocked = await tools.run({ name: "git", args: { operation: "switch_branch", branch: "maintenance/test" } })
+    assert.ok(blocked.failed, blocked.output)
+    assert.match(blocked.output, /not clean|worktree/i)
+
+    fs.writeFileSync(path.join(root, "a.ts"), "one\n")
+    gitRunIn(root, ["checkout", "--", "a.ts"])
+    const switched = await tools.run({ name: "git", args: { operation: "switch_branch", branch: "maintenance/test" } })
+    assert.ok(!switched.failed, switched.output)
+    const switchReading = JSON.parse(switched.output) as { kind: string; branch: string }
+    assert.equal(switchReading.kind, "git_branch_switched")
+    assert.equal(switchReading.branch, "maintenance/test")
+    assert.equal(gitRunIn(root, ["branch", "--show-current"]).trim(), "maintenance/test")
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
 
 test("git inspect changes separates staged unstaged and untracked", async () => {
   const home = projectHome("git-dispatch-inspect-")
@@ -793,7 +821,12 @@ test("a plain commit stays local when the settings say so, and no send is attemp
     const tools = toolsFor(view, { configSource: source, baselines, ownership, conversationId: "conversation-plain-commit", hostKey: HOST, access: preflight, decision: decide, policy: { approve: async (request) => { asked.push(request.kind); return false } } }, { gitCallDecision: decide })
     const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })
     assert.ok(!prepared.failed, prepared.output)
-    const operationId = (JSON.parse(prepared.output) as { operationId: string }).operationId
+    const visible = JSON.parse(prepared.output) as { operationId: string; selectedFiles: string[]; basis?: string; entries?: unknown[] }
+    const operationId = visible.operationId
+    assert.deepEqual(visible.selectedFiles, ["a.ts"])
+    assert.equal(visible.basis, undefined, "private scratch and detailed basis stay out of the model-visible payload")
+    assert.equal(visible.entries, undefined, "unchanged and selected inventories stay out of the model-visible payload")
+    assert.ok(typeof prepared.rawOutput === "string" && prepared.rawOutput.includes("basis"), "authoritative evidence remains available in rawOutput")
     const committed = JSON.parse((await tools.run({ name: "git", args: { operation: "commit", operationId } })).output) as { kind: string; state: string; publish?: unknown }
     assert.equal(committed.kind, "git_commit")
     assert.equal(committed.state, "succeeded", "the commit the settings allowed ran")

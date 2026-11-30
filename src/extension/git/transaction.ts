@@ -93,6 +93,8 @@ export interface GitCommitRecord {
   headBefore: string | null
   branchBefore: string | null
   realIndexDigest: string
+  /** Exact copy of the user's real index at preparation, replayed atomically after a successful local commit. */
+  realIndexSnapshot: string
   entries: StagedEntry[]
   selectedDiffSha256: string
   alternateTree: string
