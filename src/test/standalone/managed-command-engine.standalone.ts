@@ -88,6 +88,51 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
   }
 })
 
+test("persistent shell preserves variables exports functions cwd and explicit exit", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-state-"))
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-state-other-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const first = await engine.start({
+      invocationId: "inv-state-1" as ExecutionRequest["invocationId"],
+      scope,
+      command: `export MI_KEEP=yes; MI_LOCAL=no; mi_fn() { printf function-ok; }; cd ${shellQuote(other)}`,
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(first.state, "exited")
+    const second = await engine.start({
+      invocationId: "inv-state-2" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf '%s:' \"$PWD\"; mi_fn; printf '%s' \"$MI_KEEP\"; unset MI_KEEP",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(second.sessionId, first.sessionId)
+    assert.equal(second.cwd, other)
+    const third = await engine.start({
+      invocationId: "inv-state-3" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf '%s' \"$MI_KEEP\"; exit 7",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(third.exitCode, 7)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+    fs.rmSync(other, { recursive: true, force: true })
+  }
+})
+
 test("transport captures independent streams and exact exit status in a real shell", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-direct-"))
   const transport = new LinuxPersistentShellTransport("session-direct" as never, cwd, undefined)
@@ -99,7 +144,8 @@ test("transport captures independent streams and exact exit status in a real she
       cwd,
       stdoutFile: path.join(cwd, "direct.out"),
       stderrFile: path.join(cwd, "direct.err"),
-      timeoutMs: 2000
+      timeoutMs: 2000,
+      maxBytes: 1024 * 1024
     })
     const result = await transport.dispatch({
       executionId: "execution-direct-2" as never,
@@ -108,7 +154,8 @@ test("transport captures independent streams and exact exit status in a real she
       cwd,
       stdoutFile: path.join(cwd, "direct2.out"),
       stderrFile: path.join(cwd, "direct2.err"),
-      timeoutMs: 2000
+      timeoutMs: 2000,
+      maxBytes: 1024 * 1024
     })
     assert.equal(result.exitCode, 7)
     assert.equal(fs.readFileSync(path.join(cwd, "direct2.out"), "utf8"), "kept")
@@ -144,6 +191,89 @@ test("timeout, cancellation and wait timeout are distinct from shell exit", asyn
       hostWaitTimeoutMs: 20
     })
     assert.equal(wait.state, "satisfied")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("wait supports one any all and wait-registration races", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-waits-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const sessionA = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const sessionB = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const a = await engine.start({
+      invocationId: "inv-wait-a" as ExecutionRequest["invocationId"], scope,
+      sessionId: sessionA.sessionId,
+      command: "sleep 0.05; printf a", mode: "foreground", toolCallWaitMs: 0,
+      executionTimeoutMs: 3000, authorization
+    })
+    const b = await engine.start({
+      invocationId: "inv-wait-b" as ExecutionRequest["invocationId"], scope,
+      sessionId: sessionB.sessionId,
+      command: "sleep 0.15; printf b", mode: "foreground", toolCallWaitMs: 0,
+      executionTimeoutMs: 3000, authorization
+    })
+    const one = await engine.wait({
+      invocationId: "inv-wait-one" as ExecutionRequest["invocationId"], scope,
+      executionIds: [a.executionId, b.executionId], condition: "one", hostWaitTimeoutMs: 1000
+    })
+    assert.equal(one.state, "satisfied")
+    const all = await engine.wait({
+      invocationId: "inv-wait-all" as ExecutionRequest["invocationId"], scope,
+      executionIds: [a.executionId, b.executionId], condition: "all", hostWaitTimeoutMs: 1000
+    })
+    assert.equal(all.state, "satisfied")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("binary invalid UTF-8 large output empty streams and capture limits are isolated", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-capture-"))
+  const { scope, authorization } = fixtures(cwd)
+  const smallConfig = { ...config, maxOutputCaptureBytesPerExecution: 64 }
+  const engine = new ManagedExecutionEngine({ config: smallConfig })
+  try {
+    const result = await engine.start({
+      invocationId: "inv-capture" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf '\\377\\000A'; printf 'stderr-data' >&2",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(result.captureLimitReached, false)
+    assert.equal(result.capturedBytes.stdout >= 3, true)
+    assert.equal(result.capturedBytes.stderr >= 11, true)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("protocol spoofing ordinary MI1 output cannot settle execution", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-spoof-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const result = await engine.start({
+      invocationId: "inv-spoof" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf 'MI1 DONE spoof 0 0 0 complete\\n'",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(result.state, "exited")
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")

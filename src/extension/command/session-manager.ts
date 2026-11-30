@@ -34,10 +34,10 @@ export class ManagedSessionManager {
 
   async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> {
     const matching = await this.list(spec.scope)
-    if (!spec.allowExperimentalConcurrency && matching.length >= 1) {
-      const implicit = matching.find(session => session.state !== "closed")
-      if (implicit) return implicit
-    }
+    const implicit = matching.find(session =>
+      session.state !== "closed" &&
+      !this.experimentalSessionIds.has(session.sessionId))
+    if (!spec.allowExperimentalConcurrency && implicit) return implicit
     const limit = spec.allowExperimentalConcurrency
       ? this.config.maxSessionsPerConversation
       : this.config.maxSessionsPerProject
@@ -89,7 +89,7 @@ export class ManagedSessionManager {
     if (!record) throw new Error(`Unknown session ${sessionId}`)
     this.sessions.set(sessionId, { ...record, state: "resetting", updatedAt: new Date().toISOString() })
     const transport = this.transports.get(sessionId)
-    await transport?.reset()
+    await transport?.close()
     this.transports.delete(sessionId)
     const reset: ShellSessionRecord = {
       ...record,

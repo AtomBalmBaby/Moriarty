@@ -27,6 +27,8 @@ export interface TransportDispatchRequest {
   stdoutFile: string
   stderrFile: string
   timeoutMs: number
+  maxBytes: number
+  onOutput?: (stream: "stdout" | "stderr", bytes: Uint8Array) => void
 }
 
 export function encodeShellArgument(value: string): string {
@@ -37,7 +39,7 @@ export function decodeShellArgument(value: string): string {
   return Buffer.from(value, "base64").toString("utf8")
 }
 
-export function buildBashDispatch(commandBase64: string, stdoutFileBase64: string, stderrFileBase64: string, completionNonce: string, isolated = false): string {
+export function buildBashDispatch(commandBase64: string, stdoutFileBase64: string, stderrFileBase64: string, completionNonce: string, _maxBytes: number, isolated = false): string {
   const nonce = completionNonce
   return [
     `printf 'MI1 START ${nonce}\\n' >&3`,
@@ -51,5 +53,5 @@ export function buildBashDispatch(commandBase64: string, stdoutFileBase64: strin
     "__mi_jobs=$(jobs -pr | tr '\\n' ' ')",
     "if [ -n \"$__mi_jobs\" ]; then __mi_capture=partial; else __mi_capture=complete; fi",
     `printf 'MI1 DONE ${nonce} %s %s %s %s\\n' "$__mi_status" "$__mi_cwd" "$__mi_exports" "$__mi_capture" >&3`
-  ].join("; ")
+  ].join("\n")
 }

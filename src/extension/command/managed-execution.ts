@@ -12,6 +12,7 @@ import type {
   ExecutionWaitRequest,
   ExecutionWaitResult,
   ManagedCommandConfig,
+  ManagedCommandScope,
   OutputChunk,
   SessionId} from "../../common/managed-command-contract"
 import type { ExecutionState, TerminationReason } from "../../common/types"
@@ -47,6 +48,13 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   async start(request: ExecutionRequest): Promise<EngineExecutionRecord> {
     const acceptedAt = new Date()
     const session = await this.resolveSession(request)
+    if (session.scope.projectId !== request.scope.projectId ||
+        session.scope.conversationId !== request.scope.conversationId ||
+        session.scope.ownerId !== request.scope.ownerId ||
+        session.scope.securityContextId !== request.scope.securityContextId ||
+        !session.scope.workspaceRoots.every(root => request.scope.workspaceRoots.includes(root))) {
+      throw new Error("Execution scope does not match selected session")
+    }
     const executionId = `execution-${cryptoId()}` as ExecutionId
     const cwd = request.cwd ? path.resolve(request.cwd) : session.cwd
     const record: EngineExecutionRecord = {
@@ -64,6 +72,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       capturedBytes: { stdout: 0, stderr: 0, terminal: 0 }
     }
     this.registry.accept(record)
+    const sessionBefore = await this.sessions.get(session.sessionId)
+    if (sessionBefore?.activeExecutionId) throw new Error(`Session ${session.sessionId} already has an active execution`)
     this.sessions.update(session.sessionId, { activeExecutionId: executionId, state: "running" })
     this.emitLifecycle(record, "accepted")
     this.emitLifecycle(record, "queued")
@@ -100,19 +110,39 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       cwd,
       stdoutFile,
       stderrFile,
-      timeoutMs
+      timeoutMs,
+      maxBytes: this.config.maxOutputCaptureBytesPerExecution,
+      onOutput: (stream, bytes) => {
+        const offset = stream === "stdout"
+          ? this.registry.get(executionId)?.capturedBytes.stdout ?? 0
+          : this.registry.get(executionId)?.capturedBytes.stderr ?? 0
+        const chunk: OutputChunk = {
+          executionId,
+          sessionId: session.sessionId,
+          stream,
+          sequence: this.nextChunkSequence(executionId, stream),
+          byteOffset: offset,
+          byteLength: bytes.length,
+          bytes,
+          receivedAt: new Date().toISOString()
+        }
+        this.registry.appendChunk(chunk)
+        this.registry.update(executionId, {
+          capturedBytes: {
+            stdout: stream === "stdout" ? offset + bytes.length : this.registry.get(executionId)?.capturedBytes.stdout ?? 0,
+            stderr: stream === "stderr" ? offset + bytes.length : this.registry.get(executionId)?.capturedBytes.stderr ?? 0,
+            terminal: 0
+          }
+        })
+        this.emitOutputLifecycle(executionId, session.sessionId, request.scope, chunk)
+      }
     })
 
     void completionPromise.then(async completion => {
-      await new Promise(resolve => setTimeout(resolve, 20))
-      const stdoutBytes = completion.stdoutSnapshot
-        ? Buffer.from(completion.stdoutSnapshot)
-        : this.readCapturedFileAfterFlush(completion.stdoutFile)
-      const stderrBytes = completion.stderrSnapshot
-        ? Buffer.from(completion.stderrSnapshot)
-        : this.readCapturedFileAfterFlush(completion.stderrFile)
-      this.emitCapturedChunks(record, "stdout", stdoutBytes, stdoutFile)
-      this.emitCapturedChunks(record, "stderr", stderrBytes, stderrFile)
+      await new Promise(resolve => setImmediate(resolve))
+      const recordBefore = this.registry.get(executionId)!
+      const stdoutBytes = recordBefore.capturedBytes.stdout
+      const stderrBytes = recordBefore.capturedBytes.stderr
       const state: ExecutionState =
         completion.terminationReason === "timeout" ? "timed_out" :
         completion.terminationReason === "cancel" ? "cancelled" :
@@ -127,11 +157,11 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         signal: completion.signal,
         terminationReason: completion.terminationReason as TerminationReason,
         capturedComplete: completion.capturedComplete,
-        captureLimitReached: stdoutBytes.length > this.config.maxOutputCaptureBytesPerExecution ||
-          stderrBytes.length > this.config.maxOutputCaptureBytesPerExecution,
+        captureLimitReached: stdoutBytes >= this.config.maxOutputCaptureBytesPerExecution ||
+          stderrBytes >= this.config.maxOutputCaptureBytesPerExecution,
         capturedBytes: {
-          stdout: stdoutBytes.length,
-          stderr: stderrBytes.length,
+          stdout: stdoutBytes,
+          stderr: stderrBytes,
           terminal: 0
         }
       })
@@ -177,10 +207,17 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   private async resolveSession(request: ExecutionRequest): Promise<{
     sessionId: SessionId
     cwd: string
+    scope: ManagedCommandScope
   }> {
     if (request.sessionId) {
       const record = await this.sessions.get(request.sessionId)
       if (!record) throw new Error(`Unknown session ${request.sessionId}`)
+      if (record.scope.projectId !== request.scope.projectId ||
+          record.scope.conversationId !== request.scope.conversationId ||
+          record.scope.ownerId !== request.scope.ownerId ||
+          record.scope.securityContextId !== request.scope.securityContextId) {
+        throw new Error("Selected session is outside execution scope")
+      }
       if (record.state === "closed" || record.state === "failed") throw new Error(`Session ${request.sessionId} is unavailable`)
       return record
     }
@@ -188,7 +225,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       scope: request.scope,
       cwd: request.cwd,
       env: request.env,
-      allowExperimentalConcurrency: this.config.experimentalConcurrency
+      allowExperimentalConcurrency: false
     })
     return record
   }
@@ -205,48 +242,6 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     limit?: number
   ): Promise<EngineOutputPage> {
     await new Promise(resolve => setImmediate(resolve))
-    const record = this.registry.get(executionId)
-    if (record) {
-      const captureDir = managedSessionCaptureDir(record.sessionId)
-      const stdoutFile = path.join(captureDir, `${executionId}.stdout`)
-      const stderrFile = path.join(captureDir, `${executionId}.stderr`)
-      const stdout = this.readCapturedFileAfterFlush(stdoutFile)
-      const stderr = this.readCapturedFileAfterFlush(stderrFile)
-      const existing = this.registry.read(executionId, undefined, undefined).chunks
-      if (stdout.length > 0 && !existing.some(chunk => chunk.stream === "stdout")) {
-        this.registry.appendChunk({
-          executionId,
-          sessionId: record.sessionId,
-          stream: "stdout",
-          sequence: this.nextChunkSequence(executionId, "stdout"),
-          byteOffset: 0,
-          byteLength: stdout.length,
-          bytes: new Uint8Array(stdout),
-          receivedAt: new Date().toISOString()
-        })
-      }
-      if (stderr.length > 0 && !existing.some(chunk => chunk.stream === "stderr")) {
-        this.registry.appendChunk({
-          executionId,
-          sessionId: record.sessionId,
-          stream: "stderr",
-          sequence: this.nextChunkSequence(executionId, "stderr"),
-          byteOffset: 0,
-          byteLength: stderr.length,
-          bytes: new Uint8Array(stderr),
-          receivedAt: new Date().toISOString()
-        })
-      }
-      if (stdout.length > 0 || stderr.length > 0) {
-        this.registry.update(executionId, {
-          capturedBytes: {
-            stdout: stdout.length,
-            stderr: stderr.length,
-            terminal: 0
-          }
-        })
-      }
-    }
     return this.registry.read(executionId, cursor, limit)
   }
 
@@ -371,6 +366,24 @@ export class ManagedExecutionEngine implements ExecutionEngine {
 
   registryRecordsForBatch(batchId: import("../../common/managed-command-contract").BatchId): readonly EngineExecutionRecord[] {
     return this.registryRecords().filter(record => record.batchId === batchId)
+  }
+
+  private emitOutputLifecycle(
+    executionId: ExecutionId,
+    sessionId: SessionId,
+    scope: ManagedCommandScope,
+    chunk: OutputChunk
+  ): void {
+    const event: ExecutionLifecycleEvent = {
+      executionId,
+      sessionId,
+      scope,
+      sequence: this.registry.nextEventSequence(executionId),
+      type: "output",
+      at: new Date().toISOString(),
+      chunk
+    }
+    this.registry.emit(event)
   }
 
   private emitLifecycle(record: EngineExecutionRecord, type: ExecutionLifecycleEvent["type"]): void {

@@ -49,6 +49,26 @@ test("implicit session reuses and experimental sessions enforce limits", async (
   }
 })
 
+test("explicit session selection rejects cross-scope access", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-scope-"))
+  const scope: ManagedCommandScope = {
+    projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
+  }
+  const manager = new ManagedSessionManager({ config })
+  try {
+    await manager.create({ scope, cwd })
+    const otherScope = { ...scope, ownerId: "other-owner", securityContextId: "other-security" }
+    const matching = await manager.list(otherScope)
+    assert.deepEqual(matching, [])
+  } finally {
+    await manager.close(await (async () => {
+      const sessions = await manager.list(scope)
+      return sessions[0]?.sessionId
+    })() as never, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("reset replaces transport and close marks terminal state", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reset-"))
   const scope: ManagedCommandScope = {

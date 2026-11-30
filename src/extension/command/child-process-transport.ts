@@ -26,6 +26,9 @@ interface PendingDispatch {
   timeout: NodeJS.Timeout
   hostTerminationReason?: "cancel" | "timeout"
   completion?: TransportCompletion
+  stdoutOffset: number
+  stderrOffset: number
+  watchStarted: boolean
 }
 
 export class LinuxPersistentShellTransport implements ChildProcessTransport {
@@ -53,6 +56,9 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       detached: true
     })
     this.pid = this.child.pid ?? 0
+    this.child.stdin?.on("error", error => {
+      if ((error as NodeJS.ErrnoException).code === "EPIPE") this.onShellExit()
+    })
     this.control = this.child.stdio[3] as NodeJS.ReadableStream
     this.control.on("data", chunk => this.onControl(chunk))
     this.child.on("exit", () => this.onShellExit())
@@ -144,6 +150,37 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
   }
 
+  private startOutputWatcher(pending: PendingDispatch): void {
+    const pump = () => {
+      if (pending.settled) return
+      for (const stream of ["stdout", "stderr"] as const) {
+        const file = stream === "stdout" ? pending.request.stdoutFile : pending.request.stderrFile
+        let offset = stream === "stdout" ? pending.stdoutOffset : pending.stderrOffset
+        try {
+          const fd = fs.openSync(file, "r")
+          const stat = fs.fstatSync(fd)
+          if (stat.size > offset) {
+            const remaining = pending.request.maxBytes - offset
+            if (remaining > 0) {
+              const length = Math.min(stat.size - offset, remaining)
+              const bytes = Buffer.alloc(length)
+              fs.readSync(fd, bytes, 0, length, offset)
+              pending.request.onOutput?.(stream, bytes)
+              offset += length
+              if (stream === "stdout") pending.stdoutOffset = offset
+              else pending.stderrOffset = offset
+            }
+          }
+          fs.closeSync(fd)
+        } catch {
+          // File may not exist between dispatch and shell redirection setup.
+        }
+      }
+      setTimeout(pump, 10)
+    }
+    pump()
+  }
+
   dispatch(request: TransportDispatchRequest): Promise<TransportCompletion> {
     if (this.closed) return Promise.resolve(this.readLostCompletion(request))
     if (this.pending) return Promise.reject(new Error(`Session ${this.sessionId} already has an active execution`))
@@ -158,14 +195,23 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         request,
         resolve,
         settled: false,
-        timeout: setTimeout(() => this.onTimeout(pending), request.timeoutMs)
+        timeout: setTimeout(() => this.onTimeout(pending), request.timeoutMs),
+        stdoutOffset: 0,
+        stderrOffset: 0,
+        watchStarted: true
       }
       this.pending = pending
-      const command = encodeShellArgument(request.command)
+      this.startOutputWatcher(pending)
       const stdout = encodeShellArgument(request.stdoutFile)
       const stderr = encodeShellArgument(request.stderrFile)
+      const replay = [
+        this.cwdState ? `builtin cd -- "$(printf %s ${encodeShellArgument(this.cwdState)} | base64 --decode)" >/dev/null 2>&1` : "",
+        this.exportsState ? `eval "$(printf %s ${encodeShellArgument(this.exportsState)} | base64 --decode)"` : ""
+      ].filter(Boolean).join("; ")
+      const replayCommand = replay ? `${replay}; ${request.command}` : request.command
+      const replayEncoded = encodeShellArgument(replayCommand)
       const isolated = /(?:^|[;&|]\s*)(?:exit(?:\s|$)|exec(?:\s|$))/m.test(request.command)
-      const shellLine = buildBashDispatch(command, stdout, stderr, nonce, isolated)
+      const shellLine = buildBashDispatch(replayEncoded, stdout, stderr, nonce, request.maxBytes, isolated)
       const stdin = this.child.stdin
       if (!stdin) {
         pending.settled = true
@@ -187,22 +233,21 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     const pending = this.pending
     pending.hostTerminationReason = reason
     clearTimeout(pending.timeout)
-    if (!pending.settled) {
-      pending.settled = true
-      const immediate: TransportCompletion = {
-        terminationReason: reason,
-        cwd: pending.request.cwd,
-        exportedShellState: "",
-        capturedComplete: "partial",
-        stdoutFile: pending.request.stdoutFile,
-        stderrFile: pending.request.stderrFile,
-        stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
-        stderrBytes: this.safeFileSize(pending.request.stderrFile)
-      }
-      pending.resolve(immediate)
-      this.pending = undefined
-    }
     await this.killOwnedDescendants()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    pending.settled = true
+    const completion: TransportCompletion = {
+      terminationReason: reason,
+      cwd: pending.request.cwd,
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: pending.request.stdoutFile,
+      stderrFile: pending.request.stderrFile,
+      stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
+      stderrBytes: this.safeFileSize(pending.request.stderrFile)
+    }
+    pending.resolve(completion)
+    this.pending = undefined
     return {
       terminationReason: reason,
       cwd: pending.request.cwd,
