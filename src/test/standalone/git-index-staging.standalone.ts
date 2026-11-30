@@ -327,6 +327,6 @@ test("successful commit reconciliation preserves partial staging without rewriti
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
     assert.equal(realIndex(repo).equals(before), true)
     assert.equal(git(repo, ["show", "--format=", "HEAD:other.ts"]), "other staged by user\n")
-    assert.match(git(repo, ["status", "--porcelain"]), /M  other\.ts/)
+    assert.match(git(repo, ["status", "--porcelain"]), /M {2}other\.ts/)
   })
 })
