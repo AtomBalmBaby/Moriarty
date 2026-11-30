@@ -160,6 +160,7 @@ export class BaseProvider {
   }
 
   public registerWebView(webView: vscode.Webview) {
+    if (this.webView === webView) return
     this.dispose()
     this.webView = webView
     this.bridge = new ExtensionBridge(webView)

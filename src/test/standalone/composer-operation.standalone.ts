@@ -14,6 +14,7 @@ import {
   ComposerOperationPhase,
   continuablePausedIndex,
   isPausedReply,
+  loadingOperationLifecycle,
   reduceComposerOperation,
   resumePausedReply,
   stopPausedReply
@@ -82,6 +83,15 @@ test("a reply message alone never returns the composer to Send", () => {
   // Per-request replies are not operation events, so they cannot change the phase.
   const phase = reduceComposerOperation("running", { type: "started" })
   assert.equal(composerIsBusy(phase), true)
+})
+
+test("a loading event without an operation id preserves the active operation start", () => {
+  const preserved = loadingOperationLifecycle("op-1", 1000, undefined, 9000)
+  assert.deepEqual(preserved, { operationId: "op-1", startedAtMs: 1000, isNewOperation: false })
+  const repeated = loadingOperationLifecycle("op-1", 1000, "op-1", 12_000)
+  assert.deepEqual(repeated, { operationId: "op-1", startedAtMs: 1000, isNewOperation: false })
+  const replacement = loadingOperationLifecycle("op-1", 1000, "op-2", 15_000)
+  assert.deepEqual(replacement, { operationId: "op-2", startedAtMs: 15_000, isNewOperation: true })
 })
 
 const pausedReply = (): ChatCompletionMessage[] => [

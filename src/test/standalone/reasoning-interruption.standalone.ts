@@ -136,6 +136,7 @@ test("prefill and tool-call/response activity never dispatch a reasoning interru
   assert.equal(monitor.metrics().dispatched, false)
 })
 
+
 test("a mocked stream is resent with accumulated reasoning and the configurable prompt", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-reasoning-interruption-"))
   fs.writeFileSync(path.join(root, "keep.txt"), "keep\n")

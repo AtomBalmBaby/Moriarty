@@ -99,6 +99,9 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
   const chat = source("src/webview/chat.tsx")
   const hook = source("src/webview/hooks/useViewportAnchor.ts")
   const css = source("src/webview/styles/chat.module.css")
+  const base = source("src/extension/webview/base.ts")
+  const sidebar = source("src/extension/webview/sidebar.ts")
+  const conversationHistory = source("src/webview/hooks/useConversationHistory.ts")
 
   assert.match(chat, /initialTopMostItemIndex=\{Math\.max\(0, rows\.length - 1\)\}/)
   assert.match(chat, /chatOptionsEmpty/)
@@ -108,7 +111,11 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
   assert.match(hook, /behavior: "auto"/)
   assert.match(hook, /top: Infinity/)
   assert.match(hook, /liveRect\.bottom/)
+  assert.match(hook, /lastScrollKeyRef/)
   assert.match(css, /\.chatOptionsEmpty/)
+  assert.match(base, /if \(this\.webView === webView\) return/)
+  assert.match(sidebar, /if \(this\.webView === webView\) return/)
+  assert.match(conversationHistory, /setConversation\(active\)/)
   assert.doesNotMatch(hook, /scrollBehavior\(prefersReducedMotion\(\)\)/)
 })
 

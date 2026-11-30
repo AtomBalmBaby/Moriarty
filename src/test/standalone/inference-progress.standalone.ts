@@ -121,6 +121,19 @@ test("unchanged inference snapshots share one UI signature", () => {
   assert.notEqual(inferenceProgressSignature(first), inferenceProgressSignature(changed))
 })
 
+test("derived elapsed timestamps do not change the unchanged-snapshot signature", () => {
+  const tracker = new InferenceProgressTracker({ requestId: "signature-clock" }, () => 1000)
+  tracker.setPhase("thinking")
+  const first = tracker.snapshot()
+  const copyWithElapsed = {
+    ...first,
+    startedAtMs: first.startedAtMs,
+    elapsedMs: 3000,
+    endedAtMs: first.endedAtMs
+  }
+  assert.equal(inferenceProgressSignature(first), inferenceProgressSignature(copyWithElapsed))
+})
+
 test("Strata-compatible streaming asks for structured prompt progress", () => {
   const provider: TwinnyProvider = {
     id: "strata-test",

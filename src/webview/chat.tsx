@@ -56,6 +56,7 @@ import {
   ComposerOperationEvent,
   ComposerOperationPhase,
   isPausedReply,
+  loadingOperationLifecycle,
   reduceComposerOperation,
   resumePausedReply,
   stopPausedReply
@@ -636,21 +637,26 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   useServerEvent(EVENT_NAME.twinnyOnLoading, (turn) => {
     if (typeof turn === "object" && turn.operationId && closedOperationsRef.current.has(turn.operationId)) return
-    const operationId = typeof turn === "object" ? turn.operationId : undefined
-    // A continuation of the same operation keeps its reasoning; a new operation starts with none.
-    if (operationId === undefined || operationId !== activeOperationIdRef.current) reasoningRounds.clear()
-    setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
-    const sameOperation = operationId !== undefined && operationId === activeOperationIdRef.current
-    activeOperationIdRef.current = operationId
-    if (!sameOperation) {
-      activeOperationStartedAtRef.current = Date.now()
+    const announcedOperationId = typeof turn === "object" ? turn.operationId : undefined
+    const lifecycle = loadingOperationLifecycle(
+      activeOperationIdRef.current,
+      activeOperationStartedAtRef.current,
+      announcedOperationId,
+      Date.now()
+    )
+    if (lifecycle.isNewOperation) {
+      reasoningRounds.clear()
+      activeOperationStartedAtRef.current = lifecycle.startedAtMs
       activeOperationEndedAtRef.current = undefined
       setInferenceProgress(undefined)
-    } else if (activeOperationStartedAtRef.current === undefined) {
-      activeOperationStartedAtRef.current = Date.now()
-      activeOperationEndedAtRef.current = undefined
+    } else {
+      activeOperationStartedAtRef.current = lifecycle.startedAtMs
     }
-    if (operationId) viewport.anchorOperation(operationId)
+    if (announcedOperationId) {
+      activeOperationIdRef.current = announcedOperationId
+      viewport.anchorOperation(announcedOperationId)
+    }
+    setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
     dispatchOperation({ type: "started" })
   })
 
@@ -1425,7 +1431,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
   // Switching conversation shows its messages, including none for a new one.
   // Messages queued in the one left belong to it, and are not sent here.
   useEffect(() => {
-    if (conversation?.id) setMessages(conversation.messages || [])
+    if (conversation?.id) {
+      setMessages(conversation.messages || [])
+    } else if (conversationLoaded) {
+      setMessages([])
+    }
     if (queuedRef.current.length) updateQueue([])
     viewport.reset()
   }, [conversation?.id])

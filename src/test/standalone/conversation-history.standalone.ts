@@ -109,3 +109,26 @@ test("saving the active conversation refreshes the active record and emits it", 
   assert.equal(saved()["conv-a"].messages.length, 2)
   assert.ok(emitted.some((event) => (event.payload as Conversation)?.id === "conv-a"))
 })
+
+test("startup with no active conversation emits no active record and clears stale state", () => {
+  const { history, emitted, active } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
+  history.resetConversation()
+  assert.equal(active(), undefined)
+  assert.ok(emitted.some((event) =>
+    event.name === "twinny.set-active-conversation" && event.payload === undefined
+  ))
+})
+
+test("startup restoration emits the stored active conversation once", () => {
+  const stored = conversation("conv-a", "Restored")
+  const { history, active, emitted } = harness({ "conv-a": stored }, "conv-a")
+  history.getActiveConversation()
+  assert.equal(active()?.id, "conv-a")
+  assert.equal(
+    emitted.filter((event) =>
+      event.name === "twinny.set-active-conversation" &&
+      (event.payload as Conversation)?.id === "conv-a"
+    ).length,
+    1
+  )
+})
