@@ -301,6 +301,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     if (completion.capturedComplete === "complete" && (!helperVerified || this.captureWriterPresent(pending))) {
       completion = { ...completion, capturedComplete: "partial" }
     }
+    if (fs.existsSync(`${pending.request.stdoutFile}.truncated`) ||
+        fs.existsSync(`${pending.request.stderrFile}.truncated`)) {
+      completion = { ...completion, capturedComplete: "partial" }
+    }
     const finalCompletion = {
       ...completion,
       stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
@@ -352,8 +356,13 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     if (!processes.length) return true
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-      const exited = processes.every(process => process.exitCode !== null || process.signalCode !== null)
-      if (exited) return true
+      if (processes.some(process => process.signalCode !== null ||
+          process.exitCode !== null && process.exitCode !== 0)) {
+        return false
+      }
+      if (processes.every(process => process.exitCode === 0 && process.signalCode === null)) {
+        return true
+      }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
     for (const process of processes) {

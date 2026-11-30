@@ -25,6 +25,7 @@
 | Batch ordered stop behavior | batch suite | Passing |
 | Process cleanup | timeout/cancel isolation tests | Passing |
 | Cleanup state propagation | engine status cleanupState verified/unresolved tests | Passing |
+| Capture helper verification | successful EOF, nonzero, signal, deadline and truncation cases | Passing |
 
 ## Known Limits
 

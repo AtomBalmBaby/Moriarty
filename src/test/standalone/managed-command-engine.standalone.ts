@@ -329,6 +329,28 @@ test("binary invalid UTF-8 large output empty streams and capture limits are iso
   }
 })
 
+test("capture helper verification rejects nonzero signal and forced deadline termination", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-helper-verification-"))
+  const transport = new LinuxPersistentShellTransport("session-helper-verification" as never, cwd, undefined)
+  const verify = (transport as unknown as {
+    waitForCaptureHelpers(processes: readonly unknown[], timeoutMs: number): Promise<boolean>
+  }).waitForCaptureHelpers.bind(transport)
+  try {
+    assert.equal(await verify([{ exitCode: 0, signalCode: null }], 20), true)
+    assert.equal(await verify([{ exitCode: 23, signalCode: null }], 20), false)
+    assert.equal(await verify([{ exitCode: null, signalCode: "SIGKILL" }], 20), false)
+    assert.equal(await verify([{
+      exitCode: null,
+      signalCode: null,
+      pid: 123456,
+      kill: () => true
+    }], 20), false)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("READY drains fast stdout stderr and exact streams remain exact", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ready-"))
   const transport = new LinuxPersistentShellTransport("session-ready" as never, cwd, undefined)
@@ -376,9 +398,11 @@ test("capture is disk-bounded and reports truncation", async () => {
     })
     const settled = await engine.status(result.executionId)
     assert.equal(settled.captureLimitReached, true)
+    assert.equal(settled.capturedComplete, "partial")
     const captureDir = path.join(os.tmpdir(), "moriarty-managed-command", settled.sessionId)
     const stdout = path.join(captureDir, `${settled.executionId}.stdout`)
     assert.equal(fs.statSync(stdout).size <= 128, true)
+    assert.equal(fs.statSync(stdout).size, 128)
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
