@@ -3,6 +3,9 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import test from "node:test"
 
+import type { InferenceProgressView } from "../../common/types"
+import { transitionInferenceProgressOperation } from "../../webview/inference-progress-operation"
+
 const source = (file: string) =>
   fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
 
@@ -82,8 +85,25 @@ test("prefill bar settings are VS Code configuration keys", () => {
 
 test("later tool rounds preserve and emit prefill before fallback activity", () => {
   const chat = source("src/webview/chat.tsx")
-  assert.match(chat, /const sameOperation = operationId !== undefined && operationId === activeOperationIdRef\.current/)
-  assert.match(chat, /if \(!sameOperation\)[\s\S]*?setInferenceProgress\(undefined\)/)
+  assert.match(chat, /transitionInferenceProgressOperation\(activeOperationIdRef\.current, operationId, inferenceProgress\)/)
+  assert.match(chat, /setInferenceProgress\(transition\.progress\)/)
+
+  const progress = {
+    phase: "prefilling",
+    processedPromptTokens: 20,
+    totalPromptTokens: 40,
+    lastConfirmedProgressMs: 100,
+    lastProviderCommunicationMs: 100,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active"
+  } satisfies InferenceProgressView
+  const same = transitionInferenceProgressOperation("op-a", "op-a", progress)
+  assert.equal(same.sameOperation, true)
+  assert.strictEqual(same.progress, progress, "later loading for the same operation preserves prefill progress")
+  const unrelated = transitionInferenceProgressOperation("op-a", "op-b", progress)
+  assert.equal(unrelated.sameOperation, false)
+  assert.equal(unrelated.progress, undefined, "a new operation resets progress")
 
   const loop = source("src/extension/tools/loop.ts")
   assert.match(loop, /if \(chunk\.promptProgress\)\s*\{[\s\S]*?emitProgress\(\)[\s\S]*?if \(typeof chunk\.reasoning/)

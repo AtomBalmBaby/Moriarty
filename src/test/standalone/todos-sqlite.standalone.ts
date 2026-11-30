@@ -1565,14 +1565,10 @@ test("a file that is gone is invalid while a file that cannot be read stays on t
     try {
       const stored = await recordRead(repository, scope, file, text, "unreadable-store")
       assert.equal(stored.validity?.validity, "valid")
-      fs.chmodSync(target, 0)
-      try {
-        const unreadable = await repository.projectObservations(scope, { path: file })
-        assert.equal(unreadable[0].validity?.validity, "unverifiable", "a file that exists but cannot be read is not reported as invalid")
-        assert.match(unreadable[0].validity?.references[0].reason ?? "", /could not be read/)
-      } finally {
-        fs.chmodSync(target, 0o600)
-      }
+      const unreadableRepository = boundaryRepository(root, { readText: async () => undefined })
+      const unreadable = await unreadableRepository.projectObservations(scope, { path: file })
+      assert.equal(unreadable[0].validity?.validity, "unverifiable", "a file that exists but cannot be read is not reported as invalid")
+      assert.match(unreadable[0].validity?.references[0].reason ?? "", /could not be read/)
       fs.rmSync(target)
       const gone = await repository.projectObservations(scope, { path: file })
       assert.equal(gone[0].validity?.validity, "invalid", "once the file is gone the same record is invalid, not unreadable")

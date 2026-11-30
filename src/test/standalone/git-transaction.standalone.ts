@@ -436,9 +436,12 @@ test("a copy that cannot be written refuses the migration before anything is cha
   const database = new BetterSqlite(databasePath)
   database.exec(BASE_SCHEMA)
   const before = fs.readFileSync(databasePath)
-  fs.chmodSync(directory, 0o500)
+  const deniedBackup = (backupPath: string) => {
+    void backupPath
+    throw new Error("EACCES: permission denied")
+  }
   try {
-    const outcome = await migrateGitSchema(database, databasePath)
+    const outcome = await migrateGitSchema(database, databasePath, { vacuumInto: deniedBackup })
     if (outcome.ok) { assert.fail(`the migration should have been refused: ${JSON.stringify(outcome)}`); return }
     assert.equal(outcome.code, "git_migration_refused")
     assert.match(`${outcome.summary} ${outcome.output}`, /backup could not be written|could not be read back/, JSON.stringify(outcome))

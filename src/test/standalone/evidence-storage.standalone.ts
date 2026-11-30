@@ -14,6 +14,7 @@ import { test } from "node:test"
 import { isRecordableToolResult, recordToolResult, toolObservationInput } from "../../extension/chat/tool-evidence"
 import { createPolicySource, describeEffectivePolicy, readEvidenceStoragePolicy } from "../../extension/todos/evidence-config"
 import { type CapturedResult, type EvidenceStream, MAX_INDEXED_LINES, ProjectEvidenceStore, type StoredOutcome, storedOutcomeForObservation } from "../../extension/todos/evidence-store"
+import { createDocumentSource } from "../../extension/todos/project-config"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage, SqliteFile } from "../../extension/todos/sqlite"
 import type { ToolErrorDetail } from "../../extension/tools/arguments"
@@ -263,6 +264,60 @@ test("project storage exhaustion is visible: a capped write reports partial, and
     const evictedAt = (withSqlite(project.databasePath, (database) => database.prepare("SELECT evicted_at FROM evidence_blobs WHERE id = ?").get(evicted!.streams[0].blobId!)) as { evicted_at: string | null }).evicted_at
     assert.ok(evictedAt !== null, "the eviction state names the moment it happened")
     assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_blobs WHERE project_id = ? AND evicted_at IS NULL", project.projectId), 1)
+  })
+})
+
+test("project config cache identity tracks content through rapid rewrites, replacements, disappearance and recreation", async () => {
+  await withProject("stage1-config-cache-", async (project) => {
+    const config = path.join(project.root, ".twinny", "config.json")
+    fs.rmSync(config, { force: true })
+    const source = createDocumentSource(project.root)
+    const absent = await source.effective()
+    assert.equal(absent.state, "effective")
+    if (absent.state === "effective") assert.equal(absent.reading.source, "defaults")
+
+    const firstText = JSON.stringify({ evidence: { storage: { maxProjectBytes: 4096 } } })
+    fs.writeFileSync(config, firstText)
+    const fixed = new Date("2024-01-01T00:00:00.000Z")
+    fs.utimesSync(config, fixed, fixed)
+    const first = await source.effective()
+    assert.equal(first.state, "effective")
+    if (first.state === "effective") assert.deepEqual(first.reading.document, JSON.parse(firstText))
+
+    const unchanged = await source.effective()
+    assert.strictEqual(unchanged, source.last(), "unchanged content returns the retained document")
+
+    const secondText = JSON.stringify({ evidence: { storage: { maxProjectBytes: 8192 } } })
+    assert.equal(Buffer.byteLength(firstText), Buffer.byteLength(secondText), "the rewrite has the same size")
+    fs.writeFileSync(config, secondText)
+    fs.utimesSync(config, fixed, fixed)
+    const rewritten = await source.effective()
+    assert.equal(rewritten.state, "effective")
+    if (rewritten.state === "effective") assert.equal(((rewritten.reading.document.evidence as { storage: { maxProjectBytes: number } }).storage.maxProjectBytes), 8192)
+
+    fs.writeFileSync(config, "{ malformed")
+    fs.utimesSync(config, fixed, fixed)
+    const malformed = await source.effective()
+    assert.equal(malformed.state, "invalid")
+
+    const replacement = path.join(project.root, ".twinny", "config.replacement")
+    fs.writeFileSync(replacement, JSON.stringify({ evidence: { storage: { maxProjectBytes: 16384 } } }))
+    fs.renameSync(replacement, config)
+    fs.utimesSync(config, fixed, fixed)
+    const replaced = await source.effective()
+    assert.equal(replaced.state, "effective")
+    if (replaced.state === "effective") assert.equal(((replaced.reading.document.evidence as { storage: { maxProjectBytes: number } }).storage.maxProjectBytes), 16384)
+
+    fs.rmSync(config)
+    const disappeared = await source.effective()
+    assert.equal(disappeared.state, "effective")
+    if (disappeared.state === "effective") assert.equal(disappeared.reading.source, "defaults")
+
+    fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { maxProjectBytes: 32768 } } }))
+    fs.utimesSync(config, fixed, fixed)
+    const recreated = await source.effective()
+    assert.equal(recreated.state, "effective")
+    if (recreated.state === "effective") assert.equal(((recreated.reading.document.evidence as { storage: { maxProjectBytes: number } }).storage.maxProjectBytes), 32768)
   })
 })
 
