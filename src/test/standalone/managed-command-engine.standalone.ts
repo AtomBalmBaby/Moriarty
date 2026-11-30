@@ -563,6 +563,30 @@ test("capture helper verification rejects nonzero signal and forced deadline ter
     assert.equal(await verify([{ exitCode: 0, signalCode: null }], 20), true)
     assert.equal(await verify([{ exitCode: 23, signalCode: null }], 20), false)
     assert.equal(await verify([{ exitCode: null, signalCode: "SIGKILL" }], 20), false)
+    let nonzeroSiblingKilled = false
+    assert.equal(await verify([
+      { exitCode: 23, signalCode: null },
+      { exitCode: null, signalCode: null, pid: 123457, kill: () => { nonzeroSiblingKilled = true; return true } }
+    ], 20), false)
+    assert.equal(nonzeroSiblingKilled, true)
+    let signalSiblingKilled = false
+    assert.equal(await verify([
+      { exitCode: null, signalCode: "SIGTERM" },
+      { exitCode: null, signalCode: null, pid: 123458, kill: () => { signalSiblingKilled = true; return true } }
+    ], 20), false)
+    assert.equal(signalSiblingKilled, true)
+    assert.equal(await verify([
+      { exitCode: 0, signalCode: null },
+      { exitCode: 19, signalCode: null }
+    ], 20), false)
+    let firstDeadlineKilled = false
+    let secondDeadlineKilled = false
+    assert.equal(await verify([
+      { exitCode: null, signalCode: null, pid: 123459, kill: () => { firstDeadlineKilled = true; return true } },
+      { exitCode: null, signalCode: null, pid: 123460, kill: () => { secondDeadlineKilled = true; return true } }
+    ], 20), false)
+    assert.equal(firstDeadlineKilled, true)
+    assert.equal(secondDeadlineKilled, true)
     assert.equal(await verify([{
       exitCode: null,
       signalCode: null,

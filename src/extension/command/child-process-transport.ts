@@ -373,8 +373,11 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     if (!processes.length) return true
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-      if (processes.some(process => process.signalCode !== null ||
-          process.exitCode !== null && process.exitCode !== 0)) {
+      if (processes.some(process =>
+        process.signalCode !== null ||
+        process.exitCode !== null && process.exitCode !== 0
+      )) {
+        await this.terminateCaptureHelpers(processes, 500)
         return false
       }
       if (processes.every(process => process.exitCode === 0 && process.signalCode === null)) {
@@ -382,12 +385,23 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
+    await this.terminateCaptureHelpers(processes, 500)
+    return false
+  }
+
+  private async terminateCaptureHelpers(processes: readonly ChildProcess[], timeoutMs: number): Promise<void> {
     for (const process of processes) {
       if (process.exitCode === null && process.signalCode === null && process.pid) {
         try { process.kill("SIGKILL") } catch { /* process already exited */ }
       }
     }
-    return false
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (processes.every(process =>
+        process.exitCode !== null || process.signalCode !== null
+      )) return
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
   }
 
   private captureWriterPresent(pending: PendingDispatch): boolean {
