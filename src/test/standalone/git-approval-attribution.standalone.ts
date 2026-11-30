@@ -184,6 +184,28 @@ test("what a path held before it was emptied does not survive its recreation", a
   })
 })
 
+test("a verified save-time transformation stays agent-owned and a later independent edit stays human-owned", async () => {
+  await withIndex("git-save-transform-", { "a.ts": "original\n" }, async ({ root, index, write }) => {
+    const file = "test/transformed.ts"
+    const intended = "export const value=1\n"
+    write(file, intended)
+    const operation = { id: "operation-transform", target: file, mode: "apply" as const, preDigest: ABSENT_STATE_DIGEST, postDigest: contentDigest(intended) }
+    index.note(factFromEditOperation(CONVERSATION, operation, path.join(root, file)))
+
+    const actual = "export const value = 1\n"
+    write(file, actual)
+    const transformed = index.note(factFromSourceSave(path.join(root, file), CONVERSATION, contentDigest(actual), {}, "agent_operation"))
+    assert.ok(!("code" in transformed), JSON.stringify(transformed))
+    assert.equal((transformed as { ownership: string }).ownership, "agent")
+
+    const human = "export const value = 1\n// a human edit\n"
+    write(file, human)
+    const independent = index.note(factFromSourceSave(path.join(root, file), CONVERSATION, contentDigest(human), {}, "user"))
+    assert.ok(!("code" in independent), JSON.stringify(independent))
+    assert.equal(index.change(file)?.ownership, "mixed")
+  })
+})
+
 test("an approval does not make anyone an author of the work it permitted", async () => {
   const config: GitProjectConfig = {
     ...DEFAULT_GIT_PROJECT_CONFIG,

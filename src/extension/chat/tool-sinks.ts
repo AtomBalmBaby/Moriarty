@@ -727,8 +727,6 @@ export const editorEdits = (
         }
       }
       if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
-      // What the agent wrote stays its own contribution, whether the change was approved for this call or accepted afterwards.
-      safety.markAgentWrite?.(file, editDigest(content))
       let pending: PendingEdit | undefined
       try {
         if (modeFor(file) === "apply") {
@@ -759,6 +757,9 @@ export const editorEdits = (
             const finalHash = await contentHash(saved)
             const intendedHash = await contentHash(content)
             const transformed = saved !== content
+            // Attribute the verified final disk snapshot, not just the intended bytes. Formatting/import sorting
+            // is agent-caused only because this host observed the successful edit and read back this exact save.
+            safety.markAgentWrite?.(file, finalHash)
             checked = {
               ...checked,
               contentHash: finalHash,
