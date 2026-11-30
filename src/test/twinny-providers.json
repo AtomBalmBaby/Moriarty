@@ -1,0 +1,38 @@
+{
+  "moriarty-test-chat": {
+    "id": "moriarty-test-chat",
+    "label": "Moriarty deterministic chat",
+    "modelName": "moriarty-test",
+    "provider": "ollama",
+    "type": "chat",
+    "apiHostname": "127.0.0.1",
+    "apiPort": 1,
+    "apiProtocol": "http",
+    "apiPath": "/v1",
+    "apiKey": ""
+  },
+  "moriarty-test-fim": {
+    "id": "moriarty-test-fim",
+    "label": "Moriarty deterministic FIM",
+    "modelName": "moriarty-test",
+    "provider": "ollama",
+    "type": "fim",
+    "apiHostname": "127.0.0.1",
+    "apiPort": 1,
+    "apiProtocol": "http",
+    "apiPath": "/api/generate",
+    "apiKey": ""
+  },
+  "moriarty-test-embedding": {
+    "id": "moriarty-test-embedding",
+    "label": "Moriarty deterministic embedding",
+    "modelName": "moriarty-test",
+    "provider": "ollama",
+    "type": "embedding",
+    "apiHostname": "127.0.0.1",
+    "apiPort": 1,
+    "apiProtocol": "http",
+    "apiPath": "/api/embed",
+    "apiKey": ""
+  }
+}

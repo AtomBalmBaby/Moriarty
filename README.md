@@ -8,6 +8,22 @@ For local Extension Development Host debugging, Twinny can auto-load a provider 
 
 `TWINNY_DEV_PROVIDERS_FILE` is read before provider discovery and inference begin, and the active chat provider is set from the configured file if no manual provider selection is already active or override mode is requested. Missing files, invalid JSON, and unreachable servers are logged as development bootstrap warnings so the extension still loads and the providers UI can be used to fix the setup.
 
+## Test infrastructure
+
+Use `npm run test:sqlite` for standalone Node tests and `npm test` or `npm run test:vscode` for the VS Code integration suite. `npm run test:all` runs both. Live-model tests require `npm run test:live` and explicit provider/live configuration.
+
+The harness supports inventory, targeted files and title/pattern filters:
+
+```bash
+npm run test:list
+npm run test:sqlite -- --file=fingerprint
+npm test -- --file=provider-bootstrap.test.ts --grep='Development provider bootstrap'
+npm run test:status --
+npm run test:cancel --
+```
+
+Ordinary runs use isolated scratch/user-data/extension/workspace/storage directories and a deterministic provider fixture. `TWINNY_TEST_SCRATCH_ROOT` changes the scratch root, `TWINNY_TEST_REPORT_ROOT` changes persistent reports, `TWINNY_TEST_WORKERS` configures standalone concurrency, and `TWINNY_TEST_RETAIN_FAILED=1` retains failed-run artifacts. Live runs must set `TWINNY_LIVE=1` and `TWINNY_DEV_PROVIDERS_FILE` explicitly. See [Moriarty test infrastructure design](docs/Moriarty_Test_Infrastructure_Design.md) and [implementation plan](docs/Moriarty_Test_Infrastructure_Implementation_Plan.md).
+
 [Install from the Marketplace](https://marketplace.visualstudio.com/items?itemName=rjmacarthy.twinny) · [Documentation](https://docs.twinny.dev/) · [What's new](https://docs.twinny.dev/reference/whats-new/) · [Changelog](CHANGELOG.md) · [Teams](https://docs.twinny.dev/teams/overview/) · [中文](README.zh-CN.md) · [Português (BR)](README.pt-BR.md)
 **For teams:** one gateway on your network serves every developer's VS Code, with a key per person, usage, policy and an admin page. `npx twinny-server quickstart` sets it up. Free for five developers, $15 a seat a month after that, and a [30-day trial](https://twinny.dev/#trial) with no card. Details, prices and a live admin page at [twinny.dev](https://twinny.dev/#teams).
 

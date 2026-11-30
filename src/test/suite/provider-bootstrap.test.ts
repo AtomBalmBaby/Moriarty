@@ -1,4 +1,7 @@
 import * as assert from "assert"
+import fs from "fs"
+import path from "path"
+import * as vscode from "vscode"
 
 import {
   isDevelopmentHost,
@@ -8,6 +11,28 @@ import {
 } from "../../extension/providers/dev-bootstrap"
 
 suite("Development provider bootstrap", () => {
+  test("extension-host run receives an explicit valid provider fixture", () => {
+    const runId = process.env.TWINNY_TEST_RUN_ID
+    const providerFile = process.env.TWINNY_DEV_PROVIDERS_FILE
+    assert.ok(runId, "the test harness sets TWINNY_TEST_RUN_ID")
+    assert.ok(providerFile, "the test host receives TWINNY_DEV_PROVIDERS_FILE")
+    assert.ok(fs.existsSync(providerFile), `provider fixture exists: ${providerFile}`)
+  })
+
+  test("ordinary extension-host run uses deterministic provider bootstrap", () => {
+    assert.strictEqual(process.env.TWINNY_TEST_DETERMINISTIC, "1")
+    assert.strictEqual(process.env.TWINNY_LIVE, "0")
+  })
+
+  test("extension-host workspace is an isolated repository workspace", () => {
+    const folders = vscode.workspace.workspaceFolders ?? []
+    const repositoryRoot = path.resolve(__dirname, "../../..")
+    assert.ok(
+      folders.some((folder) => folder.uri.fsPath === repositoryRoot),
+      `workspace folders=${JSON.stringify(folders.map((folder) => folder.uri.fsPath))}`
+    )
+  })
+
   test("accepts the exported Twinny provider object format", () => {
     const providers = parseDevelopmentProviders(JSON.stringify({
       a: {
