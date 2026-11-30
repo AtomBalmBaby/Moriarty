@@ -429,7 +429,8 @@ export class Chat extends Base {
   private readonly _gitConfigSource: GitConfigSource
   private readonly _gitBaselines: GitBaselineStore
   private readonly _gitOwnership: GitOwnershipStore
-  private readonly _agentSavePaths = new Set<string>()
+  /** What this chat's own tool calls wrote, path by path. A save the editor reports for one of these paths is the agent's write landing, not the user's contribution; the approval that let the call run granted permission, not authorship. */
+  private readonly _agentOperationWrites = new Map<string, string>()
   /** The observations this chat recorded for a call, so a repeated call can name the one already recorded for it. */
   private readonly _recordedObservations = new Map<string, string>()
 
@@ -464,15 +465,16 @@ export class Chat extends Base {
       if (document.uri.scheme !== "file") return
       const absolute = path.normalize(document.uri.fsPath)
       this.recordSourceEvent({ path: toPosixPath(absolute), reason: "source_modified", origin: "editor_save" })
-      if (this._agentSavePaths.has(absolute)) {
-        this._agentSavePaths.delete(absolute)
-        return
-      }
       const conversationId = this._activeConversationId
       if (!conversationId) return
       const reading = this._gitOwnership.for(conversationId)
       if ("code" in reading) return
-      reading.note(factFromSourceSave(absolute, conversationId, contentDigest(document.getText())))
+      // Who wrote what the editor saved. What the agent's own tool call wrote stays its contribution even when
+      // it ran only because the user approved it; a save that did not write what the agent wrote is the user's,
+      // and the decision itself records nothing.
+      const saved = contentDigest(document.getText())
+      const cause = this._agentOperationWrites.get(absolute) === saved ? "agent_operation" : "user"
+      reading.note(factFromSourceSave(absolute, conversationId, saved, {}, cause))
     }))
     this._accessStore = new AccessStore(extensionContext.globalState, currentAccessHostKey())
     const gitHome = this.gitProjectHome()
@@ -673,6 +675,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /**
    * Run, Always run or Skip, on a command waiting in the tool steps.
    * Always run keeps that exact command, to run unasked from then on.
+   * Answering records no contribution: it says what the user permitted, not who wrote the file.
    */
   public answerToolApproval(id: string, run: boolean, always = false, project = false) {
     const step = this._steps.steps.find((s) => s.id === id)
@@ -2355,6 +2358,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
 
+  /** Records what one of this chat's own tool calls wrote to a path, so the save the editor reports afterwards is read as the agent's contribution rather than the user's.
+   * An approval or a denial is not recorded here: it permitted a change, it did not make one.
+   */
+  private markAgentWrite(file: string, digest: string): void {
+    this._agentOperationWrites.set(path.normalize(file), digest)
+  }
+
   /**
    * Records each edit before the editor is asked for it, with the active task when there is one. Historical operation
    * states are evidence only and never gate a new edit. Without a conversation scope and a TODO store, the edit is
@@ -2370,12 +2380,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return async (operation) => {
       const root = this.workspaceRoot()
       const absolute = root ? path.join(root, operation.target) : undefined
-      if (absolute) this._agentSavePaths.add(path.normalize(absolute))
+      // The edit is the agent's own write, so the save the editor reports for it afterwards is read as the agent's contribution.
+      if (absolute) this.markAgentWrite(absolute, operation.postDigest)
       const active = await repository.getActiveIntentContext(scope)
       await repository.beginEditOperation(scope, { ...operation, itemId: active?.task.id, ownerId: this._editOwnerId })
       return {
         settle: async (status, detail) => {
-          if (absolute) this._agentSavePaths.delete(path.normalize(absolute))
           if (!(await repository.settleEditOperation(scope, operation.id, status, detail))) {
             logger.info("Edit operation " + operation.id + " was already settled by reconciliation.")
           }
@@ -3049,7 +3059,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onCatastrophic,
       refreshIndex: this._workspaceSearch?.refresh?.bind(this._workspaceSearch),
       runEditCommand: this._editCommands,
-      recordEditOperation: this.editOperationLedger(this.activeTodoScope())
+      recordEditOperation: this.editOperationLedger(this.activeTodoScope()),
+      markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest)
     }
     hooks.onChanges(changes)
     const approveChange = (

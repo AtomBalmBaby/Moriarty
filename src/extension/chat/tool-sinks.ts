@@ -42,6 +42,7 @@ import { logger } from "../../common/logger"
 import { EditorVisibility, revealEditor, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
 import { type ChatEditMode, type ChatEditOutcome, preauthorizedNow } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
+import { ABSENT_STATE_DIGEST } from "../git/ownership"
 import { stripAnsi, tailOutput } from "../terminal/output"
 import { editDigest } from "../todos/repository"
 import type { EditOperationInput } from "../todos/types"
@@ -99,8 +100,8 @@ const replacedText = ({ startLine, endLine, text }: Replacement, before: string)
   return [...lines.slice(0, startLine), ...(text ? text.split("\n") : []), ...lines.slice(endLine + 1)].join("\n")
 }
 
-/** The precondition digest of a create: the file does not exist yet. It is not hex, so no content digest can equal it. */
-export const ABSENT_DIGEST = "absent"
+/** The precondition digest of a create: the file does not exist yet, the state the ownership index names for an absent path. It is not hex, so no content digest can equal it. */
+export const ABSENT_DIGEST = ABSENT_STATE_DIGEST
 
 /** Whether the target still holds the state the operation was recorded against; an unreadable target does not. */
 const holdsPrecondition = async (target: { file: string; preDigest: string }): Promise<boolean> => {
@@ -116,6 +117,8 @@ export interface EditSafetyOptions {
   goal?: string
   runEditCommand?: EditCommandRunner
   recordEditOperation?: EditOperationLedger
+  /** Records what this call wrote to a path, so the save the editor reports afterwards is read as the agent's own contribution. Approval permitted the change; it did not make it. */
+  markAgentWrite?(file: string, digest: string): void
   checkpoints?: SafeEditCheckpoints
   errorSpikeThreshold?: number
   cumulativeErrorThreshold?: number
@@ -639,6 +642,7 @@ export const editorEdits = (
       const span = changedSpan(patches)
       const changed = { start: document.positionAt(span.start).line, end: document.positionAt(span.end).line + span.added }
       const before = document.getText()
+      safety.markAgentWrite?.(file, editDigest(patchedText(before, patches)))
       const pending = await beginEdit(file, before, patchedText(before, patches))
       if ("refused" in pending) {
         const error = lineEditFailure("application_failed", pending.refused)
@@ -679,8 +683,10 @@ export const editorEdits = (
       let command: EditOutcome | undefined
       let checked: EditOutcome
       try {
+        const before = (await workspace.openTextDocument(Uri.file(file))).getText()
+        // What the agent proposed to write stays its own contribution; being approved or accepted does not make the user the author.
+        safety.markAgentWrite?.(file, editDigest(replacedText(replacement, before)))
         if (modeFor(file) === "apply") {
-          const before = (await workspace.openTextDocument(Uri.file(file))).getText()
           const begun = await beginEdit(file, before, replacedText(replacement, before))
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
@@ -721,6 +727,8 @@ export const editorEdits = (
         }
       }
       if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
+      // What the agent wrote stays its own contribution, whether the change was approved for this call or accepted afterwards.
+      safety.markAgentWrite?.(file, editDigest(content))
       let pending: PendingEdit | undefined
       try {
         if (modeFor(file) === "apply") {
@@ -833,6 +841,7 @@ export const editorEdits = (
       return held(async () => {
         const claimed = outsideRefusal(relocation, write, true)
         if (claimed) return { ok: false, message: `Not moved: ${claimed}` }
+        safety.markAgentWrite?.(to, editDigest(savedFileText(from) ?? ""))
         await safety.checkpoints?.capture([from, to])
         await changes?.touch(from)
         await changes?.touch(to)
