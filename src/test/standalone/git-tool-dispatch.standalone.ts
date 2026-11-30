@@ -793,7 +793,12 @@ test("a plain commit stays local when the settings say so, and no send is attemp
     const tools = toolsFor(view, { configSource: source, baselines, ownership, conversationId: "conversation-plain-commit", hostKey: HOST, access: preflight, decision: decide, policy: { approve: async (request) => { asked.push(request.kind); return false } } }, { gitCallDecision: decide })
     const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })
     assert.ok(!prepared.failed, prepared.output)
-    const operationId = (JSON.parse(prepared.output) as { operationId: string }).operationId
+    const visible = JSON.parse(prepared.output) as { operationId: string; selectedFiles: string[]; basis?: string; entries?: unknown[] }
+    const operationId = visible.operationId
+    assert.deepEqual(visible.selectedFiles, ["a.ts"])
+    assert.equal(visible.basis, undefined, "private scratch and detailed basis stay out of the model-visible payload")
+    assert.equal(visible.entries, undefined, "unchanged and selected inventories stay out of the model-visible payload")
+    assert.ok(typeof prepared.rawOutput === "string" && prepared.rawOutput.includes("basis"), "authoritative evidence remains available in rawOutput")
     const committed = JSON.parse((await tools.run({ name: "git", args: { operation: "commit", operationId } })).output) as { kind: string; state: string; publish?: unknown }
     assert.equal(committed.kind, "git_commit")
     assert.equal(committed.state, "succeeded", "the commit the settings allowed ran")

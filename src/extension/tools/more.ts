@@ -205,10 +205,41 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       : reading.kind === "git_push"
         ? `git \`${operation}\` · ${reading.state} on ${reading.remote}/${reading.branch}${reading.duplicate ? ", answered from the state it already had" : ""}`
         : `git \`${operation}\` · ${reading.state}`
-    const { kind, ...rest } = reading
+    const selected = reading.kind === "git_commit_prepared" ? reading.selectedFiles.slice(0, 20) : undefined
+    const visible: Record<string, unknown> = reading.kind === "git_commit_prepared"
+      ? {
+          operationId: reading.operationId,
+          selectedFiles: selected,
+          ...(reading.selectedFiles.length > selected!.length ? { omittedFiles: reading.selectedFiles.length - selected!.length } : {}),
+          selectedDiffSha256: reading.selectedDiffSha256,
+          realIndexPreserved: reading.realIndexPreserved,
+          requiresCommitApproval: reading.requiresCommitApproval,
+          nextAction: "commit"
+        }
+      : reading.kind === "git_commit"
+        ? {
+            operationId: reading.operationId,
+            state: reading.state,
+            ...(reading.commit ? { commit: { sha: reading.commit.sha, files: reading.commit.files.slice(0, 20), ...(reading.commit.files.length > 20 ? { omittedFiles: reading.commit.files.length - 20 } : {}) } } : {}),
+            ...(reading.publish ? { publish: "state" in reading.publish ? { state: reading.publish.state } : { code: reading.publish.code, summary: reading.publish.summary } } : {}),
+            nextAction: reading.state === "succeeded" ? "none" : "recover"
+          }
+        : reading.kind === "git_push"
+          ? {
+              operationId: reading.operationId,
+              state: reading.state,
+              remoteSha: reading.actualRemoteSha,
+              nextAction: reading.state === "succeeded" ? "none" : "recover"
+            }
+          : {
+              operationId: reading.operationId,
+              state: reading.state,
+              nextAction: "none"
+            }
     return {
-      output: JSON.stringify({ kind, ...(observationId === undefined ? {} : { observationId }), ...rest }),
-      summary
+      output: JSON.stringify({ kind: reading.kind, ...(observationId === undefined ? {} : { observationId }), ...visible }),
+      summary,
+      rawOutput: JSON.stringify(reading)
     }
   }
 
