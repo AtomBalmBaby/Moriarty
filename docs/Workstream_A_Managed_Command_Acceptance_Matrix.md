@@ -27,6 +27,7 @@
 | Cleanup state propagation | engine status cleanupState verified/unresolved tests | Passing |
 | Capture helper verification | successful EOF, nonzero, signal, deadline and truncation cases | Passing |
 | Session suite natural termination | all session fixtures close owned managers/transports | Passing |
+| cancelSession stale-state protection | close/reset/failed/replacement cancellation barriers | Passing |
 
 ## Known Limits
 

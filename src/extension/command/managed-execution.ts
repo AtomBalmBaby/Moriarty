@@ -370,8 +370,9 @@ export class ManagedExecutionEngine implements ExecutionEngine {
 
   async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
     const transport = this.sessions.transport(sessionId)
-    const records = [...this.registryRecords()].filter(record => record.sessionId === sessionId &&
-      !this.isTerminal(record.state))
+    const records = [...this.registryRecords()].filter(record =>
+      record.sessionId === sessionId && !this.isTerminal(record.state))
+    const affectedIds = new Set(records.map(record => record.executionId))
     const completion = await transport?.cancelActive("cancel")
     for (const record of records) {
       if (completion) this.settleExecution(record.executionId, sessionId, transport!, completion)
@@ -386,7 +387,14 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         stderrBytes: 0
       })
     }
-    this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
+    const current = await this.sessions.get(sessionId)
+    if (current &&
+        this.sessions.transport(sessionId) === transport &&
+        !!current.activeExecutionId &&
+        affectedIds.has(current.activeExecutionId) &&
+        (current.state === "running" || current.state === "idle")) {
+      this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
+    }
     return records.map(record => this.registry.get(record.executionId)!)
   }
 

@@ -11,8 +11,10 @@ import type {
   ManagedCommandConfig,
   ManagedCommandScope
 } from "../../common/managed-command-contract"
-import { LinuxPersistentShellTransport } from "../../extension/command/child-process-transport"
+import { LinuxPersistentShellTransport, type ChildProcessTransport } from "../../extension/command/child-process-transport"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+import { ManagedSessionManager } from "../../extension/command/session-manager"
+import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
 const config: ManagedCommandConfig = {
   defaultSessionMode: "single",
@@ -50,6 +52,57 @@ function fixtures(cwd: string) {
     grantedAt: new Date().toISOString()
   }
   return { scope, authorization }
+}
+
+function barrier(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+class BarrierCancelTransport implements ChildProcessTransport {
+  readonly pid = 123456
+  readonly cancelEntered = barrier()
+  readonly cancelRelease = barrier()
+  private dispatchResolve?: (completion: TransportCompletion) => void
+
+  dispatch(request: TransportDispatchRequest): Promise<TransportCompletion> {
+    void request
+    return new Promise(resolve => { this.dispatchResolve = resolve })
+  }
+
+  async cancelActive(): Promise<TransportCompletion> {
+    this.cancelEntered.resolve()
+    await this.cancelRelease.promise
+    return {
+      terminationReason: "cancel",
+      cwd: "/tmp",
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: "",
+      stderrFile: "",
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      cleanupState: "verified"
+    }
+  }
+
+  async reset(): Promise<void> {}
+  async close(): Promise<void> {}
+
+  settleLost(): void {
+    this.dispatchResolve?.({
+      terminationReason: "lost",
+      cwd: "/tmp",
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: "",
+      stderrFile: "",
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      cleanupState: "unresolved"
+    })
+  }
 }
 
 test("persistent shell retains cwd and export and captures stdout stderr independently", async () => {
@@ -476,6 +529,116 @@ test("protocol spoofing ordinary MI1 output cannot settle execution", async () =
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("cancelSession cannot resurrect a session closed during cancellation", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-close-race-"))
+  const { scope, authorization } = fixtures(cwd)
+  const transport = new BarrierCancelTransport()
+  const sessions = new ManagedSessionManager({
+    config,
+    transportFactory: () => transport
+  })
+  const engine = new ManagedExecutionEngine({ config, sessions })
+  try {
+    const execution = await engine.start({
+      invocationId: "inv-cancel-close-race" as ExecutionRequest["invocationId"],
+      scope,
+      command: "placeholder",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    const cancellation = engine.cancelSession(execution.sessionId)
+    await transport.cancelEntered.promise
+    await engine.sessions.close(execution.sessionId, "requested")
+    transport.cancelRelease.resolve()
+    await cancellation
+    const session = await engine.sessions.get(execution.sessionId)
+    assert.equal(session?.state, "closed")
+    assert.equal(session?.activeExecutionId, undefined)
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("cancelSession cannot overwrite reset replacement or cancel a newer execution", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-reset-race-"))
+  const { scope, authorization } = fixtures(cwd)
+  const oldTransport = new BarrierCancelTransport()
+  const replacement = new BarrierCancelTransport()
+  let factoryCalls = 0
+  const sessions = new ManagedSessionManager({
+    config,
+    transportFactory: () => factoryCalls++ === 0 ? oldTransport : replacement
+  })
+  const engine = new ManagedExecutionEngine({ config, sessions })
+  try {
+    const oldExecution = await engine.start({
+      invocationId: "inv-cancel-reset-old" as ExecutionRequest["invocationId"],
+      scope,
+      command: "placeholder",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    const cancellation = engine.cancelSession(oldExecution.sessionId)
+    await oldTransport.cancelEntered.promise
+    await engine.sessions.reset(oldExecution.sessionId)
+    const newer = await engine.start({
+      invocationId: "inv-cancel-reset-new" as ExecutionRequest["invocationId"],
+      scope,
+      sessionId: oldExecution.sessionId,
+      command: "placeholder",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    oldTransport.cancelRelease.resolve()
+    await cancellation
+    const session = await engine.sessions.get(oldExecution.sessionId)
+    assert.equal((await engine.status(oldExecution.executionId)).state, "cancelled")
+    assert.equal((await engine.status(newer.executionId)).state, "running")
+    assert.equal(session?.state, "running")
+    assert.equal(session?.activeExecutionId, newer.executionId)
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("cancelSession cannot overwrite failed session state", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-failed-race-"))
+  const { scope, authorization } = fixtures(cwd)
+  const transport = new BarrierCancelTransport()
+  const sessions = new ManagedSessionManager({
+    config,
+    transportFactory: () => transport
+  })
+  const engine = new ManagedExecutionEngine({ config, sessions })
+  try {
+    const execution = await engine.start({
+      invocationId: "inv-cancel-failed-race" as ExecutionRequest["invocationId"],
+      scope,
+      command: "placeholder",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    const cancellation = engine.cancelSession(execution.sessionId)
+    await transport.cancelEntered.promise
+    sessions.update(execution.sessionId, { state: "failed", activeExecutionId: undefined })
+    transport.cancelRelease.resolve()
+    await cancellation
+    const session = await engine.sessions.get(execution.sessionId)
+    assert.equal(session?.state, "failed")
+    assert.equal(session?.activeExecutionId, undefined)
+  } finally {
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
