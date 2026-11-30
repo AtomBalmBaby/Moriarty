@@ -382,6 +382,70 @@ test("binary invalid UTF-8 large output empty streams and capture limits are iso
   }
 })
 
+test("competing cancellation and shell exit await one authoritative completion", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-authoritative-race-"))
+  const transport = new LinuxPersistentShellTransport("session-authoritative-race" as never, cwd, undefined)
+  try {
+    void transport.dispatch({
+      executionId: "execution-authoritative-race" as never,
+      sessionId: "session-authoritative-race" as never,
+      command: "sleep 30",
+      cwd,
+      stdoutFile: path.join(cwd, "race.out"),
+      stderrFile: path.join(cwd, "race.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024
+    })
+    const internals = transport as unknown as {
+      pending: unknown
+      authoritativeSettle(pending: unknown, completion: TransportCompletion): Promise<TransportCompletion>
+    }
+    const pending = internals.pending
+    assert.ok(pending)
+    const cancellationCompletion: TransportCompletion = {
+      terminationReason: "cancel",
+      cwd,
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: path.join(cwd, "race.out"),
+      stderrFile: path.join(cwd, "race.err"),
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      cleanupState: "verified"
+    }
+    const lostCompletion: TransportCompletion = {
+      terminationReason: "lost",
+      cwd,
+      exportedShellState: "",
+      capturedComplete: "partial",
+      stdoutFile: path.join(cwd, "race.out"),
+      stderrFile: path.join(cwd, "race.err"),
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      cleanupState: "unresolved"
+    }
+    const first = internals.authoritativeSettle(pending, cancellationCompletion)
+    const second = internals.authoritativeSettle(pending, lostCompletion)
+    await assert.rejects(() => transport.dispatch({
+      executionId: "execution-dispatched-too-soon" as never,
+      sessionId: "session-authoritative-race" as never,
+      command: "printf too-soon",
+      cwd,
+      stdoutFile: path.join(cwd, "too-soon.out"),
+      stderrFile: path.join(cwd, "too-soon.err"),
+      timeoutMs: 1000,
+      maxBytes: 1024
+    }), /already has an active execution/)
+    const [firstCompletion, secondCompletion] = await Promise.all([first, second])
+    assert.equal(firstCompletion.terminationReason, "cancel")
+    assert.equal(secondCompletion.terminationReason, "cancel")
+    assert.strictEqual(firstCompletion, secondCompletion)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("capture helper verification rejects nonzero signal and forced deadline termination", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-helper-verification-"))
   const transport = new LinuxPersistentShellTransport("session-helper-verification" as never, cwd, undefined)

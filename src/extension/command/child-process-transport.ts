@@ -33,6 +33,7 @@ interface PendingDispatch {
   stderrFifo: string
   captureHelpers: ChildProcess[]
   cleanupState: "verified" | "unresolved"
+  settlementPromise?: Promise<TransportCompletion>
 }
 
 function requireMkfifo(fifo: string): void {
@@ -100,7 +101,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       const pending = this.pending
       clearTimeout(pending.timeout)
       pending.cleanupState = "unresolved"
-      void this.authoritativeSettle(pending, {
+      const completion: TransportCompletion = {
         exitCode: code ?? undefined,
         signal: signal ?? undefined,
         terminationReason: signal ? "signal" : code === undefined || code === null ? "lost" : "lost",
@@ -111,7 +112,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         stderrFile: pending.request.stderrFile,
         stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
         stderrBytes: this.safeFileSize(pending.request.stderrFile)
-      })
+      }
+      void (pending.settlementPromise
+        ? pending.settlementPromise
+        : this.authoritativeSettle(pending, completion))
     }
   }
 
@@ -292,50 +296,63 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
   }
 
   private async authoritativeSettle(pending: PendingDispatch, completion: TransportCompletion): Promise<TransportCompletion> {
-    if (pending.settled) return completion
+    return this.beginSettlement(pending, () => completion)
+  }
+
+  private beginSettlement(
+    pending: PendingDispatch,
+    completionProvider: () => TransportCompletion | Promise<TransportCompletion>
+  ): Promise<TransportCompletion> {
+    if (pending.settlementPromise) return pending.settlementPromise
     pending.settled = true
-    clearTimeout(pending.timeout)
-    const helperVerified = await this.waitForCaptureHelpers(pending.captureHelpers, 500)
-    if (!helperVerified) pending.cleanupState = "unresolved"
-    this.drainPendingOutput(pending)
-    if (completion.capturedComplete === "complete" && (!helperVerified || this.captureWriterPresent(pending))) {
-      completion = { ...completion, capturedComplete: "partial" }
-    }
-    if (fs.existsSync(`${pending.request.stdoutFile}.truncated`) ||
-        fs.existsSync(`${pending.request.stderrFile}.truncated`)) {
-      completion = { ...completion, capturedComplete: "partial" }
-    }
-    const finalCompletion = {
-      ...completion,
-      stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
-      stderrBytes: this.safeFileSize(pending.request.stderrFile),
-      stdoutTruncated: fs.existsSync(`${pending.request.stdoutFile}.truncated`),
-      stderrTruncated: fs.existsSync(`${pending.request.stderrFile}.truncated`),
-      cleanupState: pending.cleanupState
-    }
-    pending.resolve(finalCompletion)
-    this.pending = undefined
-    return finalCompletion
+    const settlement = (async () => {
+      let completion = await completionProvider()
+      clearTimeout(pending.timeout)
+      const helperVerified = await this.waitForCaptureHelpers(pending.captureHelpers, 500)
+      if (!helperVerified) pending.cleanupState = "unresolved"
+      this.drainPendingOutput(pending)
+      if (completion.capturedComplete === "complete" && (!helperVerified || this.captureWriterPresent(pending))) {
+        completion = { ...completion, capturedComplete: "partial" }
+      }
+      if (fs.existsSync(`${pending.request.stdoutFile}.truncated`) ||
+          fs.existsSync(`${pending.request.stderrFile}.truncated`)) {
+        completion = { ...completion, capturedComplete: "partial" }
+      }
+      const finalCompletion = {
+        ...completion,
+        stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
+        stderrBytes: this.safeFileSize(pending.request.stderrFile),
+        stdoutTruncated: fs.existsSync(`${pending.request.stdoutFile}.truncated`),
+        stderrTruncated: fs.existsSync(`${pending.request.stderrFile}.truncated`),
+        cleanupState: pending.cleanupState
+      }
+      pending.resolve(finalCompletion)
+      this.pending = undefined
+      return finalCompletion
+    })()
+    pending.settlementPromise = settlement
+    return settlement
   }
 
   async cancelActive(reason: "cancel" | "timeout"): Promise<TransportCompletion> {
     if (!this.pending) throw new Error("No active execution")
     const pending = this.pending
+    if (pending.settlementPromise) return pending.settlementPromise
     pending.hostTerminationReason = reason
     clearTimeout(pending.timeout)
-    const cleanup = await this.killOwnedDescendants()
-    pending.cleanupState = cleanup
-    const completion: TransportCompletion = {
-      terminationReason: reason,
-      cwd: pending.request.cwd,
-      exportedShellState: "",
-      capturedComplete: "partial",
-      stdoutFile: pending.request.stdoutFile,
-      stderrFile: pending.request.stderrFile,
-      stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
-      stderrBytes: this.safeFileSize(pending.request.stderrFile)
-    }
-    return this.authoritativeSettle(pending, completion)
+    return this.beginSettlement(pending, async () => {
+      pending.cleanupState = await this.killOwnedDescendants()
+      return {
+        terminationReason: reason,
+        cwd: pending.request.cwd,
+        exportedShellState: "",
+        capturedComplete: "partial",
+        stdoutFile: pending.request.stdoutFile,
+        stderrFile: pending.request.stderrFile,
+        stdoutBytes: this.safeFileSize(pending.request.stdoutFile),
+        stderrBytes: this.safeFileSize(pending.request.stderrFile)
+      }
+    })
   }
 
   private async waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<void> {
@@ -495,11 +512,15 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    if (this.pending && !this.pending.settled) {
-      clearTimeout(this.pending.timeout)
+    if (this.pending) {
       const pending = this.pending
-      pending.cleanupState = "unresolved"
-      await this.authoritativeSettle(pending, this.readLostCompletion(pending.request))
+      clearTimeout(pending.timeout)
+      if (pending.settlementPromise) {
+        await pending.settlementPromise
+      } else {
+        pending.cleanupState = "unresolved"
+        await this.authoritativeSettle(pending, this.readLostCompletion(pending.request))
+      }
     }
     await this.killOwnedDescendants()
     try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
