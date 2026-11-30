@@ -79,3 +79,66 @@ One cache title is declared twice in source, so one full title has two execution
 | Custom agent registry | 1 | `startupSelection` remains `default` instead of `lastUsed` | Harness/settings contamination vs application behavior; isolated current run remains 1 fail, original run also fails unsaved-settings contamination | Deferred application fixture test |
 
 No failure cluster has been hidden or removed from discovery.
+
+## Independent acceptance review (2026-11-30)
+
+### Repository and PR ancestry
+
+- Acceptance branch: `week49-test-acceptance`
+- Submitted tip: `d9272dc06ab0c95ae9d82e37a64edd080d3732ab`
+- Original repair chain:
+  - `8a02d7c976ddfc9d4fb7b9d72f2258b6762eb83c`
+  - `aecf01001514fd8bc530cceae824467685842e74`
+  - `d9272dc06ab0c95ae9d82e37a64edd080d3732ab`
+- Baseline: `703a3f9ed98f4d3f7d596fbc87f34aae84dfd147`
+- The PR head is an exact linear descendant of the baseline, and the baseline is its merge ancestor.
+- The acceptance correction commit: `4c5889e5d95a98d85fd4a84b56da991776c6f034`.
+
+### Independently reproduced baseline
+
+- Exact baseline commit: `703a3f9ed98f4d3f7d596fbc87f34aae84dfd147`
+- Inventory: 72 standalone test files.
+- Local result: 1,469 passing, 17 failing, 0 pending, 0 skipped.
+- Harness exit status: failed (`17` failing).
+- Harness report: `test-results/moriarty-2026-11-30T19-30-56-507Z-17a2dc92/`
+- This environment differs from the cloud report: the local baseline showed 17 failures, mainly Git isolation evidence and two webview build artifacts absent from the baseline worktree, not the cloud report's 169 failures.
+- The 17-failure baseline is not acceptance evidence for the submitted tip; it establishes the independently reproduced local baseline.
+
+### Submitted work review
+
+- Harness Git isolation is confined to the standalone subprocess environment through `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, prompt blocking and test identity variables. It does not write user Git configuration and test identities remain subprocess-local.
+- Git fixtures and model-visible result expansion are preserved with commit, push, approval, duplicate, remote SHA and recovery evidence. The submitted inventory reductions remain appropriate.
+- JSDOM and the no-push original-SHA comparisons were confirmed in the submitted change.
+- The submitted Base64 cache identity was rejected: it retained a duplicate full document and was unnecessarily inefficient.
+- POSIX mode-bit restrictions in source validity and migration code were removed. Effective OS access is the correct contract; a mode bit is not equivalent to effective privilege. The tests now use `readText` or migration-injection boundaries for deterministic failures.
+- The prefill source pattern was replaced by a behavioral operation-transition helper used by the webview and tested for same-operation preservation and unrelated-operation reset. A deliberately induced reset regression failed `1/7` focused tests and the correct implementation restored `7/7`.
+
+### Corrective changes
+
+- `src/extension/todos/project-config.ts`: read the file once, derive a SHA-256 identity from the captured text, parse that same text, cache the parsed document and never retain Base64 content.
+- `src/test/standalone/evidence-storage.standalone.ts`: rapid same-size rewrites, identical timestamps, unchanged content, malformed JSON, file replacement, disappearance and recreation.
+- `src/extension/todos/source-validity.ts`: removed artificial POSIX read-bit rejection.
+- `src/extension/todos/sqlite.ts`: removed artificial POSIX write-bit rejection and added a test-only backup write boundary; real `VACUUM INTO` and symbolic-link protections remain.
+- `src/test/standalone/todos-sqlite.standalone.ts`: unreadable source now uses deterministic reader failure instead of root-sensitive chmod behavior.
+- `src/test/standalone/git-transaction.standalone.ts`: backup failure now uses deterministic injection rather than chmod behavior under a root process.
+- `src/webview/inference-progress-operation.ts` and `src/webview/chat.tsx`: behavioral same-operation prefill transition.
+- `src/test/standalone/copy-actions.standalone.ts`: behavioral prefill regression coverage plus later-round emission assertions.
+
+### Final verification
+
+- TypeScript compilation: passed.
+- Standalone: `1487` passing, `0` failing, `0` pending, `0` skipped across `72` test files.
+- Standalone report: `test-results/moriarty-2026-11-30T19-45-16-437Z-0d534c41/`
+- Production build: passed.
+- ESLint: passed with no reported problems.
+- `git diff --check`: passed.
+- VS Code integration: executed successfully but was not green: `983` passing, `81` failing, `11` pending, `0` skipped across `1075` discovered tests.
+- Integration report: `test-results/moriarty-2026-11-30T19-46-17-631Z-a1b5d135/`
+- Integration failures remain in Prompt Compiler and Feedback, provider normalization, chat/edit controllers, read-file, agent reply, edit recovery and other clusters represented in the earlier register. These include both stale fixtures and application-suite defects, and were not weakened or removed.
+
+### Acceptance decision
+
+- Standalone and static/build gates pass.
+- VS Code integration executed and remains red.
+- Acceptance is withheld and `week49` was not modified or pushed.
+- No unresolved acceptance defect was hidden: the remaining integration gate is documented as a material limitation.
