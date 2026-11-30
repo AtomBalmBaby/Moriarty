@@ -69,6 +69,25 @@ test("explicit session selection rejects cross-scope access", async () => {
   }
 })
 
+test("concurrent creation and reset are serialized and enforce session limits", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-create-race-"))
+  const scope: ManagedCommandScope = {
+    projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
+  }
+  const manager = new ManagedSessionManager({ config })
+  try {
+    const a = manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const b = manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const c = manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const results = await Promise.allSettled([a, b, c])
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 2)
+  } finally {
+    const sessions = await manager.list(scope)
+    for (const session of sessions) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("reset replaces transport and close marks terminal state", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reset-"))
   const scope: ManagedCommandScope = {

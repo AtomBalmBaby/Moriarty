@@ -47,10 +47,13 @@ export class ExecutionRegistry {
   emit(event: ExecutionLifecycleEvent): void {
     const current = this.records.get(event.executionId)
     if (!current) return
-    if (this.terminalStates.has(current.state) && event.type !== "output") return
-    if (["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) {
+    const terminalEvent = ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)
+    if (terminalEvent) {
       if (this.terminalEventsEmitted.has(event.executionId)) return
+      if (!this.terminalStates.has(current.state)) return
       this.terminalEventsEmitted.add(event.executionId)
+    } else if (this.terminalStates.has(current.state) && event.type !== "output") {
+      return
     }
     this.listeners.forEach(listener => listener(event))
   }
@@ -76,15 +79,32 @@ export class ExecutionRegistry {
       const chunks = this.chunks.get(executionId)?.get(stream) ?? []
       const offset = cursor?.[stream] ?? 0
       for (const chunk of chunks) {
-        if (chunk.byteOffset >= offset) selected.push(chunk)
+        const chunkEnd = chunk.byteOffset + chunk.byteLength
+        if (chunkEnd > offset) selected.push(chunk)
       }
-      nextCursor[stream] = record.capturedBytes[stream]
     }
     selected.sort((a, b) => a.sequence - b.sequence)
+    const returned = limit ? selected.slice(0, limit) : selected
+    const pagedChunks: OutputChunk[] = []
+    for (const chunk of returned) {
+      const stream = chunk.stream
+      const offset = cursor?.[stream] ?? 0
+      const localStart = Math.max(0, offset - chunk.byteOffset)
+      const slicedBytes = chunk.bytes.slice(localStart)
+      if (slicedBytes.length === 0) continue
+      const slicedOffset = chunk.byteOffset + localStart
+      pagedChunks.push({
+        ...chunk,
+        byteOffset: slicedOffset,
+        byteLength: slicedBytes.length,
+        bytes: slicedBytes
+      })
+      nextCursor[stream] = Math.max(nextCursor[stream], slicedOffset + slicedBytes.length)
+    }
     return {
       executionId,
       state: record.state,
-      chunks: limit ? selected.slice(0, limit) : selected,
+      chunks: pagedChunks,
       nextCursor,
       capturedComplete: record.capturedComplete
     }

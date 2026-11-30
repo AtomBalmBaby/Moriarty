@@ -26,6 +26,7 @@ export class ManagedSessionManager {
   private readonly experimentalSessionIds = new Set<SessionId>()
   private readonly config: ManagedCommandConfig
   private readonly transportFactory: ManagedSessionManagerOptions["transportFactory"]
+  private readonly creationLocks = new Set<string>()
 
   constructor(options: ManagedSessionManagerOptions) {
     this.config = options.config
@@ -33,6 +34,13 @@ export class ManagedSessionManager {
   }
 
   async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> {
+    const lockKey = `${spec.scope.projectId}:${spec.scope.conversationId}:${spec.scope.ownerId}:${spec.scope.securityContextId}`
+    if (this.creationLocks.has(lockKey)) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      return this.create(spec)
+    }
+    this.creationLocks.add(lockKey)
+    try {
     const matching = await this.list(spec.scope)
     const implicit = matching.find(session =>
       session.state !== "closed" &&
@@ -70,6 +78,9 @@ export class ManagedSessionManager {
       throw error
     }
     return this.sessions.get(id)!
+    } finally {
+      this.creationLocks.delete(lockKey)
+    }
   }
 
   async get(sessionId: SessionId): Promise<ShellSessionRecord | undefined> {
@@ -115,7 +126,11 @@ export class ManagedSessionManager {
     this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
   }
 
-  async cancelSession(): Promise<readonly EngineExecutionRecord[]> {
+  async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
+    const record = this.sessions.get(sessionId)
+    if (!record) return []
+    await this.transports.get(sessionId)?.cancelActive("cancel")
+    this.sessions.set(sessionId, { ...record, state: "idle", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
     return []
   }
 

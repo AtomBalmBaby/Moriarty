@@ -1,0 +1,34 @@
+# Workstream A Managed Command Acceptance Matrix
+
+| Requirement | Test | Status |
+|---|---|---|
+| Persistent cwd and exported shell state | managed-command-engine: persistent shell retains cwd and export | Passing |
+| One execution identity per command | engine and batch identity assertions | Passing |
+| Independent stdout/stderr | direct transport stream test | Passing |
+| Authoritative exit and shell termination | direct transport and explicit exit tests | Passing |
+| Engine stdout/stderr output | persistent shell engine test | Passing |
+| Lifecycle terminal exactly once | terminal lifecycle race test | Passing |
+| Output pagination with byte offsets | output pagination limit test | Passing |
+| One/any/all waits | wait supports one any all | Passing |
+| Wait timeout distinct | timeout/cancellation wait test | Passing |
+| Cancellation isolation | cancelSession and concurrent session tests | Passing |
+| Timeout settlement | timeout and wait test | Passing |
+| Session reuse | persistent state identity assertion | Passing |
+| Concurrent sessions | session concurrency test | Passing |
+| Session limits and creation races | concurrent session creation test | Passing |
+| Cross-scope rejection | session scope isolation test | Passing |
+| Binary invalid UTF-8 and capture limit | capture limit test | Passing |
+| Protocol spoof resistance | ordinary MI1 output test | Passing |
+| Shell variables, exports, unset and functions | persistent shell state test | Passing |
+| Cwd in a different directory | persistent shell state test | Passing |
+| Explicit shell exit | explicit exit and direct transport tests | Passing |
+| Batch ordered stop behavior | batch suite | Passing |
+| Process cleanup | timeout/cancel isolation tests | Passing |
+
+## Known Limits
+
+- Linux is fully supported; other platforms are intentionally unsupported.
+- Detached descendants may outlive foreground ownership and are conservatively unresolved.
+- PTY/TTY behavior is not modeled.
+- Evidence persistence and notification delivery belong to Workstream B.
+- Host/proc process identity verification is Linux `/proc` start-ticks based.

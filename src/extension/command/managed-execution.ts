@@ -4,7 +4,6 @@ import * as path from "node:path"
 import type {
   EngineExecutionRecord,
   EngineOutputPage,
-  EvidenceAdapter,
   ExecutionEngine,
   ExecutionId,
   ExecutionLifecycleEvent,
@@ -22,14 +21,12 @@ import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manage
 
 export interface ManagedExecutionOptions {
   config: ManagedCommandConfig
-  evidence?: EvidenceAdapter
   sessions?: ManagedSessionManager
 }
 
 export class ManagedExecutionEngine implements ExecutionEngine {
   readonly registry = new ExecutionRegistry
   readonly sessions: ManagedSessionManager
-  private readonly evidence?: EvidenceAdapter
   private readonly config: ManagedCommandConfig
   private readonly waiters = new Set<{
     ids: ReadonlySet<ExecutionId>
@@ -41,7 +38,6 @@ export class ManagedExecutionEngine implements ExecutionEngine {
 
   constructor(options: ManagedExecutionOptions) {
     this.config = options.config
-    this.evidence = options.evidence
     this.sessions = options.sessions ?? new ManagedSessionManager({ config: options.config })
   }
 
@@ -54,6 +50,12 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         session.scope.securityContextId !== request.scope.securityContextId ||
         !session.scope.workspaceRoots.every(root => request.scope.workspaceRoots.includes(root))) {
       throw new Error("Execution scope does not match selected session")
+    }
+    const activeProjectExecutions = this.registryRecords().filter(record =>
+      record.scope.projectId === request.scope.projectId &&
+      !this.isTerminal(record.state)).length
+    if (activeProjectExecutions >= this.config.maxConcurrentExecutionsPerProject) {
+      throw new Error("Project concurrent execution limit reached")
     }
     const executionId = `execution-${cryptoId()}` as ExecutionId
     const cwd = request.cwd ? path.resolve(request.cwd) : session.cwd
@@ -71,9 +73,9 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       capturedComplete: "not_captured",
       capturedBytes: { stdout: 0, stderr: 0, terminal: 0 }
     }
-    this.registry.accept(record)
     const sessionBefore = await this.sessions.get(session.sessionId)
     if (sessionBefore?.activeExecutionId) throw new Error(`Session ${session.sessionId} already has an active execution`)
+    this.registry.accept(record)
     this.sessions.update(session.sessionId, { activeExecutionId: executionId, state: "running" })
     this.emitLifecycle(record, "accepted")
     this.emitLifecycle(record, "queued")
@@ -399,37 +401,6 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       terminationReason: record.terminationReason
     }
     this.registry.emit(event)
-    if (this.evidence) void this.evidence.recordLifecycle(event)
-  }
-
-  private emitCapturedChunks(record: EngineExecutionRecord, stream: "stdout" | "stderr", bytes: Buffer, file: string): void {
-    void file
-    const limit = this.config.maxOutputCaptureBytesPerExecution
-    const captured = bytes.subarray(0, limit)
-    const chunk: OutputChunk = {
-      executionId: record.executionId,
-      sessionId: record.sessionId,
-      stream,
-      sequence: this.nextChunkSequence(record.executionId, stream),
-      byteOffset: 0,
-      byteLength: captured.length,
-      bytes: new Uint8Array(captured),
-      receivedAt: new Date().toISOString()
-    }
-    this.registry.appendChunk(chunk)
-    if (this.evidence) void this.evidence.appendChunk(record.executionId, chunk)
-  }
-
-  private readCapturedFile(file: string): Buffer {
-    try { return fs.readFileSync(file) } catch { return Buffer.alloc(0) }
-  }
-
-  private readCapturedFileAfterFlush(file: string): Buffer {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const bytes = this.readCapturedFile(file)
-      if (bytes.length > 0) return bytes
-    }
-    return this.readCapturedFile(file)
   }
 
   private readonly chunkSequences = new Map<string, number>()

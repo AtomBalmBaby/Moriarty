@@ -11,8 +11,6 @@ export interface TransportCompletion {
   stderrFile: string
   stdoutBytes: number
   stderrBytes: number
-  stdoutSnapshot?: Uint8Array
-  stderrSnapshot?: Uint8Array
 }
 
 export interface TransportDispatchResult {
@@ -39,14 +37,14 @@ export function decodeShellArgument(value: string): string {
   return Buffer.from(value, "base64").toString("utf8")
 }
 
-export function buildBashDispatch(commandBase64: string, stdoutFileBase64: string, stderrFileBase64: string, completionNonce: string, _maxBytes: number, isolated = false): string {
+export function buildBashDispatch(commandBase64: string, stdoutFileBase64: string, stderrFileBase64: string, completionNonce: string): string {
   const nonce = completionNonce
   return [
     `printf 'MI1 START ${nonce}\\n' >&3`,
     `__mi_command=$(printf %s ${commandBase64} | base64 --decode)`,
     `__mi_stdout=$(printf %s ${stdoutFileBase64} | base64 --decode)`,
     `__mi_stderr=$(printf %s ${stderrFileBase64} | base64 --decode)`,
-    `${isolated ? "( eval \"$__mi_command\" )" : "eval \"$__mi_command\""} > "$__mi_stdout" 2> "$__mi_stderr"`,
+    "eval \"$__mi_command\" > \"$__mi_stdout\" 2> \"$__mi_stderr\"",
     "__mi_status=$?",
     "__mi_cwd=$(printf %s \"$PWD\" | base64 -w0)",
     "__mi_exports=$(export -p | base64 -w0)",

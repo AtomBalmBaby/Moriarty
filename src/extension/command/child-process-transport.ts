@@ -40,6 +40,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
   private closed = false
   private cwdState = ""
   private exportsState = ""
+  private readonly ownedProcessStartTicks = new Map<number, number>()
 
   constructor(
     private readonly sessionId: SessionId,
@@ -56,21 +57,35 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       detached: true
     })
     this.pid = this.child.pid ?? 0
+    const rootStart = this.readProcessStartTicks(this.pid)
+    if (rootStart !== undefined) this.ownedProcessStartTicks.set(this.pid, rootStart)
     this.child.stdin?.on("error", error => {
-      if ((error as NodeJS.ErrnoException).code === "EPIPE") this.onShellExit()
+      if ((error as NodeJS.ErrnoException).code === "EPIPE") this.onShellExit(undefined, null)
     })
     this.control = this.child.stdio[3] as NodeJS.ReadableStream
     this.control.on("data", chunk => this.onControl(chunk))
-    this.child.on("exit", () => this.onShellExit())
+    this.child.on("exit", (code, signal) => this.onShellExit(code, signal))
   }
 
-  private onShellExit(): void {
+  private onShellExit(code?: number | null, signal?: NodeJS.Signals | null): void {
     this.closed = true
     if (this.pending && !this.pending.settled) {
       this.pending.settled = true
       clearTimeout(this.pending.timeout)
       const request = this.pending.request
-      this.pending.resolve(this.readLostCompletion(request))
+      this.drainPendingOutput(this.pending)
+      this.pending.resolve({
+        exitCode: code ?? undefined,
+        signal: signal ?? undefined,
+        terminationReason: signal ? "signal" : code === undefined || code === null ? "lost" : "exit",
+        cwd: request.cwd,
+        exportedShellState: "",
+        capturedComplete: code !== undefined && code !== null || signal ? "complete" : "partial",
+        stdoutFile: request.stdoutFile,
+        stderrFile: request.stderrFile,
+        stdoutBytes: this.safeFileSize(request.stdoutFile),
+        stderrBytes: this.safeFileSize(request.stderrFile)
+      })
       this.pending = undefined
     }
   }
@@ -95,12 +110,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       clearTimeout(pending.timeout)
       pending.settled = true
       const completion = pending.completion
-      const readyCompletion: TransportCompletion = {
-        ...completion,
-        stdoutSnapshot: fs.existsSync(completion.stdoutFile) ? new Uint8Array(fs.readFileSync(completion.stdoutFile)) : undefined,
-        stderrSnapshot: fs.existsSync(completion.stderrFile) ? new Uint8Array(fs.readFileSync(completion.stderrFile)) : undefined
-      }
-      setImmediate(() => pending.resolve(readyCompletion))
+      setImmediate(() => pending.resolve(completion))
       this.pending = undefined
       return
     }
@@ -119,7 +129,6 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     const request = pending.request
     const stdoutBytes = this.safeFileSize(request.stdoutFile)
     const stderrBytes = this.safeFileSize(request.stderrFile)
-    clearTimeout(pending.timeout)
     if (pending.hostTerminationReason) {
       pending.settled = true
       pending.resolve({
@@ -144,9 +153,31 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       stdoutFile: request.stdoutFile,
       stderrFile: request.stderrFile,
       stdoutBytes,
-      stderrBytes,
-      stdoutSnapshot: fs.existsSync(request.stdoutFile) ? new Uint8Array(fs.readFileSync(request.stdoutFile)) : undefined,
-      stderrSnapshot: fs.existsSync(request.stderrFile) ? new Uint8Array(fs.readFileSync(request.stderrFile)) : undefined
+      stderrBytes
+    }
+  }
+
+  private drainPendingOutput(pending: PendingDispatch): void {
+    for (const stream of ["stdout", "stderr"] as const) {
+      const file = stream === "stdout" ? pending.request.stdoutFile : pending.request.stderrFile
+      let offset = stream === "stdout" ? pending.stdoutOffset : pending.stderrOffset
+      try {
+        const fd = fs.openSync(file, "r")
+        const stat = fs.fstatSync(fd)
+        const remaining = pending.request.maxBytes - offset
+        if (remaining > 0 && stat.size > offset) {
+          const length = Math.min(stat.size - offset, remaining)
+          const bytes = Buffer.alloc(length)
+          fs.readSync(fd, bytes, 0, length, offset)
+          pending.request.onOutput?.(stream, bytes)
+          offset += length
+          if (stream === "stdout") pending.stdoutOffset = offset
+          else pending.stderrOffset = offset
+        }
+        fs.closeSync(fd)
+      } catch {
+        // Output file may already be unavailable.
+      }
     }
   }
 
@@ -210,8 +241,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       ].filter(Boolean).join("; ")
       const replayCommand = replay ? `${replay}; ${request.command}` : request.command
       const replayEncoded = encodeShellArgument(replayCommand)
-      const isolated = /(?:^|[;&|]\s*)(?:exit(?:\s|$)|exec(?:\s|$))/m.test(request.command)
-      const shellLine = buildBashDispatch(replayEncoded, stdout, stderr, nonce, request.maxBytes, isolated)
+      const shellLine = buildBashDispatch(replayEncoded, stdout, stderr, nonce)
       const stdin = this.child.stdin
       if (!stdin) {
         pending.settled = true
@@ -234,7 +264,6 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     pending.hostTerminationReason = reason
     clearTimeout(pending.timeout)
     await this.killOwnedDescendants()
-    await new Promise(resolve => setTimeout(resolve, 30))
     pending.settled = true
     const completion: TransportCompletion = {
       terminationReason: reason,
@@ -260,16 +289,51 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
   }
 
+  private async waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      let unresolved = false
+      for (const pid of pids) {
+        const expected = this.ownedProcessStartTicks.get(pid)
+        const current = this.readProcessStartTicks(pid)
+        if (current !== undefined && expected === current) unresolved = true
+      }
+      if (!unresolved) return
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+
   private async killOwnedDescendants(): Promise<void> {
     if (!this.pid) return
     const descendants = this.descendantPids(this.pid)
     descendants.sort((a, b) => b - a)
     for (const pid of descendants) {
-      try { process.kill(pid, "SIGTERM") } catch { /* already exited */ }
+      const start = this.ownedProcessStartTicks.get(pid)
+      const current = this.readProcessStartTicks(pid)
+      if (start !== undefined && current === start) {
+        try { process.kill(pid, "SIGTERM") } catch { /* already exited */ }
+      }
     }
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await this.waitForOwnedProcesses(descendants, 500)
     for (const pid of descendants) {
-      try { process.kill(pid, "SIGKILL") } catch { /* already exited */ }
+      const start = this.ownedProcessStartTicks.get(pid)
+      const current = this.readProcessStartTicks(pid)
+      if (start !== undefined && current === start) {
+        try { process.kill(pid, "SIGKILL") } catch { /* still owned process */ }
+      }
+    }
+  }
+
+  private readProcessStartTicks(pid: number): number | undefined {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+      const close = stat.lastIndexOf(")")
+      if (close < 0) return undefined
+      const fields = stat.slice(close + 2).trim().split(/\s+/)
+      const ticks = Number(fields[19])
+      return Number.isFinite(ticks) ? ticks : undefined
+    } catch {
+      return undefined
     }
   }
 
@@ -294,6 +358,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       for (const [pid, ppid] of ppidByPid) {
         if (ppid === parent) {
           result.push(pid)
+          const start = this.readProcessStartTicks(pid)
+          if (start !== undefined) this.ownedProcessStartTicks.set(pid, start)
           queue.push(pid)
         }
       }
@@ -334,6 +400,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
     await this.killOwnedDescendants()
     try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+    await this.waitForOwnedProcesses([this.pid], 500)
   }
 
   isClosed(): boolean {

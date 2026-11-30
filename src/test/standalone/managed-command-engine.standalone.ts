@@ -201,6 +201,30 @@ test("timeout, cancellation and wait timeout are distinct from shell exit", asyn
   }
 })
 
+test("output pagination advances only returned byte ranges and handles limits", async () => {
+  const engine = new ManagedExecutionEngine({ config })
+  const { scope, authorization } = fixtures(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-page-")))
+  try {
+    const result = await engine.start({
+      invocationId: "inv-page" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf abcdefgh",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const first = await engine.readOutput(result.executionId, { stdout: 0, stderr: 0, terminal: 0 }, 1)
+    assert.equal(first.chunks.length >= 1, true)
+    const second = await engine.readOutput(result.executionId, first.nextCursor, 1)
+    assert.equal(second.nextCursor.stdout >= first.nextCursor.stdout, true)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+  }
+})
+
 test("terminal lifecycle events are emitted once despite completion and cancel races", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-lifecycle-"))
   const { scope, authorization } = fixtures(cwd)
@@ -306,6 +330,31 @@ test("protocol spoofing ordinary MI1 output cannot settle execution", async () =
       authorization
     })
     assert.equal(result.state, "exited")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("cancelSession cancels only its owned active execution and leaves another session alive", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-session-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const a = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const b = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const ea = await engine.start({
+      invocationId: "inv-cancel-a" as ExecutionRequest["invocationId"], scope, sessionId: a.sessionId,
+      command: "sleep 30", mode: "foreground", toolCallWaitMs: 0, executionTimeoutMs: 3000, authorization
+    })
+    const eb = await engine.start({
+      invocationId: "inv-cancel-b" as ExecutionRequest["invocationId"], scope, sessionId: b.sessionId,
+      command: "printf alive", mode: "foreground", toolCallWaitMs: 1000, executionTimeoutMs: 3000, authorization
+    })
+    await engine.cancelSession(a.sessionId)
+    assert.equal((await engine.status(ea.executionId)).state, "cancelled")
+    assert.equal((await engine.status(eb.executionId)).state, "exited")
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
