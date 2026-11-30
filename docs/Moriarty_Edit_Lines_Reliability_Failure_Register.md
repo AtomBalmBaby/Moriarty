@@ -98,7 +98,7 @@ Any later successful `edit_lines` call on the same target was found for 58/59 ob
 - 4 missing-operation failures are direct model generation failures. The outer item schema requires `operation`, but text-mode and provider-converted schemas must present it clearly.
 - 22 wrong-line/missing-match failures are not evidence of operation-schema ambiguity. They remain stale-coordinate, wrong-source-line or exact-match problems and require separate diagnostics/benchmarking.
 
-The llama.cpp adapter currently drops `oneOf`, `anyOf`, `not`, `additionalProperties`, and `pattern` from schemas, reducing operation discrimination for that provider. This is established code behavior, but provider/model attribution is unavailable in historical observations.
+The llama.cpp adapter previously dropped `oneOf`, `anyOf`, `not`, `additionalProperties`, and `pattern`; that lossy conversion has now been corrected to lossless recursive schema cloning. Strata's OpenAI-compatible path already received the full schema and needs no converter-specific change. Historical provider/model attribution remains unavailable, so these observations cannot prove which converter produced a given failure.
 
 ### User-supplied live v6 benchmark
 

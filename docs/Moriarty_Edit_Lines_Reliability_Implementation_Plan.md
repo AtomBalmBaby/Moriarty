@@ -32,8 +32,14 @@ The v6 benchmark script and offline codecs are present. Its offline self-test pa
 
 ## Recommended operation-schema corrective assignment
 
-The smallest evidence-backed follow-up is to preserve operation constraints at provider conversion boundaries and improve model-facing descriptions. In particular, the llama.cpp adapter currently removes `oneOf`, `anyOf`, `not`, `additionalProperties`, and `pattern`; a subsequent change should verify which constraints a provider grammar can actually represent before adding them.
+The provider constraint correction is now implemented as lossless recursive schema cloning for llama.cpp. Strata's OpenAI-compatible path already forwards the full schema. The local llama.cpp schema grammar supports the relevant operation discriminators and object constraints. Historical provider/model attribution remains unavailable.
 
 Add complete per-operation examples and explicit forbidden-field statements. Keep standard JSON, native dispatch and atomic multi-range batching unchanged. Do not add separate tools or remove `line` shorthand as the first change; those are larger compatibility changes.
 
-Proposed benchmark cases should include the 12 unexpected-field patterns, 12 multiline operand patterns, 4 ambiguous-range patterns, 4 missing-operation patterns, and 22 wrong-line/missing-match patterns. The benchmark should distinguish schema-generation improvements from stale-coordinate problems.
+Proposed benchmark cases should include the 12 unexpected-field patterns, 12 multiline operand patterns, 4 ambiguous-range patterns, 4 missing-operation patterns, 22 wrong-line/missing-match patterns, and long-line `replace_text` cases that verify exact resulting bytes. The benchmark should distinguish schema-generation improvements from stale-coordinate problems.
+
+## Provider verification evidence
+
+Before correction: 1 pass, 2 fail in the focused provider constraint subset.
+
+After correction: 22 provider-conversion tests, 105 line-edit tests and 49 tool-protocol tests pass through the repository harness. Compilation, lint and build pass.

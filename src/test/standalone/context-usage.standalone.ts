@@ -68,7 +68,7 @@ test("OpenAI-style servers are asked to count a streamed request; others are not
   }
 })
 
-test("llama.cpp receives a reduced JSON Schema", () => {
+test("llama.cpp receives the supported JSON Schema constraints instead of losing them", () => {
   const schema = {
     type: "object",
     properties: {
@@ -86,18 +86,7 @@ test("llama.cpp receives a reduced JSON Schema", () => {
   const llamaRequest = buildStreamingRequest(provider("llamacpp"), conversation, { tools: [toolWithSchema] }) as unknown as {
     tools: Array<{ function: { parameters: Record<string, unknown> } }>
   }
-  assert.deepStrictEqual(llamaRequest.tools[0].function.parameters, {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "Task title" },
-      status: { type: "string", description: "Allowed values: pending, in_progress." },
-      expected_version: { type: "integer" },
-      due: {},
-      result: { type: "string", description: "Allowed values: observed, passed, failed." },
-      labels: { type: "array", items: { type: "string" } }
-    },
-    required: ["title", "expected_version"]
-  })
+  assert.deepStrictEqual(llamaRequest.tools[0].function.parameters, schema)
   const otherRequest = buildStreamingRequest(provider("openai-compatible"), conversation, { tools: [toolWithSchema] }) as unknown as {
     tools: Array<{ function: { parameters: Record<string, unknown> } }>
   }

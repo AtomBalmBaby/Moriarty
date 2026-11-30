@@ -128,6 +128,22 @@ The smallest evidence-backed corrective assignment is:
 
 This is expected to help 12 unexpected-field and 4 missing-operation cases. It should not be assumed to prevent 22 wrong-line/missing-match cases or stale-coordinate failures.
 
+## Provider constraint preservation correction
+
+Strata is configured directly or through the llama.cpp provider identity, but the `Strata` OpenAI-compatible path uses `provider: "openai-compatible"` and is routed through the generic OpenAI-compatible request builder. It does not call `llamaCppSchema`; it receives the full `tool.parameters` object unchanged.
+
+The llama.cpp provider path used `llamaCppSchema`, which only preserved type, enum/description, properties, required and items. It discarded `oneOf`, `anyOf`, `not`, `additionalProperties`, `pattern`, numeric bounds, string lengths and array bounds. The correction is lossless recursive JSON-Schema cloning: llama.cpp now receives the complete schema rather than a lossy subset.
+
+The local llama.cpp JSON-Schema grammar implementation establishes support for `oneOf`, `anyOf`, `object/properties`, `additionalProperties`, arrays, patterns, string lengths and integer bounds. Unsupported patterns can still be reported by the upstream grammar as unsupported and remain a provider-side limitation. Runtime Moriarty validation is unchanged and continues to reject forbidden fields, malformed ranges and stale fingerprints.
+
+Ordinary tool calls and Strata full-schema calls are unaffected. Native and MCP dispatch remain standard JSON. No JRS, Strata modification or live inference was used.
+
+### Research-only search-based replace_text
+
+An explicit future field such as `match: "old_text"` plus `match_scope: "unique"` could allow fingerprint-verified search-based replacement without a supplied line. It must be opt-in and never silently correct an incorrect `line`.
+
+The resolver should search the authoritative snapshot, require exactly one match across the file or a documented search scope, reject zero/ambiguous matches, preserve exact case-sensitive matching and forbid cross-line operands. It must reuse fingerprint verification, authorization and workspace scope, preserve overlap detection and descending original-snapshot application, and remain atomic. This semantic extension is not implemented.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.
@@ -148,3 +164,15 @@ Standard JSON remains canonical. `JSON.parse` is first priority. A loose JSON re
 - Keeps replacement text untouched; it does not unescape or rewrite content.
 
 No diagnosis was found to support model-specific production workarounds. Existing provider/tool schemas and native/MCP dispatch remain unchanged.
+
+## Provider correction verification
+
+Pre-correction focused evidence, source revision `91c672b29bd0d51d9b4d40e3681a93dd27c75f94`: 1 pass, 2 fail. The failures showed lost generic constraints and absent edit_lines `oneOf`.
+
+Post-correction evidence is retained under:
+
+- Provider conversion: `/home/stark/.copilot/session-state/d0e40631-4cf5-4cf3-80db-7466bed7f8b0/files/provider-schema-results/after/reports/context/moriarty-2026-11-30T21-11-37-815Z-f4d4ed64/run.json`
+- Line editing: `/home/stark/.copilot/session-state/d0e40631-4cf5-4cf3-80db-7466bed7f8b0/files/provider-schema-results/after/reports/line-edit/moriarty-2026-11-30T21-11-46-033Z-68b6eaf3/run.json`
+- Tool protocol: `/home/stark/.copilot/session-state/d0e40631-4cf5-4cf3-80db-7466bed7f8b0/files/provider-schema-results/after/reports/chat-tools/moriarty-2026-11-30T21-11-53-578Z-1e05bcff/run.json`
+
+Post-correction counts: provider conversion 22/22, line editing 105/105, tool protocol 49/49. TypeScript compilation, lint, production build and `git diff --check` pass.

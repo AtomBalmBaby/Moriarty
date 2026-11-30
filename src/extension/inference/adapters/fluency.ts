@@ -152,54 +152,16 @@ type ChatParameters = Pick<
 const llamaCppSchema = (
   schema: Record<string, unknown>
 ): Record<string, unknown> => {
-  const compatible: Record<string, unknown> = {}
-  const type = schema.type
-  if (typeof type === "string") compatible.type = type
-  else if (Array.isArray(type)) {
-    const types = type.filter(
-      (value): value is string => typeof value === "string"
-    )
-    if (types.length === 1) compatible.type = types[0]
+  const clone = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(clone)
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, child]) => [key, clone(child)])
+      )
+    }
+    return value
   }
-  const description =
-    typeof schema.description === "string" ? schema.description : ""
-  const allowedValues = Array.isArray(schema.enum)
-    ? schema.enum.filter((value): value is string => typeof value === "string")
-    : []
-  const enumDescription = allowedValues.length
-    ? `Allowed values: ${allowedValues.join(", ")}.`
-    : ""
-  if (description || enumDescription)
-    compatible.description = [description, enumDescription]
-      .filter(Boolean)
-      .join(" ")
-  if (
-    schema.properties &&
-    typeof schema.properties === "object" &&
-    !Array.isArray(schema.properties)
-  ) {
-    compatible.properties = Object.fromEntries(
-      Object.entries(schema.properties).map(([name, property]) => [
-        name,
-        property && typeof property === "object" && !Array.isArray(property)
-          ? llamaCppSchema(property as Record<string, unknown>)
-          : {}
-      ])
-    )
-  }
-  if (Array.isArray(schema.required)) {
-    compatible.required = schema.required.filter(
-      (value): value is string => typeof value === "string"
-    )
-  }
-  if (
-    schema.items &&
-    typeof schema.items === "object" &&
-    !Array.isArray(schema.items)
-  ) {
-    compatible.items = llamaCppSchema(schema.items as Record<string, unknown>)
-  }
-  return compatible
+  return clone(schema) as Record<string, unknown>
 }
 
 const DEFAULT_SYSTEM_MESSAGE = "You are a helpful assistant."

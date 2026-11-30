@@ -338,12 +338,35 @@ test("llama.cpp is told the operation key, the operations and their fields for e
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const request = buildStreamingRequest({ id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never, [{ role: "user", content: "Edit." }], { tools: [toolDefinition(tool)] }) as unknown as {
-    tools: Array<{ function: { parameters: { properties: { edits: { items: { required?: string[]; properties?: Record<string, { description?: string }> } } } } } }>
+    tools: Array<{ function: { parameters: { properties: { edits: { items: { required?: string[]; properties?: Record<string, { description?: string; enum?: string[] }> } } } } } }>
   }
   const items = request.tools[0].function.parameters.properties.edits.items
   assert.deepEqual(items.required, ["operation"])
-  for (const name of ["replace", "delete", "insert_before", "insert_after"]) assert.match(items.properties!.operation.description!, new RegExp(name))
+  assert.deepEqual(items.properties!.operation.enum, ["replace", "delete", "insert_before", "insert_after", "replace_text"])
   for (const field of ["start_line", "end_line", "line", "content"]) assert.ok(items.properties![field], field)
+})
+
+test("llama.cpp preserves operation discriminators and Strata retains the full edit_lines schema", () => {
+  const f = fixture("a\n")
+  const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
+  const definition = toolDefinition(tool)
+  const llama = buildStreamingRequest(
+    { id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never,
+    [{ role: "user", content: "Edit." }],
+    { tools: [definition] }
+  ) as unknown as { tools: Array<{ function: { parameters: Record<string, unknown> } }> }
+  const strata = buildStreamingRequest(
+    { id: "strata", label: "Strata", provider: "openai-compatible", apiPort: 8081, type: "chat", modelName: "qwen" } as never,
+    [{ role: "user", content: "Edit." }],
+    { tools: [definition] }
+  ) as unknown as { tools: Array<{ function: { parameters: Record<string, unknown> } }> }
+  const llamaEdits = (llama.tools[0].function.parameters.properties as Record<string, unknown>).edits as Record<string, unknown>
+  const llamaItem = llamaEdits.items as Record<string, unknown>
+  assert.ok(Array.isArray(llamaItem.oneOf), "llama.cpp keeps the operation-specific oneOf branches")
+  const llamaBranches = llamaItem.oneOf as Array<Record<string, unknown>>
+  assert.ok(llamaBranches.every((branch) => branch.additionalProperties === false), "llama.cpp keeps forbidden-property constraints")
+  assert.equal((llamaItem.properties as Record<string, unknown>).old_text !== undefined, true)
+  assert.deepStrictEqual(strata.tools[0].function.parameters, definition.parameters, "Strata/OpenAI-compatible receives the unmodified full schema")
 })
 
 test("the logged type-keyed request is rejected through native dispatch, naming the operation key", async () => {
