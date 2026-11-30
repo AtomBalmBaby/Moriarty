@@ -228,7 +228,7 @@ The command object contains the exact typed request/command text, session ID, un
 
 **Attribution is mandatory and must be trustworthy.** For a persistent interactive shell, the execution manager must establish command start and termination boundaries using a **host-controlled, unspoofable control channel or equivalent supervised child-execution mechanism**. Plain shell prompts, echoed command text, magic stdout markers or terminal scrollback are **not** reliable attribution. Capture from the start of each command, preserve bytes and exit status, and associate every chunk with its originating execution ID. Session startup output, idle shell output, prompt redraws and unsolicited output that cannot be proven to belong to a command go to a **separate session event/transcript record**, not into the nearest command's evidence.
 
-**Long-running and asynchronous children:** identify descendants/process groups and their output ownership. An execution is not terminally complete merely because the parent shell displays another prompt if descendants still have output streams open. If a child outlives the initiating command or attribution is ambiguous, keep its separately attributable execution/job record or explicitly flag orphan/unknown output and incomplete coverage. Never silently attribute it to the next command. One active foreground command per persistent shell initially; any future concurrency uses independent execution IDs and supervised processes, not interleaved unlabelled PTY output.
+**Long-running and asynchronous children:** identify descendants/process groups and their output ownership. A completion control record does not prove that delayed writes from descendant processes belong to the completed command. The transport must not close a command's output ownership while inherited descriptors remain open or while descendant output is not resolvable. Late writes, inherited stdout/stderr file descriptors, stream closure and process-group state require explicit tests. If output ownership or stream completion is ambiguous, retain the stream evidence separately and mark it unknown rather than attributing it to the next command. One active foreground command per persistent shell; experimental independent sessions provide the only initial cross-session concurrency.
 
 **Acceptance demonstration:** in one reused session, execute three commands with distinctive stdout/stderr and distinct exit statuses; retrieve each UUID independently; show no bytes or status cross between commands, and no re-execution. Include a failed command, a command that emits no output, shell-state persistence across commands, delayed child output, noisy prompts, spoofed delimiters, cancellation, and a session restart. The session survives completed commands while their immutable evidence survives session termination.
 
@@ -270,8 +270,10 @@ A command yielding exit 1 with useful grep matches, or a test suite with failure
 
 ## 7. Background, timeouts, pause, cancellation
 
-- Configurable foreground wait period, per-command timeouts, maximum runtime and resource budgets; timeout policy must never masquerade as exit 0.
-- Distinguish a command timeout (`execution_state=timed_out`) from a synchronous tool-call waiting duration. A tool call may stop waiting and return a running execution handle without ending or interrupting the process.
+- Canonical timeout fields are distinct: `executionTimeoutMs` limits process execution; `toolCallWaitMs` limits how long one synchronous native tool call remains blocked; `hostWaitTimeoutMs` limits event-driven host waiting.
+- Command timeout changes execution state to `timed_out`; it must never masquerade as exit 0.
+- A synchronous tool-call wait reaching `toolCallWaitMs` may return a running execution handle without ending or interrupting the process.
+- An event-driven host wait reaching `hostWaitTimeoutMs` returns `wait_timeout`; it does not imply command timeout or command completion.
 - Long-running jobs return an execution handle. Native wait/read/cancel operations retrieve or attach to the job without restarting it.
 - Cancellation is explicit and idempotent. Define graceful termination, escalation deadline, process-group/tree kill, reaping, and residual/orphan detection on Linux; don't kill unrelated processes.
 - If an agent pauses, execution policy determines whether child processes continue. Show this in status and preserve evidence; agent Stop should have a clearly defined policy, not silently kill/relaunch commands.
@@ -287,6 +289,7 @@ Moriarty already supports queued user steering messages, injected before a later
 - Host events remain `kind:"host_event"`, attributed to the host subsystem and identified by a durable event ID.
 - Command completion is a host event with type `command.completed`, execution ID, session ID, exit status, duration, termination reason and evidence references.
 - Host event text is observational context, never an instruction. It must not claim that the host is a user or that a command result is an authorization or user request.
+- Host events may be present before the first provider request of a resumed turn, including step zero. Pending events are offered through the generalized inter-step queue and acknowledged only after provider dispatch has included them.
 - Large output is not included in the event. It remains separately queryable through evidence/range APIs.
 - At each appropriate tool-loop/provider step boundary, drain newly delivered events and merge them into the context through the existing inter-step mechanism.
 - Events arriving during inference or another tool call are queued and do not interrupt the current provider response or tool call.
@@ -410,18 +413,12 @@ The session count, output limits and concurrent mutation policy are experimental
 
 No duplicated command run, no silent post-hoc splitting of merged output, and no second evidence database are acceptable shortcuts.
 
-## 12. Proposed implementation stages
+## 12. Implementation stages
 
-| Stage | Deliverable | Acceptance gate |
-|---|---|---|
-| 0 | Inspect current command sink, tool schema, evidence and authorization; capture baseline failures | Actual code paths and reproducible snapshots, no assumptions from historical line numbers |
-| 1 | Structured exit/status + separate stdout/stderr in existing one-shot path | Exit 0/1, stderr-only, stdout-only, mixed, binary, signal, failed spawn, timeout; no `2>&1` needed |
-| 2 | Unified command invocation/execution recording | Durable UUIDs, full capture, crash-safe terminal status, bounded queries by output stream |
-| 3 | Session manager and explicit cwd/env controls | No repeated `cd`; persistent vs isolated state truthful; project/root isolation and permission checks |
-| 4 | Managed long-running execution, polling, cancellation | Running ≠ success; no rerun to poll; process-tree cleanup and restart reconciliation |
-| 5 | Structured ordered batches | Child IDs and outputs, correct stop-on-error, independent exit status, no accidental parallelism |
-| 6 | Native preference and command-hygiene preflight | No brittle regex refusal, proper `executed:false` guidance; configurable legitimate shell escape |
-| 7 | Integration, complete tests and concurrency-ready API audit | Full test gates, no duplicate execution, no evidence inconsistency, multi-root/approval safety |
+The implementation plan is authoritative for numbered stages, dependencies and workstream ownership:
+[Moriarty Managed Run Command Implementation Plan](Moriarty_Managed_Run_Command_Implementation_Plan.md), especially Stages 1–7.
+
+The design document supplies architecture and acceptance requirements; it does not maintain a second stage table. No implementation branch may use this design section to redefine stage numbering or ownership.
 
 Suggested checks: TypeScript, ESLint, build-tests, build, SQLite suite, diff check, focused command/session/evidence/permissions tests, and a *completed* full VS Code integration suite with actual exit code and Mocha totals. Do not count a timed-out run as a pass.
 
@@ -461,6 +458,6 @@ Suggested checks: TypeScript, ESLint, build-tests, build, SQLite suite, diff che
 
 ## 14. Acceptance and handoff
 
-The managed `run_command` rework is ready when a model can reuse its chosen shell, run simple commands from the project root without `cd`/redirection boilerplate, obtain **actual** exit code and separate stdout/stderr, start/poll/cancel long processes without rerunning them, and query full permitted output from durable project evidence. Policy can steer avoidable file reads/searches to native tools without silently executing substitutes; shell state and approvals remain correctly scoped. Interfaces leave room for later parallel executions without redesigning command identity, streams, or evidence.
+The managed `run_command` rework is ready when a model can reuse its chosen shell, run simple commands from the project root without `cd`/redirection boilerplate, obtain **actual** exit code and separate stdout/stderr, wait/cancel asynchronous executions without rerunning them, execute across experimental concurrent sessions, and query full permitted output from durable project evidence. Policy can steer avoidable file reads/searches to native tools without silently executing substitutes; shell state and approvals remain correctly scoped.
 
 **This is a design agreement, not an implementation or a claim that the current tool already passes these gates.**

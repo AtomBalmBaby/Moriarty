@@ -3,7 +3,9 @@
 **Stage:** 0 architecture and implementation planning
 **Branch:** `run-command`
 **Authoritative baseline:** `week49` at `68daae7dce94424894c0f11b5215f6389f1bdd0e`
-**Status:** design review checkpoint; no production implementation
+**Status:** Stage 0 contract freeze; no production implementation
+
+This plan is the sole authority for Stage 1–7 numbering, workstream ownership and dependencies. The design document describes architecture and acceptance but no separate stage schedule.
 
 ## Companion documents
 
@@ -182,7 +184,7 @@ A session must never be used as an execution ID, and an observation must never b
 
 ## 6. Proposed shared TypeScript interfaces
 
-These interfaces are proposed contracts for implementation and may be placed in a shared module selected during integration. They are not implemented in Stage 0.
+The authoritative contract is `src/common/managed-command-contract.ts`. It is compile-checked on `run-command`, contains types/interfaces only, and is the sole shared implementation dependency. The inline examples below are historical/narrative only and must not be duplicated or allowed to conflict with the module.
 
 ```ts
 import type {
@@ -325,10 +327,7 @@ export interface ExecutionEngine {
     cursor?: { stdout?: number; stderr?: number; terminal?: number },
     limit?: number
   ): Promise<OutputPage>
-  wait(
-    executionIds: readonly ExecutionId[],
-    options?: { timeoutMs?: number }
-  ): Promise<ExecutionRecord[]>
+  wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult>
   cancel(executionId: ExecutionId): Promise<ExecutionRecord>
   subscribe(listener: (event: ExecutionLifecycleEvent) => void): () => void
 }
@@ -355,7 +354,7 @@ export interface CommandDispatcher {
   run(request: ExecutionRequest): Promise<ExecutionRecord>
   runBatch(request: BatchRequest): Promise<BatchResult>
   createSession(spec: ShellSessionSpec): Promise<ShellSessionRecord>
-  wait(ids: readonly ExecutionId[], timeoutMs?: number): Promise<ExecutionRecord[]>
+  wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult>
   readOutput(executionId: ExecutionId, cursor?: unknown): Promise<OutputPage>
   cancel(executionId: ExecutionId): Promise<ExecutionRecord>
   cancelSession(sessionId: SessionId): Promise<readonly ExecutionRecord[]>
@@ -444,15 +443,19 @@ export interface GitOwnershipObservation {
 }
 
 export interface ManagedCommandConfig {
-  defaultSessionMode: "single" | "explicit"
+  defaultSessionMode: "single"
   experimentalConcurrency: boolean
   maxSessionsPerProject: number
+  maxSessionsPerConversation: number
+  maxConcurrentSessions: number
   maxConcurrentExecutionsPerProject: number
   maxForegroundExecutionsPerSession: 1
   maxOutputCaptureBytesPerExecution: number
   maxOutputPreviewChars: number
-  defaultTimeoutMs: number
-  mutationConcurrency: "allow" | "serialize_mutating" | "refuse_mutating"
+  executionTimeoutMs: number
+  toolCallWaitMs: number
+  hostWaitTimeoutMs: number
+  mutationConcurrency: "serialize_mutating" | "refuse_mutating"
   nativeToolPreference: "off" | "recommend" | "enforce"
   terminalPresentation: "tools_terminal" | "session_terminal" | "none"
   recovery: "host_restart_lost" | "session_reconnect"
@@ -625,6 +628,7 @@ Reuse the existing tool-loop `steering()` step boundary, but separate its input 
 - Delivery acknowledgement occurs only after the provider request containing the event has been dispatched and started.
 - A queued event is not acknowledged merely because it appeared in the webview or because a UI component received it.
 - Duplicate event IDs are removed before offering to the model.
+- Pending events are offered before provider step zero of a resumed turn, as well as before subsequent steps.
 - Superseded UI steering remains its existing behavior: if not delivered before reply completion, it stays queued by the UI rather than being silently acknowledged.
 
 ### 7.5 Completion event identity and durability
@@ -656,6 +660,16 @@ The event store is durable while the execution record remains retrievable. UI-on
 - **Window reload:** replay retained event envelopes with their original event/delivery IDs and mark live command state as lost/unknown if no recovery transport proves it.
 
 The host must not auto-resume a paused or stopped agent merely because a command completes.
+
+### 7.7 Durable acknowledgement, replay and idempotency
+
+- Event and delivery IDs are immutable.
+- Events are persisted before notification.
+- `queued` means retained; `offered` means included in a provider dispatch attempt; `delivered` means provider dispatch reached the model boundary; `acknowledged` means the host reconciled provider acceptance.
+- A crash after dispatch may leave an event `offered` rather than inventing exactly-once proof.
+- Replay uses the original event/delivery ID and must not enqueue a second envelope or completion continuation.
+- Provider dispatch failure leaves the event eligible for replay; ambiguous provider dispatch failures leave delivery unacknowledged.
+- Replays are at-least-delivery-idempotent at host level, not a guarantee of exactly-once model receipt across crashes or network ambiguity.
 
 ## 8. Session and command behavior
 
@@ -748,8 +762,12 @@ Each command snapshot should include:
 Concurrent mutation rules:
 
 - default experimental concurrent sessions may run read-only jobs simultaneously;
-- mutation concurrency is `serialize_mutating`, `refuse_mutating` or `allow` based on configuration;
-- the default should serialize mutating commands to preserve attribution;
+- mutation concurrency is `serialize_mutating` or `refuse_mutating`;
+- the default is `serialize_mutating`;
+- arbitrary shell commands cannot be reliably classified as read-only;
+- model declarations and command-text heuristics are not security boundaries;
+- unknown or ambiguous mutation may not be claimed as read-only;
+- default to refusing or serializing workspace mutations when the host cannot establish a safe scope;
 - snapshot changes are associated with the execution only when no overlapping mutation makes attribution ambiguous;
 - overlapping overlapping mutations are retained as evidence and classified `ambiguous`/`unknown`;
 - human saves and independent native tool writes remain separate host facts;
@@ -1055,6 +1073,8 @@ Do not duplicate the independent comprehensive test repair assignment. Work only
 - an event-driven wait supports one, any or all executions;
 - wait timeout is distinct from command timeout;
 - paused/stopped/idle agents are not auto-resumed by command completion.
+- pending host events are delivered before provider step zero of a resumed turn;
+- late descendant writes and inherited descriptors cannot cross command-boundary ownership.
 
 ### 16.2 Experimental concurrency minimum
 
@@ -1064,6 +1084,9 @@ Do not duplicate the independent comprehensive test repair assignment. Work only
 - separate session records survive reuse;
 - session limits are enforced;
 - mutating concurrent operations are serialized or refused by the default policy;
+- default configuration permits one implicit session and enables four concurrent sessions when experimental concurrency is enabled;
+- session limits are project/conversation/security-context scoped and configurable;
+- Linux is the initial fully supported process-management platform;
 - UI reports session/execution identity and elapsed state;
 - no stream or ownership cross-attribution occurs.
 
@@ -1100,7 +1123,7 @@ The integration branch is the only branch that owns shared-file conflict resolut
 4. Pipes lose terminal semantics.
 5. PTYs merge streams.
 6. Interactive processes are poorly supported by pipes.
-7. Child process cancellation differs between Unix and Windows.
+7. Linux is the initial fully supported process-management target. macOS/Windows have no full process-group/terminal guarantee in this implementation and require explicit platform adaptation.
 8. Concurrent file snapshots cannot prove ownership for overlapping mutations.
 9. Host restart cannot recover live process state.
 10. Background children can outlive direct shell command completion.
@@ -1131,19 +1154,22 @@ The integration branch is the only branch that owns shared-file conflict resolut
 | Persistent shell | established | required; host owns session, cwd, env and foreground occupancy |
 | Separate stdout/stderr | established | required in pipe transport; PTY remains merged and explicit |
 | Concurrent sessions | established | required initial implementation, experimental and configurable |
-| Default operation | proposed | one implicit project session |
+| Default operation | established | one implicit project session |
+| Experimental session default | established | four sessions when concurrency is enabled; configurable |
+| Session scope | established | project, conversation and security-context scoped |
 | Transport | proposed | pipe-backed persistent shell with private machine protocol |
 | VS Code shell integration | established | presentation/fallback only; not authoritative for separate streams |
 | Command boundaries | established | never prompt text or stdout markers |
 | Evidence database | established | existing unified project database only |
 | Structured result | established | existing evidence capture/result contracts reused |
 | Batch semantics | proposed | ordered, each command separate execution |
-| Mutation concurrency | proposed | default serialize mutating jobs; unresolved exact mutation classifier |
+| Mutation concurrency | established | default serialize mutating jobs; arbitrary shell mutation is never inferred from model claims or static text alone |
 | Interactive commands | proposed | conservative support/refusal; no full TTY promise initially |
 | Restart recovery | established | no live process guarantee; mark lost/unknown |
 | Native preference | established | configurable, soft refusal only when unambiguous |
 | Shell protocol format | unresolved | review shell wrappers and marker design in implementation |
-| Windows process-group cancellation | unresolved | platform implementation and acceptance test |
+| Linux process management | established | initial fully supported target |
+| macOS/Windows process management | established limitation | no full process-group or terminal guarantee unless separately implemented |
 | Background child tracking | unresolved | direct process vs full descendant support |
 | Conversation/session sharing | unresolved | default one session per conversation/project; cross-conversation reuse deferred |
 | Session limits | unresolved | maintainer chooses exact project/host defaults |
