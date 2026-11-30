@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react"
 
-import { formatLiveElapsed, formatLiveEta } from "../common/inference-progress"
+import { formatLiveElapsed, formatLiveEta, liveOperationTimer } from "../common/inference-progress"
 import type { LiveOperationStatusData, PrefillProgressConfig } from "../common/types"
 
 import styles from "./styles/live-operation-status.module.css"
@@ -19,21 +19,27 @@ const countLabel = (value: number): string =>
   value.toLocaleString("en-US")
 
 const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusProps) => {
-  const [mountedElapsedMs, setMountedElapsedMs] = useState(operation.elapsedMs ?? 0)
+  const [clockTick, setClockTick] = useState(Date.now())
 
   useEffect(() => {
-    if (operation.elapsedMs !== undefined) {
-      setMountedElapsedMs(operation.elapsedMs)
+    const now = Date.now()
+    liveOperationTimer.start(operation.operationId, operation.startedAtMs, operation.elapsedMs, now)
+    if (operation.endedAtMs !== undefined) {
+      liveOperationTimer.stop(operation.operationId, operation.endedAtMs)
+      setClockTick(now)
       return
     }
-
-    const startedAt = Date.now()
-    setMountedElapsedMs(0)
-    const timer = window.setInterval(() => {
-      setMountedElapsedMs(Date.now() - startedAt)
-    }, 1000)
+    const timer = window.setInterval(() => setClockTick(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [operation.operationId, operation.elapsedMs])
+  }, [operation.operationId, operation.startedAtMs, operation.endedAtMs])
+
+  const mountedElapsedMs = liveOperationTimer.elapsed(
+    operation.operationId,
+    clockTick,
+    operation.startedAtMs,
+    operation.endedAtMs,
+    operation.elapsedMs
+  )
 
   const parts: string[] = [operation.name]
   if (operation.description) parts.push(operation.description)

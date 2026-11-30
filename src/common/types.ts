@@ -285,6 +285,9 @@ export interface ToolStepView {
    * Missing on activity saved before this was kept.
    */
   order?: number
+  /** Authoritative lifecycle timestamps for the unified live-operation presentation. */
+  startedAtMs?: number
+  endedAtMs?: number
   /** A running command the user can stop on its own, leaving the reply to carry on. */
   stoppable?: boolean
   /** A waiting command that cannot be set to always run: the team asks for every command. */
@@ -362,6 +365,8 @@ export interface LiveOperationStatusData {
   icon: string
   name: string
   description?: string
+  startedAtMs?: number
+  endedAtMs?: number
   elapsedMs?: number
   currentTokens?: number
   totalTokens?: number
@@ -377,6 +382,9 @@ export interface InferenceProgressView {
   providerId?: string
   modelId?: string
   slotId?: string
+  startedAtMs?: number
+  elapsedMs?: number
+  endedAtMs?: number
   phase: InferencePhase
   processedPromptTokens?: number
   totalPromptTokens?: number

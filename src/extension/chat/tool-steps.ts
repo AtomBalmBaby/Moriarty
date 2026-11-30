@@ -103,6 +103,7 @@ export class ToolSteps {
         args: shownArgs(start.args),
         summary: startSummary(start),
         status: "running",
+        startedAtMs: Date.now(),
         ...(argsOmitted ? { argsOmitted } : {})
       }
     ]
@@ -127,6 +128,7 @@ export class ToolSteps {
       observationId: step.observationId,
       outputOmitted: outputOmitted || undefined,
       status,
+      endedAtMs: Date.now(),
       command: undefined,
       approval: undefined,
       noAlways: undefined,
@@ -142,10 +144,15 @@ export class ToolSteps {
    */
   public review(id: string, summary: string, status: "running" | "done" | "failed", output?: string) {
     const exists = this._steps.some((step) => step.id === id)
-    const change = { summary, status, ...(output ? { output } : {}) }
+    const change = {
+      summary,
+      status,
+      ...(status !== "running" ? { endedAtMs: Date.now() } : {}),
+      ...(output ? { output } : {})
+    }
     this._steps = exists
       ? this._steps.map((step) => (step.id === id ? { ...step, ...change } : step))
-      : [...this._steps, { id, name: "feedback", args: {}, ...change }]
+      : [...this._steps, { id, name: "feedback", args: {}, startedAtMs: Date.now(), ...(status !== "running" ? { endedAtMs: Date.now() } : {}), ...change }]
     this.send()
   }
 
@@ -258,7 +265,7 @@ export class ToolSteps {
     if (!this._steps.some((step) => step.status === "running" || step.status === "waiting")) return
     this._steps = this._steps.map((step) =>
       step.status === "running" || step.status === "waiting"
-        ? { ...step, status: "stopped" as const, command: undefined, approval: undefined, stoppable: undefined }
+        ? { ...step, status: "stopped" as const, endedAtMs: Date.now(), command: undefined, approval: undefined, stoppable: undefined }
         : step
     )
     this.send()

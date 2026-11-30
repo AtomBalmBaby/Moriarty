@@ -156,6 +156,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const operationPhaseRef = useRef<ComposerOperationPhase>("idle")
   /** The operation the host is running now; events from any other operation are stale. */
   const activeOperationIdRef = useRef<string | undefined>(undefined)
+  const activeOperationStartedAtRef = useRef<number | undefined>(undefined)
+  const activeOperationEndedAtRef = useRef<number | undefined>(undefined)
   /** Operations whose paused task was stopped for good: their late events change nothing. */
   const closedOperationsRef = useRef(new Set<string>())
   const isLoading = composerIsBusy(operationPhase)
@@ -626,6 +628,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
       ? incoming.content
       : ""
     if (visible && visible !== previous) reasoningRounds.close(true)
+    if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) {
+      activeOperationEndedAtRef.current = Date.now()
+    }
     setCompletion(incoming)
   })
 
@@ -637,7 +642,14 @@ export const Chat = (props: ChatProps): JSX.Element => {
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
     const sameOperation = operationId !== undefined && operationId === activeOperationIdRef.current
     activeOperationIdRef.current = operationId
-    if (!sameOperation) setInferenceProgress(undefined)
+    if (!sameOperation) {
+      activeOperationStartedAtRef.current = Date.now()
+      activeOperationEndedAtRef.current = undefined
+      setInferenceProgress(undefined)
+    } else if (activeOperationStartedAtRef.current === undefined) {
+      activeOperationStartedAtRef.current = Date.now()
+      activeOperationEndedAtRef.current = undefined
+    }
     if (operationId) viewport.anchorOperation(operationId)
     dispatchOperation({ type: "started" })
   })
@@ -653,6 +665,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
     updateQueue([])
     setMessages([])
     setCompletion(null)
+    activeOperationIdRef.current = undefined
+    activeOperationStartedAtRef.current = undefined
+    activeOperationEndedAtRef.current = undefined
     viewport.reset()
     clearSearchReport()
     clearToolSteps()
@@ -671,7 +686,15 @@ export const Chat = (props: ChatProps): JSX.Element => {
     // A terminal from an operation the webview is no longer tracking, or one whose task was stopped, changes nothing.
     if (stop?.operationId && closedOperationsRef.current.has(stop.operationId)) return
     if (stop?.operationId && activeOperationIdRef.current && stop.operationId !== activeOperationIdRef.current) return
-    activeOperationIdRef.current = undefined
+    if (stop?.paused === true) {
+      if (stop.operationId) activeOperationIdRef.current = stop.operationId
+      activeOperationEndedAtRef.current = undefined
+    } else {
+      if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) {
+        activeOperationEndedAtRef.current = Date.now()
+      }
+      activeOperationIdRef.current = undefined
+    }
     dispatchOperation({ type: "terminal", paused: stop?.paused === true })
     setInferenceProgress(undefined)
     // Reasoning that was cut short by a pause or cancel is not finished, and says so.
@@ -1726,6 +1749,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
     celebration
   })
   const typingActivity: TypingActivity = {
+    operationId: activeOperationIdRef.current,
+    startedAtMs: activeOperationStartedAtRef.current,
+    endedAtMs: activeOperationEndedAtRef.current,
     reasoning,
     continuation,
     activeTask,
@@ -1846,7 +1872,12 @@ export const Chat = (props: ChatProps): JSX.Element => {
         {!!selection.length && (
           <Suggestions isDisabled={!!generatingRef.current || chatDisabled} />
         )}
-        <div className={styles.chatOptions}>
+        <div className={cx(styles.chatOptions, {
+          [styles.chatOptionsEmpty]:
+            viewport.following &&
+            !hint &&
+            !selection.length
+        })}>
           <div>
             {!viewport.following && messages.length > 0 && (
               <VSCodeButton

@@ -266,8 +266,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 22px;
+  min-height: 0;
+  height: 22px;
   padding: 0 var(--tw-pad);
+}
+
+.chatOptionsEmpty {
+  display: none;
 }
 
 /* Floats over the foot of the transcript, centred, only while it is scrolled up. */

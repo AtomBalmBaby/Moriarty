@@ -61,6 +61,14 @@ test("late text for a closed round does not reopen or extend it", () => {
   assert.equal(rounds[0].complete, true)
 })
 
+test("continuous reasoning paragraphs preserve the round start across text updates", () => {
+  const opened = appendReasoning([], "a:0", "first", 1000)
+  const continued = appendReasoning(opened, "a:0", " second", 9000)
+  assert.equal(continued[0].startedAt, 1000)
+  assert.equal(continued[0].endedAt, undefined)
+  assert.equal(continued[0].text, "first second")
+})
+
 test("completion ends the active round and reports its duration", () => {
   const rounds = closeReasoning(stream([["a:0", "think"]], 1000), true, 4500)
   assert.equal(activeReasoningId(rounds), undefined)

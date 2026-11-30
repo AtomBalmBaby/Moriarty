@@ -69,6 +69,18 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       if (!stateRef.current.following) return
       const scrollerElement = scrollerRef.current
       if (!scrollerElement) return
+      const liveStatus = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
+      const liveRow = liveStatus?.closest<HTMLElement>("[data-index]")
+      if (liveRow) {
+        const scrollerRect = scrollerElement.getBoundingClientRect()
+        const liveRect = liveRow.getBoundingClientRect()
+        if (
+          liveRect.bottom <= scrollerRect.bottom + 1 &&
+          liveRect.top >= scrollerRect.top - 1
+        ) {
+          return
+        }
+      }
       markProgrammatic()
       const index = scrollerElement ? liveStatusRowIndex(scrollerElement) : undefined
       if (index !== undefined) {

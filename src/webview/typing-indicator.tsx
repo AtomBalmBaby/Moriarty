@@ -17,6 +17,10 @@ import styles from "./styles/typing-indicator.module.css"
 
 /** What the chat knows about the turn in progress; nothing here is inferred from text. */
 export interface TypingActivity {
+  /** Logical reply operation, shared across inference and reasoning representations. */
+  operationId?: string
+  startedAtMs?: number
+  endedAtMs?: number
   /** Reasoning the provider streamed for this turn; no rounds when it exposes none. */
   reasoning: ReasoningView
   /** Automatic turns after the first in this request. */
@@ -56,22 +60,26 @@ const operationOf = (
   const waiting = steps?.find((step) => step.status === "waiting")
   if (waiting) {
     return {
-      operationId: waiting.id,
+      operationId: activity?.operationId ?? waiting.id,
       kind: "waiting",
       icon: "codicon-terminal",
       name: "Waiting for approval",
       description: waiting.summary,
+      ...(waiting.startedAtMs !== undefined ? { startedAtMs: waiting.startedAtMs } : {}),
+      ...(waiting.endedAtMs !== undefined ? { endedAtMs: waiting.endedAtMs } : {}),
       ...(additionalStatus.length ? { additionalStatus } : {})
     }
   }
   const running = steps?.find((step) => step.status === "running")
   if (running) {
     return {
-      operationId: running.id,
+      operationId: activity?.operationId ?? running.id,
       kind: "tool-execution",
       icon: "codicon-loading",
       name: "Running tool",
       description: running.summary,
+      ...(running.startedAtMs !== undefined ? { startedAtMs: running.startedAtMs } : {}),
+      ...(running.endedAtMs !== undefined ? { endedAtMs: running.endedAtMs } : {}),
       ...(additionalStatus.length ? { additionalStatus } : {})
     }
   }
@@ -80,33 +88,40 @@ const operationOf = (
     return liveOperationStatusFromInference(
       activity.inference,
       undefined,
-      additionalStatus
+      additionalStatus,
+      activity.operationId
     )
   }
   if (activity?.feedbackPlanning) {
     return {
-      operationId: "feedback-plan",
+      operationId: activity.operationId ?? "feedback-plan",
       kind: "processing",
       icon: "codicon-search",
       name: "Feedback",
       description: "Reviewing the plan",
+      ...(activity.startedAtMs !== undefined ? { startedAtMs: activity.startedAtMs } : {}),
+      ...(activity.endedAtMs !== undefined ? { endedAtMs: activity.endedAtMs } : {}),
       ...(additionalStatus.length ? { additionalStatus } : {})
     }
   }
   if (activity?.reasoning.activeId) {
     return {
-      operationId: activity.reasoning.activeId,
+      operationId: activity.operationId ?? activity.reasoning.activeId,
       kind: "thinking",
       icon: "codicon-brain",
       name: "Thinking",
+      ...(activity.startedAtMs !== undefined ? { startedAtMs: activity.startedAtMs } : {}),
+      ...(activity.endedAtMs !== undefined ? { endedAtMs: activity.endedAtMs } : {}),
       ...(additionalStatus.length ? { additionalStatus } : {})
     }
   }
   return {
-    operationId: activity?.inference?.requestId ?? "chat-generation",
+    operationId: activity?.operationId ?? activity?.inference?.requestId ?? "chat-generation",
     kind: "response-generation",
     icon: "codicon-comment-discussion",
     name: "Generating",
+    ...(activity?.startedAtMs !== undefined ? { startedAtMs: activity.startedAtMs } : {}),
+    ...(activity?.endedAtMs !== undefined ? { endedAtMs: activity.endedAtMs } : {}),
     ...(additionalStatus.length ? { additionalStatus } : {})
   }
 }

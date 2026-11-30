@@ -34,6 +34,9 @@ export interface InferencePromptProgressSample {
 
 export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   phase: InferencePhase
+  startedAtMs?: number
+  elapsedMs?: number
+  endedAtMs?: number
   processedPromptTokens?: number
   totalPromptTokens?: number
   cachedPromptTokens?: number
@@ -58,6 +61,9 @@ export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot):
     snapshot.modelId ?? "",
     snapshot.slotId ?? "",
     snapshot.phase,
+    snapshot.startedAtMs,
+    snapshot.elapsedMs,
+    snapshot.endedAtMs ?? "",
     snapshot.processedPromptTokens ?? "",
     snapshot.totalPromptTokens ?? "",
     snapshot.cachedPromptTokens ?? "",
@@ -95,6 +101,7 @@ export class InferenceProgressTracker {
   private toolCallNames?: readonly string[]
   private processingRate?: number
   private readonly startedMs: number
+  private endedMs?: number
   private lastConfirmedProgressMs: number
   private lastProviderCommunicationMs: number
   private telemetryAvailable = false
@@ -298,17 +305,20 @@ export class InferenceProgressTracker {
     this.providerFailure = message.slice(0, 500)
     this.completion = "failed"
     this.phase = "failed"
+    this.endedMs ??= this.clock()
   }
 
   complete(): void {
     this.completion = "completed"
     this.phase = "completed"
     this.lastConfirmedProgressMs = this.clock()
+    this.endedMs ??= this.lastConfirmedProgressMs
   }
 
   cancel(): void {
     this.completion = "cancelled"
     this.phase = "cancelled"
+    this.endedMs ??= this.clock()
   }
 
   snapshot(): InferenceProgressSnapshot {
@@ -316,6 +326,9 @@ export class InferenceProgressTracker {
     return {
       ...this.identity,
       phase: this.phase,
+      startedAtMs: this.startedMs,
+      elapsedMs: Math.max(0, (this.endedMs ?? now) - this.startedMs),
+      ...(this.endedMs !== undefined ? { endedAtMs: this.endedMs } : {}),
       ...(this.processedPromptTokens !== undefined ? { processedPromptTokens: this.processedPromptTokens } : {}),
       ...(this.totalPromptTokens !== undefined ? { totalPromptTokens: this.totalPromptTokens } : {}),
       ...(this.cachedPromptTokens !== undefined ? { cachedPromptTokens: this.cachedPromptTokens } : {}),

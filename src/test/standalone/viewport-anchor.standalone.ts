@@ -98,13 +98,17 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
     fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
   const chat = source("src/webview/chat.tsx")
   const hook = source("src/webview/hooks/useViewportAnchor.ts")
+  const css = source("src/webview/styles/chat.module.css")
 
   assert.match(chat, /initialTopMostItemIndex=\{Math\.max\(0, rows\.length - 1\)\}/)
+  assert.match(chat, /chatOptionsEmpty/)
   assert.match(hook, /if \(!programmaticRef\.current\)/)
   assert.match(hook, /align: "end"/)
   assert.match(hook, /data-live-operation-id/)
   assert.match(hook, /behavior: "auto"/)
   assert.match(hook, /top: Infinity/)
+  assert.match(hook, /liveRect\.bottom/)
+  assert.match(css, /\.chatOptionsEmpty/)
   assert.doesNotMatch(hook, /scrollBehavior\(prefersReducedMotion\(\)\)/)
 })
 
