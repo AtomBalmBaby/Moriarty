@@ -46,6 +46,15 @@ Verification commands:
 - `npm run test:sqlite -- --file=git-transaction.standalone.ts`: 29 passing.
 - Full standalone: 1486 passing.
 
+## Final verification and commits
+
+- First repair commit: `8a02d7c976ddfc9d4fb7b9d72f2258b6762eb83c`
+- Final repair commit: `aecf01001514fd8bc530cceae824467685842e74`
+- Final standalone run: `test-results/moriarty-2026-11-30T18-20-56-716Z-6e547426`
+- Final standalone totals: 1486 passing, 0 failing, 0 pending, 0 skipped.
+- Compilation, production build, ESLint and `git diff --check`: passing.
+- VS Code integration: not executed; the Electron launcher could not resolve `update.code.visualstudio.com` (`EAI_AGAIN`) in the remote environment.
+
 Source: the latest post-fix structured run at `test-results/moriarty-2026-11-30T00-43-10-486Z-7c4352e3`.
 
 Counts: 1074 test instances, 983 passing, 80 failing, 11 pending, 1073 unique full titles.
