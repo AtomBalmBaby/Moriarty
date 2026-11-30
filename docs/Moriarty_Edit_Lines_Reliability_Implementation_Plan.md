@@ -27,3 +27,5 @@ Strata support must be probed separately; no live benchmark or provider modifica
 ## JRS
 
 JRS is not enabled. It is rejected from production dispatch and schemas. See the proposal for feasibility and grammar requirements.
+
+The v6 benchmark script and offline codecs are present. Its offline self-test passes. The JSONL contains no v6 live benchmark rows, so no provider-preservation or statistical conclusion is available.

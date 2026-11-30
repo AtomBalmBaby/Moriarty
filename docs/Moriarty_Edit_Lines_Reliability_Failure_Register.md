@@ -1,6 +1,15 @@
 # Moriarty edit_lines Failure Register
 
-Frequency is unknown for historical cases because the available SQLite database was empty and contained no trace data. The entries below are reproducible failure classes, not measured historical observations.
+Historical evidence now comes from the refreshed 58 MB SQLite database and its WAL. The snapshot contains 291 `edit_lines` observations: 164 successful/current and 127 failed. Recorded failure-code frequencies are: `invalid_range` 59, `stale_hash` 22, `application_failed` 16, `invalid_argument_type` 15, `missing_target` 5, `hash_unproven` 4, `invalid_hash` 4, `permission_denied` 1, and `overlapping_edits` 1.
+
+Additional argument-pattern counts:
+
+- 9 observations omitted `path` in their normalized arguments.
+- 22 failed outputs explicitly reported `stale_hash`.
+- 127 observations failed overall.
+- 164 observations were successful/current.
+
+These counts describe recorded tool observations, not provider generation or retry attempts. The original provider fragments and model/provider identities are unavailable in dedicated fields.
 
 | Class | Sanitized example | Cause category | Evidence | Result |
 |---|---|---|---|---|
@@ -19,3 +28,14 @@ Frequency is unknown for historical cases because the available SQLite database 
 | Duplicate key | Two `path` properties | Ambiguous JSON object | Regressions | Refused |
 | Retry/recovery | First malformed call, then standard JSON | Model recovery | No authentic trace available | No success frequency available |
 | Shell modification | Model invokes shell instead of edit_lines | Model strategy, not parser evidence | No authentic trace available | Host shell writes remain outside Moriarty edit audit |
+
+## Benchmark evidence
+
+The local JSONL contains 28 rows and no v6 results. It records:
+
+- v4 standard JSON: 5/7 exact in the compact result aggregate, with invalid regex JSON in one row.
+- v4 raw marker: 7/7 exact.
+- v4 hex: 5/6 exact where rows were recorded.
+- v5 character substitution: 2/7 exact, 9,536 completion tokens, 311.873 seconds.
+
+v6 is prepared and its offline codec self-test passes, including raw-string codec round trips and malformed-input checks. No v6 live inference was run.

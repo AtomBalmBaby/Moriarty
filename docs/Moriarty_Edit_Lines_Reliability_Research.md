@@ -6,9 +6,28 @@
 - Integration baseline: `origin/week49` and `github/week49` both resolved to `68daae7dce94424894c0f11b5215f6389f1bdd0e`
 - Implementation branch: `edit-lines-reliability`, created from `origin/week49`
 - Historical database: `/home/stark/.twinny/project.sqlite`
+- Refreshed historical database: `/home/stark/source/moriarty-three/.twinny/project.sqlite`
 - Preserved snapshot: `/home/stark/.copilot/session-state/d0e40631-4cf5-4cf3-80db-7466bed7f8b0/files/edit-lines-reliability/project.sqlite`
 
-The source database was zero bytes and was not an SQLite database. The backup mechanism could only create an empty integrity-checked snapshot with zero schema objects. It retains no conversations, provider responses, tool fragments, invocation identities, parser errors, execution errors, replacement content, retries or successful recovery attempts. No authentic historical tool-call fragment was reconstructed or inferred.
+The earlier `/home/stark/.twinny/project.sqlite` database was empty and was not used as evidence. The refreshed repository-local database is 58,122,240 bytes with a 4,120,032-byte WAL and 32,768-byte SHM file. It was backed up using SQLite's `.backup` mechanism, preserving committed WAL transactions, and the snapshot passed `PRAGMA integrity_check` as `ok`.
+
+The snapshot has 291 `todo_tool_observations` for `edit_lines`: 164 marked current/successful and 127 marked failed/historical. It also has 1,648 `evidence_outcomes`, 1,568 `evidence_blobs`, and 814 documents.
+
+Evidence availability:
+
+- Normalized argument JSON: retained for all 291 observations.
+- Tool output: retained for all 291 observations.
+- Execution/invocation identity: `execution_id` is retained for all observations; `call_id` is absent.
+- Payload blobs: all 291 edit observations link to a payload blob; 286 are inline and 5 are file-backed.
+- External blob storage: 13 evidence blobs are file-backed overall, totaling 1,101,178 bytes.
+- Raw provider argument fragments: no separate provider raw-fragment field or provider-response table was identified.
+- Fully assembled raw argument strings: not identified as authentic output in the evidence tables.
+- Replacement content: retained only where present in normalized/payload evidence; it was not assumed from normalized summaries.
+- Parser errors: not identified as a dedicated provider/tool trace field.
+- Provider/model identity: not identified in the `edit_lines` observations.
+- Retries and successful recovery: grouped task contexts exist, but authentic provider/model call sequences and retry counts cannot be reconstructed from normalized observations alone.
+
+No normalized argument or output was presented as original provider text.
 
 ## Pipeline
 
