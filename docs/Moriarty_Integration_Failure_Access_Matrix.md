@@ -53,6 +53,39 @@ Changed fixtures:
 - `src/test/suite/prompt-compiler.test.ts`: default `makeContext()` now supplies `globalStorageUri` and `storageUri`.
 - `src/test/suite/inference.test.ts`: `contextWith()` and `chatContext()` now supply `globalStorageUri` and `storageUri`.
 
+## Inference bridge-fixture correction
+
+Post-correction isolated reproduction and suite run:
+
+- Four title run IDs: `75706a49`, `44b8b160`, `7d706e0d`, `5f2bc029`
+- Each reproduced `this._bridge.handle is not a function` before correction.
+- Complete Inference suite: `moriarty-2026-11-30T21-36-51-564Z-6e1ed59c`, 39 discovered, 38 passing, 1 failing. The sole remaining failure is the explicitly out-of-scope native reasoning/model fixture.
+
+Exact authoritative post-correction commit: `53c51d48847c1b5684084164e32904054bd03a01`
+
+- Complete run: `moriarty-2026-11-30T21-44-28-446Z-d09dcc96`
+- Result: 1,075 discovered/executed, 991 passing, 73 failing, 11 pending, 0 skipped.
+- Title-level comparison to the 986/78 baseline found 5 resolved titles and 0 newly failing titles.
+
+The 5 resolved titles are:
+
+- the four Inference layer chat titles listed above
+- `Hash-verified native line edits / the same ranges read ascending and descending leave identical content`
+
+The Hash-verified title is retained as nondeterministic evidence: it was failing in the 986/78 baseline and resolved in this exact run, with no source change to that suite.
+
+Root cause:
+
+- `stubBridge()` in `src/test/suite/inference.test.ts` implemented `emit` but omitted `ExtensionBridge.handle`, even though `Chat` constructor registration calls `handle`.
+- The fixture was incomplete relative to the real `ExtensionBridge` contract in `src/extension/messaging/bridge.ts`.
+- Production behaviour was not changed.
+
+Storage isolation:
+
+- Fixed temporary directories for the previous workspace-context correction were replaced with per-call `mkdtempSync` directories.
+- Prompt Compiler and Inference storage roots are tracked and removed by suite teardown.
+- `stubBridge.handle` is now a no-op registration compatible with the test fixture's emitted-event contract.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

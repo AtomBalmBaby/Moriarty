@@ -211,3 +211,41 @@ After: 77 failures, 987 passing, 11 pending. The full suite has 0 failures with 
 - Remaining `fsPath` failures: 0.
 - Remaining Prompt suite failures: 10.
 - Remaining Inference suite failures: 5, including 4 bridge-fixture failures and 1 unrelated reasoning/model fixture failure.
+
+## Inference bridge-fixture correction (2026-11-30)
+
+Authoritative post-correction commit: `53c51d48847c1b5684084164e32904054bd03a01`
+
+Complete integration run: `moriarty-2026-11-30T21-44-28-446Z-d09dcc96`
+
+- 1,075 discovered/executed
+- 991 passing
+- 73 failing
+- 11 pending
+- 0 skipped
+
+Before correction, the following 4 titles each reproduced `this._bridge.handle is not a function`:
+
+- `Inference layer chat / the chat feature resolves its provider through the registry`
+- `Inference layer chat / stopping all generations cancels a one-shot chat request`
+- `Inference layer chat / a command's attached code stays in the conversation for the follow-up`
+- `Inference layer chat / a template after a new conversation carries none of the old one`
+
+The fixture was incomplete: `stubBridge()` supplied `emit` but omitted `handle`, although `Chat` and `ChatContextBuilder` call the real `ExtensionBridge.handle` contract. The fixture in `src/test/suite/inference.test.ts` now supplies `handle`.
+
+Storage isolation was strengthened for both newly corrected context fixtures:
+
+- Previous fixed paths were replaced with `mkdtempSync` roots.
+- Prompt Compiler roots are tracked and removed in suite teardown.
+- Inference roots are tracked and removed in suite teardown.
+
+The complete Inference suite is `38` passing and `1` failing. The one failure is the out-of-scope `native OpenAI chat keeps explicit reasoning effort forwarding` model/reasoning fixture.
+
+Title-level comparison against the 986/78 baseline:
+
+- 4 Inference bridge titles resolved.
+- 1 Hash-verified native line-edit title resolved nondeterministically.
+- 0 newly failing titles.
+- The exact committed run is 991/73/11.
+
+Standalone exact-commit run: `moriarty-2026-11-30T21-50-49-189Z-e7a914a9`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
