@@ -34,6 +34,7 @@ Historical JRS benchmark records keep the JRS name for reproducibility. The tech
 ## Unique-match replace_text implementation
 
 The 22 wrong-line/missing-match historical failures may benefit from explicit `match_scope:"unique"` calls, but live model performance is not established. The implementation requires exactly one exact match and never silently falls back from line-specific replacement.
+The resolver uses bounded candidate-line diagnostics and overlapping-aware literal search, verified by large-document and repeated-substring standalone cases.
 
 ## Benchmark evidence
 

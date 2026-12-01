@@ -901,6 +901,29 @@ test("unique replace_text rejects missing and ambiguous matches without modifica
   }
 })
 
+test("unique replace_text handles large documents and bounds repeated-match diagnostics", async () => {
+  const large = ("x".repeat(20_000) + "\n").repeat(20)
+  const f = fixture(large + "ONLY_ONCE\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "ONLY_ONCE", new_text: "FOUND" }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), large + "FOUND\n")
+
+  const repeated = Array.from({ length: 101 }, () => "repeated").join("\n") + "\n"
+  const ambiguous = fixture(repeated)
+  const refused = await ambiguous.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "repeated", new_text: "X" }
+  ])
+  assert.equal(refused.failed, true)
+  assert.match(JSON.parse(refused.output).error.message, /101 matching occurrences/)
+  const message = JSON.parse(refused.output).error.message as string
+  const candidatesBlock = message.match(/candidate lines ([^.]*)/)?.[1] ?? ""
+  const candidateNumbers = candidatesBlock.split(/[,\s]+/).filter((value) => /^\d+$/.test(value))
+  assert.ok(candidateNumbers.length <= 20)
+  assert.equal(ambiguous.transactions(), 0)
+})
+
 test("unique replace_text rejects overlapping occurrences on one line", async () => {
   const f = fixture("aaaa\n")
   const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "aaa", new_text: "x" }])

@@ -366,23 +366,34 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
         invalid(`${name}: conflicting replace_text targeting: use line for line-specific matching or match_scope="unique" for document-wide matching, never both.`)
       }
       if (unique) {
-        const offsets: number[] = []
-        for (let offset = 0; offset + oldText.length <= text.length; offset++) {
-          if (text.startsWith(oldText, offset)) offsets.push(offset)
-        }
-        if (!offsets.length) invalid(`${name}: replace_text found no exact, case-sensitive match for old_text in the fingerprint-verified document snapshot. Nothing was changed.`)
-        if (offsets.length > 1) {
-          const candidateLines = [...new Set(offsets.map((offset) => {
+        let count = 0
+        let first = -1
+        const candidateLines = new Set<number>()
+        let candidateLineLimit = false
+        for (let from = 0; from <= text.length - oldText.length;) {
+          const offset = text.indexOf(oldText, from)
+          if (offset < 0) break
+          count++
+          if (first < 0) first = offset
+          if (candidateLines.size < 20) {
             let line = 1
             for (let i = 1; i < starts.length; i++) {
               if (starts[i] <= offset) line = i + 1
               else break
             }
-            return line
-          }))]
-          invalid(`${name}: replace_text found ${offsets.length} matching occurrences (${offsets.length > 1 ? "including overlapping occurrences" : ""}) on candidate line${candidateLines.length > 1 ? "s" : ""} ${candidateLines.join(", ")}. Refine or use line-specific replace_text; nothing was changed.`)
+            candidateLines.add(line)
+          } else {
+            candidateLineLimit = true
+          }
+          from = offset + 1
         }
-        const start = offsets[0]
+        if (!count) invalid(`${name}: replace_text found no exact, case-sensitive match for old_text in the fingerprint-verified document snapshot. Nothing was changed.`)
+        if (count > 1) {
+          const candidates = [...candidateLines]
+          const suffix = candidateLineLimit ? ", with additional candidate lines omitted" : ""
+          invalid(`${name}: replace_text found ${count} matching occurrences on candidate line${candidates.length > 1 ? "s" : ""} ${candidates.join(", ")}${suffix}. Refine or use line-specific replace_text; nothing was changed.`)
+        }
+        const start = first
         let line = 1
         for (let i = 1; i < starts.length; i++) {
           if (starts[i] <= start) line = i + 1
@@ -403,9 +414,6 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       // Ordinary replace_text remains line-specific and never falls back to document-wide search.
       if (!integer(edit.line, 1, lines.length)) invalid(`${name}: replace_text needs a line from 1 through ${lines.length} in the snapshot expected_hash names.`)
       const line = edit.line
-      if (/[\r\n]/.test(oldText) || /[\r\n]/.test(new_text)) {
-        invalid(`${name}: replace_text old_text/new_text cannot hold a carriage return or newline; the match must stay inside line ${line}.`)
-      }
       // linesOf only ever removes a line separator, so an index inside a line's content addresses
       // the same offset in text; a substring patch can never reach across a line boundary.
       const content = lines[line - 1]

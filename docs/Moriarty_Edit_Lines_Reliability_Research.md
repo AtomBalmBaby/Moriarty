@@ -191,6 +191,12 @@ Complete interface:
 
 It requires fingerprint verification, rejects `line` plus `match_scope`, and reports candidate line numbers for ambiguous matches. The standalone suite verifies exact quotes/backslashes, regex text, Unicode, empty replacement, missing/multiple/overlapping matches, stale fingerprints, unsaved text, mixed edits and overlap rejection.
 
+### Final search hardening
+
+Unique-match resolution uses `indexOf`/`indexOf`-bounded advancement, retaining only the first offset and at most 20 candidate line numbers. It advances one character after each match so overlapping occurrences are detected. It does not allocate an offset array for every occurrence. Ambiguity messages report the exact match count and bound candidate-line output.
+
+The VS Code suite now directly invokes `applyDocumentLineEdits` for successful unique replacement, dirty editor text, ambiguous rejection, stale rejection, mixed edits, mixed overlap and existing line-specific compatibility.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.

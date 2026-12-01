@@ -67,6 +67,12 @@ No live model performance claim is made; this addresses target selection/retry f
 - VS Code line-edit suite: 57 pass, 6 pending, 0 fail.
 - TypeScript, lint and build pass.
 
+## Unique-match hardening verification
+
+Search uses `indexOf` with overlapping-safe advancement and retains only one first offset plus at most 20 candidate lines. Standalone coverage includes large documents, 101 repeated matches and overlapping occurrences.
+
+VS Code coverage invokes the real `applyDocumentLineEdits` path for persisted unique success, unsaved editor text, ambiguity, stale fingerprint, mixed edits, overlap and line-specific compatibility.
+
 ## Provider verification evidence
 
 Before correction: 1 pass, 2 fail in the focused provider constraint subset.

@@ -104,6 +104,100 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nthird\nfourth\n")
   })
 
+  test("unique replace_text persists one exact substring and reports exact bytes", async () => {
+    fs.writeFileSync(file, "first\nconst timeout = 500;\nlast\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const original = document.getText()
+    const result = await applyDocumentLineEdits(file, await request(original, [
+      { operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", new_text: "timeout = 2000" }
+    ]))
+    assert.ok(result.ok, result.message)
+    const expected = "first\nconst timeout = 2000;\nlast\n"
+    assert.strictEqual(document.getText(), expected)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), expected)
+  })
+
+  test("unique replace_text uses authoritative unsaved editor content", async () => {
+    fs.writeFileSync(file, "first\nsecond\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const editor = await vscode.window.showTextDocument(document)
+    await editor.edit((builder) => builder.insert(new vscode.Position(1, 0), "UNIQUE "))
+    const dirty = document.getText()
+    const result = await applyDocumentLineEdits(file, await request(dirty, [
+      { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE second", new_text: "resolved" }
+    ]))
+    assert.ok(result.ok, result.message)
+    assert.strictEqual(document.getText(), "first\nresolved\n")
+    assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nresolved\n")
+  })
+
+  test("ambiguous unique replace_text rejects without buffer or disk modification", async () => {
+    fs.writeFileSync(file, "target\nmiddle target\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const original = document.getText()
+    const result = await applyDocumentLineEdits(file, await request(original, [
+      { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "X" }
+    ]))
+    assert.strictEqual(result.ok, false)
+    assert.strictEqual(document.getText(), original)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), original)
+  })
+
+  test("stale unique replace_text rejects before document modification", async () => {
+    fs.writeFileSync(file, "one unique two\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const original = document.getText()
+    const stale = await contentHash("different\n")
+    const result = await applyDocumentLineEdits(file, {
+      expected_hash: stale,
+      edits: [{ operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "resolved" }]
+    })
+    assert.strictEqual(result.ok, false)
+    assert.strictEqual(document.getText(), original)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), original)
+  })
+
+  test("mixed unique and conventional edits apply atomically against the original snapshot", async () => {
+    fs.writeFileSync(file, "alpha\nbeta\ngamma\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const original = document.getText()
+    const result = await applyDocumentLineEdits(file, await request(original, [
+      { operation: "replace_text", match_scope: "unique", old_text: "gamma", new_text: "GAMMA" },
+      { operation: "replace", start_line: 2, end_line: 2, content: ["BETA"] },
+      { operation: "replace_text", match_scope: "unique", old_text: "alpha", new_text: "ALPHA" }
+    ]))
+    assert.ok(result.ok, result.message)
+    const expected = "ALPHA\nBETA\nGAMMA\n"
+    assert.strictEqual(document.getText(), expected)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), expected)
+  })
+
+  test("overlapping mixed unique and conventional edits are rejected atomically", async () => {
+    fs.writeFileSync(file, "prefix target suffix\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const original = document.getText()
+    const result = await applyDocumentLineEdits(file, await request(original, [
+      { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "TARGET" },
+      { operation: "replace_text", line: 1, old_text: "prefix target", new_text: "PREFIX" }
+    ]))
+    assert.strictEqual(result.ok, false)
+    assert.strictEqual(document.getText(), original)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), original)
+  })
+
+  test("existing line-specific replace_text behavior remains compatible", async () => {
+    fs.writeFileSync(file, "before\nold value\nafter\n")
+    const document = await vscode.workspace.openTextDocument(file)
+    const original = document.getText()
+    const result = await applyDocumentLineEdits(file, await request(original, [
+      { operation: "replace_text", line: 2, old_text: "old", new_text: "new" }
+    ]))
+    assert.ok(result.ok, result.message)
+    const expected = "before\nnew value\nafter\n"
+    assert.strictEqual(document.getText(), expected)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), expected)
+  })
+
   test("a dirty document keeps the user's unsaved changes and saves the complete result", async () => {
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
