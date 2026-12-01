@@ -18,7 +18,7 @@ import { createHash, randomUUID } from "crypto"
 import fs from "fs"
 import path from "path"
 
-import { FileChangeView, ReplyChangesView } from "../../common/types"
+import { Conversation, FileChangeView, ReplyChangesView } from "../../common/types"
 import { diffLines } from "../edit/diff"
 import { looksBinary } from "../embeddings/indexable"
 
@@ -174,6 +174,16 @@ export const viewOf = (record: ChangeRecord): ReplyChangesView => ({
     ...(accepted ? { accepted } : {}),
     ...(noUndo ? { noUndo } : {})
   }))
+})
+
+/** Replace serialized change summaries with the authoritative persisted record on conversation hydration. */
+export const hydrateConversationChanges = (conversation: Conversation, store: ChangeStore): Conversation => ({
+  ...conversation,
+  messages: conversation.messages.map((message) => {
+    if (!message.changes) return message
+    const record = store.load(message.changes.id)
+    return record ? { ...message, changes: viewOf(record) } : message
+  })
 })
 
 /** One file's way back: what to write (`null` to remove it), and whether it changed after the reply. */

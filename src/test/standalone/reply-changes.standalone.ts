@@ -12,6 +12,7 @@ import { test } from "node:test"
 
 import {
   ChangeStore,
+  hydrateConversationChanges,
   MAX_KEPT_FILE_BYTES,
   planUndo,
   ReplyChanges,
@@ -196,6 +197,30 @@ test("acceptance persists, survives reload, and keeps accepted files out of undo
   assert.strictEqual(viewOf(store.load(record.id)!).files.length, 2)
 })
 
+test("historical conversation hydration replaces serialized views from the persisted record", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-hydration-"))
+  const store = new ChangeStore(dir)
+  const root = workspace({ "a.ts": "before\n" })
+  const record = {
+    id: "hydrated-reply",
+    root,
+    createdAt: 1,
+    files: [{ path: "a.ts", status: "modified" as const, added: 1, removed: 1, before: "before\n", afterHash: null, accepted: true }]
+  }
+  store.save(record)
+  const conversation = {
+    id: "historical",
+    title: "Historical",
+    messages: [{
+      role: "assistant" as const,
+      content: "done",
+      changes: { id: record.id, files: [{ path: "a.ts", status: "modified" as const, added: 1, removed: 1 }] }
+    }]
+  }
+  const hydrated = hydrateConversationChanges(conversation, store)
+  assert.strictEqual(hydrated.messages[0].changes?.files[0].accepted, true)
+})
+
 test("acceptance does not change working-tree or staged Git state", async () => {
   const root = workspace({ "tracked.ts": "before\n" })
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
@@ -204,6 +229,9 @@ test("acceptance does not change working-tree or staged Git state", async () => 
   git("config", "user.name", "Test")
   git("add", "tracked.ts")
   git("commit", "-m", "baseline")
+  fs.writeFileSync(path.join(root, "tracked.ts"), "staged\n")
+  git("add", "tracked.ts")
+  fs.writeFileSync(path.join(root, "tracked.ts"), "staged and unstaged\n")
   const changes = new ReplyChanges(root)
   await changes.touch(path.join(root, "tracked.ts"))
   fs.writeFileSync(path.join(root, "tracked.ts"), "accepted\n")
