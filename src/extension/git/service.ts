@@ -1007,7 +1007,15 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
             const snapshot = snapshotByPath.get(entry.path)
             const before = beforeByPath.get(entry.path)
             const committed = commitByPath.get(entry.path)
-            if (snapshot === undefined && before === undefined && committed !== undefined) {
+            const unchanged =
+              snapshot === undefined && before === undefined ||
+              snapshot !== undefined && before !== undefined &&
+              snapshot.mode === before.mode && snapshot.blob === before.blob
+            if (!unchanged) continue
+            if (committed === undefined) {
+              const removed = await runGit(repositoryTop, ["update-index", "--force-remove", "--", entry.path], signal, { GIT_INDEX_FILE: tempIndex })
+              if (!removed.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+            } else {
               const updated = await runGit(
                 repositoryTop,
                 ["update-index", "--add", "--cacheinfo", `${committed.mode},${committed.blob},${entry.path}`],
