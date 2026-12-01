@@ -875,20 +875,22 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].body.reasoning_effort, undefined)
     })
 
-    test("native OpenAI chat keeps explicit reasoning effort forwarding", async () => {
+    test("OpenAI-compatible chat keeps explicit reasoning effort forwarding", async () => {
       const server = await serve(openAiChatServer(["ok"]))
       const config = {
-        ...fimConfig(API_PROVIDERS.OpenAI, server.port, "/v1", {
+        ...fimConfig(API_PROVIDERS.OpenAICompatible, server.port, "/v1", {
           type: "chat",
-          reasoningEffort: "high"
+          modelName: "gpt-4.1",
+          reasoningEffort: "xhigh",
+          apiKey: "test-key"
         }),
         type: "chat" as const
       }
       for await (const _ of resolveInferenceProvider(config).chat({
-        model: "gpt-test",
+        model: "gpt-4.1",
         messages: [{ role: "user", content: "hi" }]
       })) void _
-      assert.strictEqual(server.received[0].body.reasoning_effort, "high")
+      assert.strictEqual(server.received[0].body.reasoning_effort, "xhigh")
     })
 
     test("unsupported reasoning_effort is retried once without the field", async () => {
