@@ -253,16 +253,158 @@ export const repairJson = (text: string): string => {
   return out
 }
 
-/** `JSON.parse`, and again after `repairJson` when the strict form fails; the first error when neither reads it. */
+const duplicateJsonKeys = (text: string): string[] => {
+  const duplicates = new Set<string>()
+  const objectKeys: Array<Set<string>> = []
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === "\"") inString = false
+      continue
+    }
+    if (char === "\"") {
+      const start = i
+      i++
+      let key = ""
+      let closed = false
+      escaped = false
+      while (i < text.length) {
+        const value = text[i]
+        if (escaped) {
+          key += value
+          escaped = false
+        } else if (value === "\\") escaped = true
+        else if (value === "\"") {
+          closed = true
+          break
+        } else key += value
+        i++
+      }
+      if (!closed) break
+      let next = i + 1
+      while (next < text.length && /\s/.test(text[next])) next++
+      if (text[next] === ":" && objectKeys.length) {
+        let decoded = key
+        try {
+          decoded = String(JSON.parse(text.slice(start, i + 1)))
+        } catch {
+          // The repaired text scanner is also used after loose-JSON repair.
+        }
+        const keys = objectKeys[objectKeys.length - 1]
+        if (keys.has(decoded)) duplicates.add(decoded)
+        else keys.add(decoded)
+      }
+      continue
+    }
+    if (char === "{") objectKeys.push(new Set())
+    else if (char === "}") objectKeys.pop()
+  }
+  return [...duplicates]
+}
+
+/**
+ * Replaces one uniquely identifiable extra quote on an edit/tool property
+ * name, for example `"path""` -> `"path"`. This is deliberately limited:
+ * it refuses conflicting or ambiguous keys and does not alter string content.
+ */
+export const repairUniquePropertyQuote = (text: string, name: string): string => {
+  let valid = 0
+  let malformed = 0
+  let malformedAt = -1
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === "\"") inString = false
+      continue
+    }
+    if (char === "\"") {
+      if (text.startsWith(`"${name}""`, i)) {
+        let next = i + name.length + 3
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text[next] === ":") {
+          malformed++
+          malformedAt = i
+        }
+      }
+      const close = text.indexOf("\"", i + 1)
+      if (close !== -1) {
+        let next = close + 1
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text.slice(i + 1, close) === name && text[next] === ":") valid++
+        i = close
+        continue
+      }
+    }
+  }
+  if (valid === 0 && malformed === 1 && malformedAt >= 0) {
+    const start = malformedAt
+    const end = start + name.length + 3
+    return text.slice(0, start) + `"${name}"` + text.slice(end)
+  }
+  return text
+}
+
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value)
+
+/**
+ * A provider can decode a property name into `path"` even though it was
+ * serialized as an escaped standard JSON key. This accepts only the uniquely
+ * recoverable top-level argument key and refuses it when an unambiguous
+ * `path` property already exists or a wrapper contains conflicting variants.
+ */
+export const normalizeToolArgumentsForName = (name: string, args: unknown): { args: Record<string, unknown> } | { error: string } => {
+  if (!plainObject(args)) return { args: {} }
+  if (name !== "edit_lines") return { args }
+  if (Object.prototype.hasOwnProperty.call(args, "path\"")) {
+    if (Object.prototype.hasOwnProperty.call(args, "path")) {
+      return { error: "Conflicting property names \"path\" and \"path\\\"\"." }
+    }
+    const copy = { ...args, path: args["path\""] } as Record<string, unknown>
+    delete copy["path\""]
+    return { args: copy }
+  }
+  return { args }
+}
+
+/** `JSON.parse`, with only documented loose-JSON and unique-property repairs. */
 export const parseLenientJson = (text: string): { value: unknown } | { error: string } => {
   try {
-    return { value: JSON.parse(text) }
+    const strict = JSON.parse(text)
+    const duplicates = duplicateJsonKeys(text)
+    if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+    return { value: strict }
   } catch (error) {
     try {
-      return { value: JSON.parse(repairJson(text)) }
+      const repairedKey = repairUniquePropertyQuote(text, "path")
+      const repaired = repairJson(repairedKey)
+      const strict = JSON.parse(repaired)
+      const duplicates = duplicateJsonKeys(repaired)
+      if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+      return { value: strict }
     } catch {
       return { error: error instanceof Error ? error.message : String(error) }
     }
+  }
+}
+
+/** Strict native edit_lines parsing: standard JSON only, with duplicate-key rejection and no repair. */
+export const parseStrictJson = (text: string): { value: unknown } | { error: string } => {
+  try {
+    const strict = JSON.parse(text)
+    const duplicates = duplicateJsonKeys(text)
+    if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+    return { value: strict }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
   }
 }
 
@@ -275,7 +417,10 @@ const parseJsonCall = (body: string): ToolCall | { error: string; detail?: strin
   const { name, arguments: args, parameters, args: short, input, params } = (parsed.value ?? {}) as Record<string, unknown>
   if (typeof name !== "string" || !name) return { error: "the call had no \"name\"" }
   // `arguments` as asked; the other keys are what other tool formats taught the model.
-  return { name, args: asArgs(args ?? parameters ?? short ?? input ?? params ?? {}) ?? {} }
+  const rawArgs = asArgs(args ?? parameters ?? short ?? input ?? params ?? {}) ?? {}
+  const normalized = normalizeToolArgumentsForName(name, rawArgs)
+  if ("error" in normalized) return { error: normalized.error }
+  return { name, args: normalized.args }
 }
 
 /** A parsed call, or what is wrong with it, in the shape `FoundCall` keeps. */
@@ -301,6 +446,10 @@ const objectEnd = (text: string, start: number): number | undefined => {
     if (inString) {
       if (char === "\\") i++
       else if (char === "\"") inString = false
+    } else if (char === "\"" && text[i - 1] === "\"" && /^\s*[:},]/.test(text.slice(i + 1))) {
+      // An extra quote immediately after a closing key quote does not open
+      // the next string. Keep the object boundary scanner usable before repair.
+      continue
     } else if (char === "\"") inString = true
     else if (char === "{") depth++
     else if (char === "}" && --depth === 0) return i + 1

@@ -9,7 +9,7 @@ import { parseReadFile } from "../../common/tool-output"
 import { resolveAgentToolSelection } from "../../extension/agents/tool-selection"
 import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
 import { contentHash, LINE_EDIT_OPERATIONS, lineEditFailure, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit } from "../../extension/tools/line-edit"
-import { findToolCall, toolDefinition } from "../../extension/tools/protocol"
+import { findToolCall, toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 
 const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
@@ -235,6 +235,66 @@ test("native JSON scalars and arrays keep their types through edit_lines dispatc
   assert.match(read.output, /^panel\.tsx \(full line 2\)\n/)
 })
 
+test("edit_lines preserves exact complex replacement text and Unicode bytes", async () => {
+  const before = [
+    "const quoted = \"old\";",
+    "const regex = /[a-z]+\\\\d/g;",
+    "const nested = '{\"ok\":true}';",
+    "const template = `value: ${1 + 2}`;",
+    "const shell = `placeholder`;",
+    "const windows = \"C:\\\\temp\\\\old.txt\";",
+    "const unicode = \"A😀B\";",
+    ""
+  ].join("\n")
+  const f = fixture(before)
+  const replacements = [
+    [{ operation: "replace", start_line: 1, end_line: 1, content: ["const quoted = \"hello\";"] }],
+    [{ operation: "replace", start_line: 2, end_line: 2, content: ["const regex = /\\\\d+\\\\.(ts|tsx)$/g;"] }],
+    [{ operation: "replace", start_line: 3, end_line: 3, content: ["const nested = '{\"items\":[\"a\",\"b\"]}';"] }],
+    [{ operation: "replace", start_line: 4, end_line: 4, content: ["const template = `price: ${Math.max(1, 2)} ${`nested`} `;"] }],
+    [{ operation: "replace", start_line: 5, end_line: 5, content: ["#!/bin/sh", "cat <<'EOF'", "printf '%s\\\\n' \"${HOME}\"", "EOF"] }],
+    [{ operation: "replace", start_line: 6, end_line: 6, content: ["const windows = \"C:\\\\work\\\\new file.txt\";"] }],
+    [{ operation: "replace", start_line: 7, end_line: 7, content: ["const unicode = \"𠜎😀漢字\";"] }]
+  ]
+  const batch = replacements.flat()
+  const result = await f.edit(batch)
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), [
+    "const quoted = \"hello\";",
+    "const regex = /\\\\d+\\\\.(ts|tsx)$/g;",
+    "const nested = '{\"items\":[\"a\",\"b\"]}';",
+    "const template = `price: ${Math.max(1, 2)} ${`nested`} `;",
+    "#!/bin/sh",
+    "cat <<'EOF'",
+    "printf '%s\\\\n' \"${HOME}\"",
+    "EOF",
+    "const windows = \"C:\\\\work\\\\new file.txt\";",
+    "const unicode = \"𠜎😀漢字\";",
+    ""
+  ].join("\n"))
+  fs.writeFileSync(path.join(f.root, "panel.tsx"), f.text(), "utf8")
+  assert.deepEqual(
+    fs.readFileSync(path.join(f.root, "panel.tsx")),
+    Buffer.from(f.text(), "utf8")
+  )
+})
+
+test("malformed edit_lines structures and ambiguous repairs modify nothing", async () => {
+  const f = fixture("const value = \"old\";\n")
+  const hashValue = await contentHash(f.text())
+  const cases = [
+    { path: "panel.tsx", expected_hash: hashValue, edits: "[]" },
+    { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["unterminated\n"] }] },
+    { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace", start_line: "1", end_line: 1, content: ["x"] }] }
+  ]
+  for (const args of cases) {
+    const result = await f.tools.run({ name: "edit_lines", args })
+    assert.equal(result.failed, true)
+    assert.equal(f.text(), "const value = \"old\";\n")
+    assert.equal(f.transactions(), 0)
+  }
+})
+
 test("explicit null is refused instead of guessed as false or absent", async () => {
   const f = fixture("a\n")
   const hashValue = await contentHash(f.text())
@@ -278,12 +338,36 @@ test("llama.cpp is told the operation key, the operations and their fields for e
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const request = buildStreamingRequest({ id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never, [{ role: "user", content: "Edit." }], { tools: [toolDefinition(tool)] }) as unknown as {
-    tools: Array<{ function: { parameters: { properties: { edits: { items: { required?: string[]; properties?: Record<string, { description?: string }> } } } } } }>
+    tools: Array<{ function: { parameters: { properties: { edits: { items: { required?: string[]; properties?: Record<string, { description?: string; enum?: string[] }> } } } } } }>
   }
   const items = request.tools[0].function.parameters.properties.edits.items
   assert.deepEqual(items.required, ["operation"])
-  for (const name of ["replace", "delete", "insert_before", "insert_after"]) assert.match(items.properties!.operation.description!, new RegExp(name))
+  assert.deepEqual(items.properties!.operation.enum, ["replace", "delete", "insert_before", "insert_after", "replace_text"])
   for (const field of ["start_line", "end_line", "line", "content"]) assert.ok(items.properties![field], field)
+})
+
+test("llama.cpp preserves operation discriminators and Strata retains the full edit_lines schema", () => {
+  const f = fixture("a\n")
+  const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
+  const definition = toolDefinition(tool)
+  const llama = buildStreamingRequest(
+    { id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never,
+    [{ role: "user", content: "Edit." }],
+    { tools: [definition] }
+  ) as unknown as { tools: Array<{ function: { parameters: Record<string, unknown> } }> }
+  const strata = buildStreamingRequest(
+    { id: "strata", label: "Strata", provider: "openai-compatible", apiPort: 8081, type: "chat", modelName: "qwen" } as never,
+    [{ role: "user", content: "Edit." }],
+    { tools: [definition] }
+  ) as unknown as { tools: Array<{ function: { parameters: Record<string, unknown> } }> }
+  const llamaEdits = (llama.tools[0].function.parameters.properties as Record<string, unknown>).edits as Record<string, unknown>
+  const llamaItem = llamaEdits.items as Record<string, unknown>
+  assert.ok(Array.isArray(llamaItem.oneOf), "llama.cpp keeps the operation-specific oneOf branches")
+  const llamaBranches = llamaItem.oneOf as Array<Record<string, unknown>>
+  assert.ok(llamaBranches.every((branch) => branch.additionalProperties === false), "llama.cpp keeps forbidden-property constraints")
+  assert.equal((llamaItem.properties as Record<string, unknown>).old_text !== undefined, true)
+  assert.deepEqual((llamaItem.properties as Record<string, unknown>).match_scope, { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." })
+  assert.deepStrictEqual(strata.tools[0].function.parameters, definition.parameters, "Strata/OpenAI-compatible receives the unmodified full schema")
 })
 
 test("the logged type-keyed request is rejected through native dispatch, naming the operation key", async () => {
@@ -759,6 +843,139 @@ test("two replace_text targets on one line stay separately identified", async ()
   assert.equal(patchedText(source, await planLineEdits(source, { expected_hash: hash(source), edits })), "one TWO THREE\n")
 })
 
+test("unique replace_text replaces one exact substring without a line number", async () => {
+  const source = "first\nconst timeout = 500;\nlast\n"
+  const f = fixture(source)
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", new_text: "timeout = 2000" }])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "first\nconst timeout = 2000;\nlast\n")
+  assert.equal(f.transactions(), 1)
+})
+
+test("unique replace_text handles very long lines and unsaved authoritative text", async () => {
+  const f = fixture("disk stale\n")
+  f.change("unsaved prefix\n" + ("x".repeat(4000)) + " UNIQUE_TARGET suffix\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE_TARGET", new_text: "NEW_TARGET" }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "unsaved prefix\n" + ("x".repeat(4000)) + " NEW_TARGET suffix\n")
+  assert.equal(f.transactions(), 1)
+})
+
+test("unique replace_text matching is case-sensitive", async () => {
+  const f = fixture("Unique\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "other" }
+  ])
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "invalid_range")
+  assert.match(JSON.parse(result.output).error.message, /no exact, case-sensitive match/)
+  assert.equal(f.text(), "Unique\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("unique replace_text supports empty replacement, quotes, backslashes, regex text and Unicode", async () => {
+  const source = "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"
+  for (const [oldText, newText, after] of [
+    ["C:\\\\tmp\\\\a", "C:\\\\work\\\\b", "const a = \"C:\\\\work\\\\b\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"],
+    ["/a[bc]+/", "/z+/g", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /z+/g;\nconst u = \"😀𠜎\";\n"],
+    ["😀𠜎", "", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"\";\n"]
+  ] as Array<[string, string, string]>) {
+    const f = fixture(source)
+    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, new_text: newText }])
+    assert.equal(result.failed, undefined, result.output)
+    assert.equal(f.text(), after)
+  }
+})
+
+test("unique replace_text rejects missing and ambiguous matches without modification", async () => {
+  const f = fixture("alpha\nbeta alpha\nalpha\n")
+  const hashValue = await contentHash(f.text())
+  for (const [oldText, code] of [["missing", "invalid_range"], ["alpha", "invalid_range"]] as Array<[string, string]>) {
+    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, new_text: "X" }], hashValue)
+    assert.equal(result.failed, true)
+    assert.equal(JSON.parse(result.output).error.code, code)
+    assert.equal(f.text(), "alpha\nbeta alpha\nalpha\n")
+    assert.equal(f.transactions(), 0)
+  }
+})
+
+test("unique replace_text handles large documents and bounds repeated-match diagnostics", async () => {
+  const large = ("x".repeat(20_000) + "\n").repeat(20)
+  const f = fixture(large + "ONLY_ONCE\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "ONLY_ONCE", new_text: "FOUND" }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), large + "FOUND\n")
+
+  const repeated = Array.from({ length: 101 }, () => "repeated").join("\n") + "\n"
+  const ambiguous = fixture(repeated)
+  const refused = await ambiguous.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "repeated", new_text: "X" }
+  ])
+  assert.equal(refused.failed, true)
+  assert.match(JSON.parse(refused.output).error.message, /101 matching occurrences/)
+  const message = JSON.parse(refused.output).error.message as string
+  const candidatesBlock = message.match(/candidate lines ([^.]*)/)?.[1] ?? ""
+  const candidateNumbers = candidatesBlock.split(/[,\s]+/).filter((value) => /^\d+$/.test(value))
+  assert.ok(candidateNumbers.length <= 20)
+  assert.equal(ambiguous.transactions(), 0)
+})
+
+test("unique replace_text rejects overlapping occurrences on one line", async () => {
+  const f = fixture("aaaa\n")
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "aaa", new_text: "x" }])
+  assert.equal(result.failed, true)
+  assert.match(JSON.parse(result.output).error.message, /2 matching occurrences|multiple|ambiguous/i)
+  assert.equal(f.text(), "aaaa\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("unique replace_text rejects line and unique targeting conflicts", async () => {
+  const f = fixture("one unique two\n")
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", line: 1, old_text: "unique", new_text: "X" }])
+  assert.equal(result.failed, true)
+  assert.match(JSON.parse(result.output).error.message, /line.*match_scope|match_scope.*line|conflict/i)
+  assert.equal(f.text(), "one unique two\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("unique replace_text revalidates stale fingerprints before target resolution", async () => {
+  const f = fixture("old unique\n")
+  const stale = await contentHash("different\n")
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "new" }], stale)
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "stale_hash")
+  assert.equal(f.text(), "old unique\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("multiple and mixed unique replacements apply against the original snapshot", async () => {
+  const f = fixture("alpha\nbeta\ngamma\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "gamma", new_text: "GAMMA" },
+    { operation: "replace_text", match_scope: "unique", old_text: "alpha", new_text: "ALPHA" },
+    { operation: "replace", start_line: 2, end_line: 2, content: ["BETA"] }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "ALPHA\nBETA\nGAMMA\n")
+  assert.equal(f.transactions(), 1)
+})
+
+test("mixed targeting detects overlap between unique and conventional patches", async () => {
+  const f = fixture("prefix target suffix\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "TARGET" },
+    { operation: "replace_text", line: 1, old_text: "prefix target", new_text: "PREFIX" }
+  ])
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "overlapping_edits")
+  assert.equal(f.text(), "prefix target suffix\n")
+  assert.equal(f.transactions(), 0)
+})
+
 
 test("the edit_lines schema and instructions advertise replace_text with its own fields", async () => {
   const f = fixture("a\n")
@@ -773,7 +990,9 @@ test("the edit_lines schema and instructions advertise replace_text with its own
   assert.deepEqual((items.properties.operation as { enum: string[] }).enum, LINE_EDIT_OPERATIONS)
   const branchFor = (operation: string) => items.oneOf.find((entry) => (entry.properties.operation as { enum: string[] }).enum[0] === operation)!
   const substring = branchFor("replace_text")
-  assert.deepEqual(substring.required, ["operation", "line", "old_text", "new_text"])
+  assert.deepEqual(substring.required, ["operation", "old_text", "new_text"])
+  assert.ok((substring as unknown as { anyOf: unknown[] }).anyOf, "replace_text requires line or match_scope=unique")
+  assert.deepEqual((items.properties.match_scope as { enum: string[] }).enum, ["unique"])
   assert.equal(substring.additionalProperties, false)
   assert.ok(!substring.properties.content, "replace_text takes no content")
   assert.ok(items.properties.old_text && items.properties.new_text, "the fields are described for the model")
@@ -781,6 +1000,75 @@ test("the edit_lines schema and instructions advertise replace_text with its own
   assert.deepEqual(deletion.required, ["operation"])
   assert.ok((deletion as unknown as { anyOf: unknown[] }).anyOf, "delete accepts range fields or line shorthand")
   assert.ok(!deletion.properties.content, "delete neither requires nor accepts content")
+})
+
+test("native and text guidance distinguish whole-line and surgical replacements with complete examples", () => {
+  const f = fixture("a\n")
+  const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
+  const native = `${tool.description}\n${tool.guidance ?? ""}`
+  for (const needle of [
+    "Whole-line/line-block",
+    "replace_text",
+    "old_text",
+    "new_text",
+    "newline",
+    "1-based",
+    "original snapshot",
+    "match_scope"
+  ]) assert.ok(native.includes(needle), `native guidance names ${needle}`)
+  assert.ok(native.includes("{\"operation\":\"replace_text\""), "native guidance includes a replace_text JSON example")
+  assert.ok(native.includes("{\"operation\":\"replace\""), "native guidance includes a whole-line replace JSON example")
+
+  const text = toolInstructions([tool], "", false)
+  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "new_text", "newline", "1-based", "original snapshot", "match_scope"]) {
+    assert.ok(text.includes(needle), `text guidance names ${needle}`)
+  }
+})
+
+test("the actual native provider request receives edit_lines description and guidance with restored operational facts", () => {
+  const f = fixture("a\n")
+  const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
+  const nativePrompt = toolInstructions([tool], "", true)
+  const request = buildStreamingRequest(
+    { id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never,
+    [{ role: "system", content: nativePrompt }, { role: "user", content: "Edit panel.tsx." }],
+    { tools: [toolDefinition(tool)] }
+  ) as unknown as {
+    messages: Array<{ role: string; content: string }>
+    tools: Array<{ function: { description: string; parameters: unknown } }>
+  }
+  const functionDescription = request.tools[0].function.description
+  const system = request.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n")
+  for (const needle of [
+    "content_hash",
+    "stale_hash",
+    "terminal newline",
+    "final-newline",
+    "background",
+    "save false",
+    "persisted",
+    "content_source",
+    "save_failed",
+    "current_hash",
+    "non-overlapping",
+    "touching"
+  ]) assert.ok(`${functionDescription}\n${system}`.includes(needle), `actual provider request names ${needle}`)
+
+  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) {
+    assert.ok(system.includes(`"operation":"${operation}"`), `actual native guidance includes ${operation} example`)
+  }
+
+  const textPrompt = toolInstructions([tool], "", false)
+  const textRequest = buildStreamingRequest(
+    { id: "openai", label: "OpenAI-compatible", provider: "openai-compatible", type: "chat", modelName: "m" } as never,
+    [{ role: "system", content: textPrompt }, { role: "user", content: "Edit panel.tsx." }],
+    {}
+  ) as unknown as { messages: Array<{ role: string; content: string }> }
+  const textSystem = textRequest.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n")
+  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) {
+    assert.ok(textSystem.includes(`"operation":"${operation}"`), `actual text-protocol guidance includes ${operation} example`)
+  }
+  assert.ok(textSystem.includes("save_failed") && textSystem.includes("persisted"), "actual text-protocol guidance includes save/result states")
 })
 
 
