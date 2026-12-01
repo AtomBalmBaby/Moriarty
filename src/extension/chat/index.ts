@@ -39,7 +39,7 @@ import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
 import type { TodoListSnapshot } from "../../common/types"
-import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { AuthorizationSnapshot, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import {
   ChatCompletionMessage,
   Conversation,
@@ -107,6 +107,8 @@ import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
 import { createCommandConfigSource, DEFAULT_COMMAND_CONFIG, type CommandConfigSource } from "../command/config"
+import { CompletedDelivery, sqliteHostEventStore, type HostEventStore } from "../command/completion-delivery"
+import { SqliteFile } from "../todos/sqlite"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
@@ -437,6 +439,10 @@ export class Chat extends Base {
   private _managedEngine?: ManagedExecutionEngine
   private _managedConfigSource?: CommandConfigSource
   private _managedEvidenceAdapter?: CommandEvidenceAdapter
+  private _hostEventStore?: HostEventStore
+  private _hostDelivery?: CompletedDelivery
+  private _hostEventInputs: string[] = []
+  private _pendingHostEventIds: HostEventId[] = []
   /** What this chat's own tool calls wrote, keyed by path and conversation. Entries expire so an old
    * operation cannot attribute a later human save merely because both happen to restore the same bytes. */
   private readonly _agentOperationWrites = new Map<string, { conversationId: string; digest: string; expiresAt: number }>()
@@ -460,6 +466,16 @@ export class Chat extends Base {
     this._generations = generations
     this._extensionContext = extensionContext
     this._todoRepository = todoRepository
+    if (todoRepository) {
+      this._hostEventStore = sqliteHostEventStore(new SqliteFile(todoRepository.databasePath()))
+      this._hostDelivery = new CompletedDelivery({
+        store: this._hostEventStore,
+        evidenceFinalized: async (executionId) => {
+          const record = await this._managedEvidence()?.retrieve(executionId as never)
+          return { finalized: !!record && record.retentionState !== "storage_error" && record.storageComplete !== "inaccessible", reason: record?.reason }
+        }
+      })
+    }
     this._editCommands = editCommands
     this._editOwnerId = editOwnerId
     this._promptInstructions = new PromptInstructionResolver(extensionContext)
@@ -674,6 +690,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   public pause = (operationId?: string) => {
     const current = this._lifecycle.operationId
     if (!current || (operationId !== undefined && operationId !== current)) return
+    if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "paused")
     this.interrupt()
   }
 
@@ -692,6 +709,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** Stop every chat request, including background titles and draft hints. */
   public abortAll = () => {
+    if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "stopped")
     this.abort()
     this._promptCompiler.cancelAll("host")
     this._suggestion?.abort()
@@ -747,6 +765,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    */
   public discardReply() {
     if (!this.replying) return
+    if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "closed")
     this._steps.discard()
     this._generation.discard()
   }
@@ -796,6 +815,31 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The messages on offer, handed to the model now and shown in the steps where it read them. */
+  private async offerManagedHostEvents(operationId: string, step: number, resumedTurn: boolean): Promise<void> {
+    if (!this._hostDelivery) return
+    const scope = this._managedCommandScope()
+    const inputs = await this._hostDelivery.offerAtStepBoundary(scope, operationId, { step, resumedTurn })
+    this._hostEventInputs = inputs
+      .filter((input) => input.kind === "host_event")
+      .map((input) => input.kind === "host_event" ? `[host_event] ${input.eventId}: ${input.event.type === "command.completed" ? `execution ${input.event.executionId} ended as ${input.event.state}` : `output available for execution ${input.event.executionId}`}` : "")
+      .filter(Boolean)
+    this._pendingHostEventIds = inputs
+      .filter((input) => input.kind === "host_event")
+      .map((input) => input.kind === "host_event" ? input.eventId : "" as HostEventId)
+      .filter(Boolean) as HostEventId[]
+  }
+
+  private async markManagedHostEventsDelivered(operationId: string): Promise<void> {
+    if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
+    await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
+  }
+
+  private async acknowledgeManagedHostEvents(): Promise<void> {
+    if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
+    await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
+    this._pendingHostEventIds = []
+  }
+
   private takeSteering(): string[] {
     const taken = this._steering
     this._steering = []
@@ -803,7 +847,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       this._steps.said(id, text)
       logger.info(`Chat tools · the user's message reached the model mid-reply (${formatCount(text.length)} chars)`)
     }
-    return taken.map(({ text }) => text)
+    const host = this._hostEventInputs
+    this._hostEventInputs = []
+    return [...taken.map(({ text }) => text), ...host]
   }
 
   public dispose() {
@@ -1086,6 +1132,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     continuation?: ChatContinuation
   ): Promise<string | undefined> {
     this._activeConversationId = conversationId
+    if (conversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "active")
     this._evidencePreflight = undefined
     this._evidencePreflightCheck = undefined
     /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
@@ -3040,6 +3087,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       MAX_RESULT_CHARS,
       DEFAULT_RESULT_CHARS
     )
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, false)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
@@ -3063,6 +3111,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onTranscript: hooks.onTranscript,
       onUsage: hooks.onUsage,
       onRequest: (chars, step, mode, tokens, breakdown) => {
+        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
         logger.debug(`Chat TODO tools · request ${step + 1} (${mode}, ${provider.provider}) · ${formatCount(chars)} chars, about ${formatCount(tokens)} tokens`)
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
@@ -3078,7 +3127,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onTrim: (results, tokens) => logger.debug(`Chat TODO tools · trimmed ${results} older result${results === 1 ? "" : "s"} (now about ${formatCount(tokens)} tokens)`),
       onBudget: (entry) => logger.debug(`Chat TODO tools · ${describeResultBudget(entry)}`),
       onFallback: (reason) => logger.warn(`Chat TODO tools · provider fell back to text tool calls: ${reason}`),
-      onEnd: () => this._steps.settle()
+      onEnd: () => {
+        void this.acknowledgeManagedHostEvents()
+        this._steps.settle()
+      }
     })
   }
 
@@ -3218,7 +3270,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                     reading.note(fact)
                   }
                 },
-                evidence: () => this._managedEvidence()
+                evidence: () => this._managedEvidence(),
+                hostDelivery: () => this._hostDelivery
               }
             ),
       managedCommands: this._managedEngine
@@ -3312,6 +3365,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     hooks.onTools(available)
 
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, false)
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
@@ -3335,6 +3389,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onTranscript: hooks.onTranscript,
       onUsage: hooks.onUsage,
       onRequest: (chars, step, mode, tokens, breakdown) => {
+        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
         logger.debug(`Chat tools · request ${step + 1} (${mode}, ${provider.provider}) · ${formatCount(chars)} chars, about ${formatCount(tokens)} tokens`)
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
@@ -3361,7 +3416,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         ),
       // A step cut off by a stop or a failure is marked so before the
       // reply (and its steps) are saved.
-      onEnd: () => this._steps.settle()
+      onEnd: () => {
+        void this.acknowledgeManagedHostEvents()
+        this._steps.settle()
+      }
     })
   }
 

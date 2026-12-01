@@ -1218,12 +1218,14 @@ export interface WorkspaceTools {
  */
 export interface CommandSink {
   mode: "ask" | "allow"
-  run(command: string, signal?: AbortSignal): Promise<CommandOutcome>
+  run(command: string, signal?: AbortSignal, options?: { mode?: "foreground" | "background"; sessionId?: string }): Promise<CommandOutcome>
 }
 
 export interface CommandOutcome {
   /** False when the user skipped it. */
   ran: boolean
+  executionId?: string
+  sessionId?: string
   /** The tail of what it printed, ANSI stripped. */
   output: string
   exitCode?: number
@@ -1264,15 +1266,21 @@ const runCommand = (sink: CommandSink): Tool => ({
     "Run a managed shell command with independent stdout/stderr, persistent session state and actual exit status: tests, builds, type checks." +
     (sink.mode === "ask" ? " The user is asked before it runs and may skip it." : " It runs straight away."),
   guidance:
-    "Use run_command to check your work (tests, type checks, builds). Use managed waiting for long-running work and repeated commands in the same session. Do not claim a command was stopped merely because a tool-call wait timed out.",
-  parameters: [{ name: "command", description: "One command line for the user's shell." }],
+    "Use run_command to check your work (tests, type checks, builds). Set mode=background for work that should continue while you do other work, then use run_command_wait. Use managed sessions for repeated commands in the same shell. Do not claim a command was stopped merely because a tool-call wait timed out.",
+  parameters: [
+    { name: "command", description: "One command line for the user's shell." },
+    { name: "mode", description: "foreground (wait up to the tool-call wait) or background (return immediately).", optional: true },
+    { name: "session_id", description: "Optional persistent managed session ID.", optional: true }
+  ],
   async run(raw, context) {
     const a = argumentReader("run_command", raw)
     const command = a.text("command")
     const line = command?.trim()
     if (!line) throw new ToolInputError("run_command needs a command.")
     if (line.length > MAX_COMMAND_CHARS) throw new ToolInputError("That command is too long; write a shorter one.")
-    const outcome = await sink.run(line, context?.signal)
+    const mode = a.text("mode") === "background" ? "background" : "foreground"
+    const sessionId = a.text("session_id")?.trim() || undefined
+    const outcome = await sink.run(line, context?.signal, { mode, sessionId })
     if (!outcome.ran) {
       return {
         output: "The user chose not to run this command. Carry on without it, or ask the user.",
@@ -1299,7 +1307,15 @@ const runCommand = (sink: CommandSink): Tool => ({
       : outcome.exitCode === undefined ? "done" : `exit ${outcome.exitCode}`
     return {
       failed: outcome.timedOut === "running" || (outcome.exitCode !== undefined && outcome.exitCode !== 0),
-      execution: { command: line, output: outcome.output, exitCode: outcome.exitCode, ...(outcome.streams === undefined ? {} : { streams: outcome.streams }), ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }) },
+      execution: {
+        command: line,
+        output: outcome.output,
+        exitCode: outcome.exitCode,
+        ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
+        ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
+        ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
+        ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode })
+      },
       output: `$ ${line}\n(${status})\n${outcome.output.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }

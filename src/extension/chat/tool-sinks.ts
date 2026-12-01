@@ -54,9 +54,10 @@ import { EditorDiagnostic, EditorLocation, EditorSink, FileOpsSink } from "../to
 import { claimWrites, coversWrites, type OperationAuthorization, type WriteOperation, type WriteRequest } from "../tools/operation-authorization"
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
-import type { AuthorizationSnapshot, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { AuthorizationSnapshot, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { ManagedExecutionEngine } from "../command/managed-execution"
 import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import type { CompletedDelivery } from "../command/completion-delivery"
 
 import { changesBetween, MAX_COMMAND_CHANGES, snapshotTree, TreeChange, TreeSnapshot } from "./command-snapshot"
 import { forbiddenDeleteReason } from "./execution-reconciliation"
@@ -1386,7 +1387,8 @@ export const terminalCommands = (
     changes?: Pick<ReplyChanges, "touchWith" | "hold">
     visible?: (file: string) => boolean
     ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
-    evidence?: () => CommandEvidenceAdapter | undefined
+
+    hostDelivery?: () => CompletedDelivery | undefined
   } = {}
 ): CommandSink => ({
   get mode() {
@@ -1465,10 +1467,11 @@ export const managedTerminalCommands = (
     visible?: (file: string) => boolean
     ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
     evidence?: () => CommandEvidenceAdapter | undefined
+    hostDelivery?: () => CompletedDelivery | undefined
   } = {}
 ): CommandSink => ({
   get mode() { return mode("") },
-  async run(command, signal) {
+  async run(command, signal, runOptions) {
     if (mode(command) === "ask" && !(await approve(command))) {
       return { ran: false, output: "" }
     }
@@ -1480,8 +1483,9 @@ export const managedTerminalCommands = (
     const execution = await managedEngine.start({
       invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
       scope: currentScope,
+      ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
       command,
-      mode: "foreground",
+      mode: runOptions?.mode === "background" ? "background" : "foreground",
       toolCallWaitMs: managedConfig.toolCallWaitMs,
       executionTimeoutMs: managedConfig.executionTimeoutMs,
       authorization: ticket
@@ -1503,7 +1507,7 @@ export const managedTerminalCommands = (
     signal?.addEventListener("abort", stop, { once: true })
     options.lifetime?.addEventListener("abort", stop, { once: true })
     let settled = execution
-    if (["accepted", "queued", "starting", "running"].includes(settled.state)) {
+    if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) {
       await managedEngine.wait({
         invocationId: settled.invocationId,
         scope: settled.scope,
@@ -1522,7 +1526,7 @@ export const managedTerminalCommands = (
         stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
         terminal: 0
       }
-      await evidence.finalize(settled.executionId, {
+      const evidenceRecord = await evidence.finalize(settled.executionId, {
         execution: settled,
         evidenceRefs: [],
         capture: {
@@ -1534,13 +1538,33 @@ export const managedTerminalCommands = (
         },
         capturedComplete: settled.capturedComplete
       })
+      const host = options.hostDelivery?.()
+      if (host) {
+        await host.notify({
+          executionId: settled.executionId,
+          sessionId: settled.sessionId,
+          scope: settled.scope,
+          type: settled.state as ExecutionLifecycleEvent["type"],
+          sequence: Number.MAX_SAFE_INTEGER,
+          at: new Date().toISOString(),
+          exitCode: settled.exitCode,
+          signal: settled.signal,
+          terminationReason: settled.terminationReason
+        }, evidenceRecord)
+      }
       unsubscribeEvidence?.()
     }
-    const timedOut = settled.state === "timed_out" ? "stopped" : settled.state === "running" ? "running" : undefined
+    const timedOut = settled.state === "timed_out"
+      ? "stopped"
+      : settled.state === "running" || runOptions?.mode === "background"
+        ? "running"
+        : undefined
     const output = [stdout, stderr].filter(Boolean).join(stderr && stdout ? "\n" : "")
     options.onOutput?.(stripAnsi(output))
     return {
       ran: true,
+      executionId: settled.executionId,
+      sessionId: settled.sessionId,
       output,
       exitCode: settled.exitCode,
       timedOut,

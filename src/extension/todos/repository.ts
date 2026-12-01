@@ -1170,6 +1170,10 @@ export class TodoRepository {
     return this.evidenceStore
   }
 
+  databasePath(): string {
+    return this.sqlite.filePath
+  }
+
   evidenceAccess(request: ProjectEvidenceRequest): Promise<EvidenceAccess> {
     return this.sqlite.read((database) => {
       const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
