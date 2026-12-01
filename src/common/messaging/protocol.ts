@@ -562,6 +562,8 @@ export interface ClientEvents {
    * were; answers with the changes as they then stand, or why not.
    */
   [EVENT_NAME.twinnyUndoChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
+  /** Accept one or all remaining changes without editing the workspace. */
+  [EVENT_NAME.twinnyAcceptChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
 
   [CONVERSATION_EVENT_NAME.clearAllConversations]: Channel
   [CONVERSATION_EVENT_NAME.getActiveConversation]: Channel
