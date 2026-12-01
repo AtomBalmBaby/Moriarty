@@ -88,6 +88,7 @@ const roleProvider = {
 }
 
 const promptStorageRoots = new Set<string>()
+const originalSettings = new Map<string, { globalValue?: unknown; workspaceValue?: unknown }>()
 const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string, unknown> = { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider }) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "moriarty-prompt-compiler-"))
   promptStorageRoots.add(root)
@@ -120,11 +121,17 @@ const SETTING_KEYS = [
 
 const resetSettings = async () => {
   const settings = vscode.workspace.getConfiguration("twinny")
-  for (const key of SETTING_KEYS) await settings.update(key, undefined, vscode.ConfigurationTarget.Global)
+  for (const key of SETTING_KEYS) {
+    await settings.update(key, undefined, vscode.ConfigurationTarget.Global)
+    await settings.update(key, undefined, vscode.ConfigurationTarget.Workspace)
+  }
 }
 
-const setSetting = (key: string, value: unknown) =>
-  vscode.workspace.getConfiguration("twinny").update(key, value, vscode.ConfigurationTarget.Global)
+const setSetting = async (key: string, value: unknown) => {
+  const settings = vscode.workspace.getConfiguration("twinny")
+  await settings.update(key, value, vscode.ConfigurationTarget.Global)
+  await settings.update(key, value, vscode.ConfigurationTarget.Workspace)
+}
 
 const feedbackPlanner = (chat: Chat) => (chat as unknown as { _feedbackPlanner: FeedbackPlanner })._feedbackPlanner
 
@@ -132,13 +139,26 @@ suite("Prompt Compiler and Feedback", () => {
   let model: ScriptedRoleModel
 
   setup(async () => {
+    const settings = vscode.workspace.getConfiguration("twinny")
+    for (const key of SETTING_KEYS) {
+      const inspection = settings.inspect<unknown>(key)
+      originalSettings.set(key, {
+        globalValue: inspection?.globalValue,
+        workspaceValue: inspection?.workspaceValue
+      })
+    }
     await resetSettings()
     model = new ScriptedRoleModel()
     providerRegistry.register("scripted-role-model", { id: "scripted-role-model", create: () => model })
   })
 
   teardown(async () => {
-    await resetSettings()
+    const settings = vscode.workspace.getConfiguration("twinny")
+    for (const key of SETTING_KEYS) {
+      const original = originalSettings.get(key)
+      await settings.update(key, original?.globalValue, vscode.ConfigurationTarget.Global)
+      await settings.update(key, original?.workspaceValue, vscode.ConfigurationTarget.Workspace)
+    }
     for (const root of promptStorageRoots) rmSync(root, { recursive: true, force: true })
     promptStorageRoots.clear()
   })
