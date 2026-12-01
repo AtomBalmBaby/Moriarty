@@ -853,6 +853,48 @@ test("competing cancellation and shell exit await one authoritative completion",
   }
 })
 
+test("owned process wait reports absent reused and deadline outcomes explicitly", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-process-outcomes-"))
+  const transport = new LinuxPersistentShellTransport("session-process-outcomes" as never, cwd, undefined)
+  const internals = transport as unknown as {
+    ownedProcessStartTicks: Map<number, number>
+    observeProcessIdentity(pid: number):
+      | { kind: "absent" }
+      | { kind: "present"; state: string; startTicks: number }
+      | { kind: "inaccessible"; errorCode: string }
+      | { kind: "malformed" }
+    waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<string>
+    verifyOwnedProcesses(pids: readonly number[]): string
+  }
+  try {
+    const absent = await internals.waitForOwnedProcesses([999999999], 20)
+    assert.equal(absent, "verified")
+
+    const shellObservation = internals.observeProcessIdentity(transport.pid)
+    assert.equal(shellObservation.kind, "present")
+    if (shellObservation.kind === "present") {
+      internals.ownedProcessStartTicks.set(transport.pid, shellObservation.startTicks!)
+    }
+    const deadline = await internals.waitForOwnedProcesses([transport.pid], 20)
+    assert.equal(deadline, "deadline")
+
+    internals.ownedProcessStartTicks.set(123456789, 10)
+    const originalObserve = internals.observeProcessIdentity.bind(internals)
+    internals.observeProcessIdentity = () => ({ kind: "present", state: "Z", startTicks: 10 })
+    assert.equal(internals.verifyOwnedProcesses([123456789]), "verified")
+    internals.observeProcessIdentity = () => ({ kind: "present", state: "S", startTicks: 20 })
+    assert.equal(internals.verifyOwnedProcesses([123456789]), "pid_reused")
+    internals.observeProcessIdentity = () => ({ kind: "inaccessible", errorCode: "EACCES" })
+    assert.equal(internals.verifyOwnedProcesses([123456789]), "inaccessible")
+    internals.observeProcessIdentity = () => ({ kind: "malformed" })
+    assert.equal(internals.verifyOwnedProcesses([123456789]), "malformed")
+    internals.observeProcessIdentity = originalObserve
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("reuse boundary requires DONE and READY before deadline", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reuse-boundary-order-"))
   const transport = new LinuxPersistentShellTransport("session-reuse-boundary-order" as never, cwd, undefined)

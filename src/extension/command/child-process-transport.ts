@@ -40,6 +40,20 @@ interface PendingDispatch {
   readyReceived: boolean
 }
 
+type ProcessIdentityObservation =
+  | { kind: "absent" }
+  | { kind: "present"; state: string; startTicks: number }
+  | { kind: "inaccessible"; errorCode: string }
+  | { kind: "malformed" }
+
+type ProcessVerificationOutcome =
+  | "verified"
+  | "unresolved"
+  | "deadline"
+  | "inaccessible"
+  | "malformed"
+  | "pid_reused"
+
 function requireMkfifo(fifo: string): void {
   const result = spawnSync("mkfifo", [fifo], { stdio: "ignore" })
   if (result.status !== 0) throw new Error(`Unable to create capture FIFO ${fifo}`)
@@ -89,8 +103,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       detached: true
     })
     this.pid = this.child.pid ?? 0
-    const rootStart = this.readProcessStartTicks(this.pid)
-    if (rootStart !== undefined) this.ownedProcessStartTicks.set(this.pid, rootStart)
+    const rootObservation = this.observeProcessIdentity(this.pid)
+    if (rootObservation.kind === "present") {
+      this.ownedProcessStartTicks.set(this.pid, rootObservation.startTicks)
+    }
     this.child.stdin?.on("error", error => {
       if ((error as NodeJS.ErrnoException).code === "EPIPE") this.onShellExit(undefined, null)
     })
@@ -367,8 +383,13 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       const reuseEstablished = await this.waitForReuseBoundary(pending, 2000)
       if (!reuseEstablished) {
         this.closed = true
-        try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
-        await this.waitForOwnedProcesses([this.pid], 500)
+        if (this.canSignalOwnedProcess(this.pid)) {
+          try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+        }
+        const rootOutcome = await this.waitForOwnedProcesses([this.pid], 500)
+        if (rootOutcome !== "verified" && rootOutcome !== "pid_reused") {
+          pending.cleanupState = "unresolved"
+        }
       }
       return {
         terminationReason: reason,
@@ -399,20 +420,54 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
   }
 
-  private async waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<void> {
+  private observeProcessIdentity(pid: number): ProcessIdentityObservation {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+      const close = stat.lastIndexOf(")")
+      if (close < 0) return { kind: "malformed" }
+      const fields = stat.slice(close + 2).trim().split(/\s+/)
+      if (fields.length < 20) return { kind: "malformed" }
+      const startTicks = Number(fields[19])
+      if (!Number.isFinite(startTicks)) return { kind: "malformed" }
+      return { kind: "present", state: fields[0], startTicks }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === "ENOENT") return { kind: "absent" }
+      return { kind: "inaccessible", errorCode: code ?? "UNKNOWN" }
+    }
+  }
+
+  private verifyOwnedProcesses(pids: readonly number[]): ProcessVerificationOutcome {
+    let running = false
+    let inaccessible = false
+    let malformed = false
+    let reused = false
+    for (const pid of pids) {
+      const expected = this.ownedProcessStartTicks.get(pid)
+      const observation = this.observeProcessIdentity(pid)
+      if (observation.kind === "absent") continue
+      if (observation.kind === "inaccessible") { inaccessible = true; continue }
+      if (observation.kind === "malformed") { malformed = true; continue }
+      if (observation.state === "Z") continue
+      if (expected !== undefined && observation.startTicks !== expected) { reused = true; continue }
+      running = true
+    }
+    if (inaccessible) return "inaccessible"
+    if (malformed) return "malformed"
+    if (running) return "unresolved"
+    if (reused) return "pid_reused"
+    return "verified"
+  }
+
+  private async waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<ProcessVerificationOutcome> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-      let unresolved = false
-      for (const pid of pids) {
-        const expected = this.ownedProcessStartTicks.get(pid)
-        const current = this.readProcessStartTicks(pid)
-        const state = this.readProcessState(pid)
-        if (state === "Z") continue
-        if (current !== undefined && expected === current) unresolved = true
-      }
-      if (!unresolved) return
+      const outcome = this.verifyOwnedProcesses(pids)
+      if (outcome !== "unresolved") return outcome
       await new Promise(resolve => setTimeout(resolve, 10))
     }
+    const outcome = this.verifyOwnedProcesses(pids)
+    return outcome === "unresolved" ? "deadline" : outcome
   }
 
   private async waitForCaptureHelpers(processes: readonly ChildProcess[], timeoutMs: number): Promise<boolean> {
@@ -482,54 +537,29 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     const descendants = this.descendantPids(this.pid)
     descendants.sort((a, b) => b - a)
     for (const pid of descendants) {
-      const start = this.ownedProcessStartTicks.get(pid)
-      const current = this.readProcessStartTicks(pid)
-      if (start !== undefined && current === start) {
+      if (this.canSignalOwnedProcess(pid)) {
         try { process.kill(pid, "SIGTERM") } catch { /* already exited */ }
       }
     }
-    await this.waitForOwnedProcesses(descendants, 500)
+    const termOutcome = await this.waitForOwnedProcesses(descendants, 500)
     for (const pid of descendants) {
-      const start = this.ownedProcessStartTicks.get(pid)
-      const current = this.readProcessStartTicks(pid)
-      if (start !== undefined && current === start) {
+      if (termOutcome === "inaccessible" || termOutcome === "malformed") continue
+      if (this.canSignalOwnedProcess(pid)) {
         try { process.kill(pid, "SIGKILL") } catch { /* still owned process */ }
       }
     }
-    await this.waitForOwnedProcesses(descendants, 500)
-    for (const pid of descendants) {
-      const start = this.ownedProcessStartTicks.get(pid)
-      const current = this.readProcessStartTicks(pid)
-      const state = this.readProcessState(pid)
-      if (state === "Z") continue
-      if (start !== undefined && current === start) return "unresolved"
-    }
-    return "verified"
+    const killOutcome = await this.waitForOwnedProcesses(descendants, 500)
+    if (killOutcome === "verified" || killOutcome === "pid_reused") return "verified"
+    return "unresolved"
   }
 
-  private readProcessStartTicks(pid: number): number | undefined {
-    try {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
-      const close = stat.lastIndexOf(")")
-      if (close < 0) return undefined
-      const fields = stat.slice(close + 2).trim().split(/\s+/)
-      const ticks = Number(fields[19])
-      return Number.isFinite(ticks) ? ticks : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  private readProcessState(pid: number): string | undefined {
-    try {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
-      const close = stat.lastIndexOf(")")
-      if (close < 0) return undefined
-      const fields = stat.slice(close + 2).trim().split(/\s+/)
-      return fields[0]
-    } catch {
-      return undefined
-    }
+  private canSignalOwnedProcess(pid: number): boolean {
+    const expected = this.ownedProcessStartTicks.get(pid)
+    if (expected === undefined) return false
+    const observation = this.observeProcessIdentity(pid)
+    return observation.kind === "present" &&
+      observation.state !== "Z" &&
+      observation.startTicks === expected
   }
 
   private descendantPids(rootPid: number): number[] {
@@ -553,8 +583,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       for (const [pid, ppid] of ppidByPid) {
         if (ppid === parent) {
           result.push(pid)
-          const start = this.readProcessStartTicks(pid)
-          if (start !== undefined) this.ownedProcessStartTicks.set(pid, start)
+          const observation = this.observeProcessIdentity(pid)
+          if (observation.kind === "present") {
+            this.ownedProcessStartTicks.set(pid, observation.startTicks)
+          }
           queue.push(pid)
         }
       }
@@ -592,26 +624,29 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       clearTimeout(pending.timeout)
       if (pending.settlementPromise) {
         await pending.settlementPromise
-        try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+        if (this.canSignalOwnedProcess(this.pid)) {
+          try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+        }
         await this.waitForOwnedProcesses([this.pid], 500)
       } else {
         await this.beginSettlement(pending, async () => {
           pending.resolveReuseBoundary(false)
           const descendantCleanup = await this.killOwnedDescendants()
-          try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+          if (this.canSignalOwnedProcess(this.pid)) {
+            try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+          }
           await this.waitForOwnedProcesses([this.pid], 500)
-          const rootCurrent = this.readProcessStartTicks(this.pid)
-          const rootState = this.readProcessState(this.pid)
-          const rootExpected = this.ownedProcessStartTicks.get(this.pid)
-          const rootVerified = rootState === "Z" || rootCurrent === undefined ||
-            rootExpected !== undefined && rootCurrent !== rootExpected
+          const rootOutcome = this.verifyOwnedProcesses([this.pid])
+          const rootVerified = rootOutcome === "verified" || rootOutcome === "pid_reused"
           pending.cleanupState = descendantCleanup === "verified" && rootVerified ? "verified" : "unresolved"
           return this.readLostCompletion(pending.request)
         })
       }
     } else {
       await this.killOwnedDescendants()
-      try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+      if (this.canSignalOwnedProcess(this.pid)) {
+        try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+      }
       await this.waitForOwnedProcesses([this.pid], 500)
     }
   }
