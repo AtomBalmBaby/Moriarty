@@ -45,6 +45,8 @@
 | Closing-session capacity retention | close retains capacity until transport close boundary; close failure retains failed-lifecycle capacity | Passing |
 | Close/reset race protection | competing reset/close barrier test prevents replacement transport resurrection | Passing |
 | Unresolved close and reset cleanup | repeated close and reset unresolved cleanup retain failed-lifecycle ownership and capacity | Passing |
+| Retained unresolved cleanup obligations | repeated close re-verifies unresolved descendants/capture helpers; concurrent close shares one cleanup operation; successful re-verification permits capacity release | Passing |
+| Practical Unicode pipeline workload | multiline/pipeline/Unicode/no-newline/no-output/nonzero reused-session test | Passing |
 
 ## Frozen Contract and Audit Notes
 

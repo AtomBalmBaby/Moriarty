@@ -88,6 +88,11 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
   private exportsState = ""
   private readonly ownedProcessStartTicks = new Map<number, number>()
   private lastCleanupOutcome: "verified" | "unresolved" = "unresolved"
+  private closePromise?: Promise<"verified" | "unresolved">
+  private closeInProgress = false
+  private readonly unresolvedDescendantPids = new Set<number>()
+  private readonly unresolvedCaptureHelpers = new Set<ChildProcess>()
+  private readonly captureFifoPaths = new Set<string>()
 
   constructor(
     private readonly sessionId: SessionId,
@@ -278,6 +283,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     for (const fifo of [stdoutFifo, stderrFifo]) {
       try { fs.unlinkSync(fifo) } catch { /* FIFO may not exist */ }
       requireMkfifo(fifo)
+      this.captureFifoPaths.add(fifo)
     }
     const nonce = encodeShellArgument(`${request.executionId}:${Date.now()}:${Math.random()}`)
     return new Promise(resolve => {
@@ -479,7 +485,14 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         process.signalCode !== null ||
         process.exitCode !== null && process.exitCode !== 0
       )) {
+        for (const process of processes) {
+          if (process.exitCode === null && process.signalCode === null) this.unresolvedCaptureHelpers.add(process)
+          else this.unresolvedCaptureHelpers.delete(process)
+        }
         await this.terminateCaptureHelpers(processes, 500)
+        for (const process of processes) {
+          if (process.exitCode !== null || process.signalCode !== null) this.unresolvedCaptureHelpers.delete(process)
+        }
         return false
       }
       if (processes.every(process => process.exitCode === 0 && process.signalCode === null)) {
@@ -487,7 +500,14 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
+    for (const process of processes) {
+      if (process.exitCode === null && process.signalCode === null) this.unresolvedCaptureHelpers.add(process)
+      else this.unresolvedCaptureHelpers.delete(process)
+    }
     await this.terminateCaptureHelpers(processes, 500)
+    for (const process of processes) {
+      if (process.exitCode !== null || process.signalCode !== null) this.unresolvedCaptureHelpers.delete(process)
+    }
     return false
   }
 
@@ -550,6 +570,11 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       }
     }
     const killOutcome = await this.waitForOwnedProcesses(descendants, 500)
+    for (const pid of descendants) {
+      const outcome = this.verifyOwnedProcesses([pid])
+      if (outcome === "verified" || outcome === "pid_reused") this.unresolvedDescendantPids.delete(pid)
+      else this.unresolvedDescendantPids.add(pid)
+    }
     if (killOutcome === "verified" || killOutcome === "pid_reused") return "verified"
     return "unresolved"
   }
@@ -613,18 +638,58 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
   }
 
+  private cleanupCaptureFifos(): void {
+    for (const fifo of this.captureFifoPaths) {
+      try { fs.unlinkSync(fifo) } catch { /* FIFO may already be removed */ }
+    }
+    this.captureFifoPaths.clear()
+  }
+
   async reset(): Promise<void> {
     await this.close()
   }
 
-  async close(): Promise<"verified" | "unresolved"> {
-    if (this.closed) {
-      const rootOutcome = this.verifyOwnedProcesses([this.pid])
-      if (rootOutcome === "verified" || rootOutcome === "pid_reused") {
-        this.lastCleanupOutcome = "verified"
+  private async reverifyUnresolvedCleanup(): Promise<boolean> {
+    for (const pid of [...this.unresolvedDescendantPids]) {
+      const outcome = this.verifyOwnedProcesses([pid])
+      if (outcome === "verified" || outcome === "pid_reused") {
+        this.unresolvedDescendantPids.delete(pid)
       }
-      return this.lastCleanupOutcome
     }
+    for (const helper of [...this.unresolvedCaptureHelpers]) {
+      if (helper.exitCode !== null || helper.signalCode !== null) {
+        this.unresolvedCaptureHelpers.delete(helper)
+        continue
+      }
+      try { helper.kill("SIGKILL") } catch { /* already exited */ }
+    }
+    const deadline = Date.now() + 500
+    while (Date.now() < deadline) {
+      for (const helper of [...this.unresolvedCaptureHelpers]) {
+        if (helper.exitCode !== null || helper.signalCode !== null) {
+          this.unresolvedCaptureHelpers.delete(helper)
+        }
+      }
+      if (this.unresolvedCaptureHelpers.size === 0) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    return this.unresolvedDescendantPids.size === 0 &&
+      this.unresolvedCaptureHelpers.size === 0
+  }
+
+  async close(): Promise<"verified" | "unresolved"> {
+    if (this.closeInProgress) return this.closePromise!
+    if (this.closed && this.lastCleanupOutcome === "verified") return "verified"
+    this.closeInProgress = true
+    this.closePromise = this.performClose()
+    try {
+      return await this.closePromise
+    } finally {
+      this.closeInProgress = false
+    }
+  }
+
+  private async performClose(): Promise<"verified" | "unresolved"> {
     this.closed = true
     if (this.pending) {
       const pending = this.pending
@@ -636,7 +701,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         }
         const rootOutcome = await this.waitForOwnedProcesses([this.pid], 500)
         const rootVerified = rootOutcome === "verified" || rootOutcome === "pid_reused"
-        this.lastCleanupOutcome = settlement.cleanupState === "verified" && rootVerified ? "verified" : "unresolved"
+        this.lastCleanupOutcome = settlement.cleanupState === "verified" &&
+          rootVerified && await this.reverifyUnresolvedCleanup()
+          ? "verified"
+          : "unresolved"
       } else {
         const settlement = await this.beginSettlement(pending, async () => {
           pending.resolveReuseBoundary(false)
@@ -650,7 +718,10 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
           pending.cleanupState = descendantCleanup === "verified" && rootVerified ? "verified" : "unresolved"
           return this.readLostCompletion(pending.request)
         })
-        this.lastCleanupOutcome = settlement.cleanupState === "verified" ? "verified" : "unresolved"
+        this.lastCleanupOutcome = settlement.cleanupState === "verified" &&
+          await this.reverifyUnresolvedCleanup()
+          ? "verified"
+          : "unresolved"
       }
     } else {
       const descendantCleanup = await this.killOwnedDescendants()
@@ -660,9 +731,11 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       const rootOutcome = await this.waitForOwnedProcesses([this.pid], 500)
       this.lastCleanupOutcome = descendantCleanup === "verified" &&
         (rootOutcome === "verified" || rootOutcome === "pid_reused")
+        && await this.reverifyUnresolvedCleanup()
         ? "verified"
         : "unresolved"
     }
+    this.cleanupCaptureFifos()
     return this.lastCleanupOutcome
   }
 

@@ -215,6 +215,53 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
   }
 })
 
+test("practical Unicode pipeline multiline no-output and stderr workload reuses session", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-practical-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const first = await engine.start({
+      invocationId: "inv-practical-1" as ExecutionRequest["invocationId"],
+      scope,
+      command: `printf 'α界\\n'; printf '1\\n2\\n' | tr '1' 'A'; printf 'tail-no-newline' >&2`,
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(first.state, "exited")
+    assert.equal(first.exitCode, 0)
+    let page = await engine.readOutput(first.executionId)
+    let stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    let stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
+    assert.equal(stdout, "α界\nA\n2\n")
+    assert.equal(stderr, "tail-no-newline")
+
+    const second = await engine.start({
+      invocationId: "inv-practical-2" as ExecutionRequest["invocationId"],
+      scope,
+      sessionId: first.sessionId,
+      command: "printf ''; sh -c 'exit 17'",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    assert.equal(second.state, "exited")
+    assert.equal(second.exitCode, 17)
+    assert.equal(second.sessionId, first.sessionId)
+    page = await engine.readOutput(second.executionId)
+    stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
+    assert.equal(stdout, "")
+    assert.equal(stderr, "")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("close verifies foreground and shell cleanup before reporting lost", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-close-cleanup-"))
   const transport = new LinuxPersistentShellTransport("session-close-cleanup" as never, cwd, undefined)
@@ -239,6 +286,8 @@ test("close verifies foreground and shell cleanup before reporting lost", async 
     assert.equal(completion.terminationReason, "lost")
     assert.equal(completion.cleanupState, "verified")
     assert.equal(completion.reuseEstablished, false)
+    assert.equal(fs.existsSync(path.join(cwd, "close.out.fifo")), false)
+    assert.equal(fs.existsSync(path.join(cwd, "close.err.fifo")), false)
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true })
   }
