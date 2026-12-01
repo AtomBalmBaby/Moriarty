@@ -296,7 +296,11 @@ export class ProjectEvidenceStore implements EvidenceStore {
     const reading = await this.policySource.effective()
     if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
     if (!scope?.projectId) return unrecorded(captured, scope, "the capture names no project to record in")
-    return this.sqlite.write((database) => this.recordInTransaction(database, captured, scope, reading.reading.policy))
+    return this.sqlite.write((database) => {
+      const resolved = this.resolveScope(database, scope)
+      if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
+      return this.recordInTransaction(database, captured, resolved, reading.reading.policy)
+    })
   }
 
   /**
@@ -317,24 +321,57 @@ export class ProjectEvidenceStore implements EvidenceStore {
     const reading = await this.policySource.effective()
     if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
     return this.sqlite.write((database) => {
-      const observationId = this.ensureObservation(database, captured, scope)
-      const outcomeId = this.ensurePendingRecord(database, captured, scope, observationId)
+      const resolved = this.resolveScope(database, scope)
+      if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
+      const observationId = this.ensureObservation(database, captured, resolved)
+      const outcomeId = this.ensurePendingRecord(database, captured, resolved, observationId)
       for (const measurement of measurementsOf(captured)) {
         for (const chunk of measurement.chunks) {
           if (chunk.byteEnd <= chunk.byteStart) continue
-          execute(database, "INSERT INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, chunk.byteEnd, chunk.receivedAt])
+          execute(database, "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, chunk.byteEnd, chunk.receivedAt])
         }
       }
-      return this.readOutcome(database, scope.projectId, outcomeId)!
+      return this.readOutcome(database, resolved.projectId, outcomeId)!
+    })
+  }
+
+  async appendEvent(event: {
+    type: string
+    stream?: string
+    sequence: number
+    at: string
+    byteStart?: number
+    byteEnd?: number
+  }, captured: CapturedResult, scope: CaptureScope): Promise<StoredOutcome> {
+    const reading = await this.policySource.effective()
+    if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
+    return this.sqlite.write((database) => {
+      const resolved = this.resolveScope(database, scope)
+      if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
+      const observationId = this.ensureObservation(database, captured, resolved)
+      const outcomeId = this.ensurePendingRecord(database, captured, resolved, observationId)
+      if (event.type === "output" && event.stream && event.byteStart !== undefined && event.byteEnd !== undefined) {
+        execute(database,
+          "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)",
+          [outcomeId, event.stream, event.sequence, event.byteStart, event.byteEnd, event.at])
+      } else if (event.type === "stdin_write" || event.type === "stdin_close") {
+        const seq = (rows<CountRow>(database, "SELECT COALESCE(MAX(seq), -1) AS n FROM evidence_io_events WHERE outcome_id = ?", [outcomeId])[0]?.n ?? -1) + 1
+        execute(database,
+          "INSERT INTO evidence_io_events(id, outcome_id, seq, kind, byte_count, result, occurred_at, details_json) VALUES (?, ?, ?, ?, NULL, 'received', ?, NULL)",
+          [randomUUID(), outcomeId, seq, event.type, event.at])
+      }
+      return this.readOutcome(database, resolved.projectId, outcomeId)!
     })
   }
 
   async pending(invocationId: string, scope?: CaptureScope): Promise<StoredOutcome | undefined> {
     if (!scope?.projectId) return undefined
     return this.sqlite.read((database) => {
-      const observation = rows<{ id: string }>(database, "SELECT id FROM todo_tool_observations WHERE project_id = ? AND (id = ? OR request_id = ?)", [scope.projectId, invocationId, invocationId])[0]
+      const resolved = this.resolveScope(database, scope)
+      if (!resolved) return undefined
+      const observation = rows<{ id: string }>(database, "SELECT id FROM todo_tool_observations WHERE project_id = ? AND (id = ? OR request_id = ?)", [resolved.projectId, invocationId, invocationId])[0]
       if (!observation) return undefined
-      return storedOutcomeForObservation(database, scope.projectId, observation.id)
+      return storedOutcomeForObservation(database, resolved.projectId, observation.id)
     })
   }
 
@@ -372,6 +409,12 @@ export class ProjectEvidenceStore implements EvidenceStore {
       const listed = fsSync.existsSync(this.blobsDirectory) ? fsSync.readdirSync(this.blobsDirectory).sort() : []
       return { settled, byteObjectsChecked: pointers.length, byteObjectsUnverified: unverified, orphanFiles: listed.filter((name) => !referenced.has(name)) }
     })
+  }
+
+  private resolveScope(database: Database, scope: CaptureScope): CaptureScope | undefined {
+    const project = rows<{ id: string }>(database, "SELECT id FROM todo_projects WHERE id = ? OR fingerprint = ? LIMIT 1", [scope.projectId, scope.projectId])[0]
+    if (!project) return undefined
+    return { ...scope, projectId: project.id }
   }
 
   private ensureObservation(database: Database, captured: CapturedResult, scope: CaptureScope): string {
@@ -457,7 +500,7 @@ export class ProjectEvidenceStore implements EvidenceStore {
   private recordChunks(database: Database, outcomeId: string, measurement: Measurement, retainedBytes: number): void {
     for (const chunk of measurement.chunks) {
       if (chunk.byteEnd <= chunk.byteStart || chunk.byteStart >= retainedBytes) continue
-      execute(database, "INSERT INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, Math.min(chunk.byteEnd, retainedBytes), chunk.receivedAt])
+      execute(database, "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, Math.min(chunk.byteEnd, retainedBytes), chunk.receivedAt])
     }
   }
   private streamState(measurement: Measurement, blob: BlobRow | undefined, storedBytes: number, redaction: "none" | "applied" | "excluded_by_policy", gapReason: StorageGapReason | undefined, coverage: { fromByte: number; toByte: number }[], evicted: boolean): StoredStreamState {

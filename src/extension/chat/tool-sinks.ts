@@ -54,6 +54,10 @@ import { EditorDiagnostic, EditorLocation, EditorSink, FileOpsSink } from "../to
 import { claimWrites, coversWrites, type OperationAuthorization, type WriteOperation, type WriteRequest } from "../tools/operation-authorization"
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
+import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import { ManagedExecutionEngine } from "../command/managed-execution"
+import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import type { CompletedDelivery } from "../command/completion-delivery"
 
 import { changesBetween, MAX_COMMAND_CHANGES, snapshotTree, TreeChange, TreeSnapshot } from "./command-snapshot"
 import { forbiddenDeleteReason } from "./execution-reconciliation"
@@ -1383,6 +1387,8 @@ export const terminalCommands = (
     changes?: Pick<ReplyChanges, "touchWith" | "hold">
     visible?: (file: string) => boolean
     ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
+
+    hostDelivery?: () => CompletedDelivery | undefined
   } = {}
 ): CommandSink => ({
   get mode() {
@@ -1437,6 +1443,179 @@ export const terminalCommands = (
       if (before && options.changes) {
         await options.changes.hold(keepCommandChanges(before, cwd, command, options.changes, options.visible, options.ownership))
       }
+    }
+  }
+})
+
+/**
+ * The production managed-command sink: one persistent engine/session boundary,
+ * authoritative completion and independent stdout/stderr capture.
+ */
+export const managedTerminalCommands = (
+  mode: (command: string) => "ask" | "allow",
+  engine: () => Promise<ManagedExecutionEngine>,
+  config: () => Promise<ManagedCommandConfig>,
+  scope: () => ManagedCommandScope,
+  authorization: () => AuthorizationSnapshot,
+  approve: (command: string) => Promise<boolean> = askInNotification,
+  options: {
+    place?: ChatCommandPlace
+    onOutput?: (output: string) => void
+    onStart?: (stop: () => void) => void
+    lifetime?: AbortSignal
+    changes?: Pick<ReplyChanges, "touchWith" | "hold">
+    visible?: (file: string) => boolean
+    ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
+    evidence?: () => CommandEvidenceAdapter | undefined
+    hostDelivery?: () => CompletedDelivery | undefined
+    onTerminalFinalized?: (record: EngineExecutionRecord) => void | Promise<void>
+  } = {}
+): CommandSink => ({
+  get mode() { return mode("") },
+  async run(command, signal, runOptions) {
+    if (mode(command) === "ask" && !(await approve(command))) {
+      return { ran: false, output: "" }
+    }
+    if (signal?.aborted) return { ran: false, output: "" }
+    const managedEngine = await engine()
+    const managedConfig = await config()
+    const currentScope = scope()
+    const ticket = authorization()
+    const evidence = options.evidence?.()
+    const lifecycleEvents = new Map<ExecutionId, ExecutionLifecycleEvent[]>()
+    const finalizations = new Map<ExecutionId, Promise<EvidenceExecutionRecord | undefined>>()
+    const executionIdentity: { id?: ExecutionId } = {}
+    let unsubscribeEvidence: (() => void) | undefined
+    const terminalTypes = new Set(["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"])
+
+    const finalizeTerminal = (record: EngineExecutionRecord): Promise<EvidenceExecutionRecord | undefined> => {
+      const existing = finalizations.get(record.executionId)
+      if (existing) return existing
+      const promise = (async () => {
+        const page = await managedEngine.readOutput(record.executionId)
+        const capturedBytes = {
+          stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
+          stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
+          terminal: 0
+        }
+        const evidenceRecord = await evidence?.finalize(record.executionId, {
+          execution: record,
+          evidenceRefs: [],
+          capture: {
+            originalBytes: capturedBytes.stdout + capturedBytes.stderr,
+            capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
+            storedBytes: 0,
+            redaction: "none",
+            encoding: "bytes"
+          },
+          capturedComplete: record.capturedComplete
+        })
+        if (evidenceRecord) {
+          const host = options.hostDelivery?.()
+          if (host) {
+            try {
+              await host.notify({
+                executionId: record.executionId,
+                sessionId: record.sessionId,
+                scope: record.scope,
+                type: record.state as ExecutionLifecycleEvent["type"],
+                sequence: Number.MAX_SAFE_INTEGER,
+                at: new Date().toISOString(),
+                exitCode: record.exitCode,
+                signal: record.signal,
+                terminationReason: record.terminationReason
+              }, evidenceRecord)
+            } catch (error) {
+              logger.error(`Managed command completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
+        }
+        await options.onTerminalFinalized?.(record)
+        unsubscribeEvidence?.()
+        return evidenceRecord
+      })()
+      finalizations.set(record.executionId, promise)
+      return promise
+    }
+
+    if (evidence) {
+      unsubscribeEvidence = managedEngine.subscribe((event) => {
+        if (!executionIdentity.id) {
+          if (terminalTypes.has(event.type)) {
+            const events = lifecycleEvents.get(event.executionId) ?? []
+            events.push(event)
+            lifecycleEvents.set(event.executionId, events)
+          }
+          return
+        }
+        if (event.executionId !== executionIdentity.id) return
+        void evidence.recordLifecycle(event)
+        if (terminalTypes.has(event.type)) {
+          void managedEngine.status(event.executionId).then(finalizeTerminal)
+        }
+      })
+    }
+
+    const execution = await managedEngine.start({
+      invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
+      scope: currentScope,
+      ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
+      command,
+      mode: runOptions?.mode === "background" ? "background" : "foreground",
+      toolCallWaitMs: managedConfig.toolCallWaitMs,
+      executionTimeoutMs: managedConfig.executionTimeoutMs,
+      authorization: ticket
+    })
+    executionIdentity.id = execution.executionId
+    if (evidence) {
+      await evidence.recordStarted(execution)
+      for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+        void evidence.recordLifecycle(missed)
+        if (terminalTypes.has(missed.type)) void managedEngine.status(execution.executionId).then(finalizeTerminal)
+      }
+    }
+    let stoppedByUser = false
+    const stop = () => {
+      stoppedByUser = true
+      void managedEngine.cancel(execution.executionId)
+    }
+    options.onStart?.(stop)
+    signal?.addEventListener("abort", stop, { once: true })
+    options.lifetime?.addEventListener("abort", stop, { once: true })
+    let settled = execution
+    if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) {
+      await managedEngine.wait({
+        invocationId: settled.invocationId,
+        scope: settled.scope,
+        executionIds: [settled.executionId],
+        condition: "one",
+        hostWaitTimeoutMs: managedConfig.hostWaitTimeoutMs
+      })
+      settled = await managedEngine.status(settled.executionId)
+    }
+    const page = await managedEngine.readOutput(settled.executionId)
+    const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
+    if (evidence && runOptions?.mode !== "background") {
+      await finalizeTerminal(settled)
+    }
+    const timedOut = settled.state === "timed_out"
+      ? "stopped"
+      : settled.state === "running" || runOptions?.mode === "background"
+        ? "running"
+        : undefined
+    const output = [stdout, stderr].filter(Boolean).join(stderr && stdout ? "\n" : "")
+    options.onOutput?.(stripAnsi(output))
+    return {
+      ran: true,
+      executionId: settled.executionId,
+      sessionId: settled.sessionId,
+      output,
+      exitCode: settled.exitCode,
+      timedOut,
+      stoppedByUser,
+      streams: stdout || stderr ? { stdout: stdout || undefined, stderr: stderr || undefined } : undefined,
+      captureMode: settled.captureMode
     }
   }
 })

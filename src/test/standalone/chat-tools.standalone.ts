@@ -24,6 +24,8 @@ import { toolModeFor, withTools } from "../../extension/tools/loop"
 import { displayableLength, findToolCall, nameArguments, normalizeToolArgumentsForName, parseLenientJson, repairJson } from "../../extension/tools/protocol"
 import { WorkspaceView } from "../../extension/tools/view"
 import { CommandSink, EditOutcome, EditSink, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
+import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 
 test("reads the JSON form as soon as its object closes, and not before", () => {
   const text = "Let me look.\n<tool_call>\n{\"name\": \"grep\", \"arguments\": {\"pattern\": \"foo\"}}\n</tool_call>"
@@ -716,6 +718,66 @@ test("a synced or skipped refresh leaves create_file output unchanged", async ()
   assert.deepStrictEqual(await run({ status: "synced" }), plain)
   assert.deepStrictEqual(await run({ status: "skipped", reason: "excluded from the index" }), plain)
   assert.strictEqual((await run({ status: "skipped", reason: "indexing is disabled" })).summary, plain.summary)
+})
+
+test("native managed status wait read cancel session and batch operations use the engine", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-native-tools-"))
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [cwd], grantedAt: new Date().toISOString() }
+  const config: ManagedCommandConfig = {
+    defaultSessionMode: "single", experimentalConcurrency: true, maxSessionsPerProject: 4, maxSessionsPerConversation: 4,
+    maxConcurrentSessions: 4, maxConcurrentExecutionsPerProject: 8, maxForegroundExecutionsPerSession: 1,
+    maxOutputCaptureBytesPerExecution: 1024 * 1024, maxOutputPreviewChars: 4000,
+    executionTimeoutMs: 3000, toolCallWaitMs: 1500, hostWaitTimeoutMs: 1000,
+    mutationConcurrency: "serialize_mutating", nativeToolPreference: "off",
+    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux"
+  }
+  const engine = new ManagedExecutionEngine({ config })
+  const tools = workspaceTools(cwd, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
+  try {
+    const execution = await engine.start({
+      invocationId: "inv-native-tools" as never,
+      scope,
+      command: "printf native-ok",
+      mode: "foreground",
+      toolCallWaitMs: 1500,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    const status = tools.tools.find((tool) => tool.name === "run_command_status")!
+    const statusResult = await status.run({ execution_id: execution.executionId })
+    assert.match(statusResult.output, /exited/)
+    const wait = tools.tools.find((tool) => tool.name === "run_command_wait")!
+    const waitResult = await wait.run({ execution_ids: [execution.executionId], condition: "one" })
+    assert.match(waitResult.output, /satisfied/)
+    const read = tools.tools.find((tool) => tool.name === "run_command_read_output")!
+    const readResult = await read.run({ execution_id: execution.executionId })
+    const readPage = JSON.parse(readResult.output)
+    const readBytes = Buffer.concat(readPage.chunks.map((chunk: { bytes: { data: number[] } }) => Buffer.from(chunk.bytes.data)))
+    assert.equal(readBytes.toString(), "native-ok")
+    const session = tools.tools.find((tool) => tool.name === "run_command_session")!
+    const sessionResult = await session.run({ action: "list" })
+    assert.match(sessionResult.output, /session-/)
+    const cancellable = await engine.start({
+      invocationId: "inv-native-cancel" as never,
+      scope,
+      command: "sleep 30",
+      mode: "foreground",
+      toolCallWaitMs: 0,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    const cancel = tools.tools.find((tool) => tool.name === "run_command_cancel")!
+    const cancelResult = await cancel.run({ execution_id: cancellable.executionId })
+    assert.match(cancelResult.output, /cancelled/)
+    const batch = tools.tools.find((tool) => tool.name === "run_command_batch")!
+    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false })
+    const batchPage = JSON.parse(batchResult.output)
+    assert.equal(batchPage.executions.length, 2)
+  } finally {
+    for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
 })
 
 test("run_command reports the exit code and output, or that the user skipped it", async () => {
