@@ -54,7 +54,7 @@ import { EditorDiagnostic, EditorLocation, EditorSink, FileOpsSink } from "../to
 import { claimWrites, coversWrites, type OperationAuthorization, type WriteOperation, type WriteRequest } from "../tools/operation-authorization"
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
-import type { AuthorizationSnapshot, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { AuthorizationSnapshot, EngineExecutionRecord, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { ManagedExecutionEngine } from "../command/managed-execution"
 import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import type { CompletedDelivery } from "../command/completion-delivery"
@@ -1492,10 +1492,53 @@ export const managedTerminalCommands = (
     })
     const evidence = options.evidence?.()
     let unsubscribeEvidence: (() => void) | undefined
+    let terminalHandled = false
+    const finalizeTerminal = async (record: EngineExecutionRecord) => {
+      if (terminalHandled) return
+      terminalHandled = true
+      const page = await managedEngine.readOutput(record.executionId)
+      const capturedBytes = {
+        stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
+        stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
+        terminal: 0
+      }
+      const evidenceRecord = await evidence?.finalize(record.executionId, {
+        execution: record,
+        evidenceRefs: [],
+        capture: {
+          originalBytes: capturedBytes.stdout + capturedBytes.stderr,
+          capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
+          storedBytes: 0,
+          redaction: "none",
+          encoding: "bytes"
+        },
+        capturedComplete: record.capturedComplete
+      })
+      if (evidenceRecord) {
+        const host = options.hostDelivery?.()
+        if (host) {
+          await host.notify({
+            executionId: record.executionId,
+            sessionId: record.sessionId,
+            scope: record.scope,
+            type: record.state as ExecutionLifecycleEvent["type"],
+            sequence: Number.MAX_SAFE_INTEGER,
+            at: new Date().toISOString(),
+            exitCode: record.exitCode,
+            signal: record.signal,
+            terminationReason: record.terminationReason
+          }, evidenceRecord)
+        }
+      }
+      unsubscribeEvidence?.()
+    }
     if (evidence) {
       await evidence.recordStarted(execution)
       unsubscribeEvidence = managedEngine.subscribe((event) => {
         void evidence.recordLifecycle(event)
+        if (["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) {
+          void managedEngine.status(event.executionId).then(finalizeTerminal)
+        }
       })
     }
     let stoppedByUser = false
@@ -1521,38 +1564,7 @@ export const managedTerminalCommands = (
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
     if (evidence) {
-      const capturedBytes = {
-        stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
-        stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
-        terminal: 0
-      }
-      const evidenceRecord = await evidence.finalize(settled.executionId, {
-        execution: settled,
-        evidenceRefs: [],
-        capture: {
-          originalBytes: capturedBytes.stdout + capturedBytes.stderr,
-          capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
-          storedBytes: 0,
-          redaction: "none",
-          encoding: "bytes"
-        },
-        capturedComplete: settled.capturedComplete
-      })
-      const host = options.hostDelivery?.()
-      if (host) {
-        await host.notify({
-          executionId: settled.executionId,
-          sessionId: settled.sessionId,
-          scope: settled.scope,
-          type: settled.state as ExecutionLifecycleEvent["type"],
-          sequence: Number.MAX_SAFE_INTEGER,
-          at: new Date().toISOString(),
-          exitCode: settled.exitCode,
-          signal: settled.signal,
-          terminationReason: settled.terminationReason
-        }, evidenceRecord)
-      }
-      unsubscribeEvidence?.()
+      await finalizeTerminal(settled)
     }
     const timedOut = settled.state === "timed_out"
       ? "stopped"

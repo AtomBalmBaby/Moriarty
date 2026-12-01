@@ -240,7 +240,7 @@ const listDir = (view: WorkspaceView): Tool => ({
 })
 
 const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>): Tool[] => {
-  const { engine, config, scope, authorization } = managed
+  const { engine, config, scope, authorization, onWait } = managed
   const status = (executionId: ExecutionId) => engine.status(executionId)
   const jsonResult = (summary: string, value: unknown): ToolResult => ({
     output: JSON.stringify(value),
@@ -272,10 +272,12 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         const ids = args.execution_ids
         if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new ToolInputError("run_command_wait needs execution_ids.")
         const condition = args.condition === "all" ? "all" : args.condition === "any" ? "any" : "one"
+        const executionIds = ids.map((id) => id as ExecutionId)
+        onWait?.({ executionIds, condition, hostWaitTimeoutMs: config.hostWaitTimeoutMs })
         const result = await engine.wait({
           invocationId: `inv-wait-${Date.now()}` as InvocationId,
           scope: scope(),
-          executionIds: ids.map((id) => id as ExecutionId),
+          executionIds,
           condition,
           hostWaitTimeoutMs: config.hostWaitTimeoutMs
         })
@@ -1433,6 +1435,11 @@ export interface ToolExtras {
     config: ManagedCommandConfig
     scope: () => ManagedCommandScope
     authorization: () => AuthorizationSnapshot
+    onWait?: (request: {
+      executionIds: ExecutionId[]
+      condition: "one" | "any" | "all"
+      hostWaitTimeoutMs: number
+    }) => void
   }
   codeSearch?: CodeSearch
   workspaceSearch?: WorkspaceSearchProvider

@@ -12,7 +12,7 @@
 | Command policy integration | off/recommend/enforce and normalized paths | Passing |
 | Host wait semantics | engine wait and timeout suites | Passing |
 | Chat boundary/wait wiring | managed sink host wait and stop/cancel hooks | Implemented |
-| Agent continuation/provider receipt | SQLite host events offered into Chat tool-loop context; provider request and tool-loop end mark delivered/acknowledged; active lifecycle set at chat completion | Implemented; live provider identity and exact receipt remain constrained |
+| Agent continuation/provider receipt | SQLite host events offered at step zero and inter-step request context; provider request counting marks delivered and tool-loop end acknowledges; active lifecycle set at chat completion | Implemented and focused VS Code-verified; exact provider-consumption receipt remains host-observable only |
 | Workstream B persistence wiring | ProjectEvidenceStore incremental append and SQLite host events | Implemented |
 | Complete escaped/reparented process containment | `/proc` limitations | Architecture limitation |
 | 100-command reused-session workload | 100 sequential real commands, exact outputs, one session | Passing |
@@ -21,6 +21,6 @@
 
 ## Remaining Integration Work
 
-- Live provider response receipt is not cryptographically/authoritatively observable beyond the tool-loop request/end callbacks; acknowledgement is therefore marked at the provider dispatch boundary available to the chat loop, not claimed as guaranteed provider consumption.
+- Live provider response receipt is not cryptographically/authoritatively observable beyond the tool-loop counted-request/end callbacks; acknowledgement is therefore bounded by the provider interaction boundary available to the chat loop, not claimed as guaranteed provider consumption.
 - Extension-host restart recovery for pending host-event and evidence rows has SQLite/component verification but this revision did not complete a full host process-restart VS Code acceptance run.
 - Complete VS Code verification was interrupted by `SIGTERM` after 80 seconds with 0 tests selected/executed, while the focused managed-command VS Code suite passed 2/2.

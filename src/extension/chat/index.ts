@@ -439,10 +439,15 @@ export class Chat extends Base {
   private _managedEngine?: ManagedExecutionEngine
   private _managedConfigSource?: CommandConfigSource
   private _managedEvidenceAdapter?: CommandEvidenceAdapter
+  private _managedEngineWaitSubscription?: () => void
   private _hostEventStore?: HostEventStore
   private _hostDelivery?: CompletedDelivery
   private _hostEventInputs: string[] = []
   private _pendingHostEventIds: HostEventId[] = []
+  private readonly _managedWaitRegistrations = new Map<string, {
+    executionIds: readonly import("../../common/managed-command-contract").ExecutionId[]
+    condition: "one" | "any" | "all"
+  }>()
   /** What this chat's own tool calls wrote, keyed by path and conversation. Entries expire so an old
    * operation cannot attribute a later human save merely because both happen to restore the same bytes. */
   private readonly _agentOperationWrites = new Map<string, { conversationId: string; digest: string; expiresAt: number }>()
@@ -854,6 +859,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   public dispose() {
     this.abortAll()
+    this._managedEngineWaitSubscription?.()
     if (this._editOwnerHeartbeat) clearInterval(this._editOwnerHeartbeat)
     if (this._reasoningInterruptionHeartbeat) clearInterval(this._reasoningInterruptionHeartbeat)
     super.dispose()
@@ -1133,6 +1139,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   ): Promise<string | undefined> {
     this._activeConversationId = conversationId
     if (conversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "active")
+    if (conversationId) await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, true)
     this._evidencePreflight = undefined
     this._evidencePreflightCheck = undefined
     /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
@@ -1530,6 +1537,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private async _managedCommandEngine(): Promise<ManagedExecutionEngine> {
     const config = await this._managedCommandConfig()
     if (!this._managedEngine) this._managedEngine = new ManagedExecutionEngine({ config })
+    if (!this._managedEngineWaitSubscription) {
+      this._managedEngineWaitSubscription = this._managedEngine.subscribe((event) => {
+        if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) return
+        for (const [key, registration] of this._managedWaitRegistrations) {
+          if (!registration.executionIds.includes(event.executionId)) continue
+          if (registration.condition === "one" || registration.condition === "any") {
+            this._managedWaitRegistrations.delete(key)
+            continue
+          }
+          void Promise.all(registration.executionIds.map((id) => this._managedEngine!.status(id))).then((records) => {
+            if (records.every((record) => ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(record.state))) {
+              this._managedWaitRegistrations.delete(key)
+            }
+          })
+        }
+      })
+    }
     return this._managedEngine
   }
 
@@ -3087,7 +3111,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       MAX_RESULT_CHARS,
       DEFAULT_RESULT_CHARS
     )
-    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, false)
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
@@ -3105,18 +3129,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       steering: () => this.takeSteering(),
-      requestContext: () => this.planRequestContext(),
+      requestContext: async () => {
+        await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+        return this.planRequestContext()
+      },
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
       onUsage: hooks.onUsage,
       onRequest: (chars, step, mode, tokens, breakdown) => {
-        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
         logger.debug(`Chat TODO tools · request ${step + 1} (${mode}, ${provider.provider}) · ${formatCount(chars)} chars, about ${formatCount(tokens)} tokens`)
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
       onRequestPayload: this.fullRequestTrace(),
-      onRequestCounted: (step, breakdown, promptTokens) => this.observeCounted(conversationId, step, breakdown, promptTokens),
+      onRequestCounted: (step, breakdown, promptTokens) => {
+        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
+        this.observeCounted(conversationId, step, breakdown, promptTokens)
+      },
       onToolStart: (start) => this._steps.start(start),
       onToolResult: hooks.onToolResult,
       reuseStoredResult: reader ? storedResultAnswerer(reader) : undefined,
@@ -3222,6 +3251,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       writer: this._activeConversationId
     } : undefined
     const reader = await this.evidenceAccessFor(todoScope)
+    const managedConfig = await this._managedCommandConfig()
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
@@ -3277,9 +3307,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       managedCommands: this._managedEngine
         ? {
             engine: this._managedEngine,
-            config: DEFAULT_COMMAND_CONFIG,
+            config: managedConfig,
             scope: () => this._managedCommandScope(),
-            authorization: () => this._managedAuthorization()
+            authorization: () => this._managedAuthorization(),
+            onWait: (request) => {
+              this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
+                executionIds: request.executionIds,
+                condition: request.condition
+              })
+            }
           }
         : undefined,
       codeSearch: search?.available
@@ -3365,7 +3401,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     hooks.onTools(available)
 
-    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, false)
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
@@ -3383,18 +3419,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       steering: () => this.takeSteering(),
-      requestContext: () => this.planRequestContext(),
+      requestContext: async () => {
+        await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+        return this.planRequestContext()
+      },
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
       onUsage: hooks.onUsage,
       onRequest: (chars, step, mode, tokens, breakdown) => {
-        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
         logger.debug(`Chat tools · request ${step + 1} (${mode}, ${provider.provider}) · ${formatCount(chars)} chars, about ${formatCount(tokens)} tokens`)
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
       onRequestPayload: this.fullRequestTrace(),
-      onRequestCounted: (step, breakdown, promptTokens) => this.observeCounted(conversationId, step, breakdown, promptTokens),
+      onRequestCounted: (step, breakdown, promptTokens) => {
+        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
+        this.observeCounted(conversationId, step, breakdown, promptTokens)
+      },
       onToolStart: (start) => this._steps.start(start),
       onToolResult: hooks.onToolResult,
       reuseStoredResult: reader ? storedResultAnswerer(reader) : undefined,
