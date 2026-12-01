@@ -218,6 +218,14 @@ Native and text parsing share `parseLenientJson`. Decoded `path"` is normalized 
 
 Native llama.cpp SSE fragments are assembled by call index and argument concatenation; deterministic tests split escape boundaries and interleave two calls. Text-protocol parsing remains a separate compatibility path.
 
+## Schema-aware argument normalization boundary
+
+JSON parsing and tool normalization are separate. `parseLenientJson` parses strict JSON first, repairs only documented text-protocol syntax, and retains duplicate-key detection. It no longer rewrites tool property names.
+
+Native `parseArguments` and text `parseJsonCall` call `normalizeToolArgumentsForName` after the tool name and argument object are known. Only `edit_lines` normalizes a top-level decoded `path"` key. It rejects both `path` and `path"` and leaves unrelated tools unchanged. Nested properties are never renamed.
+
+Existing `repairJson` remains a text-protocol/lenient parser behavior. It does not run on valid standard JSON and does not alter replacement content after strict parsing succeeds.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.

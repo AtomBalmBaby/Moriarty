@@ -85,4 +85,4 @@ Final standalone counts: chat tools 50/50, llama.cpp native streaming 15/15, lin
 
 Before correction: 1 pass, 2 fail in the focused provider constraint subset.
 
-After correction: 22 provider-conversion tests, 105 line-edit tests and 49 tool-protocol tests pass through the repository harness. Compilation, lint and build pass.
+After correction: 22 provider-conversion tests, 118 line-edit tests and 50 tool-protocol tests pass through the repository harness. Native llama.cpp streaming 15/15 passes. Compilation, lint and build pass.

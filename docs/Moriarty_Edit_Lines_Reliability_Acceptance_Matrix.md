@@ -45,3 +45,11 @@
 - Unique-match final harness: line-edit 117/117, context 22/22, chat-tools 49/49; VS Code line-edit 57 pass/6 pending/0 fail.
 - Final hardening harness: standalone line-edit 118/118, context 22/22, chat-tools 49/49; VS Code line-edit 64 pass/6 pending/0 fail. TypeScript, lint, build and diff checks pass.
 - Parser hardening: chat-tools 50/50, llama.cpp streaming 15/15, line-edit 118/118, context 22/22; VS Code 64 pass/6 pending/0 fail.
+
+## Final branch classification
+
+- Implemented and verified: standard JSON parsing, schema-aware edit_lines path key normalization, duplicate-key rejection, native SSE argument assembly, unique-match targeting, exact mixed-edit overlap checks, provider schema preservation, native/text guidance and real VS Code editing.
+- Implemented but incomplete live-model verification: unique-match mode; live inference improvement is not claimed.
+- Research completed: historical JRS, now Atom Balm Escape (ABE), provider constrained generation, search-based targeting and parser failure causes.
+- Deferred: ABE integration and unique-match live benchmark adoption.
+- Unresolved: provider-specific live grammar behavior beyond the established schema-conversion and offline grammar evidence; live model retry/recovery behavior; provider-received versus model-original malformed argument provenance.

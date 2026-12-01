@@ -19,10 +19,11 @@ import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../exte
 import { fitResult } from "../../extension/tools/budget"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
+import { patchedText, planLineEdits } from "../../extension/tools/line-edit"
 import { toolModeFor, withTools } from "../../extension/tools/loop"
-import { displayableLength, findToolCall, nameArguments, parseLenientJson, repairJson } from "../../extension/tools/protocol"
+import { displayableLength, findToolCall, nameArguments, normalizeToolArgumentsForName, parseLenientJson, repairJson } from "../../extension/tools/protocol"
 import { WorkspaceView } from "../../extension/tools/view"
-import { CommandSink, EditOutcome, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
+import { CommandSink, EditOutcome, EditSink, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
 
 test("reads the JSON form as soon as its object closes, and not before", () => {
   const text = "Let me look.\n<tool_call>\n{\"name\": \"grep\", \"arguments\": {\"pattern\": \"foo\"}}\n</tool_call>"
@@ -104,17 +105,60 @@ test("JSON written loosely is mended before it is refused", () => {
   assert.match(findToolCall("```tool\n{\"name\": \"grep\", \"arguments\": {\"pattern\": 'x'}}\n```")?.error ?? "", /not valid JSON/)
 })
 
+test("schema-aware native normalization rewrites only edit_lines path quotes", async () => {
+  const normalized = normalizeToolArgumentsForName("edit_lines", { "path\"": "src/a.ts", edits: [] })
+  assert.deepStrictEqual(normalized, { args: { path: "src/a.ts", edits: [] } })
+  assert.deepStrictEqual(normalizeToolArgumentsForName("grep", { "path\"": "literal" }), { args: { "path\"": "literal" } })
+  assert.ok("error" in normalizeToolArgumentsForName("edit_lines", { path: "a.ts", "path\"": "b.ts", edits: [] }))
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-path-key-"))
+  fs.mkdirSync(path.join(root, "src"))
+  fs.writeFileSync(path.join(root, "src", "a.ts"), "a\n")
+  let text = "a\n"
+  const hashValue = await fingerprintContent(text)
+  const edits: EditSink = {
+    mode: "apply",
+    read: async () => text,
+    edit: async () => ({ ok: true, message: "legacy" }),
+    create: async () => ({ ok: true, message: "created" }),
+    editLines: async (_file, request) => {
+      text = patchedText(text, await planLineEdits(text, request))
+      return { ok: true, message: "applied", contentHash: await fingerprintContent(text), persisted: true }
+    }
+  }
+  const { client } = scripted([
+    { calls: [{ id: "native-path", name: "edit_lines", arguments: JSON.stringify({ "path\"": "src/a.ts", expected_hash: hashValue, edits: [{ operation: "replace", line: 1, content: ["B"] }] }) }] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root, [], { edits, git: false, instructions: false }), { mode: "native", maxSteps: 2 }).chat({
+    model: "m",
+    messages: [{ role: "user", content: "Edit the file." }]
+  }))
+  assert.equal(text, "B\n")
+  const conflictHash = await fingerprintContent(text)
+  const conflictScript = scripted([
+    { calls: [{ id: "native-conflict", name: "edit_lines", arguments: JSON.stringify({ path: "src/a.ts", "path\"": "src/a.ts", expected_hash: conflictHash, edits: [{ operation: "replace", line: 1, content: ["C"] }] }) }] },
+    "Done."
+  ])
+  await collect(withTools(conflictScript.client, workspaceTools(root, [], { edits, git: false, instructions: false }), { mode: "native", maxSteps: 2 }).chat({
+    model: "m",
+    messages: [{ role: "user", content: "Do not conflict." }]
+  }))
+  assert.equal(text, "B\n")
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
 test("standard JSON, decoded property names and duplicate keys remain distinct", () => {
   assert.deepStrictEqual(parseLenientJson("{\"a\":\"\",\"b\":\"\\\"\\\\\",\"nested\":{\"x\":1},\"regex\":\"/\\\\d+/u\",\"unicode\":\"😀𠜎\"}"), {
     value: { a: "", b: "\"\\", nested: { x: 1 }, regex: "/\\d+/u", unicode: "😀𠜎" }
   })
   assert.deepStrictEqual(parseLenientJson("{\"path\\\"\":\"src/a.ts\",\"edits\":[{\"operation\":\"replace\",\"line\":1,\"content\":[\"x\"]}]}"), {
-    value: { path: "src/a.ts", edits: [{ operation: "replace", line: 1, content: ["x"] }] }
+    value: { "path\"": "src/a.ts", edits: [{ operation: "replace", line: 1, content: ["x"] }] }
   })
   assert.deepStrictEqual(parseLenientJson("{\"name\":\"edit_lines\",\"arguments\":{\"path\\\"\":\"src/a.ts\",\"edits\":[]}}"), {
-    value: { name: "edit_lines", arguments: { path: "src/a.ts", edits: [] } }
+    value: { name: "edit_lines", arguments: { "path\"": "src/a.ts", edits: [] } }
   })
-  assert.ok("error" in parseLenientJson("{\"path\":\"first.ts\",\"path\\\"\":\"second.ts\",\"edits\":[]}"), "conflicting path and path quote are refused")
+  assert.ok(!("error" in parseLenientJson("{\"path\":\"first.ts\",\"path\\\"\":\"second.ts\",\"edits\":[]}")), "generic parsing retains distinct conflicting keys for schema-aware rejection")
   assert.ok("error" in parseLenientJson("{\"outer\":{\"path\":\"a\",\"path\":\"b\"}}"), "nested duplicate keys are refused")
   assert.deepStrictEqual(parseLenientJson("{\"text\":\"literal path\\\\\\\" text and \\\\d+\"}"), {
     value: { text: "literal path\\\" text and \\d+" }
@@ -137,6 +181,8 @@ test("edit_lines repairs only a unique extra quote on path and rejects duplicate
 
   const conflict = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\":\"first.ts\",\"path\"\": \"second.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
   assert.match(conflict?.error ?? "", /not valid JSON|Duplicate/)
+  const decodedConflict = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\":\"first.ts\",\"path\\\"\":\"second.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
+  assert.match(decodedConflict?.error ?? "", /valid for the tool|Conflicting property|path/)
 
   const duplicate = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\":\"a.ts\",\"path\":\"b.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
   assert.match(duplicate?.detail ?? "", /Duplicate JSON object key.*path/)

@@ -864,7 +864,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
     "For replace/delete, use line alone for a one-line range or use start_line/end_line together; never combine line with either range field. " +
     "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"new_text\":\"timeout = 2000\"}. Do not reproduce the complete line. " +
-    "Empty new_text removes old_text. replace_text targets one exact old_text on the original-snapshot line and neither operand may contain newline/CR. " +
+    "Empty new_text removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. Neither operand may contain newline/CR. " +
     "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. " +
     "A file may be named by path or uniquely resolved by expected_hash. When more than one file matches, ambiguous_hash is returned and no file is chosen.",
@@ -873,8 +873,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   parameters: [
     { name: "path", description: "Workspace-relative file path; optional when expected_hash names exactly one current file the tools may use.", optional: true, type: "string" },
     { name: "expected_hash", description: "Prefixed content_hash from read_file; legacy unprefixed 64-character SHA-256 is accepted.", type: "string" },
-    { name: "edits", description: "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or replace_text {operation,line,old_text,new_text} for one exact substring inside one line.", type: "array" },
-    { name: "save", description: "Optional, default true. false leaves the edit unsaved for review; only allowed when the editor mode is visible and the task instructions say so.", optional: true, type: "boolean" }
+    { name: "edits", description: "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or line-specific replace_text {operation,line,old_text,new_text} or unique replace_text {operation,match_scope:\"unique\",old_text,new_text}.", type: "array" },
+    { name: "save", description: "Optional, default true. false leaves the edit unsaved for review; use it only when the task explicitly requests unsaved changes and the editor is in visible mode.", optional: true, type: "boolean" }
   ],
   schema: {
     type: "object",
@@ -883,21 +883,21 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     properties: {
       path: { type: "string" },
       expected_hash: { type: "string", pattern: "^(xxh64:[a-f0-9]{16}|xxh3_128:[a-f0-9]{32}|sha256:[a-f0-9]{64}|[a-f0-9]{64})$", description: "Full-document content_hash from read_file." },
-      save: { type: "boolean", description: "Default true: save the complete document to disk. false: leave the edit unsaved in the editor; only allowed when the editor mode is visible and the task instructions ask for it." },
+      save: { type: "boolean", description: "Default true: save the complete document to disk. false: leave the edit unsaved in the editor; use it only when the task explicitly requests unsaved changes and the editor mode is visible." },
       edits: {
         type: "array", minItems: 1,
         description: "Line operations in any order, all against the original snapshot. Each object's key is operation, set to replace, delete, insert_before, insert_after or replace_text; not type, op or action.",
         items: {
           type: "object",
-          description: "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both. Do not combine line with start_line or end_line. insert_before and insert_after use line. replace_text uses line plus the exact old_text and new_text, so a long line does not have to be retyped. replace and inserts require content, an array of complete lines.",
+          description: "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both; never combine line with start_line or end_line. insert_before and insert_after use line. replace_text is either line-specific (line plus exact old_text/new_text) or document-wide unique (match_scope=\"unique\" plus exact old_text/new_text without line). replace and inserts require content, an array of complete lines.",
           required: ["operation"],
           properties: {
             operation: { type: "string", enum: LINE_EDIT_OPERATIONS, description: "The change to make; this key is required." },
             start_line: { type: "integer", minimum: 1, description: "replace or delete: first line, 1-based." },
             end_line: { type: "integer", minimum: 1, description: "replace or delete: last line, 1-based, inclusive." },
-            line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). replace_text: the line to search, 1-based, in the snapshot expected_hash names." },
+            line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). Line-specific replace_text: the original-snapshot line to search, 1-based. Omit line for match_scope=\"unique\"." },
             content: { type: "array", minItems: 1, items: { type: "string" }, description: "replace or insert: the new complete lines, without newline characters." },
-            old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace, copied from the line as read_file printed it. It must occur once on that line." },
+            old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace. Line-specific mode requires exactly one occurrence on the named line; unique mode requires exactly one occurrence across the document." },
             new_text: { type: "string", pattern: "^[^\\r\\n]*$", description: "replace_text: what that substring becomes. An empty string removes it." },
             match_scope: { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." }
           },

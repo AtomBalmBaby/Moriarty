@@ -361,26 +361,24 @@ const plainObject = (value: unknown): value is Record<string, unknown> =>
  * recoverable top-level argument key and refuses it when an unambiguous
  * `path` property already exists or a wrapper contains conflicting variants.
  */
-const normalizeDecodedPathKey = (value: unknown): unknown => {
-  if (!plainObject(value)) return value
-  const copy = { ...value }
-  if (Object.prototype.hasOwnProperty.call(copy, "path\"")) {
-    if (Object.prototype.hasOwnProperty.call(copy, "path")) {
-      throw new Error("Conflicting property names \"path\" and \"path\\\"\".")
+export const normalizeToolArgumentsForName = (name: string, args: unknown): { args: Record<string, unknown> } | { error: string } => {
+  if (!plainObject(args)) return { args: {} }
+  if (name !== "edit_lines") return { args }
+  if (Object.prototype.hasOwnProperty.call(args, "path\"")) {
+    if (Object.prototype.hasOwnProperty.call(args, "path")) {
+      return { error: "Conflicting property names \"path\" and \"path\\\"\"." }
     }
-    copy.path = copy["path\""]
+    const copy = { ...args, path: args["path\""] } as Record<string, unknown>
     delete copy["path\""]
+    return { args: copy }
   }
-  for (const wrapper of ["arguments", "parameters", "args", "input", "params"]) {
-    if (plainObject(copy[wrapper])) copy[wrapper] = normalizeDecodedPathKey(copy[wrapper])
-  }
-  return copy
+  return { args }
 }
 
 /** `JSON.parse`, with only documented loose-JSON and unique-property repairs. */
 export const parseLenientJson = (text: string): { value: unknown } | { error: string } => {
   try {
-    const strict = normalizeDecodedPathKey(JSON.parse(text))
+    const strict = JSON.parse(text)
     const duplicates = duplicateJsonKeys(text)
     if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
     return { value: strict }
@@ -388,7 +386,7 @@ export const parseLenientJson = (text: string): { value: unknown } | { error: st
     try {
       const repairedKey = repairUniquePropertyQuote(text, "path")
       const repaired = repairJson(repairedKey)
-      const strict = normalizeDecodedPathKey(JSON.parse(repaired))
+      const strict = JSON.parse(repaired)
       const duplicates = duplicateJsonKeys(repaired)
       if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
       return { value: strict }
@@ -407,7 +405,10 @@ const parseJsonCall = (body: string): ToolCall | { error: string; detail?: strin
   const { name, arguments: args, parameters, args: short, input, params } = (parsed.value ?? {}) as Record<string, unknown>
   if (typeof name !== "string" || !name) return { error: "the call had no \"name\"" }
   // `arguments` as asked; the other keys are what other tool formats taught the model.
-  return { name, args: asArgs(args ?? parameters ?? short ?? input ?? params ?? {}) ?? {} }
+  const rawArgs = asArgs(args ?? parameters ?? short ?? input ?? params ?? {}) ?? {}
+  const normalized = normalizeToolArgumentsForName(name, rawArgs)
+  if ("error" in normalized) return { error: normalized.error }
+  return { name, args: normalized.args }
 }
 
 /** A parsed call, or what is wrong with it, in the shape `FoundCall` keeps. */

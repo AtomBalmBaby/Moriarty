@@ -38,6 +38,10 @@ The resolver uses bounded candidate-line diagnostics and overlapping-aware liter
 
 ## Parser correction status
 
+The generic parser no longer normalizes property names. Decoded `path"` recovery is schema-aware and edit_lines-only. Conflicts and nested duplicates are rejected before execution. Native SSE fragments are assembled before this normalization boundary.
+
+## Parser correction status
+
 Commit `e0f13e7` is shared by native and text parsing because `parseLenientJson` is used after native argument assembly. Decoded `path"` keys are normalized only when unique; conflicts and nested duplicates are rejected. Syntactic malformed-property repair remains separate and does not decode replacement content.
 
 ## Benchmark evidence

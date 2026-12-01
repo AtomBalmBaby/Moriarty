@@ -58,6 +58,7 @@ import {
   findToolCall,
   FoundCall,
   nameArguments,
+  normalizeToolArgumentsForName,
   parseLenientJson,
   ToolCall,
   toolDefinition,
@@ -485,12 +486,14 @@ const parseArguments = (call: ChatToolCall): ToolCall | { error: string; detail?
   if ("error" in parsed) return { error: "the arguments were not valid JSON", detail: parsed.error }
   const { value } = parsed
   if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "the arguments were not an object" }
+  const normalized = normalizeToolArgumentsForName(call.name, value)
+  if ("error" in normalized) return { error: "the arguments were not valid for the tool", detail: normalized.error }
   return {
     name: call.name,
     // Every value keeps the type the model sent it with: a boolean stays a
     // boolean, a number a number, an array an array. A null is kept as null so
     // that an explicit null still reads differently from an absent field.
-    args: Object.fromEntries(Object.entries(value as Record<string, unknown>))
+    args: Object.fromEntries(Object.entries(normalized.args))
   }
 }
 
