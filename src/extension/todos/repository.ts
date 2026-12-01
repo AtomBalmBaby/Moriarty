@@ -1174,6 +1174,11 @@ export class TodoRepository {
     return this.sqlite.filePath
   }
 
+  /** The one SQLite connection owned by this repository; consumers must not open it a second time. */
+  sqliteFile(): SqliteFile {
+    return this.sqlite
+  }
+
   evidenceAccess(request: ProjectEvidenceRequest): Promise<EvidenceAccess> {
     return this.sqlite.read((database) => {
       const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]

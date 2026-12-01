@@ -22,6 +22,7 @@ import { AgentRegistry } from "../../extension/agents/registry"
 import { CHILD_TODO_PROTOCOL, FEEDBACK_PLAN_ATTEMPTS } from "../../extension/chat/feedback-planner"
 import { Chat } from "../../extension/chat/index"
 import { createSafeEditCheckpoints, type EditCommandRunner, openDocumentText, openDocumentVersion } from "../../extension/chat/tool-sinks"
+import type { HostEventStore } from "../../extension/command/completion-delivery"
 import { GenerationTracker } from "../../extension/generations"
 import { ChatRequest, InferenceError, InferenceProvider, providerRegistry } from "../../extension/inference"
 import { ExtensionBridge } from "../../extension/messaging/bridge"
@@ -271,6 +272,61 @@ suite("Agent reply, end to end", function () {
       await new Promise((resolve) => setTimeout(resolve, 50))
     } finally {
       bridge.dispose()
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("production Chat cold start reuses the lazy repository database for host events", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-cold-chat-"))
+    const databasePath = path.join(directory, "todos.sqlite")
+    const seed = new TodoRepository(databasePath)
+    await seed.initialize()
+    const seedScope = {
+      projectFingerprint: PROJECT_FINGERPRINT,
+      conversationId: "cold-start-seed",
+      writer: "cold-start-seed"
+    }
+    await seed.createItem(seedScope, { title: "Existing database content" }, "cold-start-seed")
+    seed.close()
+
+    const model = new ScriptedModel(["Cold start completed."])
+    providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
+    const planner = new ScriptedModel([JSON.stringify({ track: false, plan: null })])
+    providerRegistry.register("scripted-planner", { id: "scripted-planner", create: () => planner })
+    const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
+    const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: plannerProvider }
+    const context = {
+      extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+      globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
+      globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
+      workspaceState: { get: () => undefined, update: async () => undefined },
+      subscriptions: []
+    } as unknown as vscode.ExtensionContext
+    const bridge = new ExtensionBridge(fakeWebview() as unknown as vscode.Webview)
+    const repository = new TodoRepository(async () => databasePath)
+    assert.equal(repository.databasePath(), "", "the lazy database path is unresolved before initialization")
+
+    const chat = new Chat(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
+    try {
+      await repository.initialize()
+      await chat.completion([{ role: "user", content: "Run the cold-start chat." }], [], "off", "cold-start-chat")
+
+      const hostStore = (chat as unknown as { _hostEventStore: HostEventStore })._hostEventStore
+      const hostEvents = await hostStore.pending({
+        projectId: PROJECT_FINGERPRINT,
+        conversationId: "cold-start-chat",
+        ownerId: "cold-start-chat",
+        workspaceRoots: [directory],
+        securityContextId: "cold-start-chat"
+      })
+      assert.deepStrictEqual(hostEvents, [])
+
+      const snapshot = await repository.getList(seedScope)
+      assert.ok(snapshot.items.some((item) => item.title === "Existing database content"), "the existing database content survived cold start")
+    } finally {
+      chat.dispose()
+      bridge.dispose()
+      repository.close()
       fs.rmSync(directory, { recursive: true, force: true })
     }
   })

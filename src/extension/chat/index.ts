@@ -109,7 +109,6 @@ import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
 import { createCommandConfigSource, DEFAULT_COMMAND_CONFIG, type CommandConfigSource } from "../command/config"
 import { CompletedDelivery, sqliteHostEventStore, type HostEventStore } from "../command/completion-delivery"
-import { SqliteFile } from "../todos/sqlite"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
@@ -483,7 +482,7 @@ export class Chat extends Base {
     this._extensionContext = extensionContext
     this._todoRepository = todoRepository
     if (todoRepository) {
-      this._hostEventStore = sqliteHostEventStore(new SqliteFile(todoRepository.databasePath()))
+      this._hostEventStore = sqliteHostEventStore(todoRepository.sqliteFile())
       this._hostDelivery = new CompletedDelivery({
         store: this._hostEventStore,
         evidenceFinalized: async (executionId) => {
