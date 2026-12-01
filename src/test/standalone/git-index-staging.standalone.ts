@@ -362,5 +362,59 @@ test("successful commit reconciliation preserves partial staging without rewriti
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
     assert.equal(realIndex(repo).equals(before), true)
     assert.match(git(repo, ["status", "--porcelain"]), /MM? partial\.ts/)
+    const staged = git(repo, ["diff", "--cached", "--", "partial.ts"])
+    const unstaged = git(repo, ["diff", "--", "partial.ts"])
+    assert.match(staged, /user staged/)
+    assert.match(staged, /agent change/)
+    assert.match(unstaged, /agent change/)
+  })
+})
+
+test("reconciliation preserves an executable mode in HEAD and the real index", async () => {
+  await withProject({ "mode.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+    fs.chmodSync(path.join(repo, "mode.ts"), 0o755)
+    fs.writeFileSync(path.join(repo, "mode.ts"), "mode change\n")
+    git(repo, ["add", "mode.ts"])
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: "mode.ts",
+      provenance: "native_edit",
+      preDigest: contentDigest("one\n"),
+      postDigest: contentDigest("mode change\n")
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    const call = { paths: ["mode.ts"], message: "preserve executable mode" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-mode-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-mode-2" })
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.equal(git(repo, ["ls-files", "-s", "--", "mode.ts"]).startsWith("100755 "), true)
+    assert.equal(git(repo, ["ls-tree", "-r", "HEAD", "--", "mode.ts"]).startsWith("100755 "), true)
+    assert.equal(git(repo, ["rev-parse", ":mode.ts"]), git(repo, ["rev-parse", "HEAD:mode.ts"]))
+    assert.equal(fs.statSync(path.join(repo, "mode.ts")).mode & 0o111, 0o111)
+  })
+})
+
+test("an existing index lock leaves reconciliation failed and the live index untouched", async () => {
+  await withProject({ "locked.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: "locked.ts",
+      provenance: "native_edit",
+      preDigest: contentDigest("one\n"),
+      postDigest: contentDigest("locked change\n")
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    fs.writeFileSync(path.join(repo, "locked.ts"), "locked change\n")
+    const before = realIndex(repo)
+    const call = { paths: ["locked.ts"], message: "commit through a lock collision" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-lock-1" }))
+    fs.writeFileSync(path.join(repo, ".git", "index.lock"), "operator lock\n")
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-lock-2" })
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation failed/)
+    assert.equal(realIndex(repo).equals(before), true)
+    assert.equal(git(repo, ["show", "HEAD:locked.ts"]), "locked change\n")
+    assert.equal(fs.readFileSync(path.join(repo, "locked.ts"), "utf8"), "locked change\n")
+    fs.rmSync(path.join(repo, ".git", "index.lock"), { force: true })
   })
 })
