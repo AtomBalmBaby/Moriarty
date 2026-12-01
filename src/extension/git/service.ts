@@ -1935,6 +1935,18 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         }
       }
     }
+    if (running.headBefore !== null) {
+      const changedNames = await runGit(
+        repository.top,
+        ["diff-tree", "-r", "--no-commit-id", "--name-only", running.headBefore, sha],
+        signal
+      )
+      if (changedNames.ok) {
+        for (const line of changedNames.stdout.toString("utf8").split("\n")) {
+          if (line) files.add(tidyGitPath(line))
+        }
+      }
+    }
     const snapshotEntries = fs.existsSync(running.realIndexSnapshot)
       ? await entriesOfIndex(repository.top, running.realIndexSnapshot, signal)
       : undefined
