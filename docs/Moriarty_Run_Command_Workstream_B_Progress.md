@@ -127,6 +127,12 @@ session on any of them, so staging is refused with `git_hunk_selection_required`
 What is needed: a commit made from the original conversation, or an explicit authorship decision for the
 existing work as recorded project work. Until then the corrections live only in the working tree.
 
+What this session did send: commit `0ca762af9ee7cb26ac40a6778f3528ebbadb38c7` (this record alone) on
+`run-command-services`, read back from origin as the same SHA. The second remote was refused: the effective
+destination this project names is `origin`, and a call cannot choose a remote, so `github` needs an explicit
+host decision. No raw push was run around that.
+
+
 
 What is needed: either commit from the original conversation, or an explicit authorship decision for the
 existing work as recorded project work. `git diff --check` on the working tree is clean; TypeScript
