@@ -224,13 +224,19 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
             operationId: reading.operationId,
             state: reading.state,
             ...(reading.commit ? { commit: { sha: reading.commit.sha, files: reading.commit.files.slice(0, 20), ...(reading.commit.files.length > 20 ? { omittedFiles: reading.commit.files.length - 20 } : {}) } } : {}),
-            ...(reading.publish ? { publish: "state" in reading.publish ? { state: reading.publish.state } : { code: reading.publish.code, summary: reading.publish.summary } } : {}),
+            ...(reading.publish ? { publish: "state" in reading.publish
+              ? { state: reading.publish.state, commitSha: reading.publish.commitSha, destination: reading.publish.remote && reading.publish.branch ? `${reading.publish.remote}/${reading.publish.branch}` : undefined, remoteSha: reading.publish.actualRemoteSha }
+              : { code: reading.publish.code, summary: reading.publish.summary } } : {}),
             nextAction: reading.state === "succeeded" ? "none" : "recover"
           }
         : reading.kind === "git_push"
           ? {
               operationId: reading.operationId,
               state: reading.state,
+                ...(reading.duplicate ? { duplicate: true } : {}),
+                commitSha: reading.commitSha,
+                remote: reading.remote,
+                branch: reading.branch,
               remoteSha: reading.actualRemoteSha,
               nextAction: reading.state === "succeeded" ? "none" : "recover"
             }

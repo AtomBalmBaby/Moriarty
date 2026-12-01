@@ -909,7 +909,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     repositoryTop: string,
     headBefore: string | null,
     commitSha: string,
-    entries: StagedEntry[],
     signal?: AbortSignal
   ): Promise<{ reconciled: true; digest: string } | { reconciled: false; digest: string; reason: "concurrent_index_change" | "inspection_failed" | "reconciliation_failed" | "reconciliation_unresolved" }> => {
     const digest = await indexDigestOf(gitDir)
@@ -928,61 +927,33 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         fs.copyFileSync(snapshotPath, tempIndex)
       }
 
-      const snapshotEntries = await entriesOfIndex(repositoryTop, tempIndex, signal)
-      if (snapshotEntries === undefined) return { reconciled: false, digest, reason: "inspection_failed" }
-      const snapshotByPath = new Map(snapshotEntries.map((entry) => [entry.path, entry]))
-      const beforeEntries = await entriesOfTree(repositoryTop, headBefore ?? EMPTY_TREE, signal)
-      if (beforeEntries === undefined) return { reconciled: false, digest, reason: "inspection_failed" }
-      const beforeByPath = new Map(beforeEntries.map((entry) => [entry.path, entry]))
-      const commitEntries = await entriesOfTree(repositoryTop, commitSha, signal)
-      if (commitEntries === undefined) return { reconciled: false, digest, reason: "inspection_failed" }
-      const commitByPath = new Map(commitEntries.map((entry) => [entry.path, entry]))
-
-      for (const entry of entries) {
-        if (entry.source === "index") continue
-        const snapshot = snapshotByPath.get(entry.path)
-        const before = beforeByPath.get(entry.path)
-        const committed = commitByPath.get(entry.path)
-
-        const snapshotChangedFromBefore =
-          snapshot === undefined
-            ? before !== undefined
-            : before === undefined || snapshot.mode !== before.mode || snapshot.blob !== before.blob
-
-        if (snapshotChangedFromBefore) {
-          if (snapshot !== undefined && committed !== undefined &&
-            snapshot.mode === committed.mode && snapshot.blob === committed.blob) continue
-
-          const absolute = path.join(repositoryTop, ...entry.path.split("/"))
-          let working: { mode: string; blob: string } | undefined
-          if (fs.existsSync(absolute)) {
-            const stat = fs.lstatSync(absolute)
-            const mode = stat.isSymbolicLink() ? "120000" : stat.isFile() && (stat.mode & 0o111) !== 0 ? "100755" : "100644"
-            const hashed = await runGit(repositoryTop, ["hash-object", "--", entry.path], signal)
-            if (!hashed.ok) return { reconciled: false, digest, reason: "reconciliation_unresolved" }
-            working = { mode, blob: hashed.stdout.toString("utf8").trim() }
-          }
-
-          if (working !== undefined &&
-            ((snapshot !== undefined && working.mode === snapshot.mode && working.blob === snapshot.blob) ||
-             (committed !== undefined && working.mode === committed.mode && working.blob === committed.blob))) continue
-          if (snapshot !== undefined || snapshot === undefined && before !== undefined)
-            return { reconciled: false, digest, reason: "reconciliation_unresolved" }
+      const snapshotTree = await runGit(repositoryTop, ["write-tree"], signal, { GIT_INDEX_FILE: tempIndex })
+      if (!snapshotTree.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+      const snapshotTreeSha = snapshotTree.stdout.toString("utf8").trim()
+      const baseTree = headBefore ?? EMPTY_TREE
+      const snapshotCommit = await runGit(
+        repositoryTop,
+        ["commit-tree", snapshotTreeSha, "-p", baseTree],
+        signal,
+        {
+          GIT_AUTHOR_NAME: "Twinny reconciliation",
+          GIT_AUTHOR_EMAIL: "reconciliation@twinny.invalid",
+          GIT_COMMITTER_NAME: "Twinny reconciliation",
+          GIT_COMMITTER_EMAIL: "reconciliation@twinny.invalid"
         }
-
-        if (committed === undefined) {
-          const removed = await runGit(repositoryTop, ["update-index", "--force-remove", "--", entry.path], signal, { GIT_INDEX_FILE: tempIndex })
-          if (!removed.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
-        } else {
-          const updated = await runGit(
-            repositoryTop,
-            ["update-index", "--add", "--cacheinfo", `${committed.mode},${committed.blob},${entry.path}`],
-            signal,
-            { GIT_INDEX_FILE: tempIndex }
-          )
-          if (!updated.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
-        }
-      }
+      )
+      if (!snapshotCommit.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+      const snapshotCommitSha = snapshotCommit.stdout.toString("utf8").trim()
+      const merged = await runGit(repositoryTop, ["merge-tree", "--write-tree", snapshotCommitSha, commitSha], signal)
+      if (merged.exitCode !== 0) return { reconciled: false, digest, reason: "reconciliation_unresolved" }
+      const mergedTree = merged.stdout.toString("utf8").trim().split("\n")[0]
+      if (!/^[0-9a-f]{40,64}$/.test(mergedTree)) return { reconciled: false, digest, reason: "reconciliation_failed" }
+      fs.rmSync(tempIndex, { force: true })
+      fs.writeFileSync(tempIndex, "")
+      const empty = await runGit(repositoryTop, ["read-tree", "--empty"], signal, { GIT_INDEX_FILE: tempIndex })
+      if (!empty.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+      const populated = await runGit(repositoryTop, ["read-tree", mergedTree], signal, { GIT_INDEX_FILE: tempIndex })
+      if (!populated.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
 
       // No live index bytes are changed until every temporary update succeeds
       // and the live index still matches the authoritative preparation digest.
@@ -1029,25 +1000,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const parts = head.split(" ")
       if (!named || parts.length !== 3 || parts[2] !== "0") continue
       entries.push({ path: tidyGitPath(named), mode: parts[0], blob: parts[1] })
-    }
-    return entries
-  }
-
-  interface TreeEntry { path: string; mode: string; blob: string }
-
-  const entriesOfTree = async (top: string, tree: string, signal?: AbortSignal): Promise<TreeEntry[] | undefined> => {
-    const listed = await runGit(top, ["ls-tree", "-r", "-z", tree], signal)
-    if (!listed.ok) return undefined
-    const entries: TreeEntry[] = []
-    for (const field of listed.stdout.toString("utf8").split("\0")) {
-      if (!field) continue
-      const tab = field.indexOf("\t")
-      if (tab < 0) continue
-      const head = field.slice(0, tab)
-      const named = field.slice(tab + 1)
-      const parts = head.split(" ")
-      if (!named || parts.length !== 3) continue
-      entries.push({ path: tidyGitPath(named), mode: parts[0], blob: parts[2] })
     }
     return entries
   }
@@ -1252,13 +1204,18 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const realIndexSnapshot = path.join(root, `real-index-${operationId}`)
     const preparedRealIndex = await indexDigestOf(repository.gitDir)
     try {
-      fs.copyFileSync(path.join(repository.gitDir, "index"), indexFile)
       fs.copyFileSync(path.join(repository.gitDir, "index"), realIndexSnapshot)
     } catch {
       // A repository with no index file yet starts the copy empty; that is a state, not a failure.
     }
 
     const runEnv = await runEnvFor()
+    fs.writeFileSync(indexFile, "")
+    const headForPrivate = await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)
+    const privateBase = headForPrivate.ok
+      ? await runGit(repository.top, ["read-tree", headForPrivate.stdout.toString("utf8").trim()], signal, { GIT_INDEX_FILE: indexFile })
+      : await runGit(repository.top, ["read-tree", "--empty"], signal, { GIT_INDEX_FILE: indexFile })
+    if (!privateBase.ok) return ranRefusal("git_staging_failed", "Staging refused: the private index could not be based on HEAD", "Nothing was committed and the real index was never touched.")
     for (const decision of decisions) {
       if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Staging stopped: this call was interrupted", `The private copy at ${indexFile} is left as it stands and nothing was committed. Read the state before anything else is claimed.`)
       const env = { GIT_INDEX_FILE: indexFile, ...runEnv }
@@ -1690,6 +1647,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return ranRefusal("git_staging_failed", "Commit refused: the prepared private index could not be inspected", "Nothing was committed and no live index changed.")
     const heldByPath = new Map(held.map((entry) => [entry.path, entry]))
     for (const entry of record.entries) {
+      if (entry.source === "index") continue
       if (entry.digest !== undefined) {
         const now = await digestOf(repository.top, entry.path)
         if (now !== entry.digest)
@@ -1738,13 +1696,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       // The response is ambiguous: read what the repository actually holds before anything is claimed.
       const outcome = reconcileCommit(running, head, await logCandidates(repository.top, signal))
       const reconciliation = outcome.state === "succeeded"
-        ? await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
+        ? await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, signal)
         : undefined
       const settled = await move(running.id, outcome.state, running.invocationId, `git update-ref failed in ${repository.top}; ${proofOf(outcome)}`, { sha })
       if ("code" in settled) return settled
       return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}; ${reconciliationNote(reconciliation)}` }
     }
-    const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
+    const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, signal)
     const files = await namesOfCommit(repository.top, sha, signal)
     await persistOwnership(running)
     // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).
@@ -1806,7 +1764,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (record.state === "prepared")
       return { kind: "git_recovered", succeeded: true, operationId: record.id, state: "prepared", inspected, reason: proofOf(outcome) }
     const reconciliation = outcome.state === "succeeded"
-      ? await reconcileRealIndexAfterCommit(repository.gitDir, record.realIndexDigest, record.realIndexSnapshot, repository.top, record.headBefore, outcome.commit.sha, record.entries, signal)
+      ? await reconcileRealIndexAfterCommit(repository.gitDir, record.realIndexDigest, record.realIndexSnapshot, repository.top, record.headBefore, outcome.commit.sha, signal)
       : undefined
     const settled = await move(record.id, outcome.state, record.invocationId, proofOf(outcome))
     if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }

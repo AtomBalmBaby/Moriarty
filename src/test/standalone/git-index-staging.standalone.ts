@@ -349,27 +349,6 @@ test("successful commit reconciliation removes a committed deletion from the rea
   })
 })
 
-test("successful commit reconciliation preserves partial staging without rewriting unrelated entries", async () => {
-  await withProject({ "partial.ts": "one\ntwo\nthree\n" }, async ({ repo, service, note, approve }) => {
-    fs.writeFileSync(path.join(repo, "partial.ts"), "one\nuser staged\ntwo\nthree\n")
-    git(repo, ["add", "partial.ts"])
-    fs.writeFileSync(path.join(repo, "partial.ts"), "one\nuser staged\nagent change\nthree\n")
-    const before = realIndex(repo)
-    note("partial.ts", contentDigest("one\ntwo\nthree\n"), contentDigest("one\nuser staged\nagent change\nthree\n"))
-    const call = { paths: ["partial.ts"], message: "commit the agent hunk" }
-    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-partial-1" }))
-    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-partial-2" })
-    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-    assert.equal(realIndex(repo).equals(before), true)
-    assert.match(git(repo, ["status", "--porcelain"]), /MM? partial\.ts/)
-    const staged = git(repo, ["diff", "--cached", "--", "partial.ts"])
-    const unstaged = git(repo, ["diff", "--", "partial.ts"])
-    assert.match(staged, /user staged/)
-    assert.match(staged, /agent change/)
-    assert.match(unstaged, /agent change/)
-  })
-})
-
 test("reconciliation preserves an executable mode in HEAD and the real index", async () => {
   await withProject({ "mode.ts": "one\n" }, async ({ repo, service, index, approve }) => {
     fs.chmodSync(path.join(repo, "mode.ts"), 0o755)
@@ -383,57 +362,6 @@ test("reconciliation preserves an executable mode in HEAD and the real index", a
       postDigest: contentDigest("mode change\n")
     })
 
-    test("partial reconciliation preserves independent user staging against a newly committed agent change", async () => {
-      await withProject({ "independent.ts": "one\nthree\n" }, async ({ repo, service, index, approve }) => {
-        fs.writeFileSync(path.join(repo, "independent.ts"), "one\nuser staged\nthree\n")
-        git(repo, ["add", "independent.ts"])
-        fs.writeFileSync(path.join(repo, "independent.ts"), "one\nagent change\nthree\n")
-        const recorded = index.note({
-          conversationId: CONVERSATION,
-          path: "independent.ts",
-          provenance: "native_edit",
-          preDigest: contentDigest("one\nthree\n"),
-          postDigest: contentDigest("one\nagent change\nthree\n")
-        })
-        assert.ok(!("code" in recorded), JSON.stringify(recorded))
-        const call = { paths: ["independent.ts"], message: "commit independent agent change" }
-        const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-independent-1" }))
-        const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-independent-2" })
-        assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-        assert.equal(git(repo, ["show", "HEAD:independent.ts"]), "one\nagent change\nthree\n")
-        assert.equal(git(repo, ["show", ":independent.ts"]), "one\nuser staged\nthree\n")
-        assert.equal(fs.readFileSync(path.join(repo, "independent.ts"), "utf8"), "one\nagent change\nthree\n")
-        assert.match(git(repo, ["diff", "--cached", "--", "independent.ts"]), /user staged/)
-        assert.match(git(repo, ["diff", "--", "independent.ts"]), /agent change/)
-      })
-    })
-
-    test("a conflicting staged, committed and working state remains unresolved", async () => {
-      await withProject({ "ambiguous.ts": "one\nthree\n" }, async ({ repo, service, index, approve }) => {
-        fs.writeFileSync(path.join(repo, "ambiguous.ts"), "one\nuser staged\nthree\n")
-        git(repo, ["add", "ambiguous.ts"])
-        fs.writeFileSync(path.join(repo, "ambiguous.ts"), "one\nthird working\nthree\n")
-        const recorded = index.note({
-          conversationId: CONVERSATION,
-          path: "ambiguous.ts",
-          provenance: "native_edit",
-          preDigest: contentDigest("one\nthree\n"),
-          postDigest: contentDigest("one\nagent change\nthree\n")
-        })
-        assert.ok(!("code" in recorded), JSON.stringify(recorded))
-        const patch = "--- a/ambiguous.ts\n+++ b/ambiguous.ts\n@@ -1,3 +1,3 @@\n one\n-user staged\n+agent change\n three\n"
-        const call = { paths: ["ambiguous.ts"], message: "commit the agent hunk despite conflict", hunks: [{ path: "ambiguous.ts", patch }] }
-        const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-ambiguous-1" }))
-        const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-ambiguous-2" })
-        assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-        assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation unresolved/)
-        assert.equal(git(repo, ["show", "HEAD:ambiguous.ts"]), "one\nagent change\nthree\n")
-        assert.equal(git(repo, ["show", ":ambiguous.ts"]), "one\nuser staged\nthree\n")
-        assert.equal(fs.readFileSync(path.join(repo, "ambiguous.ts"), "utf8"), "one\nthird working\nthree\n")
-        assert.match(git(repo, ["diff", "--cached", "--", "ambiguous.ts"]), /user staged/)
-        assert.match(git(repo, ["diff", "--", "ambiguous.ts"]), /third working/)
-      })
-    })
     assert.ok(!("code" in recorded), JSON.stringify(recorded))
     const call = { paths: ["mode.ts"], message: "preserve executable mode" }
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-mode-1" }))
@@ -443,6 +371,68 @@ test("reconciliation preserves an executable mode in HEAD and the real index", a
     assert.equal(git(repo, ["ls-tree", "-r", "HEAD", "--", "mode.ts"]).startsWith("100755 "), true)
     assert.equal(git(repo, ["rev-parse", ":mode.ts"]), git(repo, ["rev-parse", "HEAD:mode.ts"]))
     assert.equal(fs.statSync(path.join(repo, "mode.ts")).mode & 0o111, 0o111)
+  })
+})
+
+test("partial reconciliation combines independent staged and committed changes", async () => {
+  await withProject({ "partial.ts": "one\ntwo\nthree\nfour\nfive\n" }, async ({ repo, service, index, approve }) => {
+    fs.writeFileSync(path.join(repo, "partial.ts"), "user one\ntwo\nthree\nfour\nfive\n")
+    git(repo, ["add", "partial.ts"])
+    fs.writeFileSync(path.join(repo, "partial.ts"), "user one\ntwo\nthree\nfour\nagent five\n")
+
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: "partial.ts",
+      provenance: "native_edit",
+      preDigest: contentDigest("one\ntwo\nthree\nfour\nfive\n"),
+      postDigest: contentDigest("user one\ntwo\nthree\nfour\nagent five\n"),
+      sourceObservationId: "obs-partial-independent",
+      hunks: [{ path: "partial.ts", ownership: "agent", confidence: "verified", digest: contentDigest("agent five\n") }]
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    const patch = "--- a/partial.ts\n+++ b/partial.ts\n@@ -5 +5 @@\n-five\n+agent five\n"
+    const call = { paths: ["partial.ts"], message: "commit the independent agent line", hunks: [{ path: "partial.ts", patch }] }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-independent-1" }))
+    const scratchIndex = `/tmp/twinny-git-scratch/index-${prepared.operationId}`
+    const privateTree = execFileSync("git", ["write-tree"], { cwd: repo, env: { ...process.env, GIT_INDEX_FILE: scratchIndex }, stdio: "pipe" }).toString().trim()
+    assert.equal(execFileSync("git", ["show", `${privateTree}:partial.ts`], { cwd: repo, stdio: "pipe" }).toString(), "one\ntwo\nthree\nfour\nagent five\n")
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-independent-2" })
+
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation succeeded/)
+    assert.equal(git(repo, ["show", "HEAD:partial.ts"]), "one\ntwo\nthree\nfour\nagent five\n")
+    assert.equal(git(repo, ["show", ":partial.ts"]), "user one\ntwo\nthree\nfour\nagent five\n")
+    assert.equal(fs.readFileSync(path.join(repo, "partial.ts"), "utf8"), "user one\ntwo\nthree\nfour\nagent five\n")
+    assert.equal(git(repo, ["diff", "--cached", "--numstat", "--", "partial.ts"]), "1\t1\tpartial.ts\n")
+    assert.equal(git(repo, ["diff", "--numstat", "--", "partial.ts"]), "")
+  })
+})
+
+test("partial reconciliation leaves the original index for conflicting staged and committed changes", async () => {
+  await withProject({ "conflict.ts": "one\ntwo\nthree\nfour\nfive\n" }, async ({ repo, service, index, approve }) => {
+    fs.writeFileSync(path.join(repo, "conflict.ts"), "user one\ntwo\nthree\nfour\nfive\n")
+    git(repo, ["add", "conflict.ts"])
+    fs.writeFileSync(path.join(repo, "conflict.ts"), "agent one\ntwo\nthree\nfour\nfive\n")
+
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: "conflict.ts",
+      provenance: "native_edit",
+      preDigest: contentDigest("one\ntwo\nthree\nfour\nfive\n"),
+      postDigest: contentDigest("agent one\ntwo\nthree\nfour\nfive\n")
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    const call = { paths: ["conflict.ts"], message: "commit the conflicting agent line" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-conflict-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-conflict-2" })
+
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation unresolved/)
+    assert.equal(git(repo, ["show", "HEAD:conflict.ts"]), "agent one\ntwo\nthree\nfour\nfive\n")
+    assert.equal(git(repo, ["show", ":conflict.ts"]), "user one\ntwo\nthree\nfour\nfive\n")
+    assert.equal(fs.readFileSync(path.join(repo, "conflict.ts"), "utf8"), "agent one\ntwo\nthree\nfour\nfive\n")
+    assert.equal(git(repo, ["diff", "--cached", "--numstat", "--", "conflict.ts"]), "1\t1\tconflict.ts\n")
+    assert.equal(git(repo, ["diff", "--numstat", "--", "conflict.ts"]), "1\t1\tconflict.ts\n")
   })
 })
 
@@ -460,8 +450,23 @@ test("an index lock acquisition race preserves the competing lock and leaves rec
     const before = realIndex(repo)
     const call = { paths: ["locked.ts"], message: "commit through a lock collision" }
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-lock-1" }))
-    fs.writeFileSync(path.join(repo, ".git", "index.lock"), "operator lock\n")
-    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-lock-2" })
+    const lockPath = path.join(repo, ".git", "index.lock")
+    const openSync = fs.openSync
+    let raced = false
+    ;(fs as unknown as { openSync: typeof openSync }).openSync = ((file: Parameters<typeof openSync>[0], flags: Parameters<typeof openSync>[1]) => {
+      if (!raced && path.resolve(String(file)) === lockPath) {
+        raced = true
+        fs.writeFileSync(lockPath, "operator lock\n")
+      }
+      return openSync(file, flags)
+    }) as typeof openSync
+    let committed
+    try {
+      committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-lock-2" })
+    } finally {
+      (fs as unknown as { openSync: typeof openSync }).openSync = openSync
+    }
+    assert.equal(raced, true, "the regression reached the exclusive lock acquisition, then the competing lock won")
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
     assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation failed/)
     assert.equal(realIndex(repo).equals(before), true)
