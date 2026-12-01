@@ -82,7 +82,7 @@ export class ConversationHistory extends Base {
     const stored = this.getConversations() || {}
     const hydrated: Record<string, Conversation> = {}
     for (const [id, conversation] of Object.entries(stored)) {
-      hydrated[id] = this._chatService.hydrateConversationChanges(conversation) ?? conversation
+      hydrated[id] = this._chatService.hydrateConversationChanges?.(conversation) ?? conversation
     }
     this.bridge.emit(
       CONVERSATION_EVENT_NAME.getConversations,
@@ -139,7 +139,7 @@ export class ConversationHistory extends Base {
   }
 
   setActiveConversation(conversation: Conversation | undefined) {
-    conversation = this._chatService.hydrateConversationChanges(conversation)
+    conversation = this._chatService.hydrateConversationChanges?.(conversation) ?? conversation
     this.context?.globalState.update(
       ACTIVE_CONVERSATION_STORAGE_KEY,
       conversation
