@@ -12,6 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
+import { GitApprovalStore } from "../../extension/chat/git-approval-store"
 import { contentDigest, createGitBaselineStore } from "../../extension/git/baseline"
 import { createGitConfigSource } from "../../extension/git/config"
 import { createGitOwnershipStore } from "../../extension/git/ownership"
@@ -52,7 +53,7 @@ const writeHook = (remote: string, name: string, body: string[]): void => {
 
 const withHarness = async (
   run: (harness: Harness) => Promise<void>,
-  settings: { mode?: string; setUpstream?: boolean; branch?: string; pushTimeoutMs?: number; deny?: boolean; echoSecret?: boolean; sleepSeconds?: number; noPush?: boolean; approved?: boolean } = {}
+  settings: { mode?: string; setUpstream?: boolean; branch?: string; pushTimeoutMs?: number; deny?: boolean; echoSecret?: boolean; sleepSeconds?: number; noPush?: boolean; approved?: boolean; approvalStore?: GitApprovalStore; onApprovalPrompt?: () => void } = {}
 ): Promise<void> => {
   const base = scratch("git-push-")
   const home = path.join(base, "home")
@@ -102,7 +103,18 @@ const withHarness = async (
     conversationId: CONVERSATION,
     hostKey: HOST,
     ...(settings.pushTimeoutMs === undefined ? {} : { pushTimeoutMs: settings.pushTimeoutMs }),
-    ...(settings.noPush || settings.approved ? { policy: { ...(settings.noPush ? { restrictions: { noPush: true } } : {}), approved: settings.approved } } : {})
+    ...(settings.noPush || settings.approved || settings.approvalStore ? { policy: {
+      ...(settings.noPush ? { restrictions: { noPush: true } } : {}),
+      approved: settings.approved,
+      ...(settings.approvalStore === undefined ? {} : {
+        approve: async (request) => {
+          if (settings.approvalStore!.allows(request.kind, request.absolute)) return true
+          if (request.kind === "push") settings.onApprovalPrompt?.()
+          await settings.approvalStore!.add(request.kind, request.absolute, "session")
+          return true
+        }
+      })
+    } } : {})
   })
 
   const harness: Harness = {
@@ -133,6 +145,22 @@ const withHarness = async (
   }
 }
 
+test("git push accepts an explicitly named configured remote and branch destination", async () => {
+  await withHarness(async (harness) => {
+    const base = path.dirname(harness.repo)
+    const backup = path.join(base, "backup")
+    fs.mkdirSync(backup)
+    git(backup, ["init", "-q", "--bare"])
+    git(harness.repo, ["remote", "add", "backup", backup])
+    git(harness.repo, ["push", "--", "backup", "HEAD:refs/heads/master"])
+    const made = await harness.commitThrough("the agent's backup change")
+    const answer = await harness.pushWith({ operation: "push", remote: "backup", branch: "master", operationId: made.operationId })
+    assert.ok(!("code" in answer), JSON.stringify(answer))
+    assert.equal(answer.state, "succeeded", JSON.stringify(answer))
+    assert.equal(git(backup, ["rev-parse", "--verify", "refs/heads/master"]).trim(), made.sha)
+  })
+})
+
 test("git push publishes the exact commit to a local bare remote", async () => {
   await withHarness(async (harness) => {
     const before = harness.sends()
@@ -146,6 +174,37 @@ test("git push publishes the exact commit to a local bare remote", async () => {
     assert.ok(harness.store.records().some((record) => record.kind === "push"), "the send is recorded as its own operation")
     assert.equal(harness.store.records().filter((record) => record.kind === "commit").length, 1, "and no commit was made by it")
   })
+})
+
+test("git push publishes a newly named branch to a configured remote", async () => {
+  await withHarness(async (harness) => {
+    const made = await harness.commitThrough("the agent's branch change")
+    const answer = await harness.pushWith({ operation: "push", remote: "origin", branch: "feature/new-branch", operationId: made.operationId })
+    assert.ok(!("code" in answer), JSON.stringify(answer))
+    assert.equal(answer.state, "succeeded", JSON.stringify(answer))
+    assert.equal(git(harness.remote, ["rev-parse", "--verify", "refs/heads/feature/new-branch"]).trim(), made.sha)
+  })
+})
+
+test("native push approval executes a repeated matching push with only one session prompt", async () => {
+  const values = new Map<string, unknown>()
+  const memento = {
+    get<T>(key: string): T | undefined { return values.get(key) as T | undefined },
+    async update(key: string, value: unknown): Promise<void> { values.set(key, value) }
+  }
+  const store = new GitApprovalStore(memento, () => "project-never-used", () => CONVERSATION)
+  let prompts = 0
+  await withHarness(async (harness) => {
+    const made = await harness.commitThrough("the repeated push")
+    const first = await harness.pushWith({ operation: "push", operationId: made.operationId })
+    assert.ok(!("code" in first), JSON.stringify(first))
+    assert.equal(first.state, "succeeded", JSON.stringify(first))
+
+    const second = await harness.pushWith({ operation: "push", operationId: made.operationId }, "inv-2")
+    assert.ok(!("code" in second), JSON.stringify(second))
+    assert.equal(second.state, "succeeded", JSON.stringify(second))
+  }, { mode: "manual-approval", approvalStore: store, onApprovalPrompt: () => { prompts++ } })
+  assert.equal(prompts, 1, "Always allow this session answered only the first matching native push")
 })
 
 test("git push sets the authorized upstream only as the project configured it", async () => {

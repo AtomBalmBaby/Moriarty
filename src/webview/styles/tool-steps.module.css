@@ -418,6 +418,7 @@
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 6px 0 2px;
 }
@@ -425,6 +426,7 @@
 .run,
 .skip {
   display: inline-flex;
+  flex: 1 1 96px;
   align-items: center;
   gap: 4px;
   padding: 2px 10px;
@@ -433,6 +435,9 @@
   font-family: var(--tw-font);
   font-size: var(--tw-fs-xs);
   line-height: 18px;
+  white-space: nowrap;
+  min-width: 0;
+  justify-content: center;
   cursor: pointer;
 }
 

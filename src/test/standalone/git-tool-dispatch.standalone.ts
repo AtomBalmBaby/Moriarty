@@ -116,6 +116,50 @@ const withRepository = async (files: Record<string, string>, run: (repo: Repo) =
 }
 
 
+test("native git remote inspection executes instead of being denied or redirected to run_command", async () => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+    gitRunIn(root, ["remote", "add", "origin", "https://example.invalid/repo.git"])
+    const tools = toolsFor(root)
+    const listed = await tools.run({ name: "git", args: { args: "remote -v" } })
+    assert.ok(!listed.failed, listed.output)
+    assert.match(listed.output, /origin/)
+    assert.match(listed.output, /https:\/\/example\.invalid\/repo\.git/)
+    assert.doesNotMatch(listed.output, /not allowed|run_command/)
+
+    const url = await tools.run({ name: "git", args: { args: "remote get-url origin" } })
+    assert.ok(!url.failed, url.output)
+    assert.match(url.output, /https:\/\/example\.invalid\/repo\.git/)
+  })
+})
+
+test("native git broad read-only inspection covers refs config trees and remote variants", async () => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+    gitRunIn(root, ["remote", "add", "origin", "https://example.invalid/repo.git"])
+    gitRunIn(root, ["tag", "v1.0"])
+    gitRunIn(root, ["config", "user.name", "Moriarty Test"])
+    const tools = toolsFor(root)
+    const cases: Array<[string, RegExp]> = [
+      ["remote -v", /origin/],
+      ["remote get-url origin", /https:\/\/example\.invalid\/repo\.git/],
+      ["branch --list", /master/],
+      ["tag --list", /v1\.0/],
+      ["config --get user.name", /Moriarty Test/],
+      ["for-each-ref --format=%(refname)", /refs\/heads\/master/],
+      ["rev-list --max-count=1 HEAD", /^[a-f0-9]{40}/m],
+      ["ls-tree -r --name-only HEAD", /a\.ts/],
+      ["ls-files", /a\.ts/],
+      ["show-ref --heads", /refs\/heads\/master/],
+      ["merge-base HEAD HEAD", /^[a-f0-9]{40}/m],
+      ["symbolic-ref HEAD", /refs\/heads\/master/]
+    ]
+    for (const [args, pattern] of cases) {
+      const result = await tools.run({ name: "git", args: { args } })
+      assert.ok(!result.failed, `${args}: ${result.output}`)
+      assert.match(result.output, pattern, args)
+    }
+  })
+})
+
 test("git status reports repository state", async () => {
   const home = projectHome("git-dispatch-status-")
   await withRepository({ ".gitignore": "dist/\n", "src/a.ts": "one\n", "src/b.ts": "two\n", "dist/out.js": "x\n" }, async ({ root, write }) => {

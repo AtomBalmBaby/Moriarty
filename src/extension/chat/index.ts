@@ -121,6 +121,7 @@ import { DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
 import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, type FeedbackRetryOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
+import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
@@ -372,6 +373,9 @@ export class Chat extends Base {
   /** The files outside the workspace the user has allowed: once and session in memory, always in global storage. */
   private readonly _accessStore: AccessStore
   private readonly _destructiveApprovals: DestructiveApprovalStore
+  private readonly _gitApprovals: GitApprovalStore
+  /** Repository identity captured by the original Git approval request, not inferred again when the webview answers it. */
+  private _pendingGitApprovalRequest?: GitOperationRequest
   private readonly _stopSubscription: { dispose(): void }
   /** What agent replies changed, kept so each can be compared or undone from the chat. */
   private _changes?: { store: ChangeStore; editor: ReplyChangesEditor }
@@ -506,6 +510,17 @@ export class Chat extends Base {
           return ""
         }
       }
+    )
+    this._gitApprovals = new GitApprovalStore(
+      extensionContext.globalState,
+      () => {
+        try {
+          return currentProjectTodoStorage().home
+        } catch {
+          return ""
+        }
+      },
+      () => this._activeConversationId ?? "chat"
     )
     this._steps = new ToolSteps((steps) => {
       const last = steps[steps.length - 1]
@@ -695,6 +710,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    */
   public answerToolApproval(id: string, run: boolean, always = false, project = false) {
     const step = this._steps.steps.find((s) => s.id === id)
+    if (run && step?.name === "git" && typeof step.args?.operation === "string") {
+      const kind = step.args.operation
+      if (kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") {
+        const lifetime = project ? "project" : always ? "session" : undefined
+        const repository = this._pendingGitApprovalRequest?.absolute
+        if (lifetime && repository) void this._gitApprovals.add(kind, repository, lifetime)
+      }
+    }
     if (run && step?.approval === "change" && step.operation && step.resource) {
       if (always) void this._destructiveApprovals.add(step.operation, step.resource, "session")
       if (project) void this._destructiveApprovals.add(step.operation, step.resource, "project")
@@ -2328,10 +2351,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** The existing approval path, asked separately for each typed request. What was answered for a commit covers no send, and neither covers force. */
   private approveGitRequest(request: GitOperationRequest): Promise<boolean> {
+    const kind = request.kind
+    if ((kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") &&
+      this._gitApprovals.allows(kind, request.absolute)) {
+      return Promise.resolve(true)
+    }
+    this._pendingGitApprovalRequest = request
     const detail = request.kind === "push"
       ? `git push to ${request.remote || "the configured remote"}/${request.branch || "the current branch"}`
       : `git ${request.kind} in ${request.absolute}`
-    return this._steps.approve(detail, "change")
+    return this._steps.approve(detail, "change").finally(() => {
+      if (this._pendingGitApprovalRequest === request) this._pendingGitApprovalRequest = undefined
+    })
   }
   /** Stage 6's durable store for this conversation, when the host has a project to write to. */
   private gitDurableStore(): GitDurableBackend | undefined {

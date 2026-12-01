@@ -391,10 +391,11 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     readOnly: true,
     readOnlyFor: gitCallIsReadOnly,
     description:
-      "Run a read-only git command in the workspace, or ask for one of the typed operations: status, inspect, prepare_commit, commit, push, recover, create_branch and switch_branch. Reads need no approval; mutations are authorized per call, switches require a clean worktree, and force is never used.",
-    guidance: "Use git to see what changed (git diff, git status) or the history of a file (git log -p -- path) before you edit. For repository state, and for who owns a change, ask operation status or operation inspect.",
+      "Run useful repository-inspection commands or typed Git operations. Read-only args can use status, diff, log, show, blame, branch, tag, remote, config, reflog, ls-files, rev-parse, rev-list, merge-base, ls-tree, cat-file, worktree, stash, submodule, grep, notes and ls-remote forms. Typed operations cover status, inspect, prepare_commit, commit, push, recover, create_branch and switch_branch.",
+    guidance:
+      "Use git args for direct read-only commands such as `remote -v`, `remote get-url origin`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `log -5 --oneline -- path`, `diff --stat` and `ls-remote origin`. Use operation status or inspect for Moriarty's structured repository state. Mutating command families stay handled by the existing typed Git operations or an existing explicit authorization route.",
     parameters: [
-      { name: "args", description: "The git command without `git`, e.g. `diff --stat` or `log -5 --oneline -- src/a.ts`.", optional: true },
+      { name: "args", description: "A read-only git command without `git`, passed as literal arguments, e.g. `remote -v`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `diff --stat` or `log -5 --oneline -- src/a.ts`.", optional: true },
       { name: "operation", description: "A typed operation instead of args: status, inspect, prepare_commit, commit, push, recover, create_branch or switch_branch.", optional: true },
       { name: "repository", description: "A repository to read when it is not the workspace folder itself; it must be inside the workspace or granted.", optional: true },
       { name: "paths", description: "The paths an operation answers for; every change this workspace may show when left out, and the exact scope a prepare_commit call stages.", optional: true, type: "array" },

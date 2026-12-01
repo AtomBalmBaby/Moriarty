@@ -438,6 +438,18 @@ test("a mixed file cannot be committed as this session's work, even when one hun
   })
 })
 
+test("an explicit hunk on whole-file agent ownership does not require hunk-level evidence", async () => {
+  await withRig({ approve: async () => true }, async (rig) => {
+    const before = stateOf(rig.repo)
+    rig.write("a.ts", "original\nagent line\n")
+    rig.note("a.ts", contentDigest("original\n"), contentDigest("original\nagent line\n"), "native_edit")
+    const hunk = { path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n original\n+agent line\n" }
+    const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], hunks: [hunk], message: "whole-file agent ownership" }, "inv-whole-hunk"))
+    assert.equal(prepared.kind, "git_commit_prepared", JSON.stringify(prepared))
+    assert.equal(stateOf(rig.repo).index.equals(before.index), true)
+  })
+})
+
 test("the split by hunk commits only what the host proved as this session's own work", async () => {
   await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => {
     const before = stateOf(rig.repo)

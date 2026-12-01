@@ -109,8 +109,14 @@ export const splitArgs = (line: string): string[] => {
   return args
 }
 
-/** Git subcommands that only read the repository. */
-export const READ_ONLY_GIT = new Set(["status", "diff", "log", "show", "blame", "branch", "shortlog", "ls-files", "rev-parse"])
+/** Git subcommands whose normal primary purpose is repository inspection. Mixed-purpose families are checked below. */
+export const READ_ONLY_GIT = new Set([
+  "status", "diff", "log", "show", "blame", "branch", "shortlog", "ls-files", "rev-parse",
+  "remote", "tag", "describe", "for-each-ref", "show-ref", "rev-list", "merge-base",
+  "reflog", "ls-tree", "cat-file", "check-ignore", "check-attr", "diff-tree", "diff-index",
+  "diff-files", "symbolic-ref", "config", "worktree", "stash", "submodule", "count-objects",
+  "name-rev", "show-branch", "grep", "notes", "ls-remote"
+])
 
 /**
  * Options that write a file, run a program or read one from outside the
@@ -131,12 +137,6 @@ const UNSAFE_GIT_OPTIONS = [
   "--no-index",
   "--contents",
   "--ignore-revs-file",
-  "--no-prefix",
-  "--src-prefix",
-  "--dst-prefix",
-  "--line-prefix",
-  "--relative",
-  "--ignored"
 ]
 
 /** Short options that do the same for one subcommand: blame's revisions file, ls-files's ignored files. */
@@ -146,7 +146,7 @@ const UNSAFE_GIT_SHORT: Record<string, RegExp> = {
 }
 
 /** Options of their own whose names a refused one starts with: `diff --text`, `blame --ignore-rev`. */
-const SAFE_GIT_OPTIONS = new Set(["--text", "--ignore-rev"])
+const SAFE_GIT_OPTIONS = new Set(["--text", "--ignore-rev", "--no-ext-diff", "--no-textconv"])
 
 const unsafeGitOption = (subcommand: string, arg: string): boolean => {
   if (arg.startsWith("--") && arg.length > 2) {
@@ -157,9 +157,6 @@ const unsafeGitOption = (subcommand: string, arg: string): boolean => {
   return !!UNSAFE_GIT_SHORT[subcommand]?.test(arg)
 }
 
-/** What `git branch` may be asked here: listing, never creating, moving or deleting. */
-const BRANCH_LISTING = /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--verbose|--show-current|--merged|--no-merged|--contains|--sort=.+|--format=.+)$/
-
 /** What a shell would act on; here every word goes to git as it is. */
 const SHELL_OPERATOR = /^(\|\|?|&&?|;|>>?|<|2>&1|2>)$/
 
@@ -168,8 +165,44 @@ const SHELL_OPERATOR = /^(\|\|?|&&?|;|>>?|<|2>&1|2>)$/
  * repository settings from running programs added, or why it is refused.
  */
 export const readOnlyGitArgs = (line: string): string[] | string => {
-  const args = splitArgs(line.replace(/^\s*git\s+/, ""))
-  const [subcommand, ...rest] = args
+  const raw = splitArgs(line.replace(/^\s*git\s+/, ""))
+  let subIndex = 0
+  const prefix: string[] = []
+  while (subIndex < raw.length) {
+    const arg = raw[subIndex]
+    if (arg === "-C" || arg === "--git-dir" || arg === "--work-tree" || arg === "--namespace") {
+      if (subIndex + 1 >= raw.length) return `${arg} needs a value`
+      prefix.push(arg, raw[subIndex + 1])
+      subIndex += 2
+      continue
+    }
+    if (arg === "-c") {
+      if (subIndex + 1 >= raw.length) return "-c needs a configuration value"
+      const setting = raw[subIndex + 1]
+      const key = setting.split("=", 1)[0].toLowerCase()
+      if (!["color.ui", "diff.noprefix", "diff.mnemonicprefix", "core.quotepath"].includes(key)) {
+        return `git -c ${setting} is not allowed in this read-only route`
+      }
+      prefix.push(arg, setting)
+      subIndex += 2
+      continue
+    }
+    if (arg === "--config-env") {
+      if (subIndex + 1 >= raw.length) return "--config-env needs a value"
+      prefix.push(arg, raw[subIndex + 1])
+      subIndex += 2
+      continue
+    }
+    if (arg === "--no-pager" || arg === "--paginate" || arg.startsWith("--no-pager=") || arg.startsWith("--config-env=")) {
+      prefix.push(arg)
+      subIndex++
+      continue
+    }
+    break
+  }
+  const subcommand = raw[subIndex]
+  if (!subcommand) return "git needs a subcommand, e.g. status or diff"
+  const rest = raw.slice(subIndex + 1)
   if (!subcommand) return "git needs a subcommand, e.g. status or diff"
   if (!READ_ONLY_GIT.has(subcommand)) {
     return `git ${subcommand} is not allowed here; this tool only reads (${[...READ_ONLY_GIT].join(", ")}). Use run_command to change anything.`
@@ -179,9 +212,41 @@ export const readOnlyGitArgs = (line: string): string[] | string => {
   }
   const unsafe = rest.find((arg) => unsafeGitOption(subcommand, arg))
   if (unsafe) return `${unsafe.split("=")[0]} is not allowed in git here`
-  if (subcommand === "branch" && rest.some((arg) => !BRANCH_LISTING.test(arg))) {
-    return "git branch here only lists branches; use run_command to create, rename or delete one"
+  if (subcommand === "branch") {
+    const mutation = rest.find((arg) =>
+      ["-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy", "--set-upstream", "--unset-upstream", "--edit-description", "--create-reflog"].includes(arg) ||
+      arg.startsWith("--set-upstream-to=")
+    )
+    if (mutation) return `git branch ${mutation} changes branches; use the native create_branch or switch_branch tool where appropriate`
+    if (rest.some((arg) => !arg.startsWith("-") && arg !== "--list" && !rest.includes("--list") && !rest.includes("-l"))) {
+      if (!rest.includes("--list") && !rest.includes("-l")) return "git branch with a plain positional name may create or act on a branch; use branch --list for patterns or the typed branch tools"
+    }
   }
+  if (subcommand === "remote") {
+    const action = rest[0]
+    if (["add", "remove", "rm", "rename", "set-url", "set-head", "prune", "update"].includes(action)) {
+      return `git remote ${action} changes repository configuration or remotes; use run_command only if no existing typed tool route is appropriate`
+    }
+  }
+  if (subcommand === "tag") {
+    if (rest.some((arg) => ["-a", "-f", "-d", "-s", "-u", "-m", "-F", "--annotate", "--sign", "--force", "--delete", "--message", "--cleanup", "--edit"].includes(arg) || arg.startsWith("--message=") || arg.startsWith("--cleanup="))) {
+      return "git tag mutation options change tags; use run_command unless an existing typed Git route is added"
+    }
+  }
+  if (subcommand === "config") {
+    if (rest.some((arg) => ["--add", "--unset", "--unset-all", "--rename-section", "--remove-section", "--replace-all"].includes(arg))) {
+      return "git config mutation options change repository or global configuration; use run_command only for an operation not available through an existing typed tool"
+    }
+  }
+  if (subcommand === "stash" && rest[0] !== "list" && rest[0] !== "show" && rest.length > 0) {
+    return "git stash mutation or arbitrary stash action is not run by this read-only route"
+  }
+  if (subcommand === "stash" && rest.length === 0) return "git stash with no action would create or alter a stash; use the explicit read-only stash list or show form"
+  if (subcommand === "worktree" && rest[0] !== "list") return "git worktree mutation is not run by this read-only route"
+  if (subcommand === "submodule" && rest[0] !== "status") return "git submodule mutation or arbitrary subcommand is not run by this read-only route"
+  if (subcommand === "reflog" && rest.length > 0 && rest[0] !== "show" && rest[0] !== "list") return "git reflog mutations or unknown actions are not run by this read-only route"
+  if (subcommand === "notes" && rest[0] !== "list" && rest[0] !== "show") return "git notes mutations are not run by this read-only route"
+  if (subcommand === "symbolic-ref" && rest.some((arg) => arg === "--delete" || arg === "-d")) return "git symbolic-ref --delete changes repository refs; use a typed branch or run-command route where appropriate"
   const guard = ["diff", "log", "show"].includes(subcommand)
     ? ["--no-ext-diff", "--no-textconv"]
     : subcommand === "blame"
@@ -189,7 +254,7 @@ export const readOnlyGitArgs = (line: string): string[] | string => {
       : []
   // Without a revision shortlog reads a log from standard input, which here is empty.
   const tail = subcommand === "shortlog" && !rest.some((arg) => !arg.startsWith("-")) ? ["HEAD"] : []
-  return [subcommand, ...guard, ...rest, ...tail]
+  return [...prefix, subcommand, ...guard, ...rest, ...tail]
 }
 
 /** A path a git command names; `inRepo` when git reads it from the repository's top (`REV:path`) rather than from where it runs. */
