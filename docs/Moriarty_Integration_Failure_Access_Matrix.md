@@ -273,6 +273,37 @@ This is classified as an architectural limitation of VS Code undo grouping acros
 
 The test's explicit active-editor and no-op undo experiments were not retained as source changes because they did not change the result.
 
+## Save-time create transformation correction
+
+Resolved title:
+
+- `create_file save-time formatting is reconciled and duplicate invocation is idempotent`
+
+Root cause:
+
+- Apply-create used `WorkspaceEdit.createFile` with requested content.
+- The opened document was clean, so `chatCreate` skipped `document.save()`.
+- Save-time formatters therefore never ran and the result stayed `created` instead of `created_and_transformed`.
+
+Correction:
+
+- Apply-create creates an empty file.
+- The requested content is inserted through `TextEditor.edit`, making the buffer dirty.
+- `document.save()` runs, allowing `onWillSaveTextDocument` formatting.
+- Persisted text is read back and compared with requested text to set `createStatus` and `postSave` authoritatively.
+
+Exact verification:
+
+- Isolated title: `moriarty-2026-12-01T04-49-00-250Z-d3964b27`, 1 passing.
+- Complete integration: `moriarty-2026-12-01T04-52-44-961Z-d739be67`, 1,045 passing, 19 failing, 11 pending.
+- Standalone: `moriarty-2026-12-01T05-01-08-135Z-886050e4`, 1,487 passing.
+- Title-level baseline comparison: 1 resolved, 0 newly failing.
+
+Remaining Chat titles:
+
+- `apply writes and saves each edit in turn, and undo takes one back`
+- `an applied edit comes back with the errors it brought into the file, and only those`
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

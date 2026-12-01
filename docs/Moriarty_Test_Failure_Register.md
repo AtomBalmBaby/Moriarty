@@ -425,3 +425,39 @@ The current published baseline remains:
 - Authoritative run: `moriarty-2026-12-01T03-36-44-553Z-1718c984`
 - Retried run: `moriarty-2026-12-01T04-07-18-340Z-874f5f2f`, 1,044 passing, 20 failing, 11 pending
 - Standalone final: `moriarty-2026-12-01T04-17-41-061Z-916c3806`, 1,487 passing
+
+## Save-time create transformation correction (2026-12-01)
+
+Authoritative post-correction commit: `6634025eacd0cb53d42fe87ae3f2bb0372efc8a4`
+
+Complete integration run: `moriarty-2026-12-01T04-52-44-961Z-d739be67`
+
+- 1,075 discovered/executed
+- 1,045 passing
+- 19 failing
+- 11 pending
+- 0 skipped
+
+Resolved title:
+
+- `create_file save-time formatting is reconciled and duplicate invocation is idempotent`
+
+Root cause:
+
+- Apply-create used `WorkspaceEdit.createFile` with requested content.
+- The open document was clean, so `chatCreate` skipped `document.save()`.
+- No `onWillSaveTextDocument` event ran and formatting was not applied.
+
+Correction:
+
+- Apply-create creates an empty file.
+- It opens the document and inserts requested content through `TextEditor.edit`.
+- It explicitly saves the dirty document, allowing save-time formatters to run.
+- It verifies persisted text and sets `createStatus` and `postSave` only from the authoritative final snapshot.
+
+Evidence:
+
+- Isolated before: `moriarty-2026-12-01T04-45-46-449Z-286ce17e`, 1 failing.
+- Isolated after: `moriarty-2026-12-01T04-49-00-250Z-d3964b27`, 1 passing.
+- Complete Chat suite: save-time formatting passes; native undo and diagnostics remain separate.
+- Standalone final: `moriarty-2026-12-01T05-01-08-135Z-886050e4`, 1,487 passing.
