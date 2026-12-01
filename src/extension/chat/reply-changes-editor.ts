@@ -65,6 +65,14 @@ export class ReplyChangesEditor {
     })
   }
 
+  /** Accept changes as a persistence-only operation; it never edits or saves files. */
+  accept(id: string, paths?: string[]): UndoAnswer {
+    const record = this._store.load(id)
+    if (!record) return { error: "twinny no longer keeps what this reply changed." }
+    const updated = this._store.markAccepted(id, paths)
+    return { view: updated ? viewOf(updated) : undefined }
+  }
+
   /**
    * Put `paths` (all of the reply's, by default) back as they were before
    * it. A file changed since the reply ended is put back only if the user

@@ -764,6 +764,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return this.changes().editor.undo(id, paths)
   }
 
+  /** Accept a reply's changed files without changing workspace or Git state. */
+  public acceptChanges(id: string, paths?: string[]) {
+    return this.changes().editor.accept(id, paths)
+  }
+
   /** The stop button on a running command: ends it, and the reply carries on. */
   public stopToolStep(id: string) {
     this._steps.stop(id)

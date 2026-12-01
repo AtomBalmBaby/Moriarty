@@ -4,6 +4,7 @@
  * really changed, and put back unless something changed them since.
  */
 import * as assert from "node:assert"
+import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -165,4 +166,57 @@ test("the store keeps the newest replies, marks what was undone, and reads only 
   assert.deepStrictEqual(await planUndo(store.load(ids[2])!, undefined), [], "undone once, not twice")
   assert.strictEqual(store.load("../../etc/passwd"), undefined, "an id that is not one reads nothing")
   assert.strictEqual(store.markUndone("missing", ["a.ts"]), undefined)
+})
+
+test("acceptance persists, survives reload, and keeps accepted files out of undo all", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-acceptance-"))
+  const store = new ChangeStore(dir)
+  const root = workspace({ "a.ts": "before a\n", "b.ts": "before b\n" })
+  const changes = new ReplyChanges(root)
+  await changes.touch(path.join(root, "a.ts"))
+  await changes.touch(path.join(root, "b.ts"))
+  fs.writeFileSync(path.join(root, "a.ts"), "agent a\n")
+  fs.writeFileSync(path.join(root, "b.ts"), "agent b\n")
+  const record = (await changes.record())!
+  store.save(record)
+
+  const acceptedA = store.markAccepted(record.id, ["a.ts"])!
+  assert.strictEqual(viewOf(acceptedA).files[0].accepted, true)
+  assert.strictEqual(viewOf(store.load(record.id)!).files[0].accepted, true)
+
+  const afterAcceptance = store.load(record.id)!
+  assert.deepStrictEqual((await planUndo(afterAcceptance, undefined)).map((step) => step.path), ["b.ts"])
+  assert.strictEqual(fs.readFileSync(path.join(root, "a.ts"), "utf8"), "agent a\n")
+  assert.strictEqual(fs.readFileSync(path.join(root, "b.ts"), "utf8"), "agent b\n")
+
+  store.markUndone(record.id, ["b.ts"])
+  assert.strictEqual(store.load(record.id)?.files.find((file) => file.path === "a.ts")?.accepted, true)
+  assert.strictEqual(store.load(record.id)?.files.find((file) => file.path === "b.ts")?.undone, true)
+  assert.deepStrictEqual(await planUndo(store.load(record.id)!, undefined), [])
+  assert.strictEqual(viewOf(store.load(record.id)!).files.length, 2)
+})
+
+test("acceptance does not change working-tree or staged Git state", async () => {
+  const root = workspace({ "tracked.ts": "before\n" })
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
+  git("init")
+  git("config", "user.email", "test@example.com")
+  git("config", "user.name", "Test")
+  git("add", "tracked.ts")
+  git("commit", "-m", "baseline")
+  const changes = new ReplyChanges(root)
+  await changes.touch(path.join(root, "tracked.ts"))
+  fs.writeFileSync(path.join(root, "tracked.ts"), "accepted\n")
+  const record = (await changes.record())!
+  const stagedBefore = git("diff", "--cached", "--binary")
+  const workBefore = git("diff", "--binary")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-git-"))
+  const store = new ChangeStore(dir)
+  store.save(record)
+  store.markAccepted(record.id)
+
+  assert.strictEqual(git("diff", "--cached", "--binary"), stagedBefore)
+  assert.strictEqual(git("diff", "--binary"), workBefore)
+  assert.strictEqual(fs.readFileSync(path.join(root, "tracked.ts"), "utf8"), "accepted\n")
+  assert.strictEqual(store.load(record.id)?.files[0].accepted, true)
 })

@@ -165,12 +165,13 @@ export class ReplyChanges {
 /** What the chat shows of a record: no copies, no hashes. */
 export const viewOf = (record: ChangeRecord): ReplyChangesView => ({
   id: record.id,
-  files: record.files.map(({ path: file, status, added, removed, undone, noUndo }) => ({
+  files: record.files.map(({ path: file, status, added, removed, undone, accepted, noUndo }) => ({
     path: file,
     status,
     added,
     removed,
     ...(undone ? { undone } : {}),
+    ...(accepted ? { accepted } : {}),
     ...(noUndo ? { noUndo } : {})
   }))
 })
@@ -195,7 +196,7 @@ export const planUndo = async (
 ): Promise<UndoStep[]> => {
   const steps: UndoStep[] = []
   for (const file of record.files) {
-    if (file.undone || file.noUndo || (paths && !paths.includes(file.path))) continue
+    if (file.undone || file.accepted || file.noUndo || (paths && !paths.includes(file.path))) continue
     const absolute = path.join(record.root, ...file.path.split("/"))
     const now = await readState(absolute, open)
     steps.push({
@@ -240,6 +241,17 @@ export class ChangeStore {
     const record = this.load(id)
     if (!record) return undefined
     for (const file of record.files) if (paths.includes(file.path)) file.undone = true
+    fs.writeFileSync(this.fileOf(id), JSON.stringify(record))
+    return record
+  }
+
+  /** Mark files accepted without touching their contents or Git state. */
+  markAccepted(id: string, paths?: string[]): ChangeRecord | undefined {
+    const record = this.load(id)
+    if (!record) return undefined
+    for (const file of record.files) {
+      if (!file.undone && (!paths || paths.includes(file.path))) file.accepted = true
+    }
     fs.writeFileSync(this.fileOf(id), JSON.stringify(record))
     return record
   }
