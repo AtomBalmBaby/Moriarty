@@ -1100,7 +1100,14 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         for (const hunk of split.hunks)
           if (hunk.digest !== undefined && hunk.digest !== added)
             return refuse("git_hunk_patch_mismatch", `Staging refused: the patch for ${relative} does not add what the host proved`, `The host measured ${hunk.digest.slice(0, 12)}… and this patch adds ${added.slice(0, 12)}…. Nothing was staged.`)
-        decisions.push({ path: relative, kind: "patch", source: "patch", basis: `verified hunk patch (${split.hunks.length} hunk${split.hunks.length === 1 ? "" : "s"}); the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence}` })
+        decisions.push({
+          path: relative,
+          kind: "patch",
+          source: "patch",
+          basis: split.hunks.length
+            ? `verified hunk patch (${split.hunks.length} hunk${split.hunks.length === 1 ? "" : "s"}); the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence}`
+            : `whole-file ownership patch; the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence} and the supplied patch is checked against the real diff`
+        })
         continue
       }
       const record = changed.get(relative)

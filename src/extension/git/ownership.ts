@@ -350,6 +350,12 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
       const change = answer(relative)
       if (!change) return refuse("git_ownership_unknown", "Commit refused: ownership is unknown", `${relative} has no host fact and was not changed when the session started, so nothing here can say who owns it.`)
       const hunks = change.hunks ?? []
+      // A whole-file host fact is sufficient to attribute the whole file. It does
+      // not become mixed merely because the caller supplied an explicit patch;
+      // the patch is validated separately against the actual working diff.
+      if (!hunks.length && change.ownership === "agent" && change.confidence !== "uncertain") {
+        return { allowed: true, hunks: [] }
+      }
       if (!hunks.length) return refuse("git_hunk_selection_required", "Commit refused: no hunk evidence for this file", `${change.path} is ${change.ownership}-owned and the edit evidence names no hunks for it, so it cannot be split. Choose an explicit authorship policy.`)
       const unverified = hunks.filter((hunk) => hunk.ownership !== "agent" || hunk.confidence === "uncertain")
       if (unverified.length) return refuse("git_hunk_selection_required", "Commit refused: not every hunk is verified agent work", `${change.path} has ${hunks.length} hunks; ${unverified.map((hunk) => `${hunk.ownership}/${hunk.confidence}`).join(", ")} cannot be claimed without an explicit authorship policy.`)
