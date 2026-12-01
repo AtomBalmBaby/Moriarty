@@ -11,8 +11,20 @@ try {
   parseAbeDocument = undefined
 }
 
-const profiles = ["square", "angle", "corner", "guillemet"]
-const pairs = { square: ["⟦", "⟧"], angle: ["⟪", "⟫"], corner: ["「", "」"], guillemet: ["«", "»"] }
+const profiles = [
+  "square", "angle", "corner", "guillemet",
+  "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet",
+  "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image",
+  "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square",
+  "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"
+]
+const pairs = {
+  square: ["⟦", "⟧"], angle: ["⟪", "⟫"], corner: ["「", "」"], guillemet: ["«", "»"],
+  "jrs-square": ["⟦", "⟧"], "jrs-angle": ["⟪", "⟫"], "jrs-corner": ["「", "」"], "jrs-guillemet": ["«", "»"],
+  "abe-single-angle": ["⟨", "⟩"], "abe-white-curly": ["⦃", "⦄"], "abe-white-paren": ["⦅", "⦆"], "abe-image": ["⦇", "⦈"],
+  "abe-binding": ["⦉", "⦊"], "abe-black-tortoise": ["⦗", "⦘"], "abe-lenticular": ["【", "】"], "abe-cjk-square": ["〚", "〛"],
+  "abe-ceiling": ["⌈", "⌉"], "abe-floor": ["⌊", "⌋"], "abe-white-tortoise": ["⟬", "⟭"], "abe-flat-paren": ["⟮", "⟯"]
+}
 const args = process.argv.slice(2)
 const option = (name, fallback) => {
   const index = args.indexOf(name)

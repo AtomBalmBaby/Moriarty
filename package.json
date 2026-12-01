@@ -871,7 +871,7 @@
         "twinny.experimentalAbeProfile": {
           "order": 20,
           "type": "string",
-          "enum": ["square", "angle", "corner", "guillemet"],
+          "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"],
           "default": "square",
           "scope": "resource",
           "markdownDescription": "Preferred ABE delimiter profile for model-facing guidance."
@@ -879,7 +879,7 @@
         "twinny.experimentalAbeAcceptedProfiles": {
           "order": 20,
           "type": "array",
-          "items": { "type": "string", "enum": ["square", "angle", "corner", "guillemet"] },
+          "items": { "type": "string", "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"] },
           "default": ["square"],
           "scope": "resource",
           "markdownDescription": "Delimiter profiles accepted by the shared ABE argument decoder."

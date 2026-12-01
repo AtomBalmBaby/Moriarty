@@ -20,6 +20,16 @@ booleans, arrays and objects.
 | corner | `「` | `」` |
 | guillemet | `«` | `»` |
 
+Historical v7a profiles remain available as explicit identifiers:
+
+`jrs-square`, `jrs-angle`, `jrs-corner`, `jrs-guillemet`,
+`abe-single-angle`, `abe-white-curly`, `abe-white-paren`, `abe-image`,
+`abe-binding`, `abe-black-tortoise`, `abe-lenticular`, `abe-cjk-square`,
+`abe-ceiling`, `abe-floor`, `abe-white-tortoise`, `abe-flat-paren`.
+
+The short names `square`, `angle`, `corner` and `guillemet` map to the
+historical `jrs-*` pairs.
+
 All profiles are decoder candidates. Ordinary JSON remains valid and mixed values
 are supported. A string is encoded with the preferred accepted profile whose closing
 delimiter does not occur in the payload; otherwise it falls back to JSON escaping.
@@ -33,6 +43,55 @@ ABE is disabled by default.
 - `twinny.experimentalAbeAcceptedProfiles`: decoder allowlist.
 - `twinny.experimentalAbeProviders`: provider/model overrides.
 - `twinny.experimentalAbeDiagnostics`: diagnostic output.
+
+## Local Qwen through Strata
+
+Create or select an OpenAI-compatible provider with these chat endpoint fields:
+
+```text
+provider: openai-compatible
+apiProtocol: http
+apiHostname: 127.0.0.1
+apiPort: 8081
+apiPath: /v1
+modelName: qwen3.8-flash-next-iq2_xs
+```
+
+The generic chat adapter appends `/chat/completions` to the `/v1` base. Enable
+ABE for that provider/model with VS Code user settings:
+
+```json
+{
+  "twinny.experimentalAbeEnabled": true,
+  "twinny.experimentalAbeProfile": "abe-flat-paren",
+  "twinny.experimentalAbeAcceptedProfiles": [
+    "abe-flat-paren",
+    "jrs-square",
+    "abe-ceiling"
+  ],
+  "twinny.experimentalAbeProviders": {
+    "providers": {
+      "openai-compatible": {
+        "enabled": true,
+        "preferred": "abe-flat-paren",
+        "accepted": ["abe-flat-paren", "jrs-square", "abe-ceiling"],
+        "models": {
+          "qwen3.8-flash-next-iq2_xs": {
+            "enabled": true,
+            "preferred": "abe-flat-paren",
+            "accepted": ["abe-flat-paren", "jrs-square", "abe-ceiling"]
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Selecting `abe-flat-paren` automatically adds it to the decoder allowlist; the
+`accepted` list is still useful when the model may fall back to another pair.
+The provider/model key must match Moriarty's configured provider kind and
+`modelName`, not merely the Strata label.
 
 Provider/model precedence is model-specific provider override, global model override,
 provider override, then built-in settings. The project file

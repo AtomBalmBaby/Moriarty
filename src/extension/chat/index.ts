@@ -96,7 +96,7 @@ import { toPosixPath } from "../todos/source-roots"
 import { SourceValidityBoundary } from "../todos/source-validity"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
-import { AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbePolicy } from "../tools/abe"
+import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
@@ -3003,6 +3003,24 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return resolveAbePolicy(base, config, provider.provider, provider.modelName)
   }
 
+  private async abeInstructionFor(provider: TwinnyProvider): Promise<string> {
+    const policy = await this.abePolicyFor(provider)
+    if (!policy.enabled) return ""
+    let config = this.config.get<AbeProviderModelConfig>("experimentalAbeProviders", {})
+    const root = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (root) {
+      try {
+        const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
+        const fileConfig = JSON.parse(raw) as AbeProviderModelConfig
+        config = { ...config, ...fileConfig, providers: { ...config?.providers, ...fileConfig?.providers }, models: { ...config?.models, ...fileConfig?.models } }
+      } catch {
+        // Missing or malformed project description files leave settings intact.
+      }
+    }
+    const fallback = abeEncodingInstructions(policy)
+    return resolveAbeEncodingDescription(config, provider.provider, provider.modelName, policy.preferred, fallback)
+  }
+
   /**
    * The provider's client with the workspace's tools: reading and
    * searching (by meaning too, when there is an index), what the language
@@ -3043,7 +3061,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      model: provider.modelName,
       abe: await this.abePolicyFor(provider),
+      abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
@@ -3304,7 +3324,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      model: provider.modelName,
       abe: await this.abePolicyFor(provider),
+      abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),

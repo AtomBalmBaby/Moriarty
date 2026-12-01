@@ -1,4 +1,9 @@
-export type AbeProfile = "square" | "angle" | "corner" | "guillemet"
+export type AbeProfile =
+  | "square" | "angle" | "corner" | "guillemet"
+  | "jrs-square" | "jrs-angle" | "jrs-corner" | "jrs-guillemet"
+  | "abe-single-angle" | "abe-white-curly" | "abe-white-paren" | "abe-image"
+  | "abe-binding" | "abe-black-tortoise" | "abe-lenticular" | "abe-cjk-square"
+  | "abe-ceiling" | "abe-floor" | "abe-white-tortoise" | "abe-flat-paren"
 
 export interface AbePolicy {
   enabled: boolean
@@ -25,7 +30,23 @@ export const ABE_PAIRS: Readonly<Record<AbeProfile, readonly [string, string]>> 
   square: ["⟦", "⟧"],
   angle: ["⟪", "⟫"],
   corner: ["「", "」"],
-  guillemet: ["«", "»"]
+  guillemet: ["«", "»"],
+  "jrs-square": ["⟦", "⟧"],
+  "jrs-angle": ["⟪", "⟫"],
+  "jrs-corner": ["「", "」"],
+  "jrs-guillemet": ["«", "»"],
+  "abe-single-angle": ["⟨", "⟩"],
+  "abe-white-curly": ["⦃", "⦄"],
+  "abe-white-paren": ["⦅", "⦆"],
+  "abe-image": ["⦇", "⦈"],
+  "abe-binding": ["⦉", "⦊"],
+  "abe-black-tortoise": ["⦗", "⦘"],
+  "abe-lenticular": ["【", "】"],
+  "abe-cjk-square": ["〚", "〛"],
+  "abe-ceiling": ["⌈", "⌉"],
+  "abe-floor": ["⌊", "⌋"],
+  "abe-white-tortoise": ["⟬", "⟭"],
+  "abe-flat-paren": ["⟮", "⟯"]
 }
 
 export const DEFAULT_ABE_POLICY: AbePolicy = {
@@ -54,10 +75,12 @@ export const resolveAbePolicy = (
   const modelConfig = providerConfig?.models?.[model]
   const globalModelConfig = config?.models?.[model]
   const selected = modelConfig ?? globalModelConfig ?? providerConfig ?? base
+  const preferred = selected.preferred ?? base.preferred
+  const accepted = abeProfiles(selected.accepted ?? base.accepted)
   return {
     enabled: selected.enabled ?? base.enabled,
-    preferred: selected.preferred ?? base.preferred,
-    accepted: abeProfiles(selected.accepted ?? base.accepted)
+    preferred,
+    accepted: accepted.includes(preferred) ? accepted : [preferred, ...accepted]
   }
 }
 
@@ -77,15 +100,36 @@ export const resolveAbeEncodingDescription = (
     ?? fallback
 }
 
+export const abeEncodingInstructions = (
+  policy: AbePolicy,
+  profileOverride?: string
+): string => {
+  if (!policy.enabled) return ""
+  if (profileOverride?.trim()) return profileOverride.trim()
+  const pair = ABE_PAIRS[policy.preferred]
+  const accepted = policy.accepted.map((profile) => `${profile}:${ABE_PAIRS[profile][0]}${ABE_PAIRS[profile][1]}`).join(", ")
+  return [
+    "When Atom Balm Escape (ABE) is enabled, string values in tool arguments may use the selected literal delimiters or ordinary JSON escaping.",
+    `Preferred profile: ${policy.preferred} (${pair[0]}...${pair[1]}). Accepted profiles: ${accepted}.`,
+    `Example: {"path":"src/example.ts","content":${pair[0]}const s = "hello";\nconst re = /\\\\d+/;\n${pair[1]}}`,
+    "Keep all quote, backslash, whitespace and newline characters inside the literal exactly. On a closing-delimiter collision, use ordinary JSON escaping instead."
+  ].join("\n")
+}
+
 export const abeProfiles = (accepted?: readonly AbeProfile[]): AbeProfile[] => {
-  const valid = new Set<AbeProfile>(["square", "angle", "corner", "guillemet"])
+  const valid = new Set<AbeProfile>(Object.keys(ABE_PAIRS) as AbeProfile[])
   const result = [...new Set(accepted ?? [])].filter((profile): profile is AbeProfile => valid.has(profile))
   return result.length ? result : ["square"]
 }
 
 export const encodeAbeString = (value: string, policy: AbePolicy = DEFAULT_ABE_POLICY): string => {
+  if (!policy.enabled) return JSON.stringify(value)
   validateUnicode(value)
-  for (const profile of [policy.preferred, ...abeProfiles(policy.accepted)]) {
+  const accepted = abeProfiles(policy.accepted)
+  const profiles = accepted.includes(policy.preferred)
+    ? [policy.preferred, ...accepted.filter((profile) => profile !== policy.preferred)]
+    : accepted
+  for (const profile of profiles) {
     const pair = ABE_PAIRS[profile]
     if (!pair) continue
     if (!value.includes(pair[1])) return pair[0] + value + pair[1]
@@ -199,6 +243,8 @@ export const parseAbeDocument = (source: string, policy: AbePolicy = DEFAULT_ABE
   let i = 0
   let out = ""
   let seenAbe = false
+  let seenJsonStringValue = false
+  const encounteredProfiles = new Set<AbeProfile>()
   const ws = " \t\r\n"
   const fail = (kind: AbeParseFailure["kind"], message: string, character = i): AbeParseFailure => ({ kind, error: `${message} at character ${character}`, character })
 
@@ -237,6 +283,7 @@ export const parseAbeDocument = (source: string, policy: AbePolicy = DEFAULT_ABE
     const char = source[i]
     if (char === "\"") {
       const quoted = takeQuoted()
+      seenJsonStringValue = true
       return quoted.failure
     }
     if (opens.has(char)) {
@@ -252,6 +299,9 @@ export const parseAbeDocument = (source: string, policy: AbePolicy = DEFAULT_ABE
       out += JSON.stringify(payload)
       i = end + close.length
       seenAbe = true
+      encounteredProfiles.add(
+        [...profiles].find((profile) => ABE_PAIRS[profile][0] === char) ?? profiles[0]
+      )
       return
     }
     if (char === "{") {
@@ -316,8 +366,10 @@ export const parseAbeDocument = (source: string, policy: AbePolicy = DEFAULT_ABE
     const parsed = JSON.parse(out)
     const duplicates = duplicateKeys(out)
     if (duplicates.length) return { kind: "duplicate_key", error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
-    const mixed = seenAbe && out !== source
-    return { value: parsed, normalized: out, encoding: seenAbe ? (mixed ? "mixed" : "abe") : "json", profiles: seenAbe ? profiles : [] }
+    const encoding = seenAbe
+      ? seenJsonStringValue ? "mixed" : "abe"
+      : "json"
+    return { value: parsed, normalized: out, encoding, profiles: [...encounteredProfiles] }
   } catch (error) {
     return { kind: "malformed_json", error: error instanceof Error ? error.message : "malformed normalized JSON" }
   }
