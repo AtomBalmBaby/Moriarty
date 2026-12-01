@@ -33,6 +33,8 @@
 | Capture helper sibling cleanup | nonzero/signal/active/deadline sibling cleanup verification | Passing |
 | Foreground cancellation reuse | explicit cancel and timeout foreground READY-boundary reuse tests | Passing |
 | Reuse boundary notification completeness | READY/DONE ordering, missing notifications, shell exit and deadline cases | Passing |
+| Process identity cleanup verification | `/proc` start-ticks and zombie-state verification for owned descendants/root; SIGTERM-ignore foreground/background and close cases | Passing |
+| Close cleanup settlement | close verifies descendants/root before lost settlement and reports cleanupState verified/unresolved accurately | Passing |
 
 ## Known Limits
 
@@ -41,3 +43,5 @@
 - PTY/TTY behavior is not modeled.
 - Evidence persistence and notification delivery belong to Workstream B.
 - Host/proc process identity verification is Linux `/proc` start-ticks based.
+- Cleanup verification covers descendants discoverable under the persistent-shell process at cancellation/close time; reparented descendants or descendants that escape their process group may be outside Linux `/proc` ownership discovery.
+- `/proc` access failure or PID identity changes are reported unresolved or conservatively resolved only when the owned identity is gone or replaced, never as proof from signal delivery alone.

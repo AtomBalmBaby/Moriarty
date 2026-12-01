@@ -54,6 +54,19 @@ function fixtures(cwd: string) {
   return { scope, authorization }
 }
 
+function readLinuxProcessStartTicks(pid: number): number | undefined {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+    const close = stat.lastIndexOf(")")
+    if (close < 0) return undefined
+    const fields = stat.slice(close + 2).trim().split(/\s+/)
+    const ticks = Number(fields[19])
+    return Number.isFinite(ticks) ? ticks : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function barrier(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void
   const promise = new Promise<void>(done => { resolve = done })
@@ -202,6 +215,35 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
   }
 })
 
+test("close verifies foreground and shell cleanup before reporting lost", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-close-cleanup-"))
+  const transport = new LinuxPersistentShellTransport("session-close-cleanup" as never, cwd, undefined)
+  const started = barrier()
+  try {
+    const original = transport.dispatch({
+      executionId: "execution-close-cleanup" as never,
+      sessionId: "session-close-cleanup" as never,
+      command: "printf close-start; sleep 30",
+      cwd,
+      stdoutFile: path.join(cwd, "close.out"),
+      stderrFile: path.join(cwd, "close.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024,
+      onOutput: (_stream, bytes) => {
+        if (Buffer.from(bytes).toString().includes("close-start")) started.resolve()
+      }
+    })
+    await started.promise
+    await transport.close()
+    const completion = await original
+    assert.equal(completion.terminationReason, "lost")
+    assert.equal(completion.cleanupState, "verified")
+    assert.equal(completion.reuseEstablished, false)
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("explicit foreground cancellation reaches READY boundary and reuses shell state", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-cancel-"))
   const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-cancel-other-"))
@@ -248,6 +290,93 @@ test("explicit foreground cancellation reaches READY boundary and reuses shell s
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
     fs.rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test("foreground descendant ignoring SIGTERM is identity-verified terminated", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ignore-term-foreground-"))
+  const transport = new LinuxPersistentShellTransport("session-ignore-term-foreground" as never, cwd, undefined)
+  const started = barrier()
+  let descendantPid = 0
+  try {
+    const original = transport.dispatch({
+      executionId: "execution-ignore-term-foreground" as never,
+      sessionId: "session-ignore-term-foreground" as never,
+      command: `python3 -c 'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print("ignore-start "+str(os.getpid()),flush=True); time.sleep(30)'`,
+      cwd,
+      stdoutFile: path.join(cwd, "ignore.out"),
+      stderrFile: path.join(cwd, "ignore.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024,
+      onOutput: (_stream, bytes) => {
+        const text = Buffer.from(bytes).toString()
+        const match = text.match(/ignore-start (\d+)/)
+        if (match) {
+          descendantPid = Number(match[1])
+          started.resolve()
+        }
+      }
+    })
+    await started.promise
+    const startBefore = readLinuxProcessStartTicks(descendantPid)
+    assert.ok(startBefore)
+    const cancelled = await transport.cancelActive("cancel")
+    assert.equal(cancelled.terminationReason, "cancel")
+    assert.equal(cancelled.cleanupState, "verified")
+    const startAfter = readLinuxProcessStartTicks(descendantPid)
+    assert.ok(startAfter !== startBefore)
+    await original
+    const reused = await transport.dispatch({
+      executionId: "execution-ignore-term-reuse" as never,
+      sessionId: "session-ignore-term-foreground" as never,
+      command: "printf reused",
+      cwd,
+      stdoutFile: path.join(cwd, "ignore-reuse.out"),
+      stderrFile: path.join(cwd, "ignore-reuse.err"),
+      timeoutMs: 3000,
+      maxBytes: 1024
+    })
+    assert.equal(reused.terminationReason, "exit")
+    assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), "reused")
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("background descendant ignoring SIGTERM is identity-verified by close", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ignore-term-background-"))
+  const transport = new LinuxPersistentShellTransport("session-ignore-term-background" as never, cwd, undefined)
+  const started = barrier()
+  let descendantPid = 0
+  try {
+    void transport.dispatch({
+      executionId: "execution-ignore-term-background" as never,
+      sessionId: "session-ignore-term-background" as never,
+      command: `python3 -c 'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print("background-ignore-start "+str(os.getpid()),flush=True); time.sleep(30)' &`,
+      cwd,
+      stdoutFile: path.join(cwd, "background-ignore.out"),
+      stderrFile: path.join(cwd, "background-ignore.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024,
+      onOutput: (_stream, bytes) => {
+        const text = Buffer.from(bytes).toString()
+        const match = text.match(/background-ignore-start (\d+)/)
+        if (match) {
+          descendantPid = Number(match[1])
+          started.resolve()
+        }
+      }
+    })
+    await started.promise
+    const startBefore = readLinuxProcessStartTicks(descendantPid)
+    assert.ok(startBefore)
+    await transport.close()
+    const startAfter = readLinuxProcessStartTicks(descendantPid)
+    assert.ok(startAfter !== startBefore)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 

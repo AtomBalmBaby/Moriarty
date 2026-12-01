@@ -406,6 +406,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       for (const pid of pids) {
         const expected = this.ownedProcessStartTicks.get(pid)
         const current = this.readProcessStartTicks(pid)
+        const state = this.readProcessState(pid)
+        if (state === "Z") continue
         if (current !== undefined && expected === current) unresolved = true
       }
       if (!unresolved) return
@@ -498,6 +500,8 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     for (const pid of descendants) {
       const start = this.ownedProcessStartTicks.get(pid)
       const current = this.readProcessStartTicks(pid)
+      const state = this.readProcessState(pid)
+      if (state === "Z") continue
       if (start !== undefined && current === start) return "unresolved"
     }
     return "verified"
@@ -511,6 +515,18 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       const fields = stat.slice(close + 2).trim().split(/\s+/)
       const ticks = Number(fields[19])
       return Number.isFinite(ticks) ? ticks : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private readProcessState(pid: number): string | undefined {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+      const close = stat.lastIndexOf(")")
+      if (close < 0) return undefined
+      const fields = stat.slice(close + 2).trim().split(/\s+/)
+      return fields[0]
     } catch {
       return undefined
     }
@@ -576,15 +592,28 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
       clearTimeout(pending.timeout)
       if (pending.settlementPromise) {
         await pending.settlementPromise
+        try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+        await this.waitForOwnedProcesses([this.pid], 500)
       } else {
-        pending.cleanupState = "unresolved"
-        pending.resolveReuseBoundary(false)
-        await this.authoritativeSettle(pending, this.readLostCompletion(pending.request))
+        await this.beginSettlement(pending, async () => {
+          pending.resolveReuseBoundary(false)
+          const descendantCleanup = await this.killOwnedDescendants()
+          try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+          await this.waitForOwnedProcesses([this.pid], 500)
+          const rootCurrent = this.readProcessStartTicks(this.pid)
+          const rootState = this.readProcessState(this.pid)
+          const rootExpected = this.ownedProcessStartTicks.get(this.pid)
+          const rootVerified = rootState === "Z" || rootCurrent === undefined ||
+            rootExpected !== undefined && rootCurrent !== rootExpected
+          pending.cleanupState = descendantCleanup === "verified" && rootVerified ? "verified" : "unresolved"
+          return this.readLostCompletion(pending.request)
+        })
       }
+    } else {
+      await this.killOwnedDescendants()
+      try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
+      await this.waitForOwnedProcesses([this.pid], 500)
     }
-    await this.killOwnedDescendants()
-    try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
-    await this.waitForOwnedProcesses([this.pid], 500)
   }
 
   isClosed(): boolean {
