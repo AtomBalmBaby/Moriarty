@@ -327,6 +327,61 @@ test("committing a newly created file preserves an existing staged deletion in t
   })
 })
 
+test("unrelated staged content is preserved when an agent commits a modification", async () => {
+  await withProject({ "agent.ts": "agent original\n", "user.ts": "user original\n" }, async ({ repo, service, note, approve }) => {
+    fs.writeFileSync(path.join(repo, "user.ts"), "user staged\n")
+    git(repo, ["add", "--", "user.ts"])
+    fs.writeFileSync(path.join(repo, "agent.ts"), "agent committed\n")
+    note("agent.ts", contentDigest("agent original\n"), contentDigest("agent committed\n"))
+
+    const call = { paths: ["agent.ts"], message: "commit only the agent modification" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-modification-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-modification-2" })
+
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation succeeded/)
+    assert.equal(git(repo, ["show", "HEAD:agent.ts"]), "agent committed\n")
+    assert.equal(git(repo, ["show", "HEAD:user.ts"]), "user original\n")
+    assert.equal(git(repo, ["show", ":agent.ts"]), "agent committed\n")
+    assert.equal(git(repo, ["show", ":user.ts"]), "user staged\n")
+    assert.equal(fs.readFileSync(path.join(repo, "agent.ts"), "utf8"), "agent committed\n")
+    assert.equal(fs.readFileSync(path.join(repo, "user.ts"), "utf8"), "user staged\n")
+    assert.equal(git(repo, ["diff", "--cached", "--numstat", "--", "agent.ts", "user.ts"]), "1\t1\tuser.ts\n")
+    assert.equal(git(repo, ["diff", "--numstat"]), "")
+  })
+})
+
+test("unrelated staged content is preserved when an agent commits a deletion", async () => {
+  await withProject({ "agent.ts": "agent file\n", "user.ts": "user original\n" }, async ({ repo, service, index, approve }) => {
+    fs.writeFileSync(path.join(repo, "user.ts"), "user staged\n")
+    git(repo, ["add", "--", "user.ts"])
+    fs.rmSync(path.join(repo, "agent.ts"))
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: "agent.ts",
+      provenance: "native_edit",
+      preDigest: contentDigest("agent file\n"),
+      postDigest: ABSENT_STATE_DIGEST
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+
+    const call = { paths: ["agent.ts"], message: "commit only the agent deletion" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-deletion-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-deletion-2" })
+
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.match((committed as { basis?: string }).basis ?? "", /real index reconciliation succeeded/)
+    assert.equal(git(repo, ["ls-tree", "-r", "--name-only", "HEAD", "--", "agent.ts"]), "")
+    assert.equal(git(repo, ["ls-files", "-s", "--", "agent.ts"]), "")
+    assert.equal(git(repo, ["show", "HEAD:user.ts"]), "user original\n")
+    assert.equal(git(repo, ["show", ":user.ts"]), "user staged\n")
+    assert.equal(fs.existsSync(path.join(repo, "agent.ts")), false)
+    assert.equal(fs.readFileSync(path.join(repo, "user.ts"), "utf8"), "user staged\n")
+    assert.equal(git(repo, ["diff", "--cached", "--numstat", "--", "agent.ts", "user.ts"]), "1\t1\tuser.ts\n")
+    assert.equal(git(repo, ["diff", "--numstat"]), "")
+  })
+})
+
 test("successful commit reconciliation removes a committed deletion from the real index", async () => {
   await withProject({ "deleted.ts": "delete me\n" }, async ({ repo, service, index, approve }) => {
     fs.rmSync(path.join(repo, "deleted.ts"))
