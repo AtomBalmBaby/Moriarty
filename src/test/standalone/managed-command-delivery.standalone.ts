@@ -177,6 +177,15 @@ test("a dispatch that did not reach the model leaves the event unacknowledged an
   assert.equal((await store.pending(scope)).length, 1, "replay does not enqueue a second envelope")
 })
 
+test("closed conversation replay does not resurrect expired events", async () => {
+  const { store, delivery } = harness()
+  await delivery.lifecycle(scope, "active")
+  const envelope = await delivery.notify(event("exited", 15), ready(true))
+  await delivery.lifecycle(scope, "closed")
+  assert.equal((await store.get(scope, envelope.eventId))?.state, "expired")
+  assert.deepEqual(await delivery.replay(scope), [])
+})
+
 test("acknowledgement is recorded per event, not for a whole provider request", async () => {
   const { store, delivery } = harness()
   await delivery.lifecycle(scope, "active")

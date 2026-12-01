@@ -141,3 +141,16 @@ contract only), and `node scripts/build.mjs` completes.
 
 The full standalone gate for this resume: `moriarty-2026-12-01T15-16-56-618Z-97072249`, 1530 passing,
 15 failing — the same 15 failures Workstream A recorded as outside its own files, none in workstream B.
+
+## Independent acceptance corrections (2026-12-01)
+
+- Evidence adapter repeated finalization now settles once and returns the original stored outcome.
+- Invalid chunks are not inserted into duplicate-sequence suppression before validation.
+- Finalization passes the authoritative engine capture measurement to storage, preserving partial capture completeness.
+- Result range reads map coverage offsets through the retained buffer rather than treating original offsets as retained-buffer offsets.
+- Closed-conversation replay excludes expired events.
+- Policy path normalization rejects parent traversal outside roots and does not claim native equivalence for multi-target cat/grep operations.
+
+The independent owned Workstream B suites pass: evidence 18/18, results 9/9, policy 12/12, config 7/7,
+delivery 15/15. The complete standalone gate is 1534 passing and 17 failing; the 17 failures remain outside
+the Workstream B owned files and are not repaired here.

@@ -134,7 +134,7 @@ export class CompletedDelivery implements HostEventDeliveryAdapter {
   /** Replay uses the original event and delivery IDs and never enqueues a second envelope. */
   async replay(scope: ManagedCommandScope): Promise<HostEventEnvelope[]> {
     const pending = await this.ports.store.pending(scope)
-    return pending.filter((envelope) => envelope.state !== "acknowledged")
+    return pending.filter((envelope) => ["queued", "offered", "delivered"].includes(envelope.state))
   }
 
   /** Lifecycle changes what may be delivered, not what is remembered. */

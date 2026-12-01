@@ -255,6 +255,59 @@ test("retention reported as evicted comes from the store's fact, not from the ad
   assert.ok(record?.evidenceRefs.some((ref) => ref.kind === "stdout"), "the content the store still names is referenced")
 })
 
+test("repeated finalization settles once and returns the original evidence record", async () => {
+  const base = memoryEvidenceWriter()
+  let settleCalls = 0
+  const writer: CommandEvidenceWriter = {
+    mode: "per_event",
+    pending: base.pending,
+    event: base.event,
+    settle: async (captured, scope) => { settleCalls += 1; return base.settle(captured, scope) },
+    read: base.read
+  }
+  const adapter = new CommandEvidenceAdapter({ writer })
+  await adapter.recordStarted(execution("npm test"))
+  const input = { ...execution("npm test"), state: "exited" as const, exitCode: 0 }
+  const first = await adapter.finalize("exec-1" as ExecutionId, {
+    execution: input,
+    evidenceRefs: [],
+    capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" },
+    capturedComplete: "not_captured"
+  })
+  const second = await adapter.finalize("exec-1" as ExecutionId, {
+    execution: input,
+    evidenceRefs: [],
+    capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" },
+    capturedComplete: "not_captured"
+  })
+  assert.equal(settleCalls, 1)
+  assert.equal(first.outcomeId, second.outcomeId)
+})
+
+test("an invalid chunk does not poison a later valid chunk with the same sequence", async () => {
+  const writer = memoryEvidenceWriter()
+  const adapter = new CommandEvidenceAdapter({ writer })
+  await adapter.recordStarted(execution("npm test"))
+  await adapter.appendChunk("exec-1" as ExecutionId, { ...chunk("stdout", 1, Buffer.from("hello"), 0), byteLength: 99 })
+  await adapter.appendChunk("exec-1" as ExecutionId, chunk("stdout", 1, Buffer.from("hello"), 0))
+  const record = await adapter.retrieve("exec-1" as ExecutionId)
+  assert.equal(record?.streams.find((stream) => stream.stream === "stdout")?.storedBytes, 5)
+})
+
+test("partial capture remains partial in the store projection", async () => {
+  const writer = memoryEvidenceWriter()
+  const adapter = new CommandEvidenceAdapter({ writer })
+  await adapter.recordStarted(execution("npm test"))
+  await adapter.appendChunk("exec-1" as ExecutionId, chunk("stdout", 1, Buffer.from("hello"), 0))
+  const record = await adapter.finalize("exec-1" as ExecutionId, {
+    execution: { ...execution("npm test"), state: "exited", exitCode: 0 },
+    evidenceRefs: [],
+    capture: { originalBytes: 10, capturedBytes: 5, storedBytes: 5, redaction: "none", encoding: "utf8" },
+    capturedComplete: "partial"
+  })
+  assert.equal(record.streams.find((stream) => stream.stream === "stdout")?.capturedComplete, "partial")
+})
+
 test("a chunk whose own byte length does not match what it carries is refused", async () => {
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })

@@ -13,6 +13,7 @@
  * pattern is only reported when the parsed structure says so.
  */
 import type { CommandPolicyDecision, ExecutionId, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope, NativeToolPreference } from "../../common/managed-command-contract"
+import { posix as pathPosix } from "node:path"
 
 /** What the policy recognized, as a name and what it was seen on. */
 export interface PolicyPattern {
@@ -136,15 +137,18 @@ export const parseSimpleCommands = (command: string): ShellParse => {
 
 const resolvePath = (path: string, roots: string[]): string => {
   const clean = path.replace(/^['"]|['"]$/g, "")
-  if (clean.startsWith("/")) return clean
+  if (clean.startsWith("/")) return pathPosix.normalize(clean)
   // A relative path is only resolved when exactly one root could be meant.
-  return roots.length === 1 ? `${roots[0]}/${clean}` : clean
+  return roots.length === 1 ? pathPosix.normalize(`${roots[0]}/${clean}`) : clean
 }
 
 const insideRoots = (path: string, roots: string[]): boolean => {
   if (path.startsWith("~") || path.startsWith("$")) return false
-  const clean = resolvePath(path, roots)
-  return roots.some((root) => clean === root || clean.startsWith(`${root}/`))
+  const clean = pathPosix.normalize(resolvePath(path, roots))
+  return roots.some((root) => {
+    const normalizedRoot = pathPosix.normalize(root)
+    return clean === normalizedRoot || clean.startsWith(`${normalizedRoot.replace(/\/$/, "")}/`)
+  })
 }
 
 /** A `sed -n 'a,bp' file` script that only prints a range: nothing else it can do. */
@@ -256,8 +260,8 @@ export class CommandPolicy {
       // A flag that changes what the shell sees, or a target outside the roots, is not equivalent.
       if (flags.some((flag) => flag.includes("stdin") || flag === "-")) return undefined
       const targets = rest.slice(1)
-      if (targets.length === 0 || !targets.every((target) => insideRoots(target, this.ports.roots))) return undefined
-      return { id: "native_search", tool: "grep", args: { pattern: rest[0], path: targets.map((target) => resolvePath(target, this.ports.roots)).join(" ") }, detail: `${command.program} searching files the native search already covers` }
+      if (targets.length !== 1 || !insideRoots(targets[0], this.ports.roots)) return undefined
+      return { id: "native_search", tool: "grep", args: { pattern: rest[0], path: resolvePath(targets[0], this.ports.roots) }, detail: `${command.program} searching files the native search already covers` }
     }
 
     if (!READ_PROGRAMS.has(command.program) || !this.ports.enabledTools.has("read_file")) return undefined
@@ -266,7 +270,10 @@ export class CommandPolicy {
     // For sed the first value is the script and the last is the file; for the others every value is a path.
     const path = resolvePath(values[values.length - 1], this.ports.roots)
     if (!insideRoots(path, this.ports.roots)) return undefined
-    if (command.program === "cat") return { id: "native_read", tool: "read_file", args: { path }, detail: "cat reading a whole file the native reader already covers" }
+    if (command.program === "cat") {
+      if (values.length !== 1) return undefined
+      return { id: "native_read", tool: "read_file", args: { path }, detail: "cat reading a whole file the native reader already covers" }
+    }
     if (command.program === "sed") {
       if (values.length !== 2) return undefined
       const range = printOnlyScript(values[0])
@@ -274,6 +281,7 @@ export class CommandPolicy {
       return { id: "native_read", tool: "read_file", args: { path, start_line: range.startLine, end_line: range.endLine }, detail: "sed printing a line range the native reader already covers" }
     }
     if (command.program === "head" || command.program === "tail") {
+      if (values.length !== 1) return undefined
       const count = Number((command.words.find((word) => /^-\d+$/.test(word)) ?? "").replace(/[^0-9]/g, ""))
       if (!Number.isInteger(count) || count <= 0) return undefined
       const args: Record<string, unknown> = { path }

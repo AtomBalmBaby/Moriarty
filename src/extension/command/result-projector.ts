@@ -146,10 +146,22 @@ export class CommandResultProjector {
     if (!view) return { executionId: record.executionId, stream, request, coverage: [], text: "", truncated: false, state: "missing", reason: `the store has no ${stream} record for this execution` }
     const bytes = await this.ports.retained(record.executionId, stream)
     if (!bytes || bytes.length === 0) return { executionId: record.executionId, stream, request, coverage: view.coverage, text: "", truncated: false, state: "missing", reason: `the ${stream} bytes arrived but nothing was retained (${view.gapReason ?? "no stored copy"})` }
-    const served = view.coverage
-      .filter((range) => range.toByte > startByte && range.fromByte < endByte)
-      .map((range) => ({ fromByte: Math.max(range.fromByte, startByte), toByte: Math.min(range.toByte, endByte) }))
-    const text = served.map((range) => bytes.subarray(range.fromByte, range.toByte).toString("utf8")).join("")
+    const served: { fromByte: number; toByte: number }[] = []
+    const parts: string[] = []
+    let retainedOffset = 0
+    for (const range of view.coverage) {
+      const rangeLength = range.toByte - range.fromByte
+      const overlapFrom = Math.max(range.fromByte, startByte)
+      const overlapTo = Math.min(range.toByte, endByte)
+      if (overlapTo > overlapFrom) {
+        const bufferFrom = retainedOffset + (overlapFrom - range.fromByte)
+        const bufferTo = bufferFrom + (overlapTo - overlapFrom)
+        served.push({ fromByte: overlapFrom, toByte: overlapTo })
+        parts.push(bytes.subarray(bufferFrom, bufferTo).toString("utf8"))
+      }
+      retainedOffset += rangeLength
+    }
+    const text = parts.join("")
     const servedBytes = served.reduce((sum, range) => sum + (range.toByte - range.fromByte), 0)
     return {
       executionId: record.executionId,

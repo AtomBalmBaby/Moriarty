@@ -138,6 +138,24 @@ test("a stream the store did not retain is reported as missing, not as empty out
   assert.deepEqual(read.coverage, [], "no retained range can be served")
 })
 
+test("a retained middle coverage range is sliced from the retained buffer, not original offsets", async () => {
+  const writer = memoryEvidenceWriter()
+  const adapter = new CommandEvidenceAdapter({ writer })
+  const input: EngineExecutionRecord = {
+    executionId: EXECUTION, invocationId: INVOCATION, sessionId: SESSION, scope, command: "npm test", cwd: ROOT, captureMode: "pipes",
+    startedAt: "2026-11-30T00:00:00.000Z", state: "exited", exitCode: 0, capturedComplete: "complete", capturedBytes: { stdout: 10, stderr: 0, terminal: 0 }
+  }
+  await adapter.recordStarted(input)
+  await adapter.appendChunk(EXECUTION, { executionId: EXECUTION, sessionId: SESSION, stream: "stdout", sequence: 1, byteOffset: 0, byteLength: 3, bytes: Buffer.from("xyz"), receivedAt: "2026-11-30T00:00:01.000Z" })
+  const record = await adapter.finalize(EXECUTION, {
+    execution: input, evidenceRefs: [], capture: { originalBytes: 10, capturedBytes: 3, storedBytes: 3, redaction: "none", encoding: "utf8" }, capturedComplete: "partial"
+  })
+  record.streams = record.streams.map((stream) => stream.stream === "stdout" ? { ...stream, coverage: [{ fromByte: 5, toByte: 8 }], storedBytes: 3 } : stream)
+  const read = await projectorFor(writer, INVOCATION).readRange(record, "stdout", 5, 8)
+  assert.equal(read.text, "xyz")
+  assert.equal(read.state, "retained")
+})
+
 test("reading a range from a partially retained stream reports what was served, not what was asked for", async () => {
   const writer = memoryEvidenceWriter({ policy: { maxProjectBytes: 100, maxBlobBytes: 3, evictionOrder: "oldest_first", redactionMode: "presentation_only", enabled: true } })
   const adapter = new CommandEvidenceAdapter({ writer })

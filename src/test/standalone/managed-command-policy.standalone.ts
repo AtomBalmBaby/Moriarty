@@ -112,6 +112,16 @@ test("the policy never rewrites the command it reports on", async () => {
   assert.equal(decision.command, given)
 })
 
+test("out-of-root parent traversal and multi-target reads are not falsely equivocated", async () => {
+  const parent = await policyFor("enforce").evaluate(request("cd .. && ls"))
+  assert.equal(parent.disposition, "soft_refuse")
+  assert.ok(parent.patterns.some((pattern) => pattern.id === "cd_outside_roots"))
+  const catMultiple = await policyFor("enforce").evaluate(request("cat src/a.ts src/b.ts"))
+  assert.equal(catMultiple.disposition, "allow")
+  const grepMultiple = await policyFor("enforce").evaluate(request("grep foo src/a.ts src/b.ts"))
+  assert.equal(grepMultiple.disposition, "allow")
+})
+
 test("a repeated call is answered from retained evidence rather than by running it again", async () => {
   const ports = { config: { ...DEFAULTS, nativeToolPreference: "enforce" as const }, enabledTools: new Set(["read_file", "grep"]), roots: [ROOT], priorExecution: (command: string) => command === "npm test" ? ("exec-1" as ExecutionId) : undefined }
   const decision = await new CommandPolicy(ports).evaluate(request("npm test"))

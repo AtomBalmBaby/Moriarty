@@ -134,6 +134,7 @@ interface Tracking {
   failures: EvidenceFailure[]
   ownershipObservationIds: ObservationId[]
   finalized: boolean
+  finalizedOutcome?: StoredOutcome
 }
 
 export interface CommandEvidenceOptions {
@@ -194,7 +195,6 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
       stream: chunk.stream, byteStart: chunk.byteOffset, byteEnd: chunk.byteOffset + chunk.byteLength, bytes: Buffer.from(chunk.bytes)
     }
     if (tracked.seenKeys.has(keyOf(event))) return undefined
-    tracked.seenKeys.add(keyOf(event))
     if (!Number.isInteger(chunk.byteLength) || chunk.byteLength < 0 || chunk.bytes.length !== chunk.byteLength)
       return this.reportFailure(executionId, { stage: "append_chunk", reason: `the chunk declares ${chunk.byteLength} bytes but carries ${chunk.bytes.length}`, retryable: false })
     const view = this.view(tracked, chunk.stream)
@@ -209,8 +209,15 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     const written = { seq: chunk.sequence, byteStart: chunk.byteOffset, byteEnd: chunk.byteOffset + chunk.byteLength, at: chunk.receivedAt, bytes: Buffer.from(chunk.bytes) }
     view.chunks.push(written)
     tracked.events.push(event)
+    tracked.seenKeys.add(keyOf(event))
     // A binding that cannot append per event keeps the ordered bytes until finalization; nothing is written twice.
-    if (this.writer.mode === "per_event") await this.writer.event(event, this.measured(tracked, tracked.state, true), this.storeScope(tracked.scope))
+    if (this.writer.mode === "per_event") {
+      try {
+        await this.writer.event(event, this.measured(tracked, tracked.state, true), this.storeScope(tracked.scope))
+      } catch (error) {
+        await this.reportFailure(executionId, { stage: "append_chunk", reason: error instanceof Error ? error.message : String(error), retryable: true })
+      }
+    }
     return undefined
   }
 
@@ -245,7 +252,13 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     if (event.exitCode === undefined && event.signal === undefined && event.terminationReason === undefined && tracked.streams.size > 0 && event.type === "exited")
       this.reportFailure(event.executionId, { stage: "record_lifecycle", reason: "an exited event carries no exit code, signal or termination reason; it is recorded as the state it is, never as success", retryable: false })
     if (event.chunk) return this.appendChunk(event.executionId, event.chunk)
-    if (this.writer.mode === "per_event") await this.writer.event(recorded, this.measured(tracked, tracked.state, true), this.storeScope(tracked.scope))
+    if (this.writer.mode === "per_event") {
+      try {
+        await this.writer.event(recorded, this.measured(tracked, tracked.state, true), this.storeScope(tracked.scope))
+      } catch (error) {
+        await this.reportFailure(event.executionId, { stage: "record_lifecycle", reason: error instanceof Error ? error.message : String(error), retryable: true })
+      }
+    }
     return undefined
   }
 
@@ -286,6 +299,7 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }): Promise<CommandEvidenceRecord> {
     const tracked = this.tracked.get(executionId)
     if (!tracked) throw new Error(`cannot finalize ${executionId}: the adapter never recorded its invocation`)
+    if (tracked.finalized) return this.recordFrom(tracked, tracked.finalizedOutcome)
     const scope = this.storeScope(tracked.scope)
     // A terminal state comes from the engine's own event; an unknown state is never rewritten as success.
     tracked.state = final.execution.state
@@ -295,7 +309,9 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     if (final.execution.terminationReason !== undefined) tracked.terminationReason = final.execution.terminationReason
     let settled: StoredOutcome | undefined
     try {
-      settled = await this.writer.settle(this.measured(tracked, tracked.state, tracked.launched), scope)
+      const measured = this.measured(tracked, tracked.state, tracked.launched)
+      measured.capture = final.capture
+      settled = await this.writer.settle(measured, scope)
     } catch (error) {
       const failure = { executionId, stage: "finalize" as const, reason: error instanceof Error ? error.message : String(error), retryable: true, at: this.now() }
       tracked.failures.push(failure)
@@ -303,6 +319,7 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     }
     if (!settled) throw new Error(`cannot finalize ${executionId}: the store returned no record`)
     tracked.finalized = true
+    tracked.finalizedOutcome = settled
     return this.recordFrom(tracked, settled)
   }
 

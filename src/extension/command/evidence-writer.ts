@@ -12,7 +12,7 @@
  */
 import { createHash } from "node:crypto"
 
-import type { CaptureMode, TerminationReason } from "../../common/types"
+import type { CaptureCompleteness, CaptureMode, TerminationReason } from "../../common/types"
 import { redactEvidence } from "../todos/evidence"
 import type { EvidenceStoragePolicy } from "../todos/evidence-config"
 import type { CaptureScope, EvidenceStream, ProjectEvidenceStore, StorageGapReason, StoredOutcome, StoredStreamState } from "../todos/evidence-store"
@@ -53,6 +53,7 @@ interface MemoryOutcome {
   signal?: string
   terminationReason?: string
   captureMode: string
+  capturedComplete: CaptureCompleteness
   gapReason?: StorageGapReason
   reason?: string
   startedAt: string
@@ -131,7 +132,7 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       encoding: encodingOf(entry.bytes),
       bytePreservation: entry.retained > 0 ? "lossless" : "excluded",
       redaction: entry.redaction,
-      capturedComplete: entry.arrived > 0 ? "complete" : "not_captured",
+      capturedComplete: entry.arrived > 0 ? outcome.capturedComplete : "not_captured",
       storageComplete: entry.arrived > 0 && entry.retained >= entry.arrived ? "complete" : entry.retained > 0 ? "partial" : "inaccessible",
       coverage: entry.coverage,
       chunks: entry.chunks
@@ -153,7 +154,7 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       executed: outcome.executed,
       pending: outcome.pending,
       captureMode: outcome.captureMode as CaptureMode,
-      capturedComplete: arrived > 0 ? "complete" : "not_captured",
+      capturedComplete: outcome.capturedComplete,
       storageComplete: retained > 0 && retained >= arrived ? "complete" : retained > 0 ? "partial" : "inaccessible",
       startedAt: outcome.startedAt,
       state: outcome.reason ? "storage_error" : outcome.pending ? "pending" : "recorded",
@@ -177,7 +178,12 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     const outcome: MemoryOutcome = {
       outcomeId: `outcome-${counter}`, observationId: `observation-${counter}`, projectId: scope.projectId,
       status: captured.status, executed: captured.executed, pending: PENDING_STATES.includes(captured.status),
-      captureMode: captured.captureMode, startedAt: captured.startedAt, streams: new Map()
+      captureMode: captured.captureMode,
+      capturedComplete: captured.capture
+        ? captured.capture.capturedBytes === 0 ? "not_captured"
+          : captured.capture.originalBytes > captured.capture.capturedBytes ? "partial" : "complete"
+        : "not_captured",
+      startedAt: captured.startedAt, streams: new Map()
     }
     outcomes.set(key, outcome)
     return outcome
@@ -208,6 +214,11 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       outcome.status = captured.executed ? captured.status : "refused"
       outcome.executed = captured.executed
       outcome.pending = false
+      outcome.capturedComplete = captured.capture.originalBytes === 0
+        ? "not_captured"
+        : captured.capture.capturedBytes < captured.capture.originalBytes
+          ? "partial"
+          : "complete"
       outcome.finishedAt = captured.finishedAt
       if (captured.exitCode !== undefined) outcome.exitCode = captured.exitCode
       if (captured.signal !== undefined) outcome.signal = captured.signal
@@ -225,7 +236,14 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
   return writer
 }
 
-type CaptureLike = { invocationId: string; status: string; executed: boolean; captureMode: string; startedAt: string }
+type CaptureLike = {
+  invocationId: string
+  status: string
+  executed: boolean
+  captureMode: string
+  startedAt: string
+  capture?: { originalBytes: number; capturedBytes: number }
+}
 
 /**
  * The binding to the project's own byte store, using only what it already exposes. It cannot write one
