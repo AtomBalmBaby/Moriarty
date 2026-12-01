@@ -371,6 +371,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
         cleanupState: pending.cleanupState,
         reuseEstablished: completion.reuseEstablished ?? pending.reuseEstablished
       }
+      this.cleanupCaptureFifos([pending.stdoutFifo, pending.stderrFifo])
       pending.resolve(finalCompletion)
       this.pending = undefined
       return finalCompletion
@@ -638,11 +639,12 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     }
   }
 
-  private cleanupCaptureFifos(): void {
-    for (const fifo of this.captureFifoPaths) {
+  private cleanupCaptureFifos(paths?: readonly string[]): void {
+    const selected = paths ?? [...this.captureFifoPaths]
+    for (const fifo of selected) {
       try { fs.unlinkSync(fifo) } catch { /* FIFO may already be removed */ }
+      this.captureFifoPaths.delete(fifo)
     }
-    this.captureFifoPaths.clear()
   }
 
   async reset(): Promise<void> {

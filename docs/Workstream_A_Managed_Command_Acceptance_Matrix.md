@@ -47,6 +47,7 @@
 | Unresolved close and reset cleanup | repeated close and reset unresolved cleanup retain failed-lifecycle ownership and capacity | Passing |
 | Retained unresolved cleanup obligations | repeated close re-verifies unresolved descendants/capture helpers; concurrent close shares one cleanup operation; successful re-verification permits capacity release | Passing |
 | Practical Unicode pipeline workload | multiline/pipeline/Unicode/no-newline/no-output/nonzero reused-session test | Passing |
+| 100-command reused-session workload | 100 sequential commands preserve session identity, exact stdout and bounded FIFO tracking | Passing |
 
 ## Frozen Contract and Audit Notes
 
@@ -86,3 +87,12 @@
 - **Stage 7 requirements:** cross-subsystem integration, UI presentation, provider/tool hosting integration and broader deployment qualification remain outside Workstream A.
 - **Unresolved material defects:** none established within the implemented and tested Workstream A scope. Batch admission failure with no resolvable session and dedicated background scheduler semantics remain incompletely verified and should not be represented as fully complete.
 - **Recommendation:** ready for integration at the run-command-engine boundary, with the stated limitations and Workstream B/Stage 7 boundaries made explicit.
+
+## Workstream B/Stage 7 Integration Handoff
+
+- Engine construction: `ManagedExecutionEngine` owns its `ExecutionRegistry`, session manager and lifecycle waiters; callers receive construction via `ManagedExecutionEngine({ config, sessions? })`.
+- Session lifecycle: session manager exposes create/list/get/reset/close and retains `closing`/`failed` ownership state separately from logical availability.
+- Dispatch and output: transport dispatch creates independent stdout/stderr capture files and bounded chunk records; `readOutput` advances byte cursors and `wait` satisfies on authoritative terminal state.
+- Lifecycle subscriptions: terminal events are emitted once through `ExecutionRegistry`; Workstream B may subscribe without changing engine settlement.
+- Cleanup: close returns internal verified/unresolved cleanup; unresolved state retains session ownership and capacity until repeated close re-verifies descendants/helpers/root.
+- Known integration assumptions: Linux `/proc` identity limits, reparented descendants, Workstream B evidence persistence and Stage 7 UI/provider orchestration remain outside this implementation.

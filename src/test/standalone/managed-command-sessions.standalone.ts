@@ -331,6 +331,30 @@ test("repeated unresolved close and failed reset cleanup retain ownership", asyn
   }
 })
 
+test("successful repeated close recovery releases retained session capacity", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-close-recovery-"))
+  const limited = { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 }
+  const transport = new BarrierCloseTransport()
+  transport.closeOutcome = "unresolved"
+  transport.closeRelease.resolve()
+  const manager = new ManagedSessionManager({ config: limited, transportFactory: () => transport })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try {
+    const session = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => manager.close(session.sessionId, "requested"), /cleanup is unresolved/)
+    assert.equal((await manager.get(session.sessionId))?.state, "failed")
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
+    transport.closeOutcome = "verified"
+    await manager.close(session.sessionId, "requested")
+    assert.equal((await manager.get(session.sessionId))?.state, "closed")
+    const recovered = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(recovered.sessionId)
+  } finally {
+    for (const session of await manager.list(scope)) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("competing reset and close cannot create replacement transport", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reset-close-race-"))
   const transport = new BarrierCloseTransport()

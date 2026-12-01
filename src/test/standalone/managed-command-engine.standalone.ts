@@ -262,6 +262,117 @@ test("practical Unicode pipeline multiline no-output and stderr workload reuses 
   }
 })
 
+test("concurrent repeated close retains unresolved obligations until verified recovery", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-repeated-close-"))
+  const transport = new LinuxPersistentShellTransport("session-repeated-close" as never, cwd, undefined)
+  try {
+    void transport.dispatch({
+      executionId: "execution-repeated-close" as never,
+      sessionId: "session-repeated-close" as never,
+      command: "sleep 30",
+      cwd,
+      stdoutFile: path.join(cwd, "repeated-close.out"),
+      stderrFile: path.join(cwd, "repeated-close.err"),
+      timeoutMs: 30000,
+      maxBytes: 1024
+    })
+    const fakeHelper = {
+      pid: 123456789,
+      exitCode: null,
+      signalCode: null,
+      kill: () => true
+    } as unknown as import("node:child_process").ChildProcess
+    const internals = transport as unknown as {
+      unresolvedCaptureHelpers: Set<import("node:child_process").ChildProcess>
+      unresolvedDescendantPids: Set<number>
+    }
+    internals.unresolvedCaptureHelpers.add(fakeHelper)
+    internals.unresolvedDescendantPids.add(999999999)
+    const first = transport.close()
+    const second = transport.close()
+    const [firstOutcome, secondOutcome] = await Promise.all([first, second])
+    assert.equal(firstOutcome, "unresolved")
+    assert.equal(secondOutcome, "unresolved")
+    Object.defineProperty(fakeHelper, "exitCode", { value: 0, writable: true })
+    const recovered = await transport.close()
+    assert.equal(recovered, "verified")
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("ordinary settlement removes FIFO tracking and files", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-fifo-tracking-"))
+  const transport = new LinuxPersistentShellTransport("session-fifo-tracking" as never, cwd, undefined)
+  try {
+    const completion = await transport.dispatch({
+      executionId: "execution-fifo-tracking" as never,
+      sessionId: "session-fifo-tracking" as never,
+      command: "printf fifo-ok",
+      cwd,
+      stdoutFile: path.join(cwd, "fifo.out"),
+      stderrFile: path.join(cwd, "fifo.err"),
+      timeoutMs: 3000,
+      maxBytes: 1024
+    })
+    const internals = transport as unknown as { captureFifoPaths: Set<string> }
+    assert.equal(internals.captureFifoPaths.size, 0)
+    assert.equal(fs.existsSync(`${completion.stdoutFile}.fifo`), false)
+    assert.equal(fs.existsSync(`${completion.stderrFile}.fifo`), false)
+  } finally {
+    await transport.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("100 sequential commands preserve identity and exact output", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-100-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    let sessionId: string | undefined
+    for (let i = 0; i < 100; i++) {
+      const result = await engine.start({
+        invocationId: `inv-100-${i}` as ExecutionRequest["invocationId"],
+        scope,
+        sessionId: sessionId as never,
+        command: `printf '${i}'`,
+        mode: "foreground",
+        toolCallWaitMs: 0,
+        executionTimeoutMs: 3000,
+        authorization
+      })
+      if (result.state !== "exited" && result.state !== "cancelled" &&
+          result.state !== "timed_out" && result.state !== "failed_to_start" &&
+          result.state !== "lost" && result.state !== "unknown") {
+        await engine.wait({
+          invocationId: `inv-100-wait-${i}` as ExecutionRequest["invocationId"],
+          scope,
+          executionIds: [result.executionId],
+          condition: "one",
+          hostWaitTimeoutMs: 3000
+        })
+      }
+      sessionId ??= result.sessionId
+      const settled = await engine.status(result.executionId)
+      assert.equal(settled.state, "exited")
+      assert.equal(settled.exitCode, 0)
+      assert.equal(result.sessionId, sessionId)
+      const page = await engine.readOutput(result.executionId)
+      const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+      assert.equal(stdout, String(i))
+    }
+    const transport = engine.sessions.transport(sessionId as never)
+    const closeOutcome = await transport?.close()
+    assert.equal(closeOutcome, "verified")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("close verifies foreground and shell cleanup before reporting lost", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-close-cleanup-"))
   const transport = new LinuxPersistentShellTransport("session-close-cleanup" as never, cwd, undefined)
