@@ -21,26 +21,71 @@ import { planReplacement, Replacement } from "../../extension/tools/edit"
 import { contentHash } from "../../extension/tools/line-edit"
 import { WorkspaceView } from "../../extension/tools/view"
 
-const fakeContext = {
+const fakeContext = (root: string) => ({
+  extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+  globalStorageUri: vscode.Uri.file(path.join(root, "global")),
+  storageUri: vscode.Uri.file(path.join(root, "storage")),
   globalState: { get: () => undefined, update: async () => undefined },
+  workspaceState: { get: () => undefined, update: async () => undefined },
   subscriptions: [] as vscode.Disposable[]
-} as unknown as vscode.ExtensionContext
+}) as unknown as vscode.ExtensionContext
 
 const ORIGINAL = "const a = 1\nfunction f() {\n  return a\n}\n"
 
 suite("Chat edit_file", () => {
   let service: InlineEditService
   let file: string
+  let tempRoot: string
+  let closeWorkspace: (() => Promise<void>) | undefined
 
-  setup(() => {
-    service = new InlineEditService(fakeContext, new GenerationTracker())
-    file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-edit-")), "a.ts")
+  const openWorkspace = async (root: string): Promise<() => Promise<void>> => {
+    const saved = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
+    const update = (deleteCount: number, folders: { uri: vscode.Uri; name: string }[]) => new Promise<void>((resolve, reject) => {
+      const subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        subscription.dispose()
+        resolve()
+      })
+      if (!vscode.workspace.updateWorkspaceFolders(0, deleteCount, ...folders as vscode.WorkspaceFolder[])) {
+        subscription.dispose()
+        reject(new Error("Could not update the VS Code test workspace folders"))
+      }
+    })
+    await update(saved.length, [{ uri: vscode.Uri.file(root), name: "chat-edit-test" }])
+    return async () => {
+      const current = vscode.workspace.workspaceFolders?.length ?? 0
+      await update(current, saved)
+    }
+  }
+
+  setup(async () => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-edit-"))
+    file = path.join(tempRoot, "a.ts")
     fs.writeFileSync(file, ORIGINAL)
+    try {
+      closeWorkspace = await openWorkspace(tempRoot)
+      service = new InlineEditService(fakeContext(tempRoot), new GenerationTracker())
+    } catch (error) {
+      await closeWorkspace?.()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+      throw error
+    }
   })
 
   teardown(async () => {
-    service.dispose()
-    await vscode.commands.executeCommand("workbench.action.closeAllEditors")
+    try {
+      service.dispose()
+    } finally {
+      try {
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors")
+      } finally {
+        try {
+          await closeWorkspace?.()
+        } finally {
+          closeWorkspace = undefined
+          fs.rmSync(tempRoot, { recursive: true, force: true })
+        }
+      }
+    }
   })
 
   const edit = (find: string, replace: string, mode: ChatEditMode) => {
