@@ -304,6 +304,42 @@ Remaining Chat titles:
 - `apply writes and saves each edit in turn, and undo takes one back`
 - `an applied edit comes back with the errors it brought into the file, and only those`
 
+## Diagnostic classification limitation
+
+Title:
+
+- `an applied edit comes back with the errors it brought into the file, and only those`
+
+Reproduction:
+
+- Isolated run: `moriarty-2026-12-01T05-11-51-524Z-9f4c966b`
+- The title reports `not there before` for a diagnostic already present in a cold file.
+
+Established finding:
+
+- The title crosses open and cold file phases.
+- The first broken edit is introduced on a changed line, but later cold-file stages do not reliably provide an authoritative pre-edit diagnostic baseline.
+- The existing observer uses deterministic quiet/maximum windows and document versions, but cannot prove a preexisting diagnostic for an unopened cold file.
+- A range-only classification change was investigated and reverted because it did not pass the title.
+- No source correction is claimed.
+
+Partial create/recovery limitation:
+
+- Save-time formatting is corrected; partial file-creation recovery remains outside this assignment.
+
+Final exact result:
+
+- Run: `moriarty-2026-12-01T05-29-03-451Z-6f1bfbb5`
+- 1,045 passing, 19 failing, 11 pending, 0 skipped.
+- Baseline comparison: 0 resolved and 0 newly failing.
+- Complete Chat suite: 21 passing, 2 failing; native undo and diagnostic classification remain.
+- Standalone: 1,487 passing.
+
+Recommended decision:
+
+- Require an architectural diagnostic-baseline contract or explicit language-server readiness acknowledgement before changing semantics.
+- Do not add a custom diagnostic stack or weaken the assertion.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

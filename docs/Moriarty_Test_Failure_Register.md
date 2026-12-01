@@ -424,7 +424,6 @@ The current published baseline remains:
 - 1,075 total
 - Authoritative run: `moriarty-2026-12-01T03-36-44-553Z-1718c984`
 - Retried run: `moriarty-2026-12-01T04-07-18-340Z-874f5f2f`, 1,044 passing, 20 failing, 11 pending
-- Standalone final: `moriarty-2026-12-01T04-17-41-061Z-916c3806`, 1,487 passing
 
 ## Save-time create transformation correction (2026-12-01)
 
@@ -461,3 +460,38 @@ Evidence:
 - Isolated after: `moriarty-2026-12-01T04-49-00-250Z-d3964b27`, 1 passing.
 - Complete Chat suite: save-time formatting passes; native undo and diagnostics remain separate.
 - Standalone final: `moriarty-2026-12-01T05-01-08-135Z-886050e4`, 1,487 passing.
+
+## Diagnostic classification limitation (2026-12-01)
+
+Affected title: `an applied edit comes back with the errors it brought into the file, and only those`
+
+Exact isolated reproduction:
+
+- `moriarty-2026-12-01T05-11-51-524Z-9f4c966b`
+- 1 failing.
+- The cold-file stage reports a preexisting TypeScript diagnostic as `not there before`.
+
+Exact current integration result:
+
+- `moriarty-2026-12-01T05-29-03-451Z-6f1bfbb5`
+- 1,045 passing
+- 19 failing
+- 11 pending
+- 0 skipped
+- Baseline comparison: 0 resolved and 0 newly failing for this title.
+
+Complete Chat edit suite:
+
+- 21 passing
+- 2 failing
+- Remaining: native undo and diagnostic classification.
+
+Finding:
+
+- The title crosses open-file and cold-file phases.
+- Open-file diagnostics can use a captured baseline.
+- An unopened cold file may not publish an authoritative pre-edit diagnostic snapshot before the edit.
+- A range-only classification change was investigated and reverted because it did not pass the title.
+- No custom diagnostic stack or assertion weakening was introduced.
+
+Partial create/recovery limitation remains outside this assignment.
