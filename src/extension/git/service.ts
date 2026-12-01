@@ -1068,15 +1068,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     // The typed request the preflight issued for this exact call. A grant taken for a status read, or for
     // another call, does not carry staging.
-    if (patches.length === 0) {
-      const ownershipRead = options.conversationId ? options.ownership?.for(options.conversationId) : undefined
-      const index = ownershipRead === undefined || "code" in ownershipRead ? undefined : ownershipRead
-      for (const relative of named) {
-        const claim = index === undefined ? undefined : index.claimFor(relative)
-        if (claim === undefined || "code" in (claim as object))
-          return refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, `A whole file is only taken when the host proved this session made it. No host fact proves ownership of ${relative}; nothing was staged.`)
-      }
-    }
     const approvedFor = path.resolve(view.root, call.repository ?? "")
     const request: GitPrepareRequest = { kind: "prepare_commit", absolute: approvedFor, paths: call.paths.map(tidyGitPath).filter((path) => path !== "") }
     if (approvedFor !== repository.top)
@@ -1521,10 +1512,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
   /** Run one prepared commit. A second call for an operation that already settled answers as a status check. */
   const commit = async (operationId: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitCommitReading | GitRunRefusal> => {
-    const record = transactions.commitRecord(operationId)
-    if (record === undefined)
-      return refuse("git_commit_not_prepared", `Commit refused: ${operationId} is not an operation this stage prepared`, "Prepare a scope first, then commit by the operation id the preparation gave.")
-
     const permission = await commitPermission()
     if ("code" in permission) return permission
     if (options.policy?.restrictions?.noCommit)
@@ -1534,6 +1521,10 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return refuse("git_workflow_denied", "Commit refused: this preset does not allow a commit", `${permission.basis}. Nothing was committed.`)
     if (!(await approvedForRequest({ kind: "commit", absolute: path.resolve(view.root), operationId }, permission.capability)))
       return refuse("git_approval_required", "Commit refused: this workflow needs an approval for the commit", `${permission.basis} This call was not approved for a commit. The prepared operation is left as it was.`)
+
+    const record = transactions.commitRecord(operationId)
+    if (record === undefined)
+      return refuse("git_commit_not_prepared", `Commit refused: ${operationId} is not an operation this stage prepared`, "Prepare a scope first, then commit by the operation id the preparation gave.")
 
     // A call for an operation that already ended answers with the state it had; it never makes a second commit.
     if (GIT_TERMINAL_STATES.includes(record.state)) {
