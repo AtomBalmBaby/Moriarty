@@ -250,6 +250,38 @@ Title-level comparison against the 986/78 baseline:
 
 Standalone exact-commit run: `moriarty-2026-11-30T21-50-49-189Z-e7a914a9`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
 
+## ReplyChanges undo correction (2026-12-01)
+
+Authoritative post-correction commit: `85ea414c65527c0a3c892c8d2b95029a32022fcb`
+
+Complete integration run: `moriarty-2026-12-01T03-36-44-553Z-1718c984`
+
+- 1,075 discovered/executed
+- 1,044 passing
+- 20 failing
+- 11 pending
+- 0 skipped
+
+Title-level comparison against the 1043/21 baseline:
+
+- `what a reply changed is listed, opens beside what it was, and can be undone` resolved.
+- No newly failing title.
+
+Root and correction:
+
+- ReplyChanges used `workspace.fs.delete()` after a `WorkspaceEdit` for created files.
+- It now schedules `WorkspaceEdit.deleteFile` atomically with other restoration operations.
+- Restored/modified files keep the existing `WorkspaceEdit.replace` and save paths.
+- No native undo shortcut or speculative delay was introduced.
+
+The native apply undo title remains unresolved:
+
+- `apply writes and saves each edit in turn, and undo takes one back`
+
+It is separate from ReplyChanges restoration and requires a future editor-undo transaction investigation.
+
+Standalone final rerun: `moriarty-2026-12-01T03-47-21-833Z-9a035491`, 1,487 passing, 0 failing.
+
 ## Chat edit_file workspace-fixture correction (2026-12-01)
 
 Authoritative post-correction commit: `2743d73d2c00d7b9872d20bffe40b71d91132899`

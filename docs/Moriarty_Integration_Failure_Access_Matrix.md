@@ -206,6 +206,48 @@ The 4 remaining Chat failures are separate and require later assignments:
 
 No production edit-lines code was changed and no edit-lines-reliability branch was incorporated.
 
+## ReplyChanges undo correction
+
+Established common mechanism:
+
+- The first undo investigation found two separate mechanisms.
+- Native editor undo still leaves the second saved edit intact; no speculative delay or test shortcut was introduced.
+- ReplyChanges used `workspace.fs.delete()` for newly created files after building a `WorkspaceEdit`.
+- The file deletion mechanism did not reconcile reliably with open documents and edit state.
+
+Correction:
+
+- `src/extension/chat/reply-changes-editor.ts` now adds `WorkspaceEdit.deleteFile` for newly created files.
+- Restored and modified files remain on the existing `WorkspaceEdit.replace`/save path.
+- No native undo production shortcut was added.
+
+Evidence:
+
+- Before: `moriarty-2026-12-01T03-04-44-957Z-3fb512cc` had `what a reply changed is listed, opens beside what it was, and can be undone` failing.
+- After: `moriarty-2026-12-01T03-32-31-287Z-475bf4bc`, 1 discovered, 1 passing.
+- Complete Chat suite after the ReplyChanges fix: `moriarty-2026-12-01T03-34-20-979Z-fdea9600`, 23 discovered, 20 passing, 3 failing.
+
+Exact committed full integration run:
+
+- Revision: `85ea414c65527c0a3c892c8d2b95029a32022fcb`
+- Run: `moriarty-2026-12-01T03-36-44-553Z-1718c984`
+- 1,075 discovered/executed, 1,044 passing, 20 failing, 11 pending, 0 skipped.
+- Title-level comparison with the 1043/21 baseline: 1 title resolved, 0 newly failing.
+
+The native undo title remains:
+
+- `apply writes and saves each edit in turn, and undo takes one back`
+
+Excluded assignment failures remain separate:
+
+- `create_file save-time formatting is reconciled and duplicate invocation is idempotent`
+- `an applied edit comes back with the errors it brought into the file, and only those`
+
+Standalone final rerun:
+
+- `moriarty-2026-12-01T03-47-21-833Z-9a035491`
+- 1,487 passing, 0 failing.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.
