@@ -450,7 +450,7 @@ export class InlineEditService extends Base {
 
     if (mode === "apply") {
       const edit = new vscode.WorkspaceEdit()
-      edit.createFile(target, { ignoreIfExists: false, contents: Buffer.from(content, "utf8") })
+      edit.createFile(target, { ignoreIfExists: false, contents: Buffer.alloc(0) })
       if (!(await vscode.workspace.applyEdit(edit))) {
         const outcome: ChatEditOutcome = {
           ok: false,
@@ -462,10 +462,26 @@ export class InlineEditService extends Base {
       }
       const document = await vscode.workspace.openTextDocument(target)
       const requestedHash = await contentHash(content)
+      const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: true })
+      const inserted = await editor.edit((builder) =>
+        builder.replace(new vscode.Range(0, 0, document.lineCount, 0), content),
+        { undoStopBefore: true, undoStopAfter: true }
+      )
+      if (!inserted) {
+        const outcome: ChatEditOutcome = {
+          ok: false,
+          message: "Not created: the editor refused to apply the initial file content.",
+          error: lineEditFailure("application_failed", "The created file content could not be applied in the editor."),
+          intendedHash: requestedHash,
+          createStatus: "unresolved",
+          operationId: invocationId
+        }
+        if (invocationId) this._createInvocations.set(invocationId, outcome)
+        return outcome
+      }
       let saved = false
       try {
-        if (document.isDirty) saved = await document.save()
-        else saved = true
+        saved = await document.save()
       } catch (error) {
         const outcome: ChatEditOutcome = {
           ok: false,
@@ -488,7 +504,6 @@ export class InlineEditService extends Base {
         if (invocationId) this._createInvocations.set(invocationId, outcome)
         return outcome
       }
-      await vscode.window.showTextDocument(document, { preview: true, preserveFocus: true })
       if (!saved || document.isDirty) {
         const outcome: ChatEditOutcome = {
           ok: false,
