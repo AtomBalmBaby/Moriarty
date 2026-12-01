@@ -417,7 +417,9 @@ test("a dirty baseline keeps pre-existing work out of what this session may clai
     const session = await rig.durable.sessionFor(CONVERSATION)
     const facts = await rig.durable.ownershipFor(session?.id ?? "", "b.ts")
     assert.ok(facts.every((fact) => fact.ownership !== "agent"), JSON.stringify(facts))
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "and the commit still wrote nothing to the user's index")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the selected agent path advances its own index entry")
+    assert.equal(ground(rig.repo, ["show", "--format=", ":b.ts"]), "the human's staged work\n")
+    assert.equal(ground(rig.repo, ["show", "--format=", ":a.ts"]), "the agent's change\n")
   })
 })
 test("a mixed file cannot be committed as this session's work, even when one hunk is proved", async () => {
@@ -464,7 +466,8 @@ test("the split by hunk commits only what the host proved as this session's own 
     assert.equal(String(ground(rig.repo, ["show", "--format=", "HEAD:a.ts"])), "original\nagent line\n", "only the proven hunk is in the commit")
     assert.match(JSON.stringify(committed), /Co-authored-by: Ada Human <ada@example\.com>/, JSON.stringify(committed))
     assert.ok(!JSON.stringify(committed).includes("model"), "no model name is carried into attribution")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "and the user's index was never written")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the selected agent hunk advances its index entry")
+    assert.equal(ground(rig.repo, ["show", "--format=", ":a.ts"]), "original\nagent line\n")
   })
 })
 
@@ -485,7 +488,8 @@ test("an untracked file is taken only when the host proved this session made it"
     assert.equal(committed.state, "succeeded", JSON.stringify(committed))
     assert.deepEqual((committed.commit as Json).files, ["new.ts"])
     assert.equal(ground(rig.repo, ["show", "--format=", "HEAD:new.ts"]), "made after the session started\n")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the user's index was never written")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the committed created file advances its index entry")
+    assert.equal(ground(rig.repo, ["show", "--format=", ":new.ts"]), "made after the session started\n")
   })
 })
 
@@ -502,7 +506,7 @@ test("a mixed file is refused as a whole, and a patch adding something the host 
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], hunks: [{ path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n original\n+agent line\n" }], message: "only the proven hunk" }, "inv-mixed-hunk"))
     assert.equal((prepared.error as Json).code, "git_mixed_ownership", JSON.stringify(prepared))
     assert.equal(commitsIn(rig.repo), 1, "the commit was refused, so nothing landed")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "and the user's index was never written")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the refused mixed patch leaves the user's index unchanged")
   })
 })
 
@@ -776,6 +780,8 @@ test("a commit holding both sides of a pair names each path as git names it, not
     ground(rig.repo, ["add", "--", "b.ts", "moved.ts"])
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["moved.ts"], message: "the pair the host proved" }, "inv-pair-prepare"))
     assert.equal(prepared.kind, "git_commit_prepared", JSON.stringify(prepared))
+    assert.ok((prepared.entries as Json[]).some((entry) => entry.path === "b.ts"), "the source side is recorded in the private pair")
+    assert.ok((prepared.entries as Json[]).some((entry) => entry.path === "moved.ts"), "the destination side is recorded in the private pair")
     const committed = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-pair-commit"))
     assert.equal(committed.state, "succeeded", JSON.stringify(committed))
     const sha = (committed.commit as Json).sha as string
@@ -806,7 +812,7 @@ test("what the user staged before this call is carried into the scope exactly as
     assert.deepEqual((committed.commit as Json).files, ["a.ts"], JSON.stringify(committed))
     assert.equal(ground(rig.repo, ["show", "--format=", `${sha}:b.ts`]), "original b\n", "the unrelated staged work is not included in the agent commit")
     assert.match(String(commitFromGit(rig.repo, sha).author), /^Moriarty </, "the commit names this session as author because its own change is in it")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the call never wrote the user's index file")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the selected agent path advances its index entry")
   })
 })
 
@@ -953,7 +959,7 @@ test("the authorship choice stated for a call covers the commit that follows it"
     const committed = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-explicit-commit"))
     assert.equal(committed.state, "succeeded", "the commit reads the choice the call stated, not a fact that was never recorded")
     assert.ok(!String(commitFromGit(rig.repo, (committed.commit as Json).sha as string).author).startsWith("Moriarty"), "a path taken by choice is not claimed as this session's work")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "and the user's index was never written")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the explicitly selected path advances its index entry")
   })
 })
 
