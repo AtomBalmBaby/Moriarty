@@ -495,3 +495,50 @@ Finding:
 - No custom diagnostic stack or assertion weakening was introduced.
 
 Partial create/recovery limitation remains outside this assignment.
+
+## Agent reply workspace-scope correction (2026-12-01)
+
+Authoritative post-correction commit: `472ace80b54e43723c104679bbde9772b7d9554d`
+
+Complete integration run: `moriarty-2026-12-01T06-07-42-008Z-42a48d52`
+
+- 1,075 discovered/executed
+- 1,052 passing
+- 12 failing
+- 11 pending
+- 0 skipped
+
+Established root:
+
+- Agent reply tests updated `feedback.enabled` at Global scope only.
+- Workspace scope could override the test setting and prevent plan/projection behavior.
+- The fixture now snapshots, sets and restores both scopes.
+
+Resolved titles:
+
+- the implementing chat receives only its bounded active intent-task projection
+- Continue resumes the existing task plan: same plan ID, TODO IDs and goal, and no planning request
+- an incomplete implementation report automatically dispatches a corrective turn
+- stopping during Feedback verification starts no continuation, and the late verdict cannot restart the reply
+- stopping at a scheduled continuation starts no corrective turn
+- stopping while a child TODO proposal awaits Feedback creates no child and starts no further step
+- a recovery deletion of an in-scope component is rejected and automatically reviewed
+
+Complete Agent suite:
+
+- `moriarty-2026-12-01T06-03-33-705Z-240cb84f`
+- 73 discovered, 71 passing, 2 Read-file failures remain in the same file.
+
+Remaining 12 integration failures:
+
+- 2 Read-file
+- 2 Inline edit
+- 2 Chat edit
+- 1 provider validation
+- 1 gateway policy
+- 1 inference cancellation
+- 1 Git dispatch
+- 1 generation tracker
+- 1 custom agent registry
+
+Standalone: `moriarty-2026-12-01T06-16-44-094Z-7f6d7e54`, 1,487 passing.

@@ -340,6 +340,56 @@ Recommended decision:
 - Require an architectural diagnostic-baseline contract or explicit language-server readiness acknowledgement before changing semantics.
 - Do not add a custom diagnostic stack or weaken the assertion.
 
+## Agent reply workspace-scope correction
+
+Established root cause:
+
+- The Agent reply suite updated `feedback.enabled` at Global scope only.
+- A Workspace-scoped value could override that setting and prevent Feedback planning/projection.
+- The fixture now snapshots, sets and restores both Global and Workspace values.
+
+Before evidence:
+
+- Representative: `moriarty-2026-12-01T05-52-56-758Z-0c8b27dc`
+- `the implementing chat receives only its bounded active intent-task projection`: 1 failing.
+
+Resolved baseline titles:
+
+- the implementing chat receives only its bounded active intent-task projection
+- Continue resumes the existing task plan: same plan ID, TODO IDs and goal, and no planning request
+- an incomplete implementation report automatically dispatches a corrective turn
+- stopping during Feedback verification starts no continuation, and the late verdict cannot restart the reply
+- stopping at a scheduled continuation starts no corrective turn
+- stopping while a child TODO proposal awaits Feedback creates no child and starts no further step
+- a recovery deletion of an in-scope component is rejected and automatically reviewed
+
+Complete Agent suite:
+
+- `moriarty-2026-12-01T06-03-33-705Z-240cb84f`
+- 73 discovered, 71 passing, 2 remaining Read-file failures.
+
+Exact post-correction full suite:
+
+- `moriarty-2026-12-01T06-07-42-008Z-42a48d52`
+- 1,075 discovered/executed, 1,052 passing, 12 failing, 11 pending.
+- 7 Agent titles resolved, 0 newly failing.
+
+Remaining 12 failures:
+
+- 2 Read-file acceptance
+- 2 Inline edit region
+- 2 Chat edit_file
+- 1 Provider validation
+- 1 Gateway agent policy
+- 1 Inference cancellation
+- 1 Git dispatch
+- 1 Generation tracker
+- 1 custom agent registry
+
+Standalone:
+
+- `moriarty-2026-12-01T06-16-44-094Z-7f6d7e54`, 1,487 passing.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.
