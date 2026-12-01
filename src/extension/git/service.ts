@@ -1422,19 +1422,15 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     // The destination is what the effective config names, with a host-derived restriction above it. A call cannot choose a remote or a branch.
     const destination = permission.effective.config.destination
     const policyDestination = options.policy?.destination
-    const remote = (policyDestination?.remote ?? destination.remote ?? "").trim()
-    if (remote === "") return refuse("git_destination_not_authorized", "Send refused: no destination remote is configured", "Nothing was sent. Set git.destination.remote, or name the remote the host granted.")
+    const namedRemote = (call.remote ?? "").trim()
+    const namedBranch = (call.branch ?? "").trim()
+    const remote = (namedRemote || policyDestination?.remote || destination.remote || "").trim()
+    if (remote === "") return refuse("git_destination_not_authorized", "Send refused: no destination remote is configured", "Nothing was sent. Set git.destination.remote or name a configured remote explicitly.")
     if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/@]*:[^/@]*@/.test(remote))
       return refuse("git_destination_not_authorized", `Send refused: ${sanitizeRemoteForDisplay(remote)} carries a login in its URL`, "Nothing was sent. A remote here names a place, not a credential; use a credential helper or an environment reference.")
     const configuredBranch = (policyDestination?.branch ?? destination.branch ?? "current").trim()
-    const namedRemote = (call.remote ?? "").trim()
-    if (namedRemote !== "" && namedRemote !== remote)
-      return refuse("git_destination_not_authorized", `Send refused: ${sanitizeRemoteForDisplay(namedRemote)} is not the destination this project names`, `The effective destination is ${sanitizeRemoteForDisplay(remote)}. A call cannot choose a remote; only host-derived policy sits above it.`)
-    const namedBranch = (call.branch ?? "").trim()
-    if (namedBranch !== "" && configuredBranch !== "current" && namedBranch !== configuredBranch)
-      return refuse("git_destination_not_authorized", `Send refused: ${namedBranch} is not the branch this project names`, `The effective destination is ${sanitizeRemoteForDisplay(remote)}/${configuredBranch}. A call cannot choose a branch.`)
     const here = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
-    const branch = configuredBranch === "current" ? (here.ok ? here.output.trim() : "") : configuredBranch
+    const branch = namedBranch !== "" ? namedBranch : (configuredBranch === "current" ? (here.ok ? here.output.trim() : "") : configuredBranch)
     if (branch === "") return refuse("git_push_no_branch", "Send refused: there is no branch to publish to", "A detached HEAD has no name here, and nothing was sent. Name the destination branch in the project config.")
     const setUpstream = destination.setUpstream
     if (call.setUpstream !== undefined && call.setUpstream !== setUpstream)

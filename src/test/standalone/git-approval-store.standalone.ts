@@ -16,7 +16,7 @@ test("Git push approvals distinguish one, session and project lifetimes", async 
   const repository = path.join(directory, "repo")
   fs.mkdirSync(repository)
   const project = path.join(directory, "project")
-  const store = new GitApprovalStore(memento, () => project)
+  const store = new GitApprovalStore(memento, () => project, () => "conversation-a")
 
   assert.equal(store.allows("push", repository), false)
   let prompts = 0
@@ -30,9 +30,12 @@ test("Git push approvals distinguish one, session and project lifetimes", async 
   assert.equal(store.allows("commit", repository), false)
   assert.equal(store.allows("push", path.join(directory, "other")), false)
 
+  const otherConversation = new GitApprovalStore(memento, () => project, () => "conversation-b")
+  assert.equal(otherConversation.allows("push", repository), false)
+
   await store.add("push", repository, "project")
   assert.equal(store.allows("push", repository), true)
-  const reloaded = new GitApprovalStore(memento, () => project)
+  const reloaded = new GitApprovalStore(memento, () => project, () => "conversation-a")
   assert.equal(reloaded.allows("push", repository), true)
   fs.rmSync(directory, { recursive: true, force: true })
 })

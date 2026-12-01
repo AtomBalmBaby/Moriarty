@@ -133,6 +133,22 @@ const withHarness = async (
   }
 }
 
+test("git push accepts an explicitly named configured remote and branch destination", async () => {
+  await withHarness(async (harness) => {
+    const base = path.dirname(harness.repo)
+    const backup = path.join(base, "backup")
+    fs.mkdirSync(backup)
+    git(backup, ["init", "-q", "--bare"])
+    git(harness.repo, ["remote", "add", "backup", backup])
+    git(harness.repo, ["push", "--", "backup", "HEAD:refs/heads/master"])
+    const made = await harness.commitThrough("the agent's backup change")
+    const answer = await harness.pushWith({ operation: "push", remote: "backup", branch: "master", operationId: made.operationId })
+    assert.ok(!("code" in answer), JSON.stringify(answer))
+    assert.equal(answer.state, "succeeded", JSON.stringify(answer))
+    assert.equal(git(backup, ["rev-parse", "--verify", "refs/heads/master"]).trim(), made.sha)
+  })
+})
+
 test("git push publishes the exact commit to a local bare remote", async () => {
   await withHarness(async (harness) => {
     const before = harness.sends()

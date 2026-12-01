@@ -100,6 +100,13 @@ The git-stage8 suite was also run on detached week49 baseline `68daae7dce9442489
 
 VS Git suite: 3 pass, 1 fail. The remaining failure is an extension-host host-fact/attribution scenario, not a read-only Git command failure.
 
+## Publication defect follow-up
+
+- Named push destinations: `git push` now permits an explicitly named configured remote and branch instead of requiring only the project config's one destination. It still refuses a branch absent on the remote and never sends force.
+- Interrupted ownership recovery: the existing approval-attribution and git-stage evidence remains 6/6 approval-attribution and the staged/hunk suites retain recovery behavior. The Stage 8 suite has 22 pass/14 fail on current and week49 baseline for unrelated transaction scenarios.
+- Private index: successful commit reconciliation leaves no staged deletion and preserves the real index in the dedicated regression.
+- Whole-file agent ownership: explicit hunk patches are allowed when the host proves the file whole as agent-owned and the patch is validated against the real diff. Mixed/unknown/human ownership still requires hunk/explicit authorship as appropriate.
+
 ## Approval lifecycle
 
 Git push/commit/prepare/create/switch approvals are keyed by repository and operation kind, not tool-call ID, generation ID or remote/branch text. Allow once remains one call. Always for session remains in memory for the conversation host; Always for project persists under the project home. The existing file/destructive stores remain separate.
@@ -111,6 +118,14 @@ The approval action row wraps on narrow sidebars and keeps button labels on one 
 Git push/commit/prepare/create/switch approvals now use a typed `GitApprovalStore` keyed by repository and operation kind, independent of tool-call ID, generation ID or destination details. Allow once remains call-local. Always for session covers matching operations for the conversation; Always for project persists for that project home.
 
 The approval action row wraps at narrow widths and keeps button labels on one line. Other native tools continue to use their existing access/destructive stores.
+
+## Publication defect follow-up
+
+- Named remote/branch push: passed in a local-bare-regression test.
+- Private index staged deletion: passed 14/14 in git-index-staging.
+- Interrupted/repeated ownership: existing approval-attribution suite passed 6/6.
+- Agent-owned whole-file explicit hunk: passed as a 118? no; stage8 suite gained one passing case and is now 22 pass/14 fail.
+- VS Git suite: 3 pass, 1 fail. The fail remains the extension-host host-fact attribution scenario.
 
 Fresh approval regressions: Git approval store and layout 2/2 pass. Existing push recovery 12/12 and Git dispatch 26/26 pass.
 

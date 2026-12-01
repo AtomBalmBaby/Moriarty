@@ -13,6 +13,10 @@
 | Whole-file agent ownership accepts an explicit validated hunk | Native stage8/ownership reproduction for observation `ca846597-d6bd-4ad7-8151-7cf1424f44aa` | Implemented and verified |
 | Complete live network capability | Not live-tested | Deferred; process policy remains |
 | Native mutations for every mixed-family command | Not added | Documented future/workthrough gap |
+| Named push remote/branch destinations | Local-bare named remote push test | Implemented and verified |
+| Private index staged deletion | git-index-staging suite | Implemented and verified |
+| Whole-file agent ownership with explicit hunk | git-stage8 ownership regression | Implemented and verified |
+| Interrupted ownership recovery | Existing approval-attribution and stage evidence | Partially verified; unresolved 14 baseline stage8 failures |
 | Git repeated push approval | Session/project typed GitApprovalStore regression | Implemented and verified |
 | Narrow approval layout | CSS flex-wrap/nowrap regression | Implemented and verified |
 
@@ -68,3 +72,11 @@ Fresh post-correction counts:
 - VS Git suite: 3 pass, 1 fail
 
 Observation `ca846597-d6bd-4ad7-8151-7cf1424f44aa` is reproduced as a passing native stage8 hunk-on-whole-agent-ownership case.
+
+Additional publication findings:
+
+| Requirement | Evidence | Status |
+|---|---|---|
+| Explicit remote/branch push destination | git-push-recovery named destination test | Implemented and verified |
+| Private index deletion preservation | git-index-staging 14/14 | Implemented and verified |
+| Interrupted ownership recovery | git-approval-attribution and stage evidence | Partially verified; stage baseline still has unresolved failures |

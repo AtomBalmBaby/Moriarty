@@ -517,7 +517,8 @@ export class Chat extends Base {
         } catch {
           return ""
         }
-      }
+      },
+      () => this._activeConversationId ?? "chat"
     )
     this._steps = new ToolSteps((steps) => {
       const last = steps[steps.length - 1]
