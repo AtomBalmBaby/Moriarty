@@ -46,6 +46,7 @@ import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
 
+import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
 import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
 import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "./context-breakdown"
@@ -263,6 +264,12 @@ export interface ToolLoopUsage {
 
 export interface ToolLoopOptions {
   mode?: ToolMode
+  /** Experimental shared ABE argument policy; JSON remains the default. */
+  abe?: AbePolicy
+  /** Effective model-facing ABE encoding instruction for this provider/model. */
+  abeInstruction?: string
+  /** Model name associated with this tool-loop request. */
+  model?: string
   /** The provider kind the calls go to; named in the log of a failed call. */
   provider?: string
   maxSteps?: number
@@ -430,10 +437,10 @@ export const steeringMessage = (said: string[]) =>
  * calls are never run: the text before the first call, and each piece
  * of prose after one.
  */
-const withoutCalls = (text: string): { lead: string; after: string[] } => {
+const withoutCalls = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { lead: string; after: string[] } => {
   const pieces: string[] = []
   let rest = text
-  for (let found = findToolCall(rest, true); found; found = findToolCall(rest, true)) {
+  for (let found = findToolCall(rest, true, abe); found; found = findToolCall(rest, true, abe)) {
     pieces.push(rest.slice(0, found.start))
     rest = rest.slice(found.end)
   }
@@ -481,22 +488,29 @@ export const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((re
  * vLLM) passes on its slips too, and they are mended the same way as in
  * a text call.
  */
-const parseArguments = (call: ChatToolCall): ToolCall | { error: string; detail?: string } => {
-  if (!call.arguments.trim()) return { name: call.name, args: {} }
+type ArgumentParseResult = (ToolCall & { encoding: AbeParseSuccess["encoding"] | "malformed"; profiles: AbeProfile[] }) | { error: string; detail?: string; encoding: AbeParseSuccess["encoding"] | "malformed"; profiles: AbeProfile[] }
+
+const parseArguments = (call: ChatToolCall, abe: AbePolicy = DEFAULT_ABE_POLICY): ArgumentParseResult => {
+  if (!call.arguments.trim()) return { name: call.name, args: {}, encoding: "json", profiles: [] }
+  const abeParsed = abe.enabled ? parseAbeDocument(call.arguments, abe) : undefined
+  const abeMetadata = abeParsed && "encoding" in abeParsed
+    ? { encoding: abeParsed.encoding, profiles: abeParsed.profiles }
+    : abe.enabled ? { encoding: "malformed" as const, profiles: [] } : { encoding: "json" as const, profiles: [] }
   const parsed = call.name === "edit_lines"
-    ? parseStrictJson(call.arguments)
-    : parseLenientJson(call.arguments)
-  if ("error" in parsed) return { error: "the arguments were not valid JSON", detail: parsed.error }
+    ? parseStrictJson(call.arguments, abe)
+    : parseLenientJson(call.arguments, abe)
+  if ("error" in parsed) return { error: "the arguments were not valid JSON", detail: parsed.error, ...abeMetadata }
   const { value } = parsed
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "the arguments were not an object" }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "the arguments were not an object", ...abeMetadata }
   const normalized = normalizeToolArgumentsForName(call.name, value)
-  if ("error" in normalized) return { error: "the arguments were not valid for the tool", detail: normalized.error }
+  if ("error" in normalized) return { error: "the arguments were not valid for the tool", detail: normalized.error, ...abeMetadata }
   return {
     name: call.name,
     // Every value keeps the type the model sent it with: a boolean stays a
     // boolean, a number a number, an array an array. A null is kept as null so
     // that an explicit null still reads differently from an absent field.
-    args: Object.fromEntries(Object.entries(normalized.args))
+    args: Object.fromEntries(Object.entries(normalized.args)),
+    ...abeMetadata
   }
 }
 
@@ -714,7 +728,9 @@ class ToolLoop {
 
   private prompt(request: ChatRequest) {
     const { tools, orientation, instructions } = this._workspace
-    this._sections = [toolInstructions(tools, orientation, this._mode === "native"), ...(instructions ? [instructionsSection(instructions)] : [])]
+    const abe = this._options.abe ?? DEFAULT_ABE_POLICY
+    const abeInstruction = abe.enabled ? this._options.abeInstruction ?? "" : ""
+    this._sections = [toolInstructions(tools, orientation, this._mode === "native", abeInstruction), ...(instructions ? [instructionsSection(instructions)] : [])]
     return withToolPrompt(request.messages, this._sections.join("\n\n"))
   }
 
@@ -1039,7 +1055,7 @@ class ToolLoop {
           // Native mode reads text calls too: qwen3-coder sometimes writes its
           // own call syntax as prose, and Ollama passes it through untouched.
           if (!last) {
-            found = findToolCall(reply.text)
+            found = findToolCall(reply.text, false, this._options.abe ?? DEFAULT_ABE_POLICY)
             if (found) break
           }
           // A call's opening is held back in every case; on the last request
@@ -1223,7 +1239,7 @@ class ToolLoop {
       }
 
       const nativeCalls = native && !last ? this.nativeCalls(reply.toolCalls) : []
-      if (!nativeCalls.length) found ??= findToolCall(reply.text, true)
+      if (!nativeCalls.length) found ??= findToolCall(reply.text, true, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What the model wrote, before a text call is cut out of it for the
       // conversation: the prose ahead of the call is shown from this.
       const written = reply.text
@@ -1234,7 +1250,7 @@ class ToolLoop {
         // never shown, but what the model wrote after it is; anything else
         // held back was prose after all.
         if (last && found) {
-          const { lead, after } = withoutCalls(written.slice(reply.shown))
+          const { lead, after } = withoutCalls(written.slice(reply.shown), this._options.abe ?? DEFAULT_ABE_POLICY)
           if (lead) yield this.show(lead)
           for (const piece of after) yield this.show(`${gapAfter(this._shown)}${piece}`)
         } else if (written.length > reply.shown) {
@@ -1262,7 +1278,7 @@ class ToolLoop {
       // Whatever was held back in case it began a call is prose when the
       // calls came another way (natively), and so is all before a text call.
       // Call markup a server left in the text beside its native calls is not prose.
-      const markup = found ?? (nativeCalls.length ? findToolCall(written, true) : undefined)
+      const markup = found ?? (nativeCalls.length ? findToolCall(written, true, this._options.abe ?? DEFAULT_ABE_POLICY) : undefined)
       const proseEnd = markup ? markup.start : written.length
       if (proseEnd > reply.shown) yield this.show(written.slice(reply.shown, proseEnd))
       const results: ToolResult[] = []
@@ -1815,13 +1831,33 @@ class ToolLoop {
   }
 
   private nativeCalls(toolCalls: ChatToolCall[] | undefined): PendingCall[] {
-    return (toolCalls ?? []).slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
-      const call = parseArguments(raw)
+    const assembled: ChatToolCall[] = []
+    for (const fragment of toolCalls ?? []) {
+      const existing = fragment.id
+        ? assembled.find((call) => call.id === fragment.id)
+        : undefined
+      if (existing) {
+        existing.name += fragment.name
+        existing.arguments += fragment.arguments
+      } else {
+        assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
+      }
+    }
+    return assembled.slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
+      const call = parseArguments(raw, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What goes back to the server must parse there too: fluency.js and
       // Ollama both read the arguments as JSON, so mended ones go back mended.
       if ("error" in call) {
+        diagnosticEvent("toolcalls", "abe.argument.parse", {
+          step: 0,
+          provider: this._options.provider
+        }, { outcome: "parsing_failed", toolName: raw.name, encoding: call.encoding, profiles: call.profiles, encodingProfile: this._options.abe?.preferred, detail: call.detail ?? call.error })
         return { raw: { ...raw, arguments: "{}" }, error: call.error, detail: call.detail, written: raw.arguments }
       }
+      diagnosticEvent("toolcalls", "abe.argument.parse", {
+        step: 0,
+        provider: this._options.provider
+      }, { outcome: "parsed", toolName: raw.name, encoding: call.encoding, profiles: call.profiles, encodingProfile: this._options.abe?.preferred, generatedArgumentSize: raw.arguments.length })
       return { raw: strictJson(raw.arguments) ? raw : { ...raw, arguments: JSON.stringify(call.args) }, call, written: raw.arguments }
     })
   }

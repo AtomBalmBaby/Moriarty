@@ -16,6 +16,7 @@
  * those tags as special tokens leaves bare JSON at the end of the reply,
  * which is read as a call when it has both a name and arguments.
  */
+import { abeObjectEnd,AbePolicy, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import type { ToolArguments } from "./arguments"
 
 export interface ToolCall {
@@ -94,13 +95,14 @@ export const displayableLength = (text: string): number => {
  * object keeps its shape. A string that is JSON is read as JSON; nothing is
  * flattened into text and no field is dropped on the way to a handler.
  */
-const asArgs = (value: unknown): ToolArguments | undefined => {
+const asArgs = (value: unknown, abe: AbePolicy = DEFAULT_ABE_POLICY): ToolArguments | undefined => {
   if (typeof value === "string") {
-    try {
-      return asArgs(JSON.parse(value))
-    } catch {
-      return undefined
+    if (abe.enabled) {
+      const parsed = parseAbeDocument(value, abe)
+      if ("error" in parsed) return undefined
+      return asArgs(parsed.value, abe)
     }
+    try { return asArgs(JSON.parse(value), abe) } catch { return undefined }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   return Object.fromEntries(Object.entries(value as Record<string, unknown>))
@@ -376,7 +378,12 @@ export const normalizeToolArgumentsForName = (name: string, args: unknown): { ar
 }
 
 /** `JSON.parse`, with only documented loose-JSON and unique-property repairs. */
-export const parseLenientJson = (text: string): { value: unknown } | { error: string } => {
+export const parseLenientJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { value: unknown } | { error: string } => {
+  if (abe.enabled) {
+    const normalized = parseAbeDocument(text, abe)
+    if ("error" in normalized) return { error: normalized.error }
+    return { value: normalized.value }
+  }
   try {
     const strict = JSON.parse(text)
     const duplicates = duplicateJsonKeys(text)
@@ -397,7 +404,12 @@ export const parseLenientJson = (text: string): { value: unknown } | { error: st
 }
 
 /** Strict native edit_lines parsing: standard JSON only, with duplicate-key rejection and no repair. */
-export const parseStrictJson = (text: string): { value: unknown } | { error: string } => {
+export const parseStrictJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { value: unknown } | { error: string } => {
+  if (abe.enabled) {
+    const normalized = parseAbeDocument(text, abe)
+    if ("error" in normalized) return { error: normalized.error }
+    return { value: normalized.value }
+  }
   try {
     const strict = JSON.parse(text)
     const duplicates = duplicateJsonKeys(text)
@@ -408,16 +420,16 @@ export const parseStrictJson = (text: string): { value: unknown } | { error: str
   }
 }
 
-const parseJsonCall = (body: string): ToolCall | { error: string; detail?: string } => {
+const parseJsonCall = (body: string, abe: AbePolicy = DEFAULT_ABE_POLICY): ToolCall | { error: string; detail?: string } => {
   const json = body.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "")
-  const parsed = parseLenientJson(json)
+  const parsed = parseLenientJson(json, abe)
   if ("error" in parsed) {
     return parseCallSyntax(json) ?? { error: "the call was not valid JSON", detail: parsed.error }
   }
   const { name, arguments: args, parameters, args: short, input, params } = (parsed.value ?? {}) as Record<string, unknown>
   if (typeof name !== "string" || !name) return { error: "the call had no \"name\"" }
   // `arguments` as asked; the other keys are what other tool formats taught the model.
-  const rawArgs = asArgs(args ?? parameters ?? short ?? input ?? params ?? {}) ?? {}
+  const rawArgs = asArgs(args ?? parameters ?? short ?? input ?? params ?? {}, abe) ?? {}
   const normalized = normalizeToolArgumentsForName(name, rawArgs)
   if ("error" in normalized) return { error: normalized.error }
   return { name, args: normalized.args }
@@ -438,7 +450,8 @@ const parseFunctionCall = (body: string): ToolCall | { error: string } => {
 }
 
 /** Where the JSON object starting at `start` ends, strings respected. */
-const objectEnd = (text: string, start: number): number | undefined => {
+const objectEnd = (text: string, start: number, abe: AbePolicy = DEFAULT_ABE_POLICY): number | undefined => {
+  if (abe.enabled) return abeObjectEnd(text, start, abe)
   let depth = 0
   let inString = false
   for (let i = start; i < text.length; i++) {
@@ -458,15 +471,15 @@ const objectEnd = (text: string, start: number): number | undefined => {
 }
 
 /** A bare `{"name": …, "arguments": …}` closing the reply, left by servers that hide the call's tags. */
-const trailingJsonCall = (text: string): FoundCall | undefined => {
+const trailingJsonCall = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): FoundCall | undefined => {
   const trimmed = text.trimEnd()
   if (!trimmed.endsWith("}")) return undefined
   for (const match of [...trimmed.matchAll(/\{\s*"name"\s*:/g)].reverse()) {
     const start = match.index ?? 0
-    if (objectEnd(trimmed, start) !== trimmed.length) continue
+    if (objectEnd(trimmed, start, abe) !== trimmed.length) continue
     const body = trimmed.slice(start)
     if (!/"(arguments|parameters)"\s*:/.test(body)) return undefined
-    const call = parseJsonCall(body)
+    const call = parseJsonCall(body, abe)
     return "error" in call ? undefined : { start, end: trimmed.length, call }
   }
   return undefined
@@ -481,9 +494,9 @@ const trailingJsonCall = (text: string): FoundCall | undefined => {
  * marker: the arguments may quote one (a README with a fenced block, this
  * very protocol), and reading on past the object would only spend tokens.
  */
-export const findToolCall = (text: string, ended = false): FoundCall | undefined => {
+export const findToolCall = (text: string, ended = false, abe: AbePolicy = DEFAULT_ABE_POLICY): FoundCall | undefined => {
   const opener = firstOpener(text)
-  if (!opener) return ended ? trailingJsonCall(text) : undefined
+  if (!opener) return ended ? trailingJsonCall(text, abe) : undefined
   const closer = CLOSERS[opener.opener]
   const bodyStart = opener.index + opener.opener.length
   const body = text.slice(bodyStart)
@@ -491,13 +504,13 @@ export const findToolCall = (text: string, ended = false): FoundCall | undefined
 
   if (opener.opener !== "<function=" && body[leading] === "{") {
     const jsonStart = bodyStart + leading
-    const jsonEnd = objectEnd(text, jsonStart)
+    const jsonEnd = objectEnd(text, jsonStart, abe)
     if (jsonEnd === undefined) {
       if (!ended) return undefined
       return { start: opener.index, end: text.length, error: "the call was cut off before its JSON ended" }
     }
     const closing = text.slice(jsonEnd).match(/^\s*(?:```|<\/tool_call>)/)
-    const parsed = parseJsonCall(text.slice(jsonStart, jsonEnd))
+    const parsed = parseJsonCall(text.slice(jsonStart, jsonEnd), abe)
     const found = {
       start: opener.index,
       end: jsonEnd + (closing ? closing[0].length : 0),
@@ -512,7 +525,7 @@ export const findToolCall = (text: string, ended = false): FoundCall | undefined
   const inner = text.slice(opener.index, end)
   const parsed = inner.includes("<function=")
     ? parseFunctionCall(inner)
-    : parseJsonCall(inner.slice(opener.opener.length).replace(/(<\/tool_call>|```)$/, ""))
+    : parseJsonCall(inner.slice(opener.opener.length).replace(/(<\/tool_call>|```)$/, ""), abe)
   const found = { start: opener.index, end, ...(closeAt === -1 ? { unclosed: closer } : {}) }
   return { ...found, ...outcome(parsed) }
 }
@@ -590,10 +603,10 @@ const GUIDANCE =
  * The system prompt section that offers the tools. With `native`, the
  * server describes them to the model and only the guidance is needed.
  */
-export const toolInstructions = (tools: ToolSpec[], orientation = "", native = false) => {
+export const toolInstructions = (tools: ToolSpec[], orientation = "", native = false, encodingInstruction = "") => {
   const guidance = tools.flatMap((tool) => (tool.guidance ? [tool.guidance] : []))
   return (native
-    ? [`${AGENT_PROMPT_MARKER} the tools you have.`, GUIDANCE, ...guidance, orientation]
+    ? [`${AGENT_PROMPT_MARKER} the tools you have.`, GUIDANCE, ...guidance, encodingInstruction, orientation]
     : [
         `${AGENT_PROMPT_MARKER} tools. To use one, write one call in exactly this form and then stop writing:`,
         "",
@@ -606,6 +619,7 @@ export const toolInstructions = (tools: ToolSpec[], orientation = "", native = f
         "",
         `${GUIDANCE} One call per message.`,
         ...guidance,
+        encodingInstruction,
         orientation
       ]
   )

@@ -861,6 +861,43 @@
           "scope": "resource",
           "markdownDescription": "Which agent a new chat starts with. Only new chats and the New chat command use this; a chat that is already open keeps its agent. Choosing Agent off yourself does not change this setting."
         },
+        "twinny.experimentalAbeEnabled": {
+          "order": 20,
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "**Experimental.** Enables Atom Balm Escape parsing for model-generated tool arguments. Ordinary JSON remains valid. Disabled by default."
+        },
+        "twinny.experimentalAbeProfile": {
+          "order": 20,
+          "type": "string",
+          "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"],
+          "default": "square",
+          "scope": "resource",
+          "markdownDescription": "Preferred ABE delimiter profile for model-facing guidance."
+        },
+        "twinny.experimentalAbeAcceptedProfiles": {
+          "order": 20,
+          "type": "array",
+          "items": { "type": "string", "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"] },
+          "default": ["square"],
+          "scope": "resource",
+          "markdownDescription": "Delimiter profiles accepted by the shared ABE argument decoder."
+        },
+        "twinny.experimentalAbeProviders": {
+          "order": 20,
+          "type": "object",
+          "default": {},
+          "scope": "resource",
+          "markdownDescription": "Provider/model ABE overrides. Format follows `.twinny/tool-descriptions.json`-style provider and model scopes."
+        },
+        "twinny.experimentalAbeDiagnostics": {
+          "order": 20,
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Emit experimental ABE parse and framing diagnostics."
+        },
         "twinny.chatTools": {
           "order": 20,
           "type": "boolean",
