@@ -248,7 +248,6 @@ Title-level comparison against the 986/78 baseline:
 - 0 newly failing titles.
 - The exact committed run is 991/73/11.
 
-Standalone exact-commit run: `moriarty-2026-11-30T21-50-49-189Z-e7a914a9`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
 
 ## ReplyChanges undo correction (2026-12-01)
 
@@ -393,3 +392,36 @@ Standalone:
 
 - Initial exact-commit run `moriarty-2026-11-30T22-35-46-959Z-97665c06`: 1,486 passing, 1 failing, stale compiled-webview content in the one-failure run.
 - Rerun after the production build: `moriarty-2026-11-30T22-36-32-382Z-a126eca6`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
+
+## Native editor undo limitation (2026-12-01)
+
+Affected title: `apply writes and saves each edit in turn, and undo takes one back`
+
+Independent reproduced failures:
+
+- `moriarty-2026-12-01T03-28-23-363Z-f5161118`
+- `moriarty-2026-12-01T03-30-56-890Z-0ef3da71`
+- `moriarty-2026-12-01T04-02-04-491Z-90660ebb`
+- `moriarty-2026-12-01T04-03-39-158Z-8b4ad11c`
+
+The title uses `InlineEditService.chatEdit`/`applyDocumentLineEdits`, not the native `edit_lines` tool. It applies each edit with `TextEditor.edit` and saves the `TextDocument` after each transaction.
+
+An independent minimal fixture used `TextEditor.edit`, `undoStopBefore: true`, `undoStopAfter: true`, `TextDocument.save`, and the generic VS Code undo command. It reproduced the same result: undo left `const a = 2` instead of returning to `const a = 1`.
+
+Conclusion:
+
+- No source correction was applied for native undo.
+- No custom undo stack was introduced.
+- No speculative delay or test-only shortcut was used.
+- The result indicates the VS Code test-host undo contract does not guarantee separate undo snapshots for independently saved `TextEditor.edit` transactions in this sequence.
+- This is an architectural limitation requiring an informed decision about whether native edit transactions should remain unsaved, use a single multi-edit transaction, or accept VS Code's saved-transaction grouping.
+
+The current published baseline remains:
+
+- 1,044 passing
+- 20 failing
+- 11 pending
+- 1,075 total
+- Authoritative run: `moriarty-2026-12-01T03-36-44-553Z-1718c984`
+- Retried run: `moriarty-2026-12-01T04-07-18-340Z-874f5f2f`, 1,044 passing, 20 failing, 11 pending
+- Standalone final: `moriarty-2026-12-01T04-17-41-061Z-916c3806`, 1,487 passing

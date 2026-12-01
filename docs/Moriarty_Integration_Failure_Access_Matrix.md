@@ -248,6 +248,31 @@ Standalone final rerun:
 - `moriarty-2026-12-01T03-47-21-833Z-9a035491`
 - 1,487 passing, 0 failing.
 
+## Native editor undo limitation
+
+Affected title: `apply writes and saves each edit in turn, and undo takes one back`
+
+Before and after of the native title:
+
+- Original baseline run: `moriarty-2026-12-01T03-36-44-553Z-1718c984`
+- Independent native undo reproduction: `moriarty-2026-12-01T03-28-23-363Z-f5161118` and later attempts
+- Minimal independent VS Code fixture: `moriarty-2026-12-01T04-03-39-158Z-8b4ad11c`
+- Retried full suite: `moriarty-2026-12-01T04-07-18-340Z-874f5f2f`
+
+The exact baseline and retried run are identical: 1,044 passing, 20 failing, 11 pending, 0 skipped.
+
+Established result:
+
+- The test uses `InlineEditService.chatEdit` with the native `editor.edit` plus `document.save` path.
+- The first edit and second edit both create saved document versions.
+- The generic VS Code `undo` command does not produce a separate undo back to the first saved snapshot in the test host.
+- A minimal independent fixture using `TextEditor.edit` with `undoStopBefore/After` and `TextDocument.save` produces the same result.
+- The minimal fixture was removed from source after the diagnostic run; no custom undo stack or speculative delay was introduced.
+
+This is classified as an architectural limitation of VS Code undo grouping across independently saved editor transactions, not as a demonstrated code defect with a safe in-tree correction. The native title remains unresolved.
+
+The test's explicit active-editor and no-op undo experiments were not retained as source changes because they did not change the result.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.
