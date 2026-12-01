@@ -1507,8 +1507,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     if (before.ok && before.sha === sha)
       return pushReadingOf(authorized, permission, `${before.read}; nothing was sent because the ref already held this commit`)
-    if (before.ok && before.sha === null)
-      return refuse("git_push_branch_not_on_remote", `Send refused: ${sanitizeRemoteForDisplay(remote)} has no branch named ${branch}`, "Nothing was sent. This stage only sends to a branch the remote already has; creating one is a separate, explicit permission.")
     if (signal?.aborted) return ranRefusal("git_push_interrupted", "Send stopped: this call was interrupted", "Nothing was sent; read what the ref holds before anything else is claimed.")
     return sendPush(record, permission, info, signal)
  }
