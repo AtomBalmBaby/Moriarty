@@ -390,6 +390,32 @@ Standalone:
 
 - `moriarty-2026-12-01T06-16-44-094Z-7f6d7e54`, 1,487 passing.
 
+## Remaining independent failure groups
+
+Exact final run: `moriarty-2026-12-01T15-07-08-978Z-30a8dcd8`
+
+Exact counts: 1,075 discovered, 1,056 passing, 8 failing, 11 pending.
+
+Resolved from the 1052/12 baseline:
+
+- Provider reasoning normalization: Qvac unsupported reasoning normalizes to `undefined`.
+- Native OpenAI-compatible reasoning fixture: valid model, local endpoint and test key.
+- Gateway agent policy: the fixture disables Secret Shield for agent-rule behavior.
+- Generation terminal: the test now emits the real host terminal event.
+- Unsafe Git precedence was reverted; no Git production change remains.
+
+Remaining exact failures:
+
+| Group | Count | Titles |
+|---|---:|---|
+| Read-file controller | 2 | webview renewal dispatch; Git read/commit/send mixed ownership |
+| Inline edit region | 2 | merged diff undo; one-hunk undo |
+| Chat edit_file | 2 | native saved-edit undo; cold/preexisting diagnostic classification |
+| Custom agent registry | 1 | startupSelection sibling setting |
+| Git dispatch | 1 | host-fact whole-file ownership |
+
+No source correction was retained for the remaining title set. Inline and Chat undo are under the documented native undo limitation; diagnostic classification is under the documented cold-baseline limitation.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

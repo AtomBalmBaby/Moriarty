@@ -542,3 +542,33 @@ Remaining 12 integration failures:
 - 1 custom agent registry
 
 Standalone: `moriarty-2026-12-01T06-16-44-094Z-7f6d7e54`, 1,487 passing.
+
+## Remaining independent groups (2026-12-01)
+
+Exact final run: `moriarty-2026-12-01T15-07-08-978Z-30a8dcd8`
+
+- 1,075 discovered/executed
+- 1,056 passing
+- 8 failing
+- 11 pending
+- 0 skipped
+
+Resolved from the 1052/12 baseline:
+
+- Provider validation: unsupported Qvac reasoning is normalized to `undefined`.
+- Inference cancellation: native reasoning title uses a valid local OpenAI-compatible model/key fixture.
+- Gateway policy: agent-rule fixture disables Secret Shield.
+- Generation tracker: host stop terminal is exercised through the test fixture.
+- Git precedence experiment was reverted; it introduced standalone regressions and is not retained.
+
+Remaining exact failures:
+
+- 2 Read-file acceptance
+- 2 Inline edit region
+- 2 Chat edit_file
+- 1 custom agent registry
+- 1 Git dispatch
+
+The custom startup sibling, Inline undo, Chat native undo and diagnostic classification remain architectural or fixture limitations. The Git title remains due the retained ownership/authorship contract. No remaining title in this assignment was weakened.
+
+Standalone final: `moriarty-2026-12-01T15-16-30-385Z-1e2863ae`, 1,487 passing.
