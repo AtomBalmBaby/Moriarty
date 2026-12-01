@@ -594,3 +594,44 @@ Total: 11.
 | 1 | Persistent workspace intelligence index | Explicit `test.skip`; disabled because test-host readiness and rename-hit timing are intermittent |
 
 No pending test was a discovery failure or launcher failure. They are explicit source skips or live-only skips.
+
+## Final residual closeout
+
+Final exact run: `moriarty-2026-12-01T15-07-08-978Z-30a8dcd8`
+
+- 1,056 passing
+- 8 failing
+- 11 pending
+- 1,075 total
+
+The 8 failures are:
+
+| Failure | Classification | Material impact |
+|---|---|---|
+| Inline edit region: streams a merged diff, then accepting keeps only the new lines | Architectural/VS Code undo limitation | Low |
+| Inline edit region: settles one hunk at a time | Architectural/VS Code undo limitation; equivalent root not assumed | Low |
+| Git dispatch: real repository read asks for no approval | Deferred to Moriarty-three Git tool reliability | Medium |
+| Chat edit_file: apply undo takes one back | Architectural/VS Code undo limitation | Low to medium |
+| Chat edit_file: diagnostic classification | Diagnostic baseline limitation | Medium |
+| Custom agent startupSelection | Confirmed VS Code sibling-setting fixture limitation | Low |
+| Read-file renewal handler | Confirmed unresolved production/fixture boundary | Medium |
+| Read-file mixed Git read/commit/send | Deferred to Moriarty-three Git reliability | Medium |
+
+Confirmed corrections retained:
+
+- Qvac unsupported reasoning normalization
+- OpenAI-compatible reasoning fixture
+- Gateway Secret Shield/agent-rules fixture
+- Generation stop terminal fixture
+- Agent reply workspace Feedback scope
+- Save-time create transformation
+- Chat, Agent and provider workspace fixture isolation
+- ReplyChanges file deletion through `WorkspaceEdit`
+
+Unsafe Git precedence changes were reverted because standalone Git ownership and attribution coverage regressed. No Git redesign or attribution change is retained.
+
+Recommendation:
+
+- This branch is a substantially improved integration baseline.
+- It is suitable for integration into `week49` only when the two Chat/Inline undo and diagnostic residuals are recorded as limitations and Moriarty-three retains Git coordination authority.
+- Acceptance is not "fully green": 8 integration failures and 11 pending tests remain.

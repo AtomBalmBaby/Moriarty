@@ -461,6 +461,49 @@ Evidence:
 - Complete Chat suite: save-time formatting passes; native undo and diagnostics remain separate.
 - Standalone final: `moriarty-2026-12-01T05-01-08-135Z-886050e4`, 1,487 passing.
 
+## Final residual closeout (2026-12-01)
+
+Exact final run: `moriarty-2026-12-01T15-07-08-978Z-30a8dcd8`
+
+- 1,056 passing
+- 8 failing
+- 11 pending
+- 1,075 total
+
+Standalone: `moriarty-2026-12-01T15-16-30-385Z-1e2863ae`, 1,487 passing.
+
+Resolved and retained corrections:
+
+- Provider Qvac reasoning normalization
+- OpenAI-compatible inference fixture
+- Gateway agent-rule Secret Shield fixture
+- Generation stop terminal fixture
+- Agent reply Feedback workspace scope
+- Save-time create content and result reconciliation
+- ReplyChanges WorkspaceEdit file deletion
+- Workspace fixture isolation for Chat edit tests
+
+Unresolved/deferred material:
+
+1. Two Inline edit region undo titles
+2. Native Chat edit undo title
+3. Cold-file diagnostic classification title
+4. Webview TODO renewal dispatch title
+5. Custom-agent `startupSelection` dotted sibling
+6. Git mixed ownership/read/commit/send title
+7. Git whole-file ownership dispatch title
+
+Moriarty-three Git coordination:
+
+- Moriarty-three owns native Git tool reliability and attribution work.
+- Moriarty-one retains no unsafe Git precedence change and no Git redesign.
+
+Acceptance recommendation:
+
+- The branch is a sufficiently improved baseline for productive Moriarty work.
+- It should integrate into `week49` only with residual limitations documented.
+- It is not fully green and must not be represented as fully passing.
+
 ## Diagnostic classification limitation (2026-12-01)
 
 Affected title: `an applied edit comes back with the errors it brought into the file, and only those`
