@@ -36,6 +36,12 @@
 | Process identity cleanup verification | `/proc` start-ticks and zombie-state verification for owned descendants/root; SIGTERM-ignore foreground/background and close cases | Passing |
 | Process identity observation outcomes | absent, running, zombie, PID-reused, inaccessible and malformed observations; explicit deadline outcomes | Passing |
 | Close cleanup settlement | close verifies descendants/root before lost settlement and reports cleanupState verified/unresolved accurately | Passing |
+| Default implicit session reuse | ordinary create reuses one exact-scope implicit session | Passing |
+| Per-conversation session limit | active sessions scoped by project/conversation/owner/security context enforce maxSessionsPerConversation | Passing |
+| Per-project session limit | active sessions scoped by projectId enforce maxSessionsPerProject | Passing |
+| Concurrent global session limit | active sessions across all projects enforce maxConcurrentSessions | Passing |
+| Experimental concurrency opt-in | allowExperimentalConcurrency requires experimentalConcurrency and creates independent sessions | Passing |
+| Concurrent/failed lifecycle admission | serialized global admission, initializing reservations, failed/closing release capacity, reset replacement no extra count | Passing |
 
 ## Known Limits
 

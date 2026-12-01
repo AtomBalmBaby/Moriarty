@@ -28,7 +28,7 @@ export class ManagedSessionManager {
   private readonly config: ManagedCommandConfig
   private readonly transportFactory: ManagedSessionManagerOptions["transportFactory"]
   private engineCancelCoordinator?: ManagedSessionManagerOptions["engineCancelCoordinator"]
-  private readonly creationLocks = new Set<string>()
+  private creationQueue: Promise<void> = Promise.resolve()
 
   constructor(options: ManagedSessionManagerOptions) {
     this.config = options.config
@@ -41,28 +41,28 @@ export class ManagedSessionManager {
   }
 
   async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> {
-    const lockKey = `${spec.scope.projectId}:${spec.scope.conversationId}:${spec.scope.ownerId}:${spec.scope.securityContextId}`
-    if (this.creationLocks.has(lockKey)) {
-      await new Promise(resolve => setTimeout(resolve, 1))
-      return this.create(spec)
-    }
-    this.creationLocks.add(lockKey)
+    let release!: () => void
+    const previous = this.creationQueue
+    this.creationQueue = new Promise(resolve => { release = resolve })
+    await previous
     try {
     const matching = await this.list(spec.scope)
     if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency) {
       throw new Error("Experimental session concurrency is disabled")
     }
     const implicit = matching.find(session =>
-      session.state !== "closed" &&
+      (session.state === "idle" || session.state === "running") &&
       !this.experimentalSessionIds.has(session.sessionId))
     if (!spec.allowExperimentalConcurrency && implicit) return implicit
     const projectSessions = [...this.sessions.values()].filter(session =>
-      session.scope.projectId === spec.scope.projectId && session.state !== "closed")
+      session.scope.projectId === spec.scope.projectId && this.isActiveSession(session))
     const conversationSessions = projectSessions.filter(session =>
-      session.scope.conversationId === spec.scope.conversationId)
+      session.scope.conversationId === spec.scope.conversationId &&
+      session.scope.ownerId === spec.scope.ownerId &&
+      session.scope.securityContextId === spec.scope.securityContextId)
     if (projectSessions.length >= this.config.maxSessionsPerProject ||
         conversationSessions.length >= this.config.maxSessionsPerConversation ||
-        [...this.sessions.values()].filter(session => session.state !== "closed").length >= this.config.maxConcurrentSessions) {
+        [...this.sessions.values()].filter(session => this.isActiveSession(session)).length >= this.config.maxConcurrentSessions) {
       throw new Error("Managed shell session limit reached")
     }
     const id = `session-${cryptoRandomId()}` as SessionId
@@ -87,11 +87,12 @@ export class ManagedSessionManager {
       this.sessions.set(id, { ...record, state: "idle", updatedAt: new Date().toISOString() })
     } catch (error) {
       this.sessions.set(id, { ...record, state: "failed", updatedAt: new Date().toISOString() })
+      this.experimentalSessionIds.delete(id)
       throw error
     }
     return this.sessions.get(id)!
     } finally {
-      this.creationLocks.delete(lockKey)
+      release()
     }
   }
 
@@ -105,7 +106,7 @@ export class ManagedSessionManager {
       session.scope.conversationId === scope.conversationId &&
       session.scope.ownerId === scope.ownerId &&
       session.scope.securityContextId === scope.securityContextId &&
-      session.state !== "closed")
+      this.isActiveSession(session))
   }
 
   async reset(sessionId: SessionId): Promise<ShellSessionRecord> {
@@ -113,20 +114,31 @@ export class ManagedSessionManager {
     if (!record) throw new Error(`Unknown session ${sessionId}`)
     this.sessions.set(sessionId, { ...record, state: "resetting", updatedAt: new Date().toISOString() })
     const transport = this.transports.get(sessionId)
-    await transport?.close()
-    this.transports.delete(sessionId)
-    const reset: ShellSessionRecord = {
-      ...record,
-      cwd: record.cwd,
-      state: "idle",
-      activeExecutionId: undefined,
-      updatedAt: new Date().toISOString()
+    try {
+      await transport?.close()
+      this.transports.delete(sessionId)
+      const reset: ShellSessionRecord = {
+        ...record,
+        cwd: record.cwd,
+        state: "idle",
+        activeExecutionId: undefined,
+        updatedAt: new Date().toISOString()
+      }
+      const factory = this.transportFactory ?? ((id, cwd, env, shell) =>
+        new LinuxPersistentShellTransport(id, cwd, env, shell))
+      this.transports.set(sessionId, factory(sessionId, reset.cwd, undefined, record.shell))
+      this.sessions.set(sessionId, reset)
+      return reset
+    } catch (error) {
+      this.transports.delete(sessionId)
+      this.sessions.set(sessionId, {
+        ...record,
+        state: "failed",
+        activeExecutionId: undefined,
+        updatedAt: new Date().toISOString()
+      })
+      throw error
     }
-    const factory = this.transportFactory ?? ((id, cwd, env, shell) =>
-      new LinuxPersistentShellTransport(id, cwd, env, shell))
-    this.transports.set(sessionId, factory(sessionId, reset.cwd, undefined, record.shell))
-    this.sessions.set(sessionId, reset)
-    return reset
   }
 
   async close(sessionId: SessionId, reason: "requested" | "conversation_closed" | "host_shutdown"): Promise<void> {
@@ -134,9 +146,12 @@ export class ManagedSessionManager {
     const record = this.sessions.get(sessionId)
     if (!record) return
     this.sessions.set(sessionId, { ...record, state: "closing", updatedAt: new Date().toISOString() })
-    await this.transports.get(sessionId)?.close()
-    this.transports.delete(sessionId)
-    this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
+    try {
+      await this.transports.get(sessionId)?.close()
+    } finally {
+      this.transports.delete(sessionId)
+      this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
+    }
   }
 
   async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
@@ -161,6 +176,12 @@ export class ManagedSessionManager {
     const updated = { ...current, ...patch, updatedAt: new Date().toISOString() }
     this.sessions.set(sessionId, updated)
     return updated
+  }
+
+  private isActiveSession(session: ShellSessionRecord): boolean {
+    return session.state !== "closed" &&
+      session.state !== "failed" &&
+      session.state !== "closing"
   }
 }
 

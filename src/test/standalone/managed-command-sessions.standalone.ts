@@ -5,6 +5,8 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import type { ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { ChildProcessTransport } from "../../extension/command/child-process-transport"
+import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 
 const config: ManagedCommandConfig = {
@@ -25,6 +27,18 @@ const config: ManagedCommandConfig = {
   terminalPresentation: "none",
   recovery: "host_restart_lost",
   platformTarget: "linux"
+}
+
+class StubTransport implements ChildProcessTransport {
+  readonly pid = 0
+  dispatch(_request: TransportDispatchRequest): Promise<TransportCompletion> {
+    throw new Error("not used")
+  }
+  async cancelActive(_reason: "cancel" | "timeout"): Promise<TransportCompletion> {
+    throw new Error("not used")
+  }
+  async reset(): Promise<void> {}
+  async close(): Promise<void> {}
 }
 
 test("implicit session reuses and experimental sessions enforce limits", async () => {
@@ -83,6 +97,107 @@ test("concurrent creation and reset are serialized and enforce session limits", 
   } finally {
     const sessions = await manager.list(scope)
     for (const session of sessions) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("simultaneous cross-conversation creation cannot exceed global and project limits", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-create-barrier-"))
+  const raceConfig = { ...config, maxSessionsPerProject: 2, maxSessionsPerConversation: 2, maxConcurrentSessions: 2 }
+  const manager = new ManagedSessionManager({
+    config: raceConfig,
+    transportFactory: () => new StubTransport()
+  })
+  let releaseFirst!: () => void
+  const gate = new Promise<void>(resolve => { releaseFirst = resolve })
+  const originalList = manager.list.bind(manager)
+  const mutableManager = manager as unknown as {
+    list(scope: ManagedCommandScope): Promise<import("../../common/managed-command-contract").ShellSessionRecord[]>
+  }
+  mutableManager.list = async scope => {
+    await gate
+    return originalList(scope)
+  }
+  try {
+    const a = manager.create({
+      scope: { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
+      cwd,
+      allowExperimentalConcurrency: true
+    })
+    const b = manager.create({
+      scope: { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
+      cwd,
+      allowExperimentalConcurrency: true
+    })
+    const c = manager.create({
+      scope: { projectId: "p", conversationId: "c3", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
+      cwd,
+      allowExperimentalConcurrency: true
+    })
+    await Promise.resolve()
+    releaseFirst()
+    const results = await Promise.allSettled([a, b, c])
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 2)
+  } finally {
+    releaseFirst()
+    for (const session of await manager.list({ projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] })) {
+      await manager.close(session.sessionId, "host_shutdown")
+    }
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("close releases capacity and reset replacement failure is releasable", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-lifecycle-capacity-"))
+  const limited = { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 }
+  let factoryCalls = 0
+  const manager = new ManagedSessionManager({
+    config: limited,
+    transportFactory: () => {
+      factoryCalls++
+      if (factoryCalls === 2) throw new Error("intentional reset replacement failure")
+      return new StubTransport()
+    }
+  })
+  const scope: ManagedCommandScope = {
+    projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
+  }
+  try {
+    const first = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => manager.reset(first.sessionId), /reset replacement/)
+    assert.equal((await manager.get(first.sessionId))?.state, "failed")
+    const replacement = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(replacement.sessionId)
+    await manager.close(replacement.sessionId, "requested")
+    const afterClose = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(afterClose.sessionId)
+  } finally {
+    for (const session of await manager.list(scope)) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("failed creation releases session capacity", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-create-failure-"))
+  const limited = { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 }
+  let calls = 0
+  const manager = new ManagedSessionManager({
+    config: limited,
+    transportFactory: () => {
+      calls++
+      if (calls === 1) throw new Error("intentional factory failure")
+      return new StubTransport()
+    }
+  })
+  const scope: ManagedCommandScope = {
+    projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
+  }
+  try {
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /intentional/)
+    const retry = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(retry.sessionId)
+  } finally {
+    for (const session of await manager.list(scope)) await manager.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
