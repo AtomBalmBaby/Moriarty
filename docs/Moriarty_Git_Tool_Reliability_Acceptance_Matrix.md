@@ -89,6 +89,8 @@ Additional publication findings:
 | Explicit remote/branch push destination | git-push-recovery named destination test | Implemented and verified |
 | Private index staged-diff reconciliation | git-index-staging equivalent creation/deletion/modification/partial cases | Implemented and verified |
 | Temporary index, locking and complete entry modes | git-index-staging executable-mode, lock-failure and concurrent-index cases | Implemented and verified |
+| Lock ownership race | Competing `index.lock` content remains unchanged after acquisition failure | Implemented and verified |
+| Independent partial staging and conflict ambiguity | Exact HEAD/index/worktree/staged/unstaged regression cases | Implemented and verified |
 | Interrupted ownership recovery | Existing evidence is insufficient for an actual interrupted-conversation acceptance claim | Unresolved |
 | Approval repository identity | `request.absolute` capture and canonical repository store tests | Implemented and verified |
 | Repeated native push lifecycle | 15-pass push-recovery suite including one-prompt repeated push | Implemented and verified |

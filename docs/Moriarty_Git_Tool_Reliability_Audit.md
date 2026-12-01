@@ -109,6 +109,8 @@ VS Git suite: 3 pass, 1 fail. The remaining failure is an extension-host host-fa
 - New branches: an authorized non-force push now sends when the remote branch name is absent. Git creates that configured/destination branch instead of refusing solely because `ls-remote` returned no existing ref.
 - Private-index mixed create/delete: a commit of a newly created file is verified against HEAD, real-index entries, staged diff, unstaged diff and working-tree contents while an unrelated staged deletion remains staged.
 - Private-index reconciliation: reconciliation uses a temporary copy of the operator's original index, complete mode/blob tree and index entries, checked Git operations, and an `index.lock` publish. Concurrent live-index modification and reconciliation failures leave the live index untouched or report unresolved explicitly.
+- Index lock ownership: reconciliation removes `index.lock` only after this operation acquired it exclusively. An acquisition race or pre-existing lock leaves competing lock content intact.
+- Partial staging: reconciliation compares staged, committed and working complete entries relative to the new HEAD. Independent staged and committed changes preserve the operator index; genuinely conflicting staged/committed/working states retain the operator index and report unresolved.
 - Interrupted ownership: commit/preparation ownership facts are durable in `git_change_ownership`, but the independent review requires an actual interrupted-conversation scenario through native recovery before this finding can be marked resolved. It is therefore not currently accepted as resolved solely from store or stage evidence.
 
 ## Approval lifecycle

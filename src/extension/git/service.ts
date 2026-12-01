@@ -911,13 +911,14 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     commitSha: string,
     entries: StagedEntry[],
     signal?: AbortSignal
-  ): Promise<{ reconciled: true; digest: string } | { reconciled: false; digest: string; reason: "concurrent_index_change" | "inspection_failed" | "reconciliation_failed" }> => {
+  ): Promise<{ reconciled: true; digest: string } | { reconciled: false; digest: string; reason: "concurrent_index_change" | "inspection_failed" | "reconciliation_failed" | "reconciliation_unresolved" }> => {
     const digest = await indexDigestOf(gitDir)
     if (digest !== preparedDigest)
       return { reconciled: false, digest, reason: "concurrent_index_change" }
     const indexPath = path.join(gitDir, "index")
     const tempIndex = path.join(gitDir, `index.twinny-reconcile-${process.pid}-${Date.now()}`)
     const lockPath = `${indexPath}.lock`
+    let lockOwned = false
     try {
       if (!fs.existsSync(snapshotPath)) {
         fs.writeFileSync(tempIndex, "")
@@ -943,21 +944,30 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         const before = beforeByPath.get(entry.path)
         const committed = commitByPath.get(entry.path)
 
-        // Preserve complete staged intent (mode and blob). It changed relative
-        // to HEAD and is still not superseded by the exact committed entry.
-        if (snapshot !== undefined && before !== undefined &&
-          (snapshot.mode !== before.mode || snapshot.blob !== before.blob)) {
-          if (committed === undefined ||
-            snapshot.mode !== committed.mode || snapshot.blob !== committed.blob) continue
-        } else if (snapshot === undefined && before !== undefined) {
-          // The operator staged an absence. Preserve it unless the committed
-          // entry is also absent.
-          if (committed === undefined) continue
-          if (committed !== undefined) continue
-        } else if (snapshot !== undefined && before === undefined) {
-          if (committed !== undefined &&
+        const snapshotChangedFromBefore =
+          snapshot === undefined
+            ? before !== undefined
+            : before === undefined || snapshot.mode !== before.mode || snapshot.blob !== before.blob
+
+        if (snapshotChangedFromBefore) {
+          if (snapshot !== undefined && committed !== undefined &&
             snapshot.mode === committed.mode && snapshot.blob === committed.blob) continue
-          continue
+
+          const absolute = path.join(repositoryTop, ...entry.path.split("/"))
+          let working: { mode: string; blob: string } | undefined
+          if (fs.existsSync(absolute)) {
+            const stat = fs.lstatSync(absolute)
+            const mode = stat.isSymbolicLink() ? "120000" : stat.isFile() && (stat.mode & 0o111) !== 0 ? "100755" : "100644"
+            const hashed = await runGit(repositoryTop, ["hash-object", "--", entry.path], signal)
+            if (!hashed.ok) return { reconciled: false, digest, reason: "reconciliation_unresolved" }
+            working = { mode, blob: hashed.stdout.toString("utf8").trim() }
+          }
+
+          if (working !== undefined &&
+            ((snapshot !== undefined && working.mode === snapshot.mode && working.blob === snapshot.blob) ||
+             (committed !== undefined && working.mode === committed.mode && working.blob === committed.blob))) continue
+          if (snapshot !== undefined || snapshot === undefined && before !== undefined)
+            return { reconciled: false, digest, reason: "reconciliation_unresolved" }
         }
 
         if (committed === undefined) {
@@ -980,16 +990,24 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "concurrent_index_change" }
       if (fs.existsSync(lockPath))
         return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "reconciliation_failed" }
-      const lock = fs.openSync(lockPath, "wx")
-      fs.closeSync(lock)
+      let lock: number
+      try {
+        lock = fs.openSync(lockPath, "wx")
+        lockOwned = true
+        fs.closeSync(lock)
+      } catch {
+        return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "reconciliation_failed" }
+      }
       fs.copyFileSync(tempIndex, lockPath)
       if (await indexDigestOf(gitDir) !== preparedDigest) {
         fs.rmSync(lockPath, { force: true })
+        lockOwned = false
         return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "concurrent_index_change" }
       }
       fs.renameSync(lockPath, indexPath)
+      lockOwned = false
     } catch {
-      fs.rmSync(lockPath, { force: true })
+      if (lockOwned) fs.rmSync(lockPath, { force: true })
       return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "reconciliation_failed" }
     } finally {
       fs.rmSync(tempIndex, { force: true })
@@ -1407,6 +1425,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
           ? "real index reconciliation unresolved: Git tree or index inspection failed"
           : reconciliation?.reason === "reconciliation_failed"
             ? "real index reconciliation failed"
+            : reconciliation?.reason === "reconciliation_unresolved"
+              ? "real index reconciliation unresolved: staged, committed and working states conflict"
             : "real index reconciliation unresolved: no successful commit was proved"
   /** The ref a remote holds for a destination branch, as it was read. A failed read is named as a failed read, never as a result. */
   const remoteRef = async (top: string, remote: string, branch: string, signal?: AbortSignal): Promise<{ ok: boolean; sha: string | null; read: string }> => {
