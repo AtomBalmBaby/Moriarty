@@ -641,3 +641,40 @@ Static verification:
 - Production build passed.
 - ESLint passed.
 - Git diff check passed.
+
+## edit-lines-reliability integration closeout
+
+Accepted edit branch revision: `f89b11a29762b6a1426d052b1ee8ffff30e97b60`
+
+Merge commit: `bfe120b06494e5991635a1f939a831ecf80597f1`
+
+The merge preserved the Moriarty PR #1 acceptance correction history and added the native edit-lines branch. It introduced no source conflicts.
+
+Editing-specific verification:
+
+- Standalone `line-edit`: 118 passing.
+- Standalone `chat-tools`: 52 passing.
+- Standalone `context-usage`: 22 passing.
+- Standalone `llama-chat-cancellation`: 15 passing.
+- VS Code `line-edit`: 64 passing, 6 pending.
+
+Integrated standalone:
+
+- `moriarty-2026-12-01T16-12-16-345Z-fcd33441`
+- 1,513 passing, 0 failing, 0 pending, 0 skipped.
+- This is 22 more passing instances than the prior accepted standalone baseline.
+
+Integrated VS Code:
+
+- `moriarty-2026-12-01T16-13-15-203Z-cb214f86`
+- 1,082 discovered/executed, 1,063 passing, 8 failing, 11 pending.
+- Title comparison with the accepted week49 baseline: no resolved or newly failing title; the 8 residual failures and 11 pending tests are retained.
+- The edit branch added 7 passing VS Code test instances and no pending/skipped changes.
+
+Static verification:
+
+- Clean/compile/build passed.
+- Standalone passed.
+- VS Code residual baseline retained without new failures.
+- ESLint passed.
+- Git diff check passed.
