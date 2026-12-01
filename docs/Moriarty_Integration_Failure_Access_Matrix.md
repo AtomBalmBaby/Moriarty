@@ -119,6 +119,43 @@ The 2 remaining Read-file controller failures are separate and not assigned to t
 1. `the webview renewal handler dispatches an authorized renewal to the repository, and no other route can renew` - activation remains, but no renewal is recorded.
 2. `dispatches a git read, an approved commit and a denied send through the real agent turn` - the turn keeps mixed Git/edit ownership evidence and does not satisfy the expected host commit request.
 
+## Prompt Compiler and Feedback workspace-setting correction
+
+Established root cause:
+
+- `resetSettings()` and `setSetting()` in `src/test/suite/prompt-compiler.test.ts` changed only the Global configuration target.
+- Workspace-scoped values could override the test setup, so legacy/current Prompt Compiler and Feedback settings remained inconsistent.
+- The same pattern also made model request/trace assertions nondeterministic or disabled the compiler/Feedback behavior under test.
+
+Correction:
+
+- Snapshot original Global and Workspace values for every setting in `SETTING_KEYS`.
+- Reset every setting at both Global and Workspace targets before each test.
+- Apply test values at both targets.
+- Restore both targets in teardown.
+- Existing prompt-storage roots remain tracked and removed in teardown.
+
+Before evidence:
+
+- Isolated legacy title: run `moriarty-2026-12-01T02-32-31-184Z-13348eb7`, 1 discovered, 1 failing, diagnostic `false == true`.
+
+After evidence:
+
+- Isolated legacy title: `moriarty-2026-12-01T02-35-34-570Z-563fe7de`, 1 passing.
+- Complete Prompt suite: `moriarty-2026-12-01T02-36-51-198Z-602a8277`, 16 discovered, 16 passing.
+
+Exact committed full integration run:
+
+- Revision: `f8749069ba87aacd39be1dc9f67d5bff6ed6c827`
+- Run: `moriarty-2026-12-01T02-38-32-806Z-4071dc8e`
+- 1,075 discovered/executed, 1,037 passing, 27 failing, 11 pending, 0 skipped.
+- Title-level comparison with the 1,027/37 baseline: 10 Prompt titles resolved, 0 newly failing.
+
+Standalone:
+
+- Clean rerun: `moriarty-2026-12-01T02-47-15-462Z-e6c4034a`, 1,487 passing, 0 failing.
+- An earlier parallel build/standalone run is retained as stale-build evidence only: `moriarty-2026-12-01T02-46-37-306Z-ae276a99`, 1,486 passing, 2 compiled-webview failures.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

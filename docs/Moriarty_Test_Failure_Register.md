@@ -250,6 +250,36 @@ Title-level comparison against the 986/78 baseline:
 
 Standalone exact-commit run: `moriarty-2026-11-30T21-50-49-189Z-e7a914a9`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
 
+## Prompt Compiler workspace-setting correction (2026-12-01)
+
+Authoritative post-correction commit: `f8749069ba87aacd39be1dc9f67d5bff6ed6c827`
+
+Complete integration run: `moriarty-2026-12-01T02-38-32-806Z-4071dc8e`
+
+- 1,075 discovered/executed
+- 1,037 passing
+- 27 failing
+- 11 pending
+- 0 skipped
+
+The fixture in `src/test/suite/prompt-compiler.test.ts` was the largest common root. It reset and set only Global values, allowing Workspace values to override test state.
+
+Correction:
+
+- Snapshot original Global and Workspace values for each Prompt/Feedback setting.
+- Reset and set both scopes.
+- Restore both scopes in teardown.
+- Retain and clean temporary storage roots.
+
+Evidence:
+
+- Isolated before: `moriarty-2026-12-01T02-32-31-184Z-13348eb7`, 1 failing.
+- Isolated after: `moriarty-2026-12-01T02-35-34-570Z-563fe7de`, 1 passing.
+- Complete Prompt suite: `moriarty-2026-12-01T02-36-51-198Z-602a8277`, 16 passing.
+- Exact committed full suite resolves all 10 baseline Prompt failures and no newly failing identities.
+
+Standalone final rerun: `moriarty-2026-12-01T02-47-15-462Z-e6c4034a`, 1,487 passing, 0 failing.
+
 ## Read-file workspace-setting correction (2026-11-30)
 
 Authoritative post-correction commit: `0f86b7799abe02d7bb332410e44c79b36a468077`
