@@ -101,7 +101,7 @@ class BarrierCancelTransport implements ChildProcessTransport {
   }
 
   async reset(): Promise<void> {}
-  async close(): Promise<void> {}
+  async close(): Promise<"verified" | "unresolved"> { return "verified" }
 
   settleLost(): void {
     this.dispatchResolve?.({

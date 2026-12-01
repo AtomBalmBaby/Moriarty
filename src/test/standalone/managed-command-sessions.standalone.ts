@@ -38,7 +38,7 @@ class StubTransport implements ChildProcessTransport {
     throw new Error("not used")
   }
   async reset(): Promise<void> {}
-  async close(): Promise<void> {}
+  async close(): Promise<"verified" | "unresolved"> { return "verified" }
 }
 
 class BarrierCloseTransport implements ChildProcessTransport {
@@ -46,13 +46,15 @@ class BarrierCloseTransport implements ChildProcessTransport {
   readonly closeEntered = createBarrier()
   readonly closeRelease = createBarrier()
   closeError?: Error
+  closeOutcome: "verified" | "unresolved" = "verified"
   dispatch(_request: TransportDispatchRequest): Promise<TransportCompletion> { throw new Error("not used") }
   async cancelActive(_reason: "cancel" | "timeout"): Promise<TransportCompletion> { throw new Error("not used") }
   async reset(): Promise<void> {}
-  async close(): Promise<void> {
+  async close(): Promise<"verified" | "unresolved"> {
     this.closeEntered.resolve()
     await this.closeRelease.promise
     if (this.closeError) throw this.closeError
+    return this.closeOutcome
   }
 }
 
@@ -291,6 +293,39 @@ test("close retains capacity until cleanup and failed close retains ownership", 
     failedTransport.closeRelease.resolve()
     await assert.rejects(closing, /close failure/)
     assert.equal((await failedManager.get(failed.sessionId))?.state, "failed")
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("repeated unresolved close and failed reset cleanup retain ownership", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-unresolved-lifecycle-"))
+  const limited = { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 }
+  const transport = new BarrierCloseTransport()
+  transport.closeOutcome = "unresolved"
+  const manager = new ManagedSessionManager({ config: limited, transportFactory: () => transport })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try {
+    const session = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const firstClose = manager.close(session.sessionId, "requested")
+    await transport.closeEntered.promise
+    transport.closeRelease.resolve()
+    await assert.rejects(firstClose, /cleanup is unresolved/)
+    assert.equal((await manager.get(session.sessionId))?.state, "failed")
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
+
+    const secondClose = manager.close(session.sessionId, "requested")
+    await assert.rejects(secondClose, /cleanup is unresolved/)
+    assert.equal((await manager.get(session.sessionId))?.state, "failed")
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
+
+    const resetTransport = new BarrierCloseTransport()
+    resetTransport.closeOutcome = "unresolved"
+    resetTransport.closeRelease.resolve()
+    const resetManager = new ManagedSessionManager({ config: limited, transportFactory: () => resetTransport })
+    const resetSession = await resetManager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => resetManager.reset(resetSession.sessionId), /cleanup is unresolved/)
+    assert.equal((await resetManager.get(resetSession.sessionId))?.state, "failed")
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true })
   }

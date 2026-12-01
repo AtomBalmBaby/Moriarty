@@ -121,7 +121,17 @@ export class ManagedSessionManager {
     this.sessions.set(sessionId, { ...record, state: "resetting", updatedAt: new Date().toISOString() })
     const transport = this.transports.get(sessionId)
     try {
-      await transport?.close()
+      const cleanup = await transport?.close()
+      if (cleanup === "unresolved") {
+        this.failedLifecycleSessionIds.add(sessionId)
+        this.sessions.set(sessionId, {
+          ...record,
+          state: "failed",
+          activeExecutionId: undefined,
+          updatedAt: new Date().toISOString()
+        })
+        throw new Error(`Session ${sessionId} transport cleanup is unresolved`)
+      }
       if (this.sessions.get(sessionId)?.state !== "resetting") {
         throw new Error(`Session ${sessionId} changed during reset`)
       }
@@ -170,7 +180,17 @@ export class ManagedSessionManager {
     if (!record) return
     this.sessions.set(sessionId, { ...record, state: "closing", updatedAt: new Date().toISOString() })
     try {
-      await this.transports.get(sessionId)?.close()
+      const cleanup = await this.transports.get(sessionId)?.close()
+      if (cleanup === "unresolved") {
+        this.failedLifecycleSessionIds.add(sessionId)
+        this.sessions.set(sessionId, {
+          ...record,
+          state: "failed",
+          activeExecutionId: undefined,
+          updatedAt: new Date().toISOString()
+        })
+        throw new Error(`Session ${sessionId} transport cleanup is unresolved`)
+      }
       this.transports.delete(sessionId)
       this.failedLifecycleSessionIds.delete(sessionId)
       this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })

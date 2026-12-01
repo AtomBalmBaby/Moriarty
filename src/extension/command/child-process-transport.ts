@@ -14,7 +14,7 @@ export interface ChildProcessTransport {
   dispatch(request: TransportDispatchRequest): Promise<TransportCompletion>
   cancelActive(reason: "cancel" | "timeout"): Promise<TransportCompletion>
   reset(): Promise<void>
-  close(): Promise<void>
+  close(): Promise<"verified" | "unresolved">
 }
 
 interface PendingDispatch {
@@ -87,6 +87,7 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
   private cwdState = ""
   private exportsState = ""
   private readonly ownedProcessStartTicks = new Map<number, number>()
+  private lastCleanupOutcome: "verified" | "unresolved" = "unresolved"
 
   constructor(
     private readonly sessionId: SessionId,
@@ -616,20 +617,28 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
     await this.close()
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return
+  async close(): Promise<"verified" | "unresolved"> {
+    if (this.closed) {
+      const rootOutcome = this.verifyOwnedProcesses([this.pid])
+      if (rootOutcome === "verified" || rootOutcome === "pid_reused") {
+        this.lastCleanupOutcome = "verified"
+      }
+      return this.lastCleanupOutcome
+    }
     this.closed = true
     if (this.pending) {
       const pending = this.pending
       clearTimeout(pending.timeout)
       if (pending.settlementPromise) {
-        await pending.settlementPromise
+        const settlement = await pending.settlementPromise
         if (this.canSignalOwnedProcess(this.pid)) {
           try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
         }
-        await this.waitForOwnedProcesses([this.pid], 500)
+        const rootOutcome = await this.waitForOwnedProcesses([this.pid], 500)
+        const rootVerified = rootOutcome === "verified" || rootOutcome === "pid_reused"
+        this.lastCleanupOutcome = settlement.cleanupState === "verified" && rootVerified ? "verified" : "unresolved"
       } else {
-        await this.beginSettlement(pending, async () => {
+        const settlement = await this.beginSettlement(pending, async () => {
           pending.resolveReuseBoundary(false)
           const descendantCleanup = await this.killOwnedDescendants()
           if (this.canSignalOwnedProcess(this.pid)) {
@@ -641,14 +650,20 @@ export class LinuxPersistentShellTransport implements ChildProcessTransport {
           pending.cleanupState = descendantCleanup === "verified" && rootVerified ? "verified" : "unresolved"
           return this.readLostCompletion(pending.request)
         })
+        this.lastCleanupOutcome = settlement.cleanupState === "verified" ? "verified" : "unresolved"
       }
     } else {
-      await this.killOwnedDescendants()
+      const descendantCleanup = await this.killOwnedDescendants()
       if (this.canSignalOwnedProcess(this.pid)) {
         try { process.kill(this.pid, "SIGKILL") } catch { /* already exited */ }
       }
-      await this.waitForOwnedProcesses([this.pid], 500)
+      const rootOutcome = await this.waitForOwnedProcesses([this.pid], 500)
+      this.lastCleanupOutcome = descendantCleanup === "verified" &&
+        (rootOutcome === "verified" || rootOutcome === "pid_reused")
+        ? "verified"
+        : "unresolved"
     }
+    return this.lastCleanupOutcome
   }
 
   isClosed(): boolean {

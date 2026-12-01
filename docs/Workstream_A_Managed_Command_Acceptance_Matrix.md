@@ -44,6 +44,7 @@
 | Concurrent/failed lifecycle admission | serialized global admission, initializing reservations, failed/closing release capacity, reset replacement no extra count | Passing |
 | Closing-session capacity retention | close retains capacity until transport close boundary; close failure retains failed-lifecycle capacity | Passing |
 | Close/reset race protection | competing reset/close barrier test prevents replacement transport resurrection | Passing |
+| Unresolved close and reset cleanup | repeated close and reset unresolved cleanup retain failed-lifecycle ownership and capacity | Passing |
 
 ## Frozen Contract and Audit Notes
 
@@ -62,6 +63,7 @@
 ## Evidence Metadata Note
 
 - `test-results/session-limits-before-20261201T000000Z-1/result.txt` and `test-results/session-limits-after-20261201T010000Z-1/result.txt` contain hardcoded timestamps. Those timestamps are not actual invocation timestamps and must not be treated as evidence of when the runs occurred.
+- `test-results/lifecycle-before-20261201T230400Z-1/result.txt` also contains a hardcoded timestamp and is not authoritative pre-correction evidence.
 
 ## Known Limits
 
@@ -73,3 +75,12 @@
 - Cleanup verification covers descendants discoverable under the persistent-shell process at cancellation/close time; reparented descendants or descendants that escape their process group may be outside Linux `/proc` ownership discovery.
 - `/proc` access failure or PID identity changes are reported unresolved or conservatively resolved only when the owned identity is gone or replaced, never as proof from signal delivery alone.
 - Identity observation and PID-based signalling remain subject to the Linux `/proc` identity-observation-to-SIGKILL race; PID reuse is rejected only when a fresh observation differs from the recorded start tick.
+
+## Final Integration Readiness
+
+- **Verified engine functionality:** persistent shell reuse, independent execution identity, independent stdout/stderr capture, bounded capture, waits, cancellation/timeout, authoritative settlement, lifecycle exactly-once behavior, batch stop behavior, session limit scopes/admission, close/reset lifecycle accounting and Linux process identity verification are implemented and covered by owned suites.
+- **Remaining architectural limitations:** escaped/reparented descendants, `/proc` availability and the identity-observation-to-SIGKILL race are not fully containable; complete process-tree containment is not claimed.
+- **Deferred to Workstream B:** durable evidence persistence, evidence finalization and notification delivery.
+- **Stage 7 requirements:** cross-subsystem integration, UI presentation, provider/tool hosting integration and broader deployment qualification remain outside Workstream A.
+- **Unresolved material defects:** none established within the implemented and tested Workstream A scope. Batch admission failure with no resolvable session and dedicated background scheduler semantics remain incompletely verified and should not be represented as fully complete.
+- **Recommendation:** ready for integration at the run-command-engine boundary, with the stated limitations and Workstream B/Stage 7 boundaries made explicit.
