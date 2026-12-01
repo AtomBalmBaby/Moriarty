@@ -183,6 +183,7 @@ suite("Policy enforced by the gateway (in process)", function () {
         policy: {
           systemPrompt: "Team says hi.",
           routing: [{ workspace: "secret-*", localOnly: true }],
+          secretShield: "off",
           agent: { commands: "off", blockedPaths: ["secrets/"] }
         }
       },

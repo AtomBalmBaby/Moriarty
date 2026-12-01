@@ -76,7 +76,7 @@ suite("Git dispatch in the extension host", () => {
     assert.match(JSON.stringify(unproven), /git_ownership_unknown/, "nothing is taken as this session's work without a host fact")
     const unprepared = await tools.run({ name: "git", args: { operation: "commit", operationId: "never-prepared" } })
     assert.ok(unprepared.failed, JSON.stringify(unprepared))
-    assert.match(JSON.stringify(unprepared), /git_commit_not_prepared|git_commit_not_authorized/, "a commit runs only an operation this stage prepared for this call")
+    assert.match(JSON.stringify(unprepared), /git_commit_not_prepared|git_commit_not_authorized/, `a commit runs only an operation this stage prepared for this call: ${JSON.stringify(unprepared)}`)
     assert.ok(fs.readFileSync(path.join(root, ".git", "index")).equals(indexBefore), "the user's index was never written")
     const commits = execFileSync("git", ["log", "--format=%H"], { cwd: root, stdio: "pipe" }).toString().trim().split("\n")
     assert.strictEqual(commits.length, 1, "and nothing was committed")
