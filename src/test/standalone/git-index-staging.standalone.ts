@@ -109,7 +109,7 @@ const withProject = async (files: Record<string, string>, run: (project: Project
   }
 }
 
-test("git commit stages exact agent work into the private copy and leaves the user's index alone", async () => {
+test("git commit stages exact agent work privately and reconciles the committed modification", async () => {
   await withProject({ "src/a.ts": "original\n" }, async ({ repo, service, note, approve }) => {
     note("src/a.ts", contentDigest("original\n"), contentDigest("agent change\n"))
     fs.writeFileSync(path.join(repo, "src/a.ts"), "agent change\n")
@@ -121,7 +121,9 @@ test("git commit stages exact agent work into the private copy and leaves the us
     assert.equal(git(repo, ["status", "--porcelain"]).trim(), "M src/a.ts", "the change is still reported as unstaged work")
     const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-2" })
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-    assert.equal(realIndex(repo).equals(before), true, "and the commit still did not write to it")
+    assert.equal(realIndex(repo).equals(before), false, "the real index advances from the original blob to the committed blob")
+    assert.equal(git(repo, ["rev-parse", ":src/a.ts"]), git(repo, ["rev-parse", "HEAD:src/a.ts"]), "HEAD and the real index hold the same blob")
+    assert.equal(fs.readFileSync(path.join(repo, "src/a.ts"), "utf8"), "agent change\n", "the working tree is unchanged")
     const tree = git(repo, ["show", "--format=", "--name-only", "HEAD"]).trim().split("\n")
     assert.deepEqual(tree, ["src/a.ts"], "the commit holds exactly what this stage took")
     assert.equal(git(repo, ["show", "--format=", "HEAD:src/a.ts"]), "agent change\n")
@@ -190,7 +192,7 @@ test("a patch named for a path the call did not name to stage is refused", async
   })
 })
 
-test("an agent-owned deletion is recorded by name, not by sweeping the tree", async () => {
+test("an agent-owned deletion reconciles the committed removal from the real index", async () => {
   await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => {
     index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: "" })
     fs.rmSync(path.join(repo, "a.ts"))
@@ -199,7 +201,9 @@ test("an agent-owned deletion is recorded by name, not by sweeping the tree", as
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-10" }))
     await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-11" })
     assert.equal(git(repo, ["ls-tree", "-r", "HEAD"]).trim(), "", "the commit records the removal")
-    assert.equal(realIndex(repo).equals(before), true, "and the removal never touched the user's index")
+    assert.equal(realIndex(repo).equals(before), false, "the real index advances to remove the committed file")
+    assert.equal(git(repo, ["ls-files", "-s", "--", "a.ts"]), "", "the real index no longer contains the deleted file")
+    assert.equal(fs.existsSync(path.join(repo, "a.ts")), false, "the working tree remains deleted")
   })
 })
 
@@ -269,7 +273,7 @@ test("a commit is refused when the user's index changed after the scope was prep
   })
 })
 
-test("successful commit reconciliation leaves creation files untracked, not staged as deletions", async () => {
+test("successful commit reconciliation adds a created file to HEAD and the real index", async () => {
   await withProject({ "a.ts": "original\n" }, async ({ repo, service, index, approve }) => {
     const file = "created.ts"
     fs.writeFileSync(path.join(repo, file), "agent created\n")
@@ -286,8 +290,11 @@ test("successful commit reconciliation leaves creation files untracked, not stag
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-create-1" }))
     const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-create-2" })
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-    assert.equal(realIndex(repo).equals(before), true)
-    assert.match(git(repo, ["status", "--porcelain"]), /\?\? created\.ts/)
+    assert.equal(realIndex(repo).equals(before), false, "the committed creation must advance the real index")
+    assert.match(git(repo, ["ls-files", "-s", "--", "created.ts"]), /100644\s+\S+\s+0\tcreated\.ts/)
+    assert.equal(git(repo, ["show", "HEAD:created.ts"]), "agent created\n")
+    assert.equal(fs.readFileSync(path.join(repo, "created.ts"), "utf8"), "agent created\n")
+    assert.doesNotMatch(git(repo, ["status", "--porcelain"]), /[AMD]\s+created\.ts|^\?\? created\.ts/m)
   })
 })
 
@@ -296,7 +303,6 @@ test("committing a newly created file preserves an existing staged deletion in t
     fs.rmSync(path.join(repo, "deleted.ts"))
     git(repo, ["add", "-u", "--", "deleted.ts"])
     const before = realIndex(repo)
-    const indexEntriesBefore = git(repo, ["ls-files", "-s"])
     assert.match(git(repo, ["status", "--porcelain"]), /^D {2}deleted\.ts/m)
 
     const file = "created.ts"
@@ -313,13 +319,15 @@ test("committing a newly created file preserves an existing staged deletion in t
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-create-delete-1" }))
     const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-create-delete-2" })
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-    assert.equal(realIndex(repo).equals(before), true, "the commit reconciliation rewrote no real-index state")
-    assert.equal(git(repo, ["ls-files", "-s"]), indexEntriesBefore, "the staged deletion and every unrelated index entry survived exactly")
-    assert.equal(git(repo, ["ls-files", "-s", "--", "created.ts"]), "", "the private commit did not add the new file to the real index")
+    assert.equal(realIndex(repo).equals(before), false, "the committed creation advances only its own real-index entry")
+    assert.equal(git(repo, ["ls-files", "-s", "--", "deleted.ts"]), "", "the unrelated staged deletion remains staged, not added back")
+    assert.match(git(repo, ["ls-files", "-s", "--", "created.ts"]), /100644\s+\S+\s+0\tcreated\.ts/)
+    assert.equal(git(repo, ["show", "HEAD:created.ts"]), "agent created\n")
+    assert.equal(fs.readFileSync(path.join(repo, "created.ts"), "utf8"), "agent created\n")
   })
 })
 
-test("successful commit reconciliation leaves deletions unstaged and preserves the real index", async () => {
+test("successful commit reconciliation removes a committed deletion from the real index", async () => {
   await withProject({ "deleted.ts": "delete me\n" }, async ({ repo, service, index, approve }) => {
     fs.rmSync(path.join(repo, "deleted.ts"))
     const recorded = index.note({
@@ -335,7 +343,7 @@ test("successful commit reconciliation leaves deletions unstaged and preserves t
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-delete-1" }))
     const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-delete-2" })
     assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
-    assert.equal(realIndex(repo).equals(before), true)
+    assert.equal(realIndex(repo).equals(before), false)
     const status = git(repo, ["status", "--porcelain"]).trim()
     assert.ok(!status.startsWith("D "), `the commit left no staged deletion: ${status}`)
   })

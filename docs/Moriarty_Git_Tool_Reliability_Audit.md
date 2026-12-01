@@ -102,13 +102,13 @@ VS Git suite: 3 pass, 1 fail. The remaining failure is an extension-host host-fa
 
 ## Publication defect follow-up
 
-- Named push destinations: `git push` now permits an explicitly named configured remote and branch instead of requiring only the project config's one destination. It still refuses a branch absent on the remote and never sends force.
+- Named push destinations: `git push` now permits an explicitly named configured remote and branch instead of requiring only the project config's one destination. A missing remote branch is published as a newly created branch; force is never sent.
 - Interrupted ownership recovery: the existing approval-attribution and git-stage evidence remains 6/6 approval-attribution and the staged/hunk suites retain recovery behavior. The Stage 8 suite has 22 pass/14 fail on current and week49 baseline for unrelated transaction scenarios.
-- Private index: successful commit reconciliation leaves no staged deletion and preserves the real index in the dedicated regression.
+- Private index: successful commit reconciliation updates only the committed selected paths and preserves unrelated staged content and genuine uncommitted changes. It does not require byte-for-byte real-index preservation across HEAD.
 - Whole-file agent ownership: explicit hunk patches are allowed when the host proves the file whole as agent-owned and the patch is validated against the real diff. Mixed/unknown/human ownership still requires hunk/explicit authorship as appropriate.
 - New branches: an authorized non-force push now sends when the remote branch name is absent. Git creates that configured/destination branch instead of refusing solely because `ls-remote` returned no existing ref.
-- Private-index mixed create/delete: a commit of a newly created file is covered by a dedicated index-byte and `ls-files` regression with an existing staged deletion. The real index, staged deletion and unrelated entries remain exact.
-- Interrupted ownership: commit/preparation ownership facts are durable in `git_change_ownership`; recovery reads repository state and the operation record rather than replaying or manufacturing a commit. An interrupted reply may reopen a conversation, but host-derived edit facts remain conversation-scoped and are not claimed from approvals or denials.
+- Private-index mixed create/delete: a commit of a newly created file is verified against HEAD, real-index entries, staged diff, unstaged diff and working-tree contents while an unrelated staged deletion remains staged.
+- Interrupted ownership: commit/preparation ownership facts are durable in `git_change_ownership`, but the independent review requires an actual interrupted-conversation scenario through native recovery before this finding can be marked resolved. It is therefore not currently accepted as resolved solely from store or stage evidence.
 
 ## Approval lifecycle
 
@@ -142,7 +142,7 @@ The approval action row wraps at narrow widths and keeps button labels on one li
 ## Publication defect follow-up
 
 - Named remote/branch push: passed in a local-bare-regression test.
-- Private index staged deletion: passed 14/14 in git-index-staging.
+- Private index staged-diff reconciliation: creation, modification, deletion, rename and partial staging are covered by git-index-staging.
 - Interrupted/repeated ownership: existing approval-attribution suite passed 6/6.
 - Agent-owned whole-file explicit hunk: passed as a 118? no; stage8 suite gained one passing case and is now 22 pass/14 fail.
 - VS Git suite: 3 pass, 1 fail. The fail remains the extension-host host-fact attribution scenario.

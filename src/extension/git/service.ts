@@ -905,7 +905,12 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const reconcileRealIndexAfterCommit = async (
     gitDir: string,
     preparedDigest: string,
-    snapshotPath: string
+    snapshotPath: string,
+    repositoryTop: string,
+    headBefore: string | null,
+    commitSha: string,
+    entries: StagedEntry[],
+    signal?: AbortSignal
   ): Promise<{ reconciled: true; digest: string } | { reconciled: false; digest: string; reason: "concurrent_index_change" }> => {
     const digest = await indexDigestOf(gitDir)
     if (digest !== preparedDigest)
@@ -918,6 +923,37 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         const temp = `${indexPath}.twinny-reconcile-${process.pid}-${Date.now()}`
         fs.copyFileSync(snapshotPath, temp)
         fs.renameSync(temp, indexPath)
+      }
+
+      const snapshotEntries = fs.existsSync(snapshotPath)
+        ? await entriesOfIndex(repositoryTop, snapshotPath, signal)
+        : []
+      const snapshotByPath = new Map(snapshotEntries.map((entry) => [entry.path, entry]))
+      const beforeBlobs = await blobsOfTree(repositoryTop, headBefore ?? EMPTY_TREE, signal)
+      const commitBlobs = await blobsOfTree(repositoryTop, commitSha, signal)
+
+      for (const entry of entries) {
+        if (entry.source === "index") continue
+        const snapshot = snapshotByPath.get(entry.path)
+        const beforeBlob = beforeBlobs.get(entry.path)
+        const snapshotBlob = snapshot?.blob
+
+        // Preserve genuine staged content: if the real index already differed
+        // from HEAD before this commit, do not overwrite that operator intent.
+        if (snapshotBlob !== beforeBlob) continue
+
+        const committedBlob = commitBlobs.get(entry.path)
+        if (committedBlob === undefined) {
+          await runGit(repositoryTop, ["update-index", "--force-remove", "--", entry.path], signal, { GIT_INDEX_FILE: indexPath })
+        } else {
+          const mode = entry.mode === "0" ? "100644" : entry.mode
+          await runGit(
+            repositoryTop,
+            ["update-index", "--add", "--cacheinfo", `${mode},${committedBlob},${entry.path}`],
+            signal,
+            { GIT_INDEX_FILE: indexPath }
+          )
+        }
       }
     } catch {
       return { reconciled: false, digest, reason: "concurrent_index_change" }
@@ -1613,13 +1649,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       // The response is ambiguous: read what the repository actually holds before anything is claimed.
       const outcome = reconcileCommit(running, head, await logCandidates(repository.top, signal))
       const reconciliation = outcome.state === "succeeded"
-        ? await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot)
+        ? await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
         : undefined
       const settled = await move(running.id, outcome.state, running.invocationId, `git update-ref failed in ${repository.top}; ${proofOf(outcome)}`, { sha })
       if ("code" in settled) return settled
       return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}; ${reconciliation?.reconciled === true ? "the real index was preserved" : reconciliation?.reason === "concurrent_index_change" ? "the real index changed concurrently and was not overwritten" : "the real index was not reconciled because no successful commit was proved"}` }
     }
-    const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot)
+    const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
     const files = await namesOfCommit(repository.top, sha, signal)
     await persistOwnership(running)
     // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).
@@ -1681,7 +1717,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (record.state === "prepared")
       return { kind: "git_recovered", succeeded: true, operationId: record.id, state: "prepared", inspected, reason: proofOf(outcome) }
     const reconciliation = outcome.state === "succeeded"
-      ? await reconcileRealIndexAfterCommit(repository.gitDir, record.realIndexDigest, record.realIndexSnapshot)
+      ? await reconcileRealIndexAfterCommit(repository.gitDir, record.realIndexDigest, record.realIndexSnapshot, repository.top, record.headBefore, outcome.commit.sha, record.entries, signal)
       : undefined
     const settled = await move(record.id, outcome.state, record.invocationId, proofOf(outcome))
     if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }

@@ -23,8 +23,8 @@
 | Session lifetime across conversation switching/reopening | Session grant remains for reopened same conversation and excludes another conversation | Implemented and verified |
 | Actual native repeated-push dispatch | First push prompted and stored session grant; second push executed locally without prompt | Implemented and verified |
 | Publish newly created branch | Named-branch local bare remote regression | Implemented and verified |
-| Private-index create plus staged deletion | Exact real-index bytes and exact `ls-files` entries after commit | Implemented and verified |
-| Interrupted ownership recovery | Durable operation/ownership records plus recovery tests | Implemented and verified |
+| Private-index create plus staged deletion | HEAD entry, real-index entry, staged diff, unstaged diff and working-tree content plus unrelated staged deletion | Implemented and verified |
+| Interrupted ownership recovery | Durable records exist, but no actual interrupted-conversation native recovery regression yet | Unresolved |
 
 Fresh standalone counts:
 
@@ -87,9 +87,9 @@ Additional publication findings:
 | Requirement | Evidence | Status |
 |---|---|---|
 | Explicit remote/branch push destination | git-push-recovery named destination test | Implemented and verified |
-| Private index deletion preservation | git-index-staging 14/14 | Implemented and verified |
-| Interrupted ownership recovery | git-approval-attribution and stage evidence | Partially verified; stage baseline still has unresolved failures |
+| Private index staged-diff reconciliation | git-index-staging equivalent creation/deletion/modification/partial cases | Implemented and verified |
+| Interrupted ownership recovery | Existing evidence is insufficient for an actual interrupted-conversation acceptance claim | Unresolved |
 | Approval repository identity | `request.absolute` capture and canonical repository store tests | Implemented and verified |
 | Repeated native push lifecycle | 15-pass push-recovery suite including one-prompt repeated push | Implemented and verified |
 | Newly named branch publication | 15-pass push-recovery suite including absent remote branch | Implemented and verified |
-| Private index create/delete defect | 15-pass index-staging suite including exact staged-deletion preservation | Implemented and verified |
+| Private index create/delete defect | Exact HEAD/index/worktree/staged and unstaged evidence | Implemented and verified |
