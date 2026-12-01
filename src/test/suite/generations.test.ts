@@ -117,6 +117,7 @@ suite("Generation tracker", () => {
       assert.strictEqual(tracker.state.stoppable, true)
 
       tracker.stopAll()
+      bridge.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
       assert.strictEqual(tracker.state.busy, false)
       assert.strictEqual(await reply, "partial")
       assert.ok(generation.cancelled)

@@ -345,7 +345,15 @@ const runStandalone = async () => {
   ]
   const result = await runProcess("standalone", process.execPath, commandArgs, {
     TWINNY_TEST_RUN_ID: runId,
-    TWINNY_TEST_RESULTS_FILE: path.join(runReport, "standalone-results.jsonl")
+    TWINNY_TEST_RESULTS_FILE: path.join(runReport, "standalone-results.jsonl"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: path.join(runScratch, "gitconfig"),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "0",
+    GIT_AUTHOR_NAME: "T",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "T",
+    GIT_COMMITTER_EMAIL: "t@example.com"
   })
   if (fs.existsSync(tapReport)) {
     const text = fs.readFileSync(tapReport, "utf8")

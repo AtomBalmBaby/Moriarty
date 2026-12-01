@@ -3,8 +3,10 @@
  * speaking different dialects: the same consumer code runs against each.
  */
 import * as assert from "assert"
+import { mkdtempSync, rmSync } from "fs"
 import * as http from "http"
 import { AddressInfo } from "net"
+import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
@@ -190,10 +192,21 @@ const fakeChatConfig: TwinnyProvider = {
 }
 
 const generations = new GenerationTracker()
+const storageRoots = new Set<string>()
+
+const contextStorageUris = (prefix: string) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), prefix))
+  storageRoots.add(root)
+  return {
+    globalStorageUri: vscode.Uri.file(path.join(root, "global")),
+    storageUri: vscode.Uri.file(path.join(root, "storage"))
+  }
+}
 
 const stubBridge = () => {
   const emitted: { type: string; data: unknown }[] = []
   const bridge = {
+    handle: () => undefined,
     emit: (type: string, data: unknown) => emitted.push({ type, data })
   } as unknown as ExtensionBridge
   return { bridge, emitted }
@@ -202,6 +215,7 @@ const stubBridge = () => {
 const contextWith = (active: Record<string, TwinnyProvider>) =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+    ...contextStorageUris("moriarty-inference-global-"),
     globalState: {
       get: (key: string) => active[key],
       update: async () => undefined
@@ -213,6 +227,7 @@ const contextWith = (active: Record<string, TwinnyProvider>) =>
 const chatContext = () =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
+    ...contextStorageUris("moriarty-inference-chat-"),
     globalState: {
       get: (key: string) => (key === ACTIVE_CHAT_PROVIDER_STORAGE_KEY ? fakeChatConfig : undefined),
       update: async () => undefined
@@ -237,6 +252,8 @@ suite("Inference layer", function () {
   teardown(async () => {
     while (servers.length) await servers.pop()!.close()
     providerRegistry.unregister("fake-chat")
+    for (const root of storageRoots) rmSync(root, { recursive: true, force: true })
+    storageRoots.clear()
   })
 
   suiteTeardown(async () => {
@@ -858,20 +875,22 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].body.reasoning_effort, undefined)
     })
 
-    test("native OpenAI chat keeps explicit reasoning effort forwarding", async () => {
+    test("OpenAI-compatible chat keeps explicit reasoning effort forwarding", async () => {
       const server = await serve(openAiChatServer(["ok"]))
       const config = {
-        ...fimConfig(API_PROVIDERS.OpenAI, server.port, "/v1", {
+        ...fimConfig(API_PROVIDERS.OpenAICompatible, server.port, "/v1", {
           type: "chat",
-          reasoningEffort: "high"
+          modelName: "gpt-4.1",
+          reasoningEffort: "xhigh",
+          apiKey: "test-key"
         }),
         type: "chat" as const
       }
       for await (const _ of resolveInferenceProvider(config).chat({
-        model: "gpt-test",
+        model: "gpt-4.1",
         messages: [{ role: "user", content: "hi" }]
       })) void _
-      assert.strictEqual(server.received[0].body.reasoning_effort, "high")
+      assert.strictEqual(server.received[0].body.reasoning_effort, "xhigh")
     })
 
     test("unsupported reasoning_effort is retried once without the field", async () => {

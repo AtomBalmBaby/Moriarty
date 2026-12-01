@@ -64,6 +64,7 @@ import {
 import { EmptyChat } from "./empty-chat"
 import { GhostText } from "./ghost-text"
 import { createCustomImageExtension } from "./image-extension"
+import { transitionInferenceProgressOperation } from "./inference-progress-operation"
 import MessageItem from "./message-item"
 import { bridge, emit, useServerEvent } from "./messaging"
 import {
@@ -648,12 +649,19 @@ export const Chat = (props: ChatProps): JSX.Element => {
       reasoningRounds.clear()
       activeOperationStartedAtRef.current = lifecycle.startedAtMs
       activeOperationEndedAtRef.current = undefined
-      setInferenceProgress(undefined)
     } else {
       activeOperationStartedAtRef.current = lifecycle.startedAtMs
+      activeOperationEndedAtRef.current = undefined
+    }
+    const transition = transitionInferenceProgressOperation(activeOperationIdRef.current, announcedOperationId, inferenceProgress)
+    const sameOperation = transition.sameOperation
+    activeOperationIdRef.current = transition.activeOperationId
+    if (!sameOperation) {
+      setInferenceProgress(undefined)
+    } else {
+      setInferenceProgress(transition.progress)
     }
     if (announcedOperationId) {
-      activeOperationIdRef.current = announcedOperationId
       viewport.anchorOperation(announcedOperationId)
     }
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)

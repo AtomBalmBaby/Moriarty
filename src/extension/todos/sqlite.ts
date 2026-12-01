@@ -602,6 +602,11 @@ export type GitMigrationOutcome =
   | { ok: true; from: number; version: number; backup?: string; verifiedBefore: "ok"; verifiedAfter: "ok" }
   | GitMigrationRefusal
 
+export interface GitMigrationOptions {
+  /** Test boundary for a host filesystem write failure; production uses VACUUM INTO. */
+  vacuumInto?: (backupPath: string) => void
+}
+
 const refuseGitMigration = (summary: string, output: string): GitMigrationRefusal => ({ ok: false, code: "git_migration_refused", executed: false, summary, output })
 
 /** The timestamped copy named in §0.4, kept in the project's .twinny directory next to the database. */
@@ -631,7 +636,8 @@ const verifyBackup = async (backupPath: string, inventory: string[]): Promise<{ 
 /** The storage rule, applied to the copy's own path: a link is refused instead of followed outside the project. */
 const backupPathIsPlain = async (target: string): Promise<string | undefined> => {
   try {
-    if ((await fs.lstat(target)).isSymbolicLink()) return `${target} is a symbolic link`
+    const stat = await fs.lstat(target)
+    if (stat.isSymbolicLink()) return `${target} is a symbolic link`
     return undefined
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
@@ -647,7 +653,11 @@ const backupPathIsPlain = async (target: string): Promise<string | undefined> =>
  * exactly as it was, never reset, replaced or deleted. A brand-new file has nothing to preserve, so no copy
  * is taken for it.
  */
-export const migrateGitSchema = async (database: Database, databasePath: string): Promise<GitMigrationOutcome> => {
+export const migrateGitSchema = async (
+  database: Database,
+  databasePath: string,
+  options: GitMigrationOptions = {}
+): Promise<GitMigrationOutcome> => {
   const version = schemaVersion(database)
   if (version === GIT_SCHEMA_VERSION) return { ok: true, from: version, version, verifiedBefore: "ok", verifiedAfter: "ok" }
   if (version !== BASE_SCHEMA_VERSION && version !== 0)
@@ -666,9 +676,10 @@ export const migrateGitSchema = async (database: Database, databasePath: string)
   if (!fresh) {
     backup = path.join(path.dirname(databasePath), gitMigrationBackupName(new Date()))
     const problem = await backupPathIsPlain(path.dirname(databasePath)) ?? await backupPathIsPlain(backup)
-    if (problem !== undefined) return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: ${problem}`, `Nothing was written anywhere, so the database is left at v${version}.`)
+    if (problem !== undefined) return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: the backup could not be written: ${problem}`, `Nothing was written anywhere, so the database is left at v${version}.`)
     try {
-      database.prepare("VACUUM INTO ?").run(backup)
+      if (options.vacuumInto) options.vacuumInto(backup)
+      else database.prepare("VACUUM INTO ?").run(backup)
     } catch (error) {
       return refuseGitMigration(`Migration to v${GIT_SCHEMA_VERSION} refused: the backup could not be written`, `The database is left at v${version}; nothing was created, reset or deleted. ${error instanceof Error ? error.message : String(error)}`)
     }

@@ -214,6 +214,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
           operationId: reading.operationId,
           selectedFiles: selected,
           ...(reading.selectedFiles.length > selected!.length ? { omittedFiles: reading.selectedFiles.length - selected!.length } : {}),
+          entries: (reading.entries ?? []).slice(0, 20),
+          ...((reading.entries?.length ?? 0) > 20 ? { omittedEntries: (reading.entries?.length ?? 0) - 20 } : {}),
           selectedDiffSha256: reading.selectedDiffSha256,
           realIndexPreserved: reading.realIndexPreserved,
           requiresCommitApproval: reading.requiresCommitApproval,
@@ -223,15 +225,37 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
         ? {
             operationId: reading.operationId,
             state: reading.state,
-            ...(reading.commit ? { commit: { sha: reading.commit.sha, files: reading.commit.files.slice(0, 20), ...(reading.commit.files.length > 20 ? { omittedFiles: reading.commit.files.length - 20 } : {}) } } : {}),
-            ...(reading.publish ? { publish: "state" in reading.publish ? { state: reading.publish.state } : { code: reading.publish.code, summary: reading.publish.summary } } : {}),
+            ...(reading.duplicate ? { duplicate: true } : {}),
+            ...(reading.commit
+              ? { commit: {
+                  sha: reading.commit.sha,
+                  files: reading.commit.files.slice(0, 20),
+                  author: reading.commit.author,
+                  committer: reading.commit.committer,
+                  coAuthors: reading.commit.coAuthors,
+                  message: reading.commit.message,
+                  ...(reading.commit.files.length > 20 ? { omittedFiles: reading.commit.files.length - 20 } : {})
+                } }
+              : {}),
+            ...(reading.publish
+              ? { publish: "state" in reading.publish
+                  ? { state: reading.publish.state, ...(reading.publish.commitSha ? { commitSha: reading.publish.commitSha } : {}),
+                      ...(reading.publish.actualRemoteSha !== undefined ? { remoteSha: reading.publish.actualRemoteSha } : {}),
+                      ...(reading.publish.inspected ? { inspected: reading.publish.inspected } : {}),
+                      ...("sent" in reading.publish ? { sent: reading.publish.sent } : {}) }
+                  : { code: reading.publish.code, summary: reading.publish.summary } }
+              : {}),
             nextAction: reading.state === "succeeded" ? "none" : "recover"
           }
         : reading.kind === "git_push"
           ? {
               operationId: reading.operationId,
               state: reading.state,
+              ...(reading.commitSha ? { commitSha: reading.commitSha } : {}),
+              ...(reading.duplicate ? { duplicate: true } : {}),
               remoteSha: reading.actualRemoteSha,
+              ...(reading.inspected ? { inspected: reading.inspected } : {}),
+              ...("sent" in reading ? { sent: reading.sent } : {}),
               nextAction: reading.state === "succeeded" ? "none" : "recover"
             }
           : reading.kind === "git_branch_created" || reading.kind === "git_branch_switched"
@@ -239,6 +263,9 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
             : {
               operationId: (reading as GitRecoveredReading).operationId,
               state: (reading as GitRecoveredReading).state,
+              ...((reading as GitRecoveredReading).inspected ? { inspected: (reading as GitRecoveredReading).inspected } : {}),
+              ...((reading as GitRecoveredReading).commit ? { commit: (reading as GitRecoveredReading).commit } : {}),
+              ...((reading as GitRecoveredReading).remoteSha !== undefined ? { remoteSha: (reading as GitRecoveredReading).remoteSha } : {}),
               nextAction: "none"
             }
     return {
