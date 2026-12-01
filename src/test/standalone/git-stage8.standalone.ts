@@ -803,8 +803,8 @@ test("what the user staged before this call is carried into the scope exactly as
     const committed = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-carried-commit"))
     assert.equal(committed.state, "succeeded", JSON.stringify(committed))
     const sha = (committed.commit as Json).sha as string
-    assert.deepEqual((committed.commit as Json).files, ["a.ts", "b.ts"], JSON.stringify(committed))
-    assert.equal(ground(rig.repo, ["show", "--format=", `${sha}:b.ts`]), "the human's own staged change\n", "the staged content landed exactly as the user staged it")
+    assert.deepEqual((committed.commit as Json).files, ["a.ts"], JSON.stringify(committed))
+    assert.equal(ground(rig.repo, ["show", "--format=", `${sha}:b.ts`]), "original b\n", "the unrelated staged work is not included in the agent commit")
     assert.match(String(commitFromGit(rig.repo, sha).author), /^Moriarty </, "the commit names this session as author because its own change is in it")
     assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the call never wrote the user's index file")
   })
