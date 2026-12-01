@@ -615,3 +615,29 @@ Remaining exact failures:
 The custom startup sibling, Inline undo, Chat native undo and diagnostic classification remain architectural or fixture limitations. The Git title remains due the retained ownership/authorship contract. No remaining title in this assignment was weakened.
 
 Standalone final: `moriarty-2026-12-01T15-16-30-385Z-1e2863ae`, 1,487 passing.
+
+## week49 integration closeout
+
+Acceptance revision: `e9edfe24d0770e12c5df90f51641a62c029ba94a`
+
+Merge commit: `be5fd5a394dbfda402ea4c799202d22739fdb066`
+
+Integrated chat correction: `5e072ec03585a12817a1a319a27502eab470b74a`
+
+Integrated standalone:
+
+- `moriarty-2026-12-01T15-59-44-876Z-56deb357`
+- 1,491 passing, 0 failing, 0 pending, 0 skipped.
+
+Integrated VS Code:
+
+- `moriarty-2026-12-01T15-52-04-046Z-2e3b4a66`
+- 1,056 passing, 8 failing, 11 pending, 0 skipped.
+- No newly failing title compared with the accepted 1056/8/11 baseline.
+
+Static verification:
+
+- TypeScript compilation passed.
+- Production build passed.
+- ESLint passed.
+- Git diff check passed.

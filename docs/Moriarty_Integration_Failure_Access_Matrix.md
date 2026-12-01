@@ -635,3 +635,13 @@ Recommendation:
 - This branch is a substantially improved integration baseline.
 - It is suitable for integration into `week49` only when the two Chat/Inline undo and diagnostic residuals are recorded as limitations and Moriarty-three retains Git coordination authority.
 - Acceptance is not "fully green": 8 integration failures and 11 pending tests remain.
+
+## week49 integration closeout
+
+- Acceptance revision: `e9edfe24d0770e12c5df90f51641a62c029ba94a`
+- Merge commit: `be5fd5a394dbfda402ea4c799202d22739fdb066`
+- Integrated chat correction: `5e072ec03585a12817a1a319a27502eab470b74a`
+- Standalone: `moriarty-2026-12-01T15-59-44-876Z-56deb357`, 1,491 passing.
+- VS Code: `moriarty-2026-12-01T15-52-04-046Z-2e3b4a66`, 1,056 passing, 8 failing, 11 pending.
+- Title comparison: no newly failing title compared with the accepted baseline.
+- TypeScript compilation, build, lint and diff check passed.
