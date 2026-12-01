@@ -1297,30 +1297,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
         continue
       }
-      if (record === undefined) {
-        const absoluteDestination = path.join(repository.top, ...relative.split("/"))
-        if (fs.existsSync(absoluteDestination)) {
-          const destinationHash = await runGit(repository.top, ["hash-object", "--", relative], signal)
-          const headRead = await runGit(repository.top, ["rev-parse", "--verify", "--quiet", "HEAD"], signal)
-          if (destinationHash.ok && headRead.ok) {
-            const beforeEntries = await entriesOfTree(repository.top, headRead.stdout.toString("utf8").trim(), signal)
-            const sourceEntry = beforeEntries?.find((entry) =>
-              !fs.existsSync(path.join(repository.top, ...entry.path.split("/"))) &&
-              entry.blob === destinationHash.stdout.toString("utf8").trim()
-            )
-            if (sourceEntry) {
-              stagedRenames.set(relative, sourceEntry.path)
-              const destinationClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(relative)
-              if (!("allowed" in destinationClaim)) return destinationClaim
-              const sourceClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${sourceEntry.path}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(sourceEntry.path)
-              if (!("allowed" in sourceClaim)) return sourceClaim
-              decisions.push({ path: relative, kind: "whole", source: "working", basis: `the rename pair the host proved: ${sourceEntry.path} -> ${relative}` })
-              decisions.push({ path: sourceEntry.path, kind: "remove", source: "working", basis: `the rename pair the host proved: ${sourceEntry.path} -> ${relative}` })
-              continue
-            }
-          }
-        }
-      }
       if (record === undefined) { clean.push(relative); continue }
       const claim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "Nothing here can say who owns this change; a whole file is only taken when the host proved it as this session's work.") : index.claimFor(relative)
       if (!("allowed" in claim)) {
@@ -1338,6 +1314,16 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
         if (!("allowed" in pairClaim)) return pairClaim
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
+      } else if (present && (record.code.charAt(0) === "A" || record.code.charAt(1) === "A")) {
+        const deleted = [...changed.entries()]
+          .filter(([deletedPath, change]) => change.code.includes("D") && deletedPath !== relative && !fs.existsSync(path.join(repository.top, ...deletedPath.split("/"))))
+          .map(([deletedPath]) => deletedPath)
+        if (deleted.length === 1) {
+          const source = deleted[0]
+          const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
+          if (!("allowed" in pairClaim)) return pairClaim
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
+        }
       }
     }
     // A scope that prepared nothing is an empty commit: refused unless the call said so outright.
@@ -1386,30 +1372,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const args = decision.kind === "remove" ? ["update-index", "--force-remove", "--", decision.path] : ["add", "--", decision.path]
       const staged = await runGit(repository.top, args, signal, env)
       if (!staged.ok) return ranRefusal("git_staging_failed", `Staging refused: ${decision.path} could not be recorded`, `git ${args[0]} failed in ${repository.top}. The real index was never touched.`)
-    }
-
-    for (const [destination, source] of stagedRenames) {
-      if (!named.includes(destination) && !named.includes(source)) continue
-      const removed = await runGit(repository.top, ["update-index", "--force-remove", "--", source], signal, { GIT_INDEX_FILE: indexFile })
-      if (!removed.ok) return ranRefusal("git_staging_failed", `Staging refused: ${source} could not be removed from the rename pair`, "The private copy was not committed.")
-    }
-
-    const pairHeadRead = await runGit(repository.top, ["rev-parse", "--verify", "--quiet", "HEAD"], signal)
-    if (pairHeadRead.ok) {
-      const beforeEntries = await entriesOfTree(repository.top, pairHeadRead.stdout.toString("utf8").trim(), signal)
-      for (const destination of named) {
-        const absolute = path.join(repository.top, ...destination.split("/"))
-        if (!fs.existsSync(absolute) || beforeEntries === undefined) continue
-        const destinationHash = await runGit(repository.top, ["hash-object", "--", destination], signal)
-        if (!destinationHash.ok) continue
-        const sourceEntry = beforeEntries.find((entry) =>
-          !fs.existsSync(path.join(repository.top, ...entry.path.split("/"))) &&
-          entry.blob === destinationHash.stdout.toString("utf8").trim()
-        )
-        if (!sourceEntry) continue
-        const removed = await runGit(repository.top, ["update-index", "--force-remove", "--", sourceEntry.path], signal, { GIT_INDEX_FILE: indexFile })
-        if (!removed.ok) return ranRefusal("git_staging_failed", `Staging refused: ${sourceEntry.path} could not be removed from the rename pair`, "The private copy was not committed.")
-      }
     }
 
     const before = await entriesOfIndex(repository.top, undefined, signal)
@@ -1525,74 +1487,19 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     top: string,
     sha: string,
     parent: string | null,
-    entries: readonly StagedEntry[],
-    snapshotPath: string,
+    _entries: readonly StagedEntry[],
+    _snapshotPath: string,
     signal?: AbortSignal
   ): Promise<string[]> => {
-    const names = new Set(entries.filter((entry) => entry.source !== "index").map((entry) => tidyGitPath(entry.path)))
     if (parent === null) {
-      const parentRead = await runGit(top, ["rev-parse", "--verify", "--quiet", `${sha}^`], signal)
-      if (parentRead.ok) parent = parentRead.stdout.toString("utf8").trim()
+      const listed = await runGit(top, ["ls-tree", "-r", "--name-only", "-z", sha], signal)
+      if (!listed.ok) return []
+      return listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== "").sort((a, b) => a.localeCompare(b))
     }
-    if (parent !== null) {
-      const before = await runGit(top, ["ls-tree", "-r", "-z", parent], signal)
-      const after = await runGit(top, ["ls-tree", "-r", "-z", sha], signal)
-      if (before.ok && after.ok) {
-        const parseTree = (output: Buffer): Map<string, string> => {
-          const map = new Map<string, string>()
-          for (const field of output.toString("utf8").split("\0")) {
-            if (!field) continue
-            const tab = field.indexOf("\t")
-            if (tab < 0) continue
-            const head = field.slice(0, tab)
-            const file = tidyGitPath(field.slice(tab + 1))
-            const parts = head.split(" ")
-            if (file && parts.length === 3) map.set(file, parts[2])
-          }
-          return map
-        }
-        const beforeMap = parseTree(before.stdout)
-        const afterMap = parseTree(after.stdout)
-        const removed = [...beforeMap].filter(([file, blob]) => afterMap.get(file) !== blob)
-        const added = [...afterMap].filter(([file, blob]) => beforeMap.get(file) !== blob)
-        for (const [file] of removed) names.add(file)
-        for (const [file] of added) names.add(file)
-        for (const entry of entries) {
-          if (entry.source === "index") continue
-          const destinationBlob = afterMap.get(entry.path)
-          if (destinationBlob === undefined) continue
-          for (const [source, sourceBlob] of beforeMap) {
-            if (!afterMap.has(source) && sourceBlob === destinationBlob) {
-              names.add(source)
-              names.add(entry.path)
-            }
-          }
-        }
-      }
-    }
-    const snapshotEntries = fs.existsSync(snapshotPath)
-      ? await entriesOfIndex(top, snapshotPath, signal)
-      : undefined
-    if (snapshotEntries) {
-      const beforeEntries = parent !== null ? await entriesOfTree(top, parent, signal) : undefined
-      const afterEntries = await entriesOfTree(top, sha, signal)
-      if (beforeEntries && afterEntries) {
-        const beforeMap = new Map(beforeEntries.map((entry) => [entry.path, entry.blob]))
-        const afterMap = new Map(afterEntries.map((entry) => [entry.path, entry.blob]))
-        for (const snapshot of snapshotEntries) {
-          if (!beforeMap.has(snapshot.path) && afterMap.has(snapshot.path)) {
-            for (const [source, blob] of beforeMap) {
-              if (!afterMap.has(source) && blob === snapshot.blob) {
-                names.add(source)
-                names.add(snapshot.path)
-              }
-            }
-          }
-        }
-      }
-    }
-    const result = [...names].sort((a, b) => a.localeCompare(b))
-    return result
+    const listed = await runGit(top, ["diff-tree", "-r", "--no-commit-id", "--name-only", "-z", parent, sha], signal)
+    if (!listed.ok) return []
+    return [...new Set(listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== ""))]
+      .sort((a, b) => a.localeCompare(b))
   }
   const reconciliationNote = (reconciliation: Awaited<ReturnType<typeof reconcileRealIndexAfterCommit>> | undefined): string =>
     reconciliation?.reconciled === true
@@ -1925,49 +1832,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
     const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
     const files = new Set(await namesOfCommit(repository.top, sha, running.headBefore, running.entries, running.realIndexSnapshot, signal))
-    const renameStatus = await runGit(repository.top, ["diff-tree", "-r", "-M", "--no-commit-id", "--name-status", sha], signal)
-    if (renameStatus.ok) {
-      for (const line of renameStatus.stdout.toString("utf8").split("\n")) {
-        const parts = line.split("\t")
-        if (/^[RC]/.test(parts[0] ?? "") && parts[1] && parts[2]) {
-          files.add(tidyGitPath(parts[1]))
-          files.add(tidyGitPath(parts[2]))
-        }
-      }
-    }
-    if (running.headBefore !== null) {
-      const changedNames = await runGit(
-        repository.top,
-        ["diff-tree", "-r", "--no-commit-id", "--name-only", running.headBefore, sha],
-        signal
-      )
-      if (changedNames.ok) {
-        for (const line of changedNames.stdout.toString("utf8").split("\n")) {
-          if (line) files.add(tidyGitPath(line))
-        }
-      }
-    }
-    const snapshotEntries = fs.existsSync(running.realIndexSnapshot)
-      ? await entriesOfIndex(repository.top, running.realIndexSnapshot, signal)
-      : undefined
-    if (snapshotEntries && running.headBefore !== null) {
-      const beforeEntries = await entriesOfTree(repository.top, running.headBefore, signal)
-      const afterEntries = await entriesOfTree(repository.top, sha, signal)
-      if (beforeEntries && afterEntries) {
-        const beforeMap = new Map(beforeEntries.map((entry) => [entry.path, entry.blob]))
-        const afterMap = new Map(afterEntries.map((entry) => [entry.path, entry.blob]))
-        for (const snapshot of snapshotEntries) {
-          const destinationBlob = afterMap.get(snapshot.path)
-          if (destinationBlob === undefined) continue
-          for (const [source, sourceBlob] of beforeMap) {
-            if (!afterMap.has(source) && sourceBlob === destinationBlob) {
-              files.add(source)
-              files.add(snapshot.path)
-            }
-          }
-        }
-      }
-    }
     const fileNames = [...files].sort((a, b) => a.localeCompare(b))
     await persistOwnership(running)
     // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).

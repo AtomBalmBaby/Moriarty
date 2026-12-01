@@ -789,6 +789,11 @@ test("a commit holding both sides of a pair names each path as git names it, not
     assert.ok(named.length === 2 && !named.includes(""), JSON.stringify(named))
     assert.deepEqual(named, ((commitFromGit(rig.repo, sha).files as string[]).slice()).sort(), "the names the tool gives are the names git gives for the same commit")
     assert.deepEqual(named, ["b.ts", "moved.ts"], "both sides, each named on its own")
+    assert.notEqual(ground(rig.repo, ["ls-tree", "-r", "--name-only", sha]).split("\n").includes("b.ts"), true, "the committed tree contains no b.ts")
+    assert.equal(ground(rig.repo, ["show", "--format=", `${sha}:moved.ts`]), "made by this session\n", "the committed tree contains moved.ts")
+    assert.equal(fs.existsSync(path.join(rig.repo, "b.ts")), false, "the working tree holds no removed source path")
+    assert.equal(fs.readFileSync(path.join(rig.repo, "moved.ts"), "utf8"), "made by this session\n", "the working tree holds the destination")
+    assert.equal(ground(rig.repo, ["status", "--porcelain=v1"]).trim(), "", "the reconciled real index and working tree agree")
   })
 })
 
