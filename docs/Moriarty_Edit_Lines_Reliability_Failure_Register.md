@@ -31,6 +31,10 @@ These counts describe recorded tool observations, not provider generation or ret
 
 Historical JRS benchmark records keep the JRS name for reproducibility. The technique is now officially **Atom Balm Escape (ABE)** and remains an independent project not enabled in Moriarty.
 
+## Unique-match replace_text implementation
+
+The 22 wrong-line/missing-match historical failures may benefit from explicit `match_scope:"unique"` calls, but live model performance is not established. The implementation requires exactly one exact match and never silently falls back from line-specific replacement.
+
 ## Benchmark evidence
 
 The local JSONL contains 28 rows and no v6 results. It records:

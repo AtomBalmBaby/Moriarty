@@ -366,6 +366,7 @@ test("llama.cpp preserves operation discriminators and Strata retains the full e
   const llamaBranches = llamaItem.oneOf as Array<Record<string, unknown>>
   assert.ok(llamaBranches.every((branch) => branch.additionalProperties === false), "llama.cpp keeps forbidden-property constraints")
   assert.equal((llamaItem.properties as Record<string, unknown>).old_text !== undefined, true)
+  assert.deepEqual((llamaItem.properties as Record<string, unknown>).match_scope, { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." })
   assert.deepStrictEqual(strata.tools[0].function.parameters, definition.parameters, "Strata/OpenAI-compatible receives the unmodified full schema")
 })
 
@@ -842,6 +843,116 @@ test("two replace_text targets on one line stay separately identified", async ()
   assert.equal(patchedText(source, await planLineEdits(source, { expected_hash: hash(source), edits })), "one TWO THREE\n")
 })
 
+test("unique replace_text replaces one exact substring without a line number", async () => {
+  const source = "first\nconst timeout = 500;\nlast\n"
+  const f = fixture(source)
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", new_text: "timeout = 2000" }])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "first\nconst timeout = 2000;\nlast\n")
+  assert.equal(f.transactions(), 1)
+})
+
+test("unique replace_text handles very long lines and unsaved authoritative text", async () => {
+  const f = fixture("disk stale\n")
+  f.change("unsaved prefix\n" + ("x".repeat(4000)) + " UNIQUE_TARGET suffix\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE_TARGET", new_text: "NEW_TARGET" }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "unsaved prefix\n" + ("x".repeat(4000)) + " NEW_TARGET suffix\n")
+  assert.equal(f.transactions(), 1)
+})
+
+test("unique replace_text matching is case-sensitive", async () => {
+  const f = fixture("Unique\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "other" }
+  ])
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "invalid_range")
+  assert.match(JSON.parse(result.output).error.message, /no exact, case-sensitive match/)
+  assert.equal(f.text(), "Unique\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("unique replace_text supports empty replacement, quotes, backslashes, regex text and Unicode", async () => {
+  const source = "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"
+  for (const [oldText, newText, after] of [
+    ["C:\\\\tmp\\\\a", "C:\\\\work\\\\b", "const a = \"C:\\\\work\\\\b\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"],
+    ["/a[bc]+/", "/z+/g", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /z+/g;\nconst u = \"😀𠜎\";\n"],
+    ["😀𠜎", "", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"\";\n"]
+  ] as Array<[string, string, string]>) {
+    const f = fixture(source)
+    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, new_text: newText }])
+    assert.equal(result.failed, undefined, result.output)
+    assert.equal(f.text(), after)
+  }
+})
+
+test("unique replace_text rejects missing and ambiguous matches without modification", async () => {
+  const f = fixture("alpha\nbeta alpha\nalpha\n")
+  const hashValue = await contentHash(f.text())
+  for (const [oldText, code] of [["missing", "invalid_range"], ["alpha", "invalid_range"]] as Array<[string, string]>) {
+    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, new_text: "X" }], hashValue)
+    assert.equal(result.failed, true)
+    assert.equal(JSON.parse(result.output).error.code, code)
+    assert.equal(f.text(), "alpha\nbeta alpha\nalpha\n")
+    assert.equal(f.transactions(), 0)
+  }
+})
+
+test("unique replace_text rejects overlapping occurrences on one line", async () => {
+  const f = fixture("aaaa\n")
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "aaa", new_text: "x" }])
+  assert.equal(result.failed, true)
+  assert.match(JSON.parse(result.output).error.message, /2 matching occurrences|multiple|ambiguous/i)
+  assert.equal(f.text(), "aaaa\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("unique replace_text rejects line and unique targeting conflicts", async () => {
+  const f = fixture("one unique two\n")
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", line: 1, old_text: "unique", new_text: "X" }])
+  assert.equal(result.failed, true)
+  assert.match(JSON.parse(result.output).error.message, /line.*match_scope|match_scope.*line|conflict/i)
+  assert.equal(f.text(), "one unique two\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("unique replace_text revalidates stale fingerprints before target resolution", async () => {
+  const f = fixture("old unique\n")
+  const stale = await contentHash("different\n")
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "new" }], stale)
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "stale_hash")
+  assert.equal(f.text(), "old unique\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("multiple and mixed unique replacements apply against the original snapshot", async () => {
+  const f = fixture("alpha\nbeta\ngamma\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "gamma", new_text: "GAMMA" },
+    { operation: "replace_text", match_scope: "unique", old_text: "alpha", new_text: "ALPHA" },
+    { operation: "replace", start_line: 2, end_line: 2, content: ["BETA"] }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "ALPHA\nBETA\nGAMMA\n")
+  assert.equal(f.transactions(), 1)
+})
+
+test("mixed targeting detects overlap between unique and conventional patches", async () => {
+  const f = fixture("prefix target suffix\n")
+  const result = await f.edit([
+    { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "TARGET" },
+    { operation: "replace_text", line: 1, old_text: "prefix target", new_text: "PREFIX" }
+  ])
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "overlapping_edits")
+  assert.equal(f.text(), "prefix target suffix\n")
+  assert.equal(f.transactions(), 0)
+})
+
 
 test("the edit_lines schema and instructions advertise replace_text with its own fields", async () => {
   const f = fixture("a\n")
@@ -856,7 +967,9 @@ test("the edit_lines schema and instructions advertise replace_text with its own
   assert.deepEqual((items.properties.operation as { enum: string[] }).enum, LINE_EDIT_OPERATIONS)
   const branchFor = (operation: string) => items.oneOf.find((entry) => (entry.properties.operation as { enum: string[] }).enum[0] === operation)!
   const substring = branchFor("replace_text")
-  assert.deepEqual(substring.required, ["operation", "line", "old_text", "new_text"])
+  assert.deepEqual(substring.required, ["operation", "old_text", "new_text"])
+  assert.ok((substring as unknown as { anyOf: unknown[] }).anyOf, "replace_text requires line or match_scope=unique")
+  assert.deepEqual((items.properties.match_scope as { enum: string[] }).enum, ["unique"])
   assert.equal(substring.additionalProperties, false)
   assert.ok(!substring.properties.content, "replace_text takes no content")
   assert.ok(items.properties.old_text && items.properties.new_text, "the fields are described for the model")
@@ -877,13 +990,14 @@ test("native and text guidance distinguish whole-line and surgical replacements 
     "new_text",
     "newline",
     "1-based",
-    "original snapshot"
+    "original snapshot",
+    "match_scope"
   ]) assert.ok(native.includes(needle), `native guidance names ${needle}`)
   assert.ok(native.includes("{\"operation\":\"replace_text\""), "native guidance includes a replace_text JSON example")
   assert.ok(native.includes("{\"operation\":\"replace\""), "native guidance includes a whole-line replace JSON example")
 
   const text = toolInstructions([tool], "", false)
-  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "new_text", "newline", "1-based", "original snapshot"]) {
+  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "new_text", "newline", "1-based", "original snapshot", "match_scope"]) {
     assert.ok(text.includes(needle), `text guidance names ${needle}`)
   }
 })

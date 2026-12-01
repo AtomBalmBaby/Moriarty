@@ -52,6 +52,21 @@ The final revision restores the operational facts and all five examples while re
 
 The actual provider-payload test builds a real native and text-protocol request. It verifies that the native function description and native/text system guidance carry the examples and save/stale/line-state instructions.
 
+## Unique-match implementation
+
+Production implementation adds `match_scope: "unique"` to `replace_text` schema and guidance. The runtime verifies the fingerprint before target resolution, counts overlapping literal occurrences, rejects zero/multiple/conflicting targets and converts the unique offset to an original-snapshot patch. Mixed line-specific, unique, whole-line and insertion patches pass through the existing overlap and descending-application planner.
+
+No live model performance claim is made; this addresses target selection/retry failure classes only if the model chooses the new mode and supplies exact text.
+
+### Regression evidence
+
+- Pre-implementation focused evidence: 3 pass, 5 fail among unique/mixed cases.
+- Post-implementation standalone line-edit suite: 117 pass, 0 fail.
+- Context: 22 pass, 0 fail.
+- Chat tools: 49 pass, 0 fail.
+- VS Code line-edit suite: 57 pass, 6 pending, 0 fail.
+- TypeScript, lint and build pass.
+
 ## Provider verification evidence
 
 Before correction: 1 pass, 2 fail in the focused provider constraint subset.

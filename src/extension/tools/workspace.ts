@@ -854,7 +854,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
     "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
     "Whole-line/line-block operations: replace needs start_line/end_line or line plus content; delete needs start_line/end_line or line and forbids content; insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
-    "Surgical replace_text needs line, old_text and new_text, forbids content/start_line/end_line, and is for long-line edits; Do not reproduce the complete line. old_text occurs once on that original-snapshot line; old_text/new_text forbid newline/CR, and empty new_text removes the match. " +
+    "Surgical replace_text needs line, old_text and new_text, or match_scope=\"unique\" with old_text/new_text without line. Do not reproduce the complete line. Unique mode requires exactly one exact match in the document; old_text/new_text forbid newline/CR, and empty new_text removes the match. " +
     "Ranges are inclusive. content is newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is visible-mode-only and leaves disk unchanged; background editing avoids taking focus. " +
     "persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. " +
@@ -862,7 +862,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   guidance:
     "Read read_file first and send its content_hash as expected_hash. " +
     "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
-    "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}. Do not reproduce the complete line. " +
+    "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"new_text\":\"timeout = 2000\"}. Do not reproduce the complete line. " +
     "Empty new_text removes old_text. replace_text targets one exact old_text on the original-snapshot line and neither operand may contain newline/CR. " +
     "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. " +
@@ -897,27 +897,35 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
             line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). replace_text: the line to search, 1-based, in the snapshot expected_hash names." },
             content: { type: "array", minItems: 1, items: { type: "string" }, description: "replace or insert: the new complete lines, without newline characters." },
             old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace, copied from the line as read_file printed it. It must occur once on that line." },
-            new_text: { type: "string", pattern: "^[^\\r\\n]*$", description: "replace_text: what that substring becomes. An empty string removes it." }
+            new_text: { type: "string", pattern: "^[^\\r\\n]*$", description: "replace_text: what that substring becomes. An empty string removes it." },
+            match_scope: { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." }
           },
           oneOf: LINE_EDIT_OPERATIONS.map((operation) => {
             const insertion = operation.startsWith("insert_")
             const substring = operation === "replace_text"
             return {
               type: "object", additionalProperties: false,
-              required: ["operation", ...(substring ? ["line", "old_text", "new_text"] : insertion ? ["line"] : []), ...(operation === "delete" || substring ? [] : ["content"])],
+              required: ["operation", ...(substring ? ["old_text", "new_text"] : insertion ? ["line"] : []), ...(operation === "delete" || substring ? [] : ["content"])],
               properties: {
                 operation: { type: "string", enum: [operation] },
                 ...(substring ? {
                   line: { type: "integer", minimum: 1 },
                   old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$" },
-                  new_text: { type: "string", pattern: "^[^\\r\\n]*$" }
+                  new_text: { type: "string", pattern: "^[^\\r\\n]*$" },
+                  match_scope: { type: "string", enum: ["unique"] }
                 } : insertion ? { line: { type: "integer", minimum: operation === "insert_after" ? 0 : 1 } } : {
                   line: { type: "integer", minimum: 1, description: "Shorthand for start_line and end_line for one line." },
                   start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 }
                 }),
                 ...(operation === "delete" || substring ? {} : { content: { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } } })
               },
-              ...(substring || insertion ? {} : {
+              ...(substring ? {
+                anyOf: [
+                  { required: ["line"] },
+                  { required: ["match_scope"] }
+                ],
+                not: { required: ["line", "match_scope"] }
+              } : insertion ? {} : {
                 anyOf: [
                   { required: ["line"] },
                   { required: ["start_line", "end_line"] }

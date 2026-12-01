@@ -309,6 +309,7 @@ export const LINE_EDIT_OPERATIONS = ["replace", "delete", "insert_before", "inse
 /** How many times `needle` appears in `haystack`, counted left to right without overlap. */
 const occurrencesOf = (haystack: string, needle: string): number => haystack.split(needle).length - 1
 
+
 /** All offsets address the original text. A terminal newline is not an extra source line. */
 export const planLineEdits = async (text: string, request: LineEditRequest, eol = text.includes("\r\n") ? "\r\n" : "\n"): Promise<LinePatch[]> => {
   const matches = await verifyContentFingerprint(text, request.expected_hash)
@@ -341,7 +342,7 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     const insertion = operation === "insert_before" || operation === "insert_after"
     const substring = operation === "replace_text"
     const fields = substring
-      ? ["line", "old_text", "new_text"]
+      ? ["line", "match_scope", "old_text", "new_text"]
       : insertion
         ? ["line"]
         : ["line", "start_line", "end_line"]
@@ -349,17 +350,61 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     const unexpected = Object.keys(edit).filter((key) => !allowed.has(key))
     if (unexpected.length) invalid(`Unexpected field${unexpected.length > 1 ? "s" : ""} for ${operation} operation: ${unexpected.join(", ")}. Allowed fields: ${[...allowed].join(", ")}.`)
     if (substring) {
-      // The target is found in the snapshot expected_hash names, so a missing or ambiguous
-      // match is refused here, before any patch exists to be applied.
       const name = `Edit ${index + 1}`
-      if (!integer(edit.line, 1, lines.length)) invalid(`${name}: replace_text needs a line from 1 through ${lines.length} in the snapshot expected_hash names.`)
-      const line = edit.line
       const oldText = edit.old_text
       const new_text = edit.new_text
-      if (typeof oldText !== "string" || !oldText.length) invalid(`${name}: replace_text needs a nonempty old_text, copied exactly from line ${line}.`)
+      if (typeof oldText !== "string" || !oldText.length) invalid(`${name}: replace_text needs a nonempty old_text.`)
       if (typeof new_text !== "string") invalid(`${name}: replace_text needs new_text as a string; an empty string removes old_text.`)
       for (const [field, value] of [["old_text", oldText], ["new_text", new_text]] as Array<[string, string]>) {
-        if (/[\r\n]/.test(value)) invalid(`${name}: replace_text ${field} cannot hold a carriage return or a newline; the match must stay inside line ${line}.`)
+        if (/[\r\n]/.test(value)) invalid(`${name}: replace_text ${field} cannot hold a carriage return or a newline; the match must stay within one line.`)
+      }
+      const unique = edit.match_scope === "unique"
+      if (edit.match_scope !== undefined && edit.match_scope !== "unique") {
+        invalid(`${name}: match_scope must be "unique" or omitted.`)
+      }
+      if (unique && Object.prototype.hasOwnProperty.call(edit, "line")) {
+        invalid(`${name}: conflicting replace_text targeting: use line for line-specific matching or match_scope="unique" for document-wide matching, never both.`)
+      }
+      if (unique) {
+        const offsets: number[] = []
+        for (let offset = 0; offset + oldText.length <= text.length; offset++) {
+          if (text.startsWith(oldText, offset)) offsets.push(offset)
+        }
+        if (!offsets.length) invalid(`${name}: replace_text found no exact, case-sensitive match for old_text in the fingerprint-verified document snapshot. Nothing was changed.`)
+        if (offsets.length > 1) {
+          const candidateLines = [...new Set(offsets.map((offset) => {
+            let line = 1
+            for (let i = 1; i < starts.length; i++) {
+              if (starts[i] <= offset) line = i + 1
+              else break
+            }
+            return line
+          }))]
+          invalid(`${name}: replace_text found ${offsets.length} matching occurrences (${offsets.length > 1 ? "including overlapping occurrences" : ""}) on candidate line${candidateLines.length > 1 ? "s" : ""} ${candidateLines.join(", ")}. Refine or use line-specific replace_text; nothing was changed.`)
+        }
+        const start = offsets[0]
+        let line = 1
+        for (let i = 1; i < starts.length; i++) {
+          if (starts[i] <= start) line = i + 1
+          else break
+        }
+        return {
+          start,
+          end: start + oldText.length,
+          text: new_text,
+          kind: "replace_text",
+          line,
+          oldText,
+          newText: new_text,
+          originalText: oldText,
+          intendedText: new_text
+        }
+      }
+      // Ordinary replace_text remains line-specific and never falls back to document-wide search.
+      if (!integer(edit.line, 1, lines.length)) invalid(`${name}: replace_text needs a line from 1 through ${lines.length} in the snapshot expected_hash names.`)
+      const line = edit.line
+      if (/[\r\n]/.test(oldText) || /[\r\n]/.test(new_text)) {
+        invalid(`${name}: replace_text old_text/new_text cannot hold a carriage return or newline; the match must stay inside line ${line}.`)
       }
       // linesOf only ever removes a line separator, so an index inside a line's content addresses
       // the same offset in text; a substring patch can never reach across a line boundary.

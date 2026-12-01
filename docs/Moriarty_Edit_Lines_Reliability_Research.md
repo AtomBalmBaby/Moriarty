@@ -175,6 +175,22 @@ An explicit future field such as `match: "old_text"` plus `match_scope: "unique"
 
 The resolver should search the authoritative snapshot, require exactly one match across the file or a documented search scope, reject zero/ambiguous matches, preserve exact case-sensitive matching and forbid cross-line operands. It must reuse fingerprint verification, authorization and workspace scope, preserve overlap detection and descending original-snapshot application, and remain atomic. This semantic extension is not implemented.
 
+## Implemented unique-match replace_text
+
+The existing `replace_text` operation now accepts `match_scope: "unique"` with `old_text` and `new_text` and no `line`. It resolves exact literal occurrences against the fingerprint-verified authoritative snapshot, including unsaved editor content.
+
+One occurrence produces a normal replace patch. Zero occurrences and multiple occurrences, including overlapping occurrences, return `invalid_range` and candidate line numbers where available. Supplying `line` together with `match_scope` is rejected as conflicting targeting.
+
+All patches resolve against the same original snapshot and use the existing descending overlap detector. Existing line-specific calls remain unchanged. No regular-expression interpretation or whitespace/Unicode normalization is performed.
+
+Complete interface:
+
+```json
+{"operation":"replace_text","match_scope":"unique","old_text":"timeout = 500","new_text":"timeout = 2000"}
+```
+
+It requires fingerprint verification, rejects `line` plus `match_scope`, and reports candidate line numbers for ambiguous matches. The standalone suite verifies exact quotes/backslashes, regex text, Unicode, empty replacement, missing/multiple/overlapping matches, stale fingerprints, unsaved text, mixed edits and overlap rejection.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.

@@ -41,3 +41,5 @@
 - Operation guidance: native and text protocol test passes; combined prompt guidance is 2,552 characters versus 3,610 baseline (29.3% reduction).
 - Final guidance verification: native and text provider-payload tests pass; context 22/22, line-edit 107/107, chat-tools 49/49; TypeScript, lint, build and diff checks pass.
 - Final guidance size: description 1,652 + guidance 1,242 = 2,894 characters, 716 characters (19.8%) below 3,610 baseline.
+- Unique-match replace_text: standalone suite proves unique/ambiguous/missing/conflicting/stale/mixed/overlap behavior and exact resulting text; VS Code integration remains optional follow-up evidence.
+- Unique-match final harness: line-edit 117/117, context 22/22, chat-tools 49/49; VS Code line-edit 57 pass/6 pending/0 fail.
