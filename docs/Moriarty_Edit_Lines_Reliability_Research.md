@@ -197,6 +197,27 @@ Unique-match resolution uses `indexOf`/`indexOf`-bounded advancement, retaining 
 
 The VS Code suite now directly invokes `applyDocumentLineEdits` for successful unique replacement, dirty editor text, ambiguous rejection, stale rejection, mixed edits, mixed overlap and existing line-specific compatibility.
 
+## Parser correctness findings
+
+Commit `e0f13e7` added duplicate-key detection, narrow malformed-`path` text repair and text-call object-boundary handling. `parseLenientJson` is shared by native and text argument parsing; native `toolCallCollector` concatenates fragments before `parseArguments` calls it.
+
+The distinction is:
+
+- Standard escaped key `{"path\\\"":"src/a.ts"}` decodes to `path"` and is accepted only as a uniquely recoverable top-level key mapped to `path`.
+- A key conflict containing both `path` and `path"` is rejected.
+- Syntactically malformed text such as `"path"":` is a separate repair case and is repaired only when no valid/conflicting `path` key exists.
+- Duplicate keys are rejected at every object nesting level.
+
+Valid standard JSON strings and replacement content are parsed first and are not passed through repair unless strict parsing fails.
+
+Existing trace events record provider tool-call fragments, parsed arguments and execution start/results. No private traces or credentials are committed.
+
+### Final parser hardening
+
+Native and text parsing share `parseLenientJson`. Decoded `path"` is normalized only as an unambiguous top-level/wrapper argument key. Conflicting `path` plus `path"` and nested duplicate keys are rejected. Valid standard JSON remains strict-first and replacement content is never rewritten.
+
+Native llama.cpp SSE fragments are assembled by call index and argument concatenation; deterministic tests split escape boundaries and interleave two calls. Text-protocol parsing remains a separate compatibility path.
+
 ## Pipeline
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.

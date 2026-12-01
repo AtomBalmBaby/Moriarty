@@ -370,20 +370,19 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
         let first = -1
         const candidateLines = new Set<number>()
         let candidateLineLimit = false
+        let candidateLineCursor = 1
         for (let from = 0; from <= text.length - oldText.length;) {
           const offset = text.indexOf(oldText, from)
           if (offset < 0) break
           count++
           if (first < 0) first = offset
           if (candidateLines.size < 20) {
-            let line = 1
-            for (let i = 1; i < starts.length; i++) {
-              if (starts[i] <= offset) line = i + 1
-              else break
-            }
+            while (candidateLineCursor < starts.length && starts[candidateLineCursor] <= offset) candidateLineCursor++
+            const line = candidateLineCursor
             candidateLines.add(line)
           } else {
-            candidateLineLimit = true
+            while (candidateLineCursor < starts.length && starts[candidateLineCursor] <= offset) candidateLineCursor++
+            if (!candidateLines.has(candidateLineCursor)) candidateLineLimit = true
           }
           from = offset + 1
         }

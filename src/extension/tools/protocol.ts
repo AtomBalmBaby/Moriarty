@@ -352,10 +352,35 @@ export const repairUniquePropertyQuote = (text: string, name: string): string =>
   return text
 }
 
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value)
+
+/**
+ * A provider can decode a property name into `path"` even though it was
+ * serialized as an escaped standard JSON key. This accepts only the uniquely
+ * recoverable top-level argument key and refuses it when an unambiguous
+ * `path` property already exists or a wrapper contains conflicting variants.
+ */
+const normalizeDecodedPathKey = (value: unknown): unknown => {
+  if (!plainObject(value)) return value
+  const copy = { ...value }
+  if (Object.prototype.hasOwnProperty.call(copy, "path\"")) {
+    if (Object.prototype.hasOwnProperty.call(copy, "path")) {
+      throw new Error("Conflicting property names \"path\" and \"path\\\"\".")
+    }
+    copy.path = copy["path\""]
+    delete copy["path\""]
+  }
+  for (const wrapper of ["arguments", "parameters", "args", "input", "params"]) {
+    if (plainObject(copy[wrapper])) copy[wrapper] = normalizeDecodedPathKey(copy[wrapper])
+  }
+  return copy
+}
+
 /** `JSON.parse`, with only documented loose-JSON and unique-property repairs. */
 export const parseLenientJson = (text: string): { value: unknown } | { error: string } => {
   try {
-    const strict = JSON.parse(text)
+    const strict = normalizeDecodedPathKey(JSON.parse(text))
     const duplicates = duplicateJsonKeys(text)
     if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
     return { value: strict }
@@ -363,7 +388,7 @@ export const parseLenientJson = (text: string): { value: unknown } | { error: st
     try {
       const repairedKey = repairUniquePropertyQuote(text, "path")
       const repaired = repairJson(repairedKey)
-      const strict = JSON.parse(repaired)
+      const strict = normalizeDecodedPathKey(JSON.parse(repaired))
       const duplicates = duplicateJsonKeys(repaired)
       if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
       return { value: strict }

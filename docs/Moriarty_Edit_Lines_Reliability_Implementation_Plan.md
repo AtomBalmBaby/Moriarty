@@ -61,10 +61,10 @@ No live model performance claim is made; this addresses target selection/retry f
 ### Regression evidence
 
 - Pre-implementation focused evidence: 3 pass, 5 fail among unique/mixed cases.
-- Post-implementation standalone line-edit suite: 117 pass, 0 fail.
+- Post-implementation standalone line-edit suite: 118 pass, 0 fail.
 - Context: 22 pass, 0 fail.
 - Chat tools: 49 pass, 0 fail.
-- VS Code line-edit suite: 57 pass, 6 pending, 0 fail.
+- VS Code line-edit suite: 64 pass, 6 pending, 0 fail.
 - TypeScript, lint and build pass.
 
 ## Unique-match hardening verification
@@ -72,6 +72,14 @@ No live model performance claim is made; this addresses target selection/retry f
 Search uses `indexOf` with overlapping-safe advancement and retains only one first offset plus at most 20 candidate lines. Standalone coverage includes large documents, 101 repeated matches and overlapping occurrences.
 
 VS Code coverage invokes the real `applyDocumentLineEdits` path for persisted unique success, unsaved editor text, ambiguity, stale fingerprint, mixed edits, overlap and line-specific compatibility.
+
+## Parser hardening verification
+
+`parseLenientJson` is used by both native and text calls. Decoded `path"` keys are normalized only when unambiguous; conflicting `path`/`path"` keys and nested duplicate keys are rejected. Syntactic extra-quote repair remains separate and conservative. Native llama.cpp SSE fragments are assembled by index and argument concatenation before parsing.
+
+## Final parser hardening verification
+
+Final standalone counts: chat tools 50/50, llama.cpp native streaming 15/15, line edit 118/118, context/provider 22/22. VS Code line edit 64 pass, 6 pending, 0 fail. TypeScript, lint, build and diff checks pass.
 
 ## Provider verification evidence
 

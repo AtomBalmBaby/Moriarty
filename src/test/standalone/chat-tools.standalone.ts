@@ -20,7 +20,7 @@ import { fitResult } from "../../extension/tools/budget"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { toolModeFor, withTools } from "../../extension/tools/loop"
-import { displayableLength, findToolCall, nameArguments, repairJson } from "../../extension/tools/protocol"
+import { displayableLength, findToolCall, nameArguments, parseLenientJson, repairJson } from "../../extension/tools/protocol"
 import { WorkspaceView } from "../../extension/tools/view"
 import { CommandSink, EditOutcome, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
 
@@ -102,6 +102,26 @@ test("JSON written loosely is mended before it is refused", () => {
   assert.strictEqual(repairJson("{\"a\": \"1,}\"}"), "{\"a\": \"1,}\"}", "nothing inside a string is taken for structure")
   assert.deepStrictEqual(JSON.parse(repairJson("{\"path\": \"C:\\users\\me\", \"e\": \"\\u00e9\"}")), { path: "C:\\users\\me", e: "é" })
   assert.match(findToolCall("```tool\n{\"name\": \"grep\", \"arguments\": {\"pattern\": 'x'}}\n```")?.error ?? "", /not valid JSON/)
+})
+
+test("standard JSON, decoded property names and duplicate keys remain distinct", () => {
+  assert.deepStrictEqual(parseLenientJson("{\"a\":\"\",\"b\":\"\\\"\\\\\",\"nested\":{\"x\":1},\"regex\":\"/\\\\d+/u\",\"unicode\":\"😀𠜎\"}"), {
+    value: { a: "", b: "\"\\", nested: { x: 1 }, regex: "/\\d+/u", unicode: "😀𠜎" }
+  })
+  assert.deepStrictEqual(parseLenientJson("{\"path\\\"\":\"src/a.ts\",\"edits\":[{\"operation\":\"replace\",\"line\":1,\"content\":[\"x\"]}]}"), {
+    value: { path: "src/a.ts", edits: [{ operation: "replace", line: 1, content: ["x"] }] }
+  })
+  assert.deepStrictEqual(parseLenientJson("{\"name\":\"edit_lines\",\"arguments\":{\"path\\\"\":\"src/a.ts\",\"edits\":[]}}"), {
+    value: { name: "edit_lines", arguments: { path: "src/a.ts", edits: [] } }
+  })
+  assert.ok("error" in parseLenientJson("{\"path\":\"first.ts\",\"path\\\"\":\"second.ts\",\"edits\":[]}"), "conflicting path and path quote are refused")
+  assert.ok("error" in parseLenientJson("{\"outer\":{\"path\":\"a\",\"path\":\"b\"}}"), "nested duplicate keys are refused")
+  assert.deepStrictEqual(parseLenientJson("{\"text\":\"literal path\\\\\\\" text and \\\\d+\"}"), {
+    value: { text: "literal path\\\" text and \\d+" }
+  })
+  assert.deepStrictEqual(parseLenientJson("{\"path\"\": \"src/a.ts\"}"), {
+    value: { path: "src/a.ts" }
+  }, "syntactically malformed extra quote is a separate repair class")
 })
 
 test("edit_lines repairs only a unique extra quote on path and rejects duplicate keys", () => {

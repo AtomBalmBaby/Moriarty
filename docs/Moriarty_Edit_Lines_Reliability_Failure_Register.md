@@ -36,6 +36,10 @@ Historical JRS benchmark records keep the JRS name for reproducibility. The tech
 The 22 wrong-line/missing-match historical failures may benefit from explicit `match_scope:"unique"` calls, but live model performance is not established. The implementation requires exactly one exact match and never silently falls back from line-specific replacement.
 The resolver uses bounded candidate-line diagnostics and overlapping-aware literal search, verified by large-document and repeated-substring standalone cases.
 
+## Parser correction status
+
+Commit `e0f13e7` is shared by native and text parsing because `parseLenientJson` is used after native argument assembly. Decoded `path"` keys are normalized only when unique; conflicts and nested duplicates are rejected. Syntactic malformed-property repair remains separate and does not decode replacement content.
+
 ## Benchmark evidence
 
 The local JSONL contains 28 rows and no v6 results. It records:
