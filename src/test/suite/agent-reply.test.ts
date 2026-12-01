@@ -118,6 +118,19 @@ const openWorkspace = async (root: string): Promise<() => Promise<void>> => {
   }
 }
 
+const setFeedbackEnabled = async (settings: vscode.WorkspaceConfiguration, value: boolean) => {
+  await settings.update("feedback.enabled", value, vscode.ConfigurationTarget.Global)
+  await settings.update("feedback.enabled", value, vscode.ConfigurationTarget.Workspace)
+}
+
+const restoreFeedbackEnabled = async (
+  settings: vscode.WorkspaceConfiguration,
+  previous: { globalValue?: boolean; workspaceValue?: boolean }
+) => {
+  await settings.update("feedback.enabled", previous.globalValue, vscode.ConfigurationTarget.Global)
+  await settings.update("feedback.enabled", previous.workspaceValue, vscode.ConfigurationTarget.Workspace)
+}
+
 const fakeWebview = () => {
   let listener: ((message: unknown) => void) | undefined
   const sent: unknown[] = []
@@ -166,8 +179,8 @@ const feedbackRig = async (
   onMessage?: (message: { type: string; data?: unknown }) => void
 ) => {
   const settings = vscode.workspace.getConfiguration("twinny")
-  const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
-  await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
+  const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
+  await setFeedbackEnabled(settings, true)
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), `twinny-${name}-`))
   const agentId = `${name}-agent`
   const evaluatorId = `${name}-evaluator`
@@ -217,7 +230,7 @@ const feedbackRig = async (
     dispose: async () => {
       chat.dispose()
       fs.rmSync(directory, { recursive: true, force: true })
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
     }
   }
 }
@@ -264,8 +277,8 @@ suite("Agent reply, end to end", function () {
 
   test("chat remains responsive and does not invoke review when automatic feedback is disabled", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
-    await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
+    await setFeedbackEnabled(settings, false)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-feedback-disabled-"))
     const chatModel = new ScriptedModel(["The chat is still working."])
     const evaluatorModel = new ScriptedModel(["{ malformed }"])
@@ -300,13 +313,13 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       fs.rmSync(directory, { recursive: true, force: true })
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
     }
   })
 
   test("the implementing chat receives only its bounded active intent-task projection", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-task-context-"))
     const model = new ScriptedModel(["Done.", "Done.", "Done."])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
@@ -342,13 +355,13 @@ suite("Agent reply, end to end", function () {
     await repository.synchronizeIntentPlan(scope, plan, { prompt: "Implement the feature", plan })
     const chat = new Chat(new GenerationTracker(), undefined, context, new ExtensionBridge(fakeWebview() as unknown as vscode.Webview), undefined, undefined, repository)
     try {
-      await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+      await setFeedbackEnabled(settings, false)
       await chat.completion([{ role: "user", content: "Implement it." }], [], "off", scope.conversationId)
       const disabledSystem = String(model.requests[0].messages[0]?.content ?? "")
       assert.doesNotMatch(disabledSystem, /twinny_active_intent_task/)
 
       // Feedback, not the Prompt Compiler, decides whether the active task is projected.
-      await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
+      await setFeedbackEnabled(settings, true)
       await chat.completion([{ role: "user", content: "Continue implementing it." }], [], "off", scope.conversationId)
       const enabledSystem = String(model.requests[1].messages[0]?.content ?? "")
       const taskProjection = enabledSystem.slice(enabledSystem.indexOf("Active task from Twinny's native TODO plan"))
@@ -374,14 +387,14 @@ suite("Agent reply, end to end", function () {
       assert.doesNotMatch(revisedSystem, /The active task acceptance criterion is visible to the model\./)
     } finally {
       chat.dispose()
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(directory, { recursive: true, force: true })
     }
   })
 
   test("Continue resumes the existing task plan: same plan ID, TODO IDs and goal, and no planning request", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-continue-plan-"))
     const model = new ScriptedModel(["Done.", "Done.", "Done."])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
@@ -418,7 +431,7 @@ suite("Agent reply, end to end", function () {
     // The reply a paused turn leaves behind, as the webview sends it back.
     const paused = { role: "assistant", content: "Partly done.", meta: { task: { state: "paused" } } } as unknown as ChatCompletionMessage
     try {
-      await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
+      await setFeedbackEnabled(settings, true)
       await chat.completion([{ role: "user", content: "Implement it." }], [], "off", scope.conversationId)
       const planningRequests = () => planner.requests.filter((request) => /track \(boolean\)/.test(String(request.messages[0]?.content ?? ""))).length
       const plannerCalls = planningRequests()
@@ -441,15 +454,15 @@ suite("Agent reply, end to end", function () {
       assert.equal(planningRequests(), plannerCalls + 1, "a typed continue in an unrelated chat is an ordinary request and is planned")
     } finally {
       chat.dispose()
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(directory, { recursive: true, force: true })
     }
   })
 
   test("an incomplete implementation report automatically dispatches a corrective turn", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
-    await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
+    await setFeedbackEnabled(settings, true)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-reconcile-continuation-"))
     const chatModel = new ScriptedModel(["Implementation report: all requested work is complete.", "I will now inspect and implement the requested changes."])
     const criterion = "The existing TODO panel is updated."
@@ -514,7 +527,7 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       fs.rmSync(directory, { recursive: true, force: true })
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
     }
   })
 
@@ -640,8 +653,8 @@ suite("Agent reply, end to end", function () {
     fs.writeFileSync(file, "export const TodoPanel = () => <div />\n")
     const closeWorkspace = await openWorkspace(root)
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
-    await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
+    await setFeedbackEnabled(settings, true)
     const criterion = "The existing TODO panel remains and is updated."
     const review = (decision: "revise" | "blocked") => JSON.stringify({
       schemaVersion: 1,
@@ -706,7 +719,7 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       await closeWorkspace()
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
@@ -1157,9 +1170,9 @@ suite("Agent reply, end to end", function () {
     for (let i = 0; i < 101; i++) fs.writeFileSync(path.join(root, `a${i}.ts`), `line ${i}\n`)
     const settings = vscode.workspace.getConfiguration("twinny")
     const previousSteps = settings.inspect<number>("chatToolsMaxSteps")?.globalValue
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     // Feedback off: the native TODO tools path is taken by the conversation's own scope, and nothing else speaks through the bridge.
-    await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+    await setFeedbackEnabled(settings, false)
     const model = new ScriptedModel([
       ...Array.from({ length: 101 }, (_, i) => call("read_file", { path: `a${i}.ts` })),
       "Read them all.",
@@ -1201,7 +1214,7 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       await settings.update("chatToolsMaxSteps", previousSteps, vscode.ConfigurationTarget.Global)
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
@@ -1215,7 +1228,7 @@ suite("Agent reply, end to end", function () {
     const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousBaseMode = settings.inspect("chatBaseInstructionsMode")?.globalValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     const model = new ScriptedModel(["Done.", "Done.", "Done.", "Done."])
     const providerKind = "llamacpp"
     const previousAdapter = providerRegistry.get(providerKind)
@@ -1248,7 +1261,7 @@ suite("Agent reply, end to end", function () {
     }
 
     try {
-      await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+      await setFeedbackEnabled(settings, false)
       await settings.update("agents", undefined, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await settings.update("agents", {
@@ -1281,7 +1294,7 @@ suite("Agent reply, end to end", function () {
       assert.match(notice ?? "", /Available alternatives: .*read_file/)
     } finally {
       chat.dispose()
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
       await settings.update("agents", previousWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", previousAgents, vscode.ConfigurationTarget.Global)
       await settings.update("chatBaseInstructionsMode", previousBaseMode, vscode.ConfigurationTarget.Global)
@@ -1330,7 +1343,7 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
     const previousAgents = settings.inspect("agents")?.globalValue
     const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")?.globalValue
+    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
 
     const writeProfile = (frontmatter: string) => {
       fs.writeFileSync(profilePath, `---\nname: Plan\n${frontmatter}user-invocable: true\n---\n\nPlan the requested audit.\n`)
@@ -1360,7 +1373,7 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
       bridgeMessages.map(({ data }) => String(data ?? "")).filter((message) => message.includes("Ignored the agent profile's tool restrictions"))
 
     try {
-      await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
+      await setFeedbackEnabled(settings, false)
       await settings.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", {}, vscode.ConfigurationTarget.Global)
 
@@ -1433,7 +1446,7 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
       assert.strictEqual((settings.inspect("agents")?.workspaceValue as { ignoreAgentToolRestrictions?: boolean } | undefined)?.ignoreAgentToolRestrictions, false)
     } finally {
       chat.dispose()
-      await settings.update("feedback.enabled", previousFeedback, vscode.ConfigurationTarget.Global)
+      await restoreFeedbackEnabled(settings, previousFeedback)
       await settings.update("agents", previousWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", previousAgents, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", previousMcpServers, vscode.ConfigurationTarget.Global)
