@@ -92,13 +92,27 @@ Fresh standalone runs:
 - git-attribution: 9 pass
 - git-approval-attribution: 6 pass
 - git-index-staging: 14 pass
-- git-stage8: 21 pass, 14 fail
+- git-stage8: 22 pass, 14 fail after ownership hunk fix
 - git-ssh-auth: 4 pass
 - more-tools: 17 pass
 
 The git-stage8 suite was also run on detached week49 baseline `68daae7dce94424894c0f11b5215f6389f1bdd0e`; it reproduced 21 pass and 14 fail. This records the failures as pre-existing in the published baseline, not as regressions from read-only Git expansion.
 
 VS Git suite: 3 pass, 1 fail. The remaining failure is an extension-host host-fact/attribution scenario, not a read-only Git command failure.
+
+## Approval lifecycle
+
+Git push/commit/prepare/create/switch approvals are keyed by repository and operation kind, not tool-call ID, generation ID or remote/branch text. Allow once remains one call. Always for session remains in memory for the conversation host; Always for project persists under the project home. The existing file/destructive stores remain separate.
+
+The approval action row wraps on narrow sidebars and keeps button labels on one line.
+
+## Approval lifecycle correction
+
+Git push/commit/prepare/create/switch approvals now use a typed `GitApprovalStore` keyed by repository and operation kind, independent of tool-call ID, generation ID or destination details. Allow once remains call-local. Always for session covers matching operations for the conversation; Always for project persists for that project home.
+
+The approval action row wraps at narrow widths and keeps button labels on one line. Other native tools continue to use their existing access/destructive stores.
+
+Fresh approval regressions: Git approval store and layout 2/2 pass. Existing push recovery 12/12 and Git dispatch 26/26 pass.
 
 ## Agent-owned whole-file hunk selection
 

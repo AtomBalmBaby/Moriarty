@@ -13,6 +13,8 @@
 | Whole-file agent ownership accepts an explicit validated hunk | Native stage8/ownership reproduction for observation `ca846597-d6bd-4ad7-8151-7cf1424f44aa` | Implemented and verified |
 | Complete live network capability | Not live-tested | Deferred; process policy remains |
 | Native mutations for every mixed-family command | Not added | Documented future/workthrough gap |
+| Git repeated push approval | Session/project typed GitApprovalStore regression | Implemented and verified |
+| Narrow approval layout | CSS flex-wrap/nowrap regression | Implemented and verified |
 
 Fresh standalone counts:
 
@@ -31,6 +33,30 @@ Fresh standalone counts:
 VS Git suite: 3 pass, 1 fail. The failing case concerns a missing host fact and attribution, not native read-only Git command coverage.
 
 The git-stage8 suite was reproduced on detached published week49 `68daae7dce94424894c0f11b5215f6389f1bdd0e` with the same 21 pass / 14 fail pattern, establishing that it is a pre-existing baseline limitation rather than a regression from this branch.
+
+Approval lifecycle:
+
+| Requirement | Evidence | Status |
+|---|---|---|
+| Allow once | Store/call test and one-call ChatIndex approval path | Implemented |
+| Always session | Session map keyed by repository and operation | Implemented |
+| Always project | Project-memento persistence keyed by project home | Implemented |
+| Repeated push no prompt | Store regression asks once, allows second matching push | Implemented |
+| Call/detail identity independence | Grant key excludes operation ID, remote and branch details | Implemented |
+| Narrow layout | CSS flex-wrap/nowrap test | Implemented |
+
+After the whole-file hunk-precedence correction, git-stage8 is 22 pass / 14 fail. Fresh Git push dispatch is 26 pass, Git push recovery 12 pass, Git approval store/layout 2 pass, and VS Git is 3 pass / 1 fail on a host-fact attribution scenario.
+
+## Approval lifecycle acceptance
+
+| Requirement | Evidence | Status |
+|---|---|---|
+| Allow once is call-local | Git approval store test and ChatIndex answer path | Implemented |
+| Always session authorizes repeated matching Git operations | Store session map keyed by kind/repository | Implemented |
+| Always project persists across conversations | Store project memento keyed by project home | Implemented |
+| Push approval not tied to operation/call ID | Store key excludes operation ID, remote and branch details | Implemented |
+| Existing access/destructive approvals remain separate | Existing destructive and access stores unchanged | Retained |
+| Narrow approval layout remains readable | CSS flex-wrap/nowrap regression | Implemented |
 
 Fresh post-correction counts:
 

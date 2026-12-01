@@ -121,6 +121,7 @@ import { DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
 import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, type FeedbackRetryOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
+import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
@@ -372,6 +373,7 @@ export class Chat extends Base {
   /** The files outside the workspace the user has allowed: once and session in memory, always in global storage. */
   private readonly _accessStore: AccessStore
   private readonly _destructiveApprovals: DestructiveApprovalStore
+  private readonly _gitApprovals: GitApprovalStore
   private readonly _stopSubscription: { dispose(): void }
   /** What agent replies changed, kept so each can be compared or undone from the chat. */
   private _changes?: { store: ChangeStore; editor: ReplyChangesEditor }
@@ -498,6 +500,16 @@ export class Chat extends Base {
     this._gitBaselines = createGitBaselineStore(this._gitConfigSource, { hostKey: currentAccessHostKey() })
     this._gitOwnership = createGitOwnershipStore(this._gitBaselines)
     this._destructiveApprovals = new DestructiveApprovalStore(
+      extensionContext.globalState,
+      () => {
+        try {
+          return currentProjectTodoStorage().home
+        } catch {
+          return ""
+        }
+      }
+    )
+    this._gitApprovals = new GitApprovalStore(
       extensionContext.globalState,
       () => {
         try {
@@ -695,6 +707,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    */
   public answerToolApproval(id: string, run: boolean, always = false, project = false) {
     const step = this._steps.steps.find((s) => s.id === id)
+    if (run && step?.name === "git" && typeof step.args?.operation === "string") {
+      const kind = step.args.operation
+      if (kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") {
+        const lifetime = project ? "project" : always ? "session" : undefined
+        const repository = this.workspaceRoot()
+        if (lifetime && repository) void this._gitApprovals.add(kind, repository, lifetime)
+      }
+    }
     if (run && step?.approval === "change" && step.operation && step.resource) {
       if (always) void this._destructiveApprovals.add(step.operation, step.resource, "session")
       if (project) void this._destructiveApprovals.add(step.operation, step.resource, "project")
@@ -2318,6 +2338,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** The existing approval path, asked separately for each typed request. What was answered for a commit covers no send, and neither covers force. */
   private approveGitRequest(request: GitOperationRequest): Promise<boolean> {
+    const kind = request.kind
+    if ((kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") &&
+      this._gitApprovals.allows(kind, request.absolute)) {
+      return Promise.resolve(true)
+    }
     const detail = request.kind === "push"
       ? `git push to ${request.remote || "the configured remote"}/${request.branch || "the current branch"}`
       : `git ${request.kind} in ${request.absolute}`
