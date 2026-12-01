@@ -156,6 +156,56 @@ Standalone:
 - Clean rerun: `moriarty-2026-12-01T02-47-15-462Z-e6c4034a`, 1,487 passing, 0 failing.
 - An earlier parallel build/standalone run is retained as stale-build evidence only: `moriarty-2026-12-01T02-46-37-306Z-ae276a99`, 1,486 passing, 2 compiled-webview failures.
 
+## Chat edit_file workspace-fixture correction
+
+Established root cause:
+
+- `src/test/suite/chat-edit.test.ts` created every test file under a fresh `/tmp/twinny-chat-edit-*` directory but never opened that directory as a VS Code workspace folder.
+- `InlineEditService` intentionally refuses edits and creates outside the active workspace unless approved.
+- The suite therefore received false authorization/refusal diagnostics before exercising save, pending diff, undo and stale-range behaviour.
+
+Correction:
+
+- Each test setup opens its temp directory as the sole VS Code workspace folder and restores the previous folder set afterward.
+- A temp ExtensionContext supplies unique `globalStorageUri` and `storageUri`.
+- Teardown closes editors, restores the workspace folders, and removes the temp directory in nested `finally` blocks.
+
+Before evidence:
+
+- Representative run: `moriarty-2026-12-01T02-59-11-764Z-f5161118`
+- `apply writes and saves each edit in turn, and undo takes one back`: 1 failing, `first.ok=false` instead of `true`.
+
+Post-fixture complete Chat suite:
+
+- Run: `moriarty-2026-12-01T03-02-26-715Z-d90e3b19`
+- 23 discovered/executed, 19 passing, 4 failing.
+- The workspace opening resolved 6 baseline Chat titles.
+
+Exact committed full integration run:
+
+- Revision: `2743d73d2c00d7b9872d20bffe40b71d91132899`
+- Run: `moriarty-2026-12-01T03-04-44-957Z-3fb512cc`
+- 1,075 discovered/executed, 1,043 passing, 21 failing, 11 pending, 0 skipped.
+- Title-level comparison with the 1037/27 baseline: 6 Chat titles resolved, 0 newly failing.
+
+The 6 resolved titles are:
+
+- review shows a pending diff, writes nothing until accepted, and holds further edits
+- an edit that removes lines takes their line breaks too
+- refuses when the lines changed since the model read them
+- create_file in apply mode makes the folders and the file, and refuses an existing one
+- create_file in review mode opens the file unsaved until accepted
+- the editor reports diagnostics, what is open and selected, and says when it cannot rename
+
+The 4 remaining Chat failures are separate and require later assignments:
+
+1. `apply writes and saves each edit in turn, and undo takes one back`: editor undo leaves the second edit intact.
+2. `what a reply changed is listed, opens beside what it was, and can be undone`: ReplyChanges undo leaves a new file in place.
+3. `create_file save-time formatting is reconciled and duplicate invocation is idempotent`: save-time formatting did not report `created_and_transformed`.
+4. `an applied edit comes back with the errors it brought into the file, and only those`: diagnostics are classified as `not there before` instead of on changed lines.
+
+No production edit-lines code was changed and no edit-lines-reliability branch was incorporated.
+
 ## Regression comparison
 
 The historical register records 80 failures, 983 passing and 11 pending. It does not retain an exact historical JSONL title set at the referenced run location, so title-level set equality cannot be proved. At suite-cluster level, every 80-failure cluster is represented in the 81-failure acceptance run. The only arithmetic difference is that the Read-file controller cluster is 28 in the acceptance run versus 27 in the historical register.

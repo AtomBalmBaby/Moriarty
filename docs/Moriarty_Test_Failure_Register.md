@@ -250,6 +250,50 @@ Title-level comparison against the 986/78 baseline:
 
 Standalone exact-commit run: `moriarty-2026-11-30T21-50-49-189Z-e7a914a9`, 1,487 passing, 0 failing, 0 pending, 0 skipped.
 
+## Chat edit_file workspace-fixture correction (2026-12-01)
+
+Authoritative post-correction commit: `2743d73d2c00d7b9872d20bffe40b71d91132899`
+
+Complete integration run: `moriarty-2026-12-01T03-04-44-957Z-3fb512cc`
+
+- 1,075 discovered/executed
+- 1,043 passing
+- 21 failing
+- 11 pending
+- 0 skipped
+
+The largest confirmed root in the Chat edit_file cluster was fixture workspace scope:
+
+- temp files were created outside the active VS Code workspace,
+- the suite did not open them as workspace folders,
+- `InlineEditService` correctly refused out-of-workspace writes, creates and diffs.
+
+The fixture now opens a temp folder, supplies temp context storage URIs, restores the previous workspace folder set, closes editors and removes temp resources in guarded teardown.
+
+Complete Chat edit suite: `moriarty-2026-12-01T03-02-26-715Z-d90e3b19`, 23 discovered, 19 passing, 4 failing.
+
+The workspace opening resolved these baseline Chat titles:
+
+- review shows a pending diff, writes nothing until accepted, and holds further edits
+- an edit that removes lines takes their line breaks too
+- refuses when the lines changed since the model read them
+- create_file in apply mode makes the folders and the file, and refuses an existing one
+- create_file in review mode opens the file unsaved until accepted
+- the editor reports diagnostics, what is open and selected, and says when it cannot rename
+
+The exact remaining Chat titles are:
+
+- apply writes and saves each edit in turn, and undo takes one back
+- what a reply changed is listed, opens beside what it was, and can be undone
+- create_file save-time formatting is reconciled and duplicate invocation is idempotent
+- an applied edit comes back with the errors it brought into the file, and only those
+
+No production edit-lines code was changed and no edit-lines-reliability branch was incorporated.
+
+Standalone exact-commit rerun: `moriarty-2026-12-01T03-15-54-515Z-5683de75`, 1,487 passing, 0 failing.
+
+One earlier standalone run `moriarty-2026-12-01T03-15-05-933Z-9cb46b0f` had a transient Git push timeout and 1 failure; the sequential rerun passed, so it is retained as nondeterministic evidence.
+
 ## Prompt Compiler workspace-setting correction (2026-12-01)
 
 Authoritative post-correction commit: `f8749069ba87aacd39be1dc9f67d5bff6ed6c827`
