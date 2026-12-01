@@ -396,6 +396,18 @@ export const parseLenientJson = (text: string): { value: unknown } | { error: st
   }
 }
 
+/** Strict native edit_lines parsing: standard JSON only, with duplicate-key rejection and no repair. */
+export const parseStrictJson = (text: string): { value: unknown } | { error: string } => {
+  try {
+    const strict = JSON.parse(text)
+    const duplicates = duplicateJsonKeys(text)
+    if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+    return { value: strict }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 const parseJsonCall = (body: string): ToolCall | { error: string; detail?: string } => {
   const json = body.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "")
   const parsed = parseLenientJson(json)

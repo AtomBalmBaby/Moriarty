@@ -214,7 +214,7 @@ Existing trace events record provider tool-call fragments, parsed arguments and 
 
 ### Final parser hardening
 
-Native and text parsing share `parseLenientJson`. Decoded `path"` is normalized only as an unambiguous top-level/wrapper argument key. Conflicting `path` plus `path"` and nested duplicate keys are rejected. Valid standard JSON remains strict-first and replacement content is never rewritten.
+Native text-capable tools that are not `edit_lines` use `parseLenientJson`; native `edit_lines` now uses `parseStrictJson`, so malformed JSON is rejected rather than repaired before dispatch. Decoded `path"` is normalized only as an unambiguous top-level/wrapper argument key at the `edit_lines` tool boundary. Conflicting `path` plus `path"` and nested duplicate keys are rejected. Valid standard JSON remains strict and replacement content is never rewritten.
 
 Native llama.cpp SSE fragments are assembled by call index and argument concatenation; deterministic tests split escape boundaries and interleave two calls. Text-protocol parsing remains a separate compatibility path.
 
@@ -230,7 +230,7 @@ Existing `repairJson` remains a text-protocol/lenient parser behavior. It does n
 
 1. Provider SSE/HTTP chunks are adapted to `ChatToolCall` deltas.
 2. `toolCallCollector` assembles calls by stream `index`, concatenating argument fragments once.
-3. Native arguments arrive as a string and are parsed in `parseArguments`.
+3. Native arguments arrive as a string and are parsed in `parseArguments`; native `edit_lines` uses strict JSON plus duplicate-key/schema-aware normalization, while other native tools retain their existing parser behavior.
 4. Text calls are boundary-scanned by `findToolCall` and parsed by `parseLenientJson`.
 5. `argumentObject`/argument readers preserve JSON types.
 6. `workspaceTools.run` dispatches `edit_lines`.

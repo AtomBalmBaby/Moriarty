@@ -81,6 +81,8 @@ VS Code coverage invokes the real `applyDocumentLineEdits` path for persisted un
 
 Final standalone counts: chat tools 50/50, llama.cpp native streaming 15/15, line edit 118/118, context/provider 22/22. VS Code line edit 64 pass, 6 pending, 0 fail. TypeScript, lint, build and diff checks pass.
 
+Native `edit_lines` uses strict JSON and duplicate-key detection; it does not invoke `repairJson` or `repairUniquePropertyQuote` on malformed replacement content. The decoded `path"` repair is schema-aware and only edit_lines-specific.
+
 ## Provider verification evidence
 
 Before correction: 1 pass, 2 fail in the focused provider constraint subset.

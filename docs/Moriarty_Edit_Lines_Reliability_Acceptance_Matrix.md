@@ -45,6 +45,8 @@
 - Unique-match final harness: line-edit 117/117, context 22/22, chat-tools 49/49; VS Code line-edit 57 pass/6 pending/0 fail.
 - Final hardening harness: standalone line-edit 118/118, context 22/22, chat-tools 49/49; VS Code line-edit 64 pass/6 pending/0 fail. TypeScript, lint, build and diff checks pass.
 - Parser hardening: chat-tools 50/50, llama.cpp streaming 15/15, line-edit 118/118, context 22/22; VS Code 64 pass/6 pending/0 fail.
+- Strict native edit_lines: duplicate and repairable malformed arguments are rejected before sink dispatch; decoded `path"` is normalized only through the edit_lines boundary.
+- Fresh final acceptance runs: chat-tools 52/52, llama.cpp streaming 15/15, line-edit 118/118, context 22/22, VS Code 64 pass/6 pending/0 fail.
 
 ## Final branch classification
 

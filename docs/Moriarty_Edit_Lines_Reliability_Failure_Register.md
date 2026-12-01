@@ -130,3 +130,7 @@ The user supplied one live v6 comparison for `qwen3.8-flash-next-iq2_xs` at `htt
 | Shell | Pass | 21.3 | 599 | Pass | 22.0 | 627 |
 
 Reported totals: JSON 5/7 exact, JRS-square 7/7 exact, JSON 38,409 completion tokens and 1,428.1 seconds, JRS-square 8,194 tokens and 271.3 seconds. This is one invocation, not statistical evidence, native tool-call compatibility or proof of file modification.
+
+## Parser and native dispatch status
+
+Native `edit_lines` arguments use strict JSON and duplicate-key rejection, so malformed loose JSON and repairable replacement content are not executed. Generic text-tool parsing retains documented lenient repair for compatible protocols. Decoded `path"` normalization occurs only in edit_lines native/text argument dispatch and rejects conflicts.

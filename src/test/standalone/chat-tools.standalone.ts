@@ -105,7 +105,7 @@ test("JSON written loosely is mended before it is refused", () => {
   assert.match(findToolCall("```tool\n{\"name\": \"grep\", \"arguments\": {\"pattern\": 'x'}}\n```")?.error ?? "", /not valid JSON/)
 })
 
-test("schema-aware native normalization rewrites only edit_lines path quotes", async () => {
+test("schema-aware native dispatch and planning rewrites only edit_lines path quotes", async () => {
   const normalized = normalizeToolArgumentsForName("edit_lines", { "path\"": "src/a.ts", edits: [] })
   assert.deepStrictEqual(normalized, { args: { path: "src/a.ts", edits: [] } })
   assert.deepStrictEqual(normalizeToolArgumentsForName("grep", { "path\"": "literal" }), { args: { "path\"": "literal" } })
@@ -123,7 +123,7 @@ test("schema-aware native normalization rewrites only edit_lines path quotes", a
     create: async () => ({ ok: true, message: "created" }),
     editLines: async (_file, request) => {
       text = patchedText(text, await planLineEdits(text, request))
-      return { ok: true, message: "applied", contentHash: await fingerprintContent(text), persisted: true }
+      return { ok: true, message: "planned", contentHash: await fingerprintContent(text), persisted: false }
     }
   }
   const { client } = scripted([
@@ -145,6 +145,42 @@ test("schema-aware native normalization rewrites only edit_lines path quotes", a
     messages: [{ role: "user", content: "Do not conflict." }]
   }))
   assert.equal(text, "B\n")
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("native edit_lines rejects duplicate keys and lenient repairable malformed arguments before dispatch", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-strict-args-"))
+  fs.mkdirSync(path.join(root, "src"))
+  fs.writeFileSync(path.join(root, "src", "a.ts"), "a\n")
+  let text = "a\n"
+  let sinkCalls = 0
+  const hashValue = await fingerprintContent(text)
+  const edits: EditSink = {
+    mode: "apply",
+    read: async () => text,
+    edit: async () => ({ ok: true, message: "legacy" }),
+    create: async () => ({ ok: true, message: "created" }),
+    editLines: async (_file, request) => {
+      sinkCalls++
+      text = patchedText(text, await planLineEdits(text, request))
+      return { ok: true, message: "applied", contentHash: await fingerprintContent(text), persisted: true }
+    }
+  }
+  const tools = workspaceTools(root, [], { edits, git: false, instructions: false })
+  const duplicate = `{ "path":"src/a.ts","expected_hash":"${hashValue}","edits":[{"operation":"replace","line":1,"content":["B"],"content":["C"]}] }`
+  const loose = `{path:"src/a.ts",expected_hash:"${hashValue}",edits:[{operation:"replace",line:1,content:["B"]}]}`
+  for (const argumentsText of [duplicate, loose]) {
+    const script = scripted([
+      { calls: [{ id: "native-rejected", name: "edit_lines", arguments: argumentsText }] },
+      "Done."
+    ])
+    await collect(withTools(script.client, tools, { mode: "native", maxSteps: 2 }).chat({
+      model: "m",
+      messages: [{ role: "user", content: "Reject malformed arguments." }]
+    }))
+  }
+  assert.equal(sinkCalls, 0)
+  assert.equal(text, "a\n")
   fs.rmSync(root, { recursive: true, force: true })
 })
 
