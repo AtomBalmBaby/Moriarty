@@ -638,11 +638,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   useServerEvent(EVENT_NAME.twinnyOnLoading, (turn) => {
     if (typeof turn === "object" && turn.operationId && closedOperationsRef.current.has(turn.operationId)) return
-    const announcedOperationId = typeof turn === "object" ? turn.operationId : undefined
+    const operationId = typeof turn === "object" ? turn.operationId : undefined
     const lifecycle = loadingOperationLifecycle(
       activeOperationIdRef.current,
       activeOperationStartedAtRef.current,
-      announcedOperationId,
+      operationId,
       Date.now()
     )
     if (lifecycle.isNewOperation) {
@@ -653,7 +653,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
       activeOperationStartedAtRef.current = lifecycle.startedAtMs
       activeOperationEndedAtRef.current = undefined
     }
-    const transition = transitionInferenceProgressOperation(activeOperationIdRef.current, announcedOperationId, inferenceProgress)
+    const transition = transitionInferenceProgressOperation(activeOperationIdRef.current, operationId, inferenceProgress)
     const sameOperation = transition.sameOperation
     activeOperationIdRef.current = transition.activeOperationId
     if (!sameOperation) {
@@ -661,8 +661,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     } else {
       setInferenceProgress(transition.progress)
     }
-    if (announcedOperationId) {
-      viewport.anchorOperation(announcedOperationId)
+    if (operationId) {
+      viewport.anchorOperation(operationId)
     }
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
     dispatchOperation({ type: "started" })
