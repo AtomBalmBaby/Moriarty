@@ -39,7 +39,7 @@ import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
 import type { TodoListSnapshot } from "../../common/types"
-import type { AuthorizationSnapshot, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import {
   ChatCompletionMessage,
   Conversation,
@@ -444,10 +444,16 @@ export class Chat extends Base {
   private _hostDelivery?: CompletedDelivery
   private _hostEventInputs: string[] = []
   private _pendingHostEventIds: HostEventId[] = []
+  private _managedLifecycleState: AgentLifecycleState = "idle"
   private readonly _managedWaitRegistrations = new Map<string, {
-    executionIds: readonly import("../../common/managed-command-contract").ExecutionId[]
+    executionIds: readonly ExecutionId[]
     condition: "one" | "any" | "all"
+    scope: ManagedCommandScope
+    operationId: string
+    authorization: AuthorizationSnapshot
+    lifecycle: AgentLifecycleState
   }>()
+  private _managedWaitFinalization?: { executionIds: readonly ExecutionId[]; promise: Promise<void>; resolve: () => void }
   /** What this chat's own tool calls wrote, keyed by path and conversation. Entries expire so an old
    * operation cannot attribute a later human save merely because both happen to restore the same bytes. */
   private readonly _agentOperationWrites = new Map<string, { conversationId: string; digest: string; expiresAt: number }>()
@@ -477,7 +483,10 @@ export class Chat extends Base {
         store: this._hostEventStore,
         evidenceFinalized: async (executionId) => {
           const record = await this._managedEvidence()?.retrieve(executionId as never)
-          return { finalized: !!record && record.retentionState !== "storage_error" && record.storageComplete !== "inaccessible", reason: record?.reason }
+          return {
+            finalized: !!record?.observationId && !!record.status && !["accepted", "queued", "starting", "running"].includes(record.status),
+            reason: record?.reason
+          }
         }
       })
     }
@@ -695,6 +704,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   public pause = (operationId?: string) => {
     const current = this._lifecycle.operationId
     if (!current || (operationId !== undefined && operationId !== current)) return
+    this._managedLifecycleState = "paused"
+    this.clearManagedWaitRegistrations("stop")
     if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "paused")
     this.interrupt()
   }
@@ -714,6 +725,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** Stop every chat request, including background titles and draft hints. */
   public abortAll = () => {
+    this._managedLifecycleState = "stopped"
+    this.clearManagedWaitRegistrations("stop")
     if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "stopped")
     this.abort()
     this._promptCompiler.cancelAll("host")
@@ -769,6 +782,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * while its context was still being gathered (then it never starts).
    */
   public discardReply() {
+    this._managedLifecycleState = "closed"
+    this.clearManagedWaitRegistrations("conversation_closed")
     if (!this.replying) return
     if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "closed")
     this._steps.discard()
@@ -834,6 +849,78 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       .filter(Boolean) as HostEventId[]
   }
 
+  private clearManagedWaitRegistrations(reason: "timeout" | "cancellation" | "stop" | "disposal" | "conversation_closed", executionIds?: readonly ExecutionId[]): void {
+    if (this._managedWaitFinalization &&
+        (!executionIds || this._managedWaitFinalization.executionIds.some((id) => executionIds.includes(id)))) {
+      this._managedWaitFinalization.resolve()
+      this._managedWaitFinalization = undefined
+    }
+    for (const [key, registration] of this._managedWaitRegistrations) {
+      if (executionIds && !registration.executionIds.some((id) => executionIds.includes(id))) continue
+      logger.debug(`[ManagedWait] removed wait registration reason=${reason} operation=${registration.operationId} executions=${registration.executionIds.join(",")}`)
+      this._managedWaitRegistrations.delete(key)
+    }
+  }
+
+  private async resumeManagedWaits(executionId: ExecutionId, scope: ManagedCommandScope): Promise<void> {
+    for (const [key, registration] of this._managedWaitRegistrations) {
+      if (registration.scope.projectId !== scope.projectId ||
+          registration.scope.conversationId !== scope.conversationId ||
+          !registration.executionIds.includes(executionId)) continue
+      if (this._managedLifecycleState !== "active") continue
+      if (registration.authorization.scope.conversationId !== this._activeConversationId) continue
+      this._managedWaitRegistrations.delete(key)
+      if (this._managedWaitFinalization?.executionIds.some((id) => registration.executionIds.includes(id))) {
+        this._managedWaitFinalization.resolve()
+        this._managedWaitFinalization = undefined
+      }
+      await this.offerManagedHostEvents(registration.operationId, 1, false)
+      logger.debug(`[ManagedWait] resumed authorized wait operation=${registration.operationId} execution=${executionId}`)
+    }
+  }
+
+  private async managedRequestContext(): Promise<string | undefined> {
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    const host = this._hostEventInputs
+    this._hostEventInputs = []
+    const plan = await this.planRequestContext()
+    return [plan, ...host].filter((entry): entry is string => !!entry?.trim()).join("\n\n") || undefined
+  }
+
+  private async waitForManagedEvidence(executionIds: readonly ExecutionId[]): Promise<void> {
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      const records = await Promise.all(executionIds.map((executionId) => this._managedEvidence()?.retrieve(executionId)))
+      const evidenceReady = records.every((record) => !!record?.observationId && !!record.status && record.status !== "accepted" && record.status !== "queued" && record.status !== "starting" && record.status !== "running")
+      const envelopes = this._hostDelivery ? await this._hostDelivery.replay(this._managedCommandScope()) : []
+      const deliveryReady = executionIds.every((executionId) => envelopes.some((envelope) => envelope.event.executionId === executionId))
+      if (evidenceReady && deliveryReady) return
+      if (evidenceReady && !deliveryReady && this._hostDelivery && this._managedEngine) {
+        for (let index = 0; index < executionIds.length; index++) {
+          const executionId = executionIds[index]
+          const record = await this._managedEngine.status(executionId)
+          const evidenceRecord = records[index]
+          if (!evidenceRecord) continue
+          try {
+            await this._hostDelivery.notify({
+              executionId,
+              sessionId: record.sessionId,
+              scope: record.scope,
+              type: record.state as never,
+              sequence: Number.MAX_SAFE_INTEGER,
+              at: new Date().toISOString(),
+              exitCode: record.exitCode,
+              signal: record.signal,
+              terminationReason: record.terminationReason
+            }, evidenceRecord)
+          } catch (error) {
+            logger.error(`Managed wait completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
+
   private async markManagedHostEventsDelivered(operationId: string): Promise<void> {
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
     await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
@@ -858,6 +945,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   public dispose() {
+    this._managedLifecycleState = "closed"
+    this.clearManagedWaitRegistrations("disposal")
     this.abortAll()
     this._managedEngineWaitSubscription?.()
     if (this._editOwnerHeartbeat) clearInterval(this._editOwnerHeartbeat)
@@ -921,6 +1010,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   public resetConversation() {
     this._conversation = []
+    this._managedLifecycleState = "idle"
+    this.clearManagedWaitRegistrations("conversation_closed")
     this._feedbackPlanner.cancel("conversation-changed")
     this._feedbackGate.clear()
   }
@@ -1138,6 +1229,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     continuation?: ChatContinuation
   ): Promise<string | undefined> {
     this._activeConversationId = conversationId
+    this._managedLifecycleState = conversationId ? "active" : "idle"
     if (conversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "active")
     if (conversationId) await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, true)
     this._evidencePreflight = undefined
@@ -1540,18 +1632,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     if (!this._managedEngineWaitSubscription) {
       this._managedEngineWaitSubscription = this._managedEngine.subscribe((event) => {
         if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) return
-        for (const [key, registration] of this._managedWaitRegistrations) {
-          if (!registration.executionIds.includes(event.executionId)) continue
-          if (registration.condition === "one" || registration.condition === "any") {
-            this._managedWaitRegistrations.delete(key)
-            continue
-          }
-          void Promise.all(registration.executionIds.map((id) => this._managedEngine!.status(id))).then((records) => {
-            if (records.every((record) => ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(record.state))) {
-              this._managedWaitRegistrations.delete(key)
-            }
-          })
-        }
+        // Completion facts are not authority for resumption until evidence finalization
+        // reports the terminal boundary through managedTerminalCommands.
       })
     }
     return this._managedEngine
@@ -3100,8 +3182,82 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         logger.error(`Native TODO snapshot refresh failed: ${error}`)
       })
     }, this.todoToolOptions())
+    const root = this.workspaceRoot() || os.tmpdir()
+    const managedView = new WorkspaceView(root)
+    const team = currentTeamPolicy()?.agent
+    const managedConfig = await this._managedCommandConfig()
+    const managed = workspaceTools(managedView, [], {
+      commands: team?.commands === "off"
+        ? undefined
+        : managedTerminalCommands(
+            (command) => this.commandMode(team?.commands === "off" ? "off" : this.config.get<ChatCommandMode>("chatToolsCommands", "ask"), command),
+            () => this._managedCommandEngine(),
+            () => this._managedCommandConfig(),
+            () => this._managedCommandScope(),
+            () => this._managedAuthorization(),
+            (command) => this._steps.approve(command, "command", { always: !team?.commands }),
+            {
+              lifetime: this._lifetime.signal,
+              evidence: () => this._managedEvidence(),
+              hostDelivery: () => this._hostDelivery,
+              onTerminalFinalized: (record) => this.resumeManagedWaits(record.executionId, record.scope)
+            }
+          ),
+      managedCommands: this._managedEngine
+        ? {
+            engine: this._managedEngine,
+            config: managedConfig,
+            scope: () => this._managedCommandScope(),
+            authorization: () => this._managedAuthorization(),
+            onWait: (request) => {
+              const operationId = this._lifecycle.operationId ?? `op-${Date.now()}`
+              const scope = this._managedCommandScope()
+              const authorization = this._managedAuthorization()
+              let resolveWait: () => void = () => undefined
+              const waitPromise = new Promise<void>((resolve) => { resolveWait = resolve })
+              this._managedWaitFinalization = { executionIds: request.executionIds, promise: waitPromise, resolve: resolveWait }
+              this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
+                executionIds: request.executionIds,
+                condition: request.condition,
+                scope,
+                operationId,
+                authorization,
+                lifecycle: this._managedLifecycleState
+              })
+            },
+            onWaitSettled: async (request, result) => {
+              const key = `${request.executionIds.join(",")}:${request.condition}`
+              if (result.state !== "satisfied") {
+                this._managedWaitRegistrations.delete(key)
+                this.clearManagedWaitRegistrations(result.state === "wait_timeout" ? "timeout" : "cancellation", request.executionIds)
+                return
+              }
+              const registration = this._managedWaitRegistrations.get(key)
+              if (registration && this._managedLifecycleState === "active") {
+                await this.waitForManagedEvidence(request.executionIds)
+              }
+            },
+            onCancel: (executionIds) => this.clearManagedWaitRegistrations("cancellation", executionIds)
+          }
+        : undefined
+    })
+    const managedNames = new Set(["run_command", "run_command_status", "run_command_wait", "run_command_read_output", "run_command_cancel", "run_command_session", "run_command_batch"])
+    const combined: WorkspaceTools = {
+      ...available,
+      tools: [
+        ...available.tools,
+        ...managed.tools.filter((tool) => managedNames.has(tool.name))
+      ],
+      async run(call, context) {
+        const todoTool = available.tools.find((tool) => tool.name === call.name)
+        if (todoTool) return todoTool.run(call.args, context)
+        const managedTool = managed.tools.find((tool) => managedNames.has(tool.name) && tool.name === call.name)
+        if (managedTool) return managedTool.run(call.args, context)
+        return { output: `Unknown native managed or TODO tool: ${call.name}`, summary: "rejected an unknown native tool", failed: true }
+      }
+    }
     const reader = await this.evidenceAccessFor(scope)
-    const offered = reader ? withEvidenceTools(available, reader) : available
+    const offered = reader ? withEvidenceTools(combined, reader) : combined
     // TODO tools are always offered: agent profile tool restrictions must not hide task tracking.
     logger.debug(`[ToolTrace] outgoing=${offered.tools.length} native TODO tools: ${offered.tools.map((tool) => tool.name).join(", ")}`)
     hooks.onTools(offered)
@@ -3129,10 +3285,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       steering: () => this.takeSteering(),
-      requestContext: async () => {
-        await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
-        return this.planRequestContext()
-      },
+      requestContext: () => this.managedRequestContext(),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -3301,7 +3454,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                   }
                 },
                 evidence: () => this._managedEvidence(),
-                hostDelivery: () => this._hostDelivery
+                hostDelivery: () => this._hostDelivery,
+                onTerminalFinalized: (record) => this.resumeManagedWaits(record.executionId, record.scope)
               }
             ),
       managedCommands: this._managedEngine
@@ -3311,10 +3465,35 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             scope: () => this._managedCommandScope(),
             authorization: () => this._managedAuthorization(),
             onWait: (request) => {
+              const operationId = this._lifecycle.operationId ?? `op-${Date.now()}`
+              const scope = this._managedCommandScope()
+              const authorization = this._managedAuthorization()
+              let resolveWait: () => void = () => undefined
+              const waitPromise = new Promise<void>((resolve) => { resolveWait = resolve })
+              this._managedWaitFinalization = { executionIds: request.executionIds, promise: waitPromise, resolve: resolveWait }
               this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
                 executionIds: request.executionIds,
-                condition: request.condition
+                condition: request.condition,
+                scope,
+                operationId,
+                authorization,
+                lifecycle: this._managedLifecycleState
               })
+            },
+            onWaitSettled: async (request, result) => {
+              const key = `${request.executionIds.join(",")}:${request.condition}`
+              if (result.state !== "satisfied") {
+                this._managedWaitRegistrations.delete(key)
+                this.clearManagedWaitRegistrations(result.state === "wait_timeout" ? "timeout" : "cancellation", request.executionIds)
+                return
+              }
+              const registration = this._managedWaitRegistrations.get(key)
+              if (registration && this._managedLifecycleState === "active") {
+                await this.waitForManagedEvidence(request.executionIds)
+              }
+            },
+            onCancel: (executionIds) => {
+              this.clearManagedWaitRegistrations("cancellation", executionIds)
             }
           }
         : undefined,
@@ -3419,10 +3598,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       steering: () => this.takeSteering(),
-      requestContext: async () => {
-        await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
-        return this.planRequestContext()
-      },
+      requestContext: () => this.managedRequestContext(),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,

@@ -12,7 +12,7 @@
 | Command policy integration | off/recommend/enforce and normalized paths | Passing |
 | Host wait semantics | engine wait and timeout suites | Passing |
 | Chat boundary/wait wiring | managed sink host wait and stop/cancel hooks | Implemented |
-| Agent continuation/provider receipt | SQLite host events offered at step zero and inter-step request context; provider request counting marks delivered and tool-loop end acknowledges; active lifecycle set at chat completion | Implemented and focused VS Code-verified; exact provider-consumption receipt remains host-observable only |
+| Agent continuation/provider receipt | Production Chat native dispatch launches background commands; host wait holds provider continuation until terminal evidence and durable host event are authoritative; step-zero/inter-step request context carries actual host-event content; provider counted-request marks delivered and tool-loop end acknowledges | Implemented and production-Chat VS Code-verified; exact provider-consumption receipt remains host-observable only |
 | Workstream B persistence wiring | ProjectEvidenceStore incremental append and SQLite host events | Implemented |
 | Complete escaped/reparented process containment | `/proc` limitations | Architecture limitation |
 | 100-command reused-session workload | 100 sequential real commands, exact outputs, one session | Passing |

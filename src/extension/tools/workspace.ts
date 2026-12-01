@@ -10,7 +10,7 @@
  * model's context fills after a couple of whole files.
  */
 import type { CaptureMode, ToolResultIntegrity } from "../../common/types"
-import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope, SessionId, ExecutionId, InvocationId, BatchId } from "../../common/managed-command-contract"
+import type { AuthorizationSnapshot, EngineExecutionRecord, ManagedCommandConfig, ManagedCommandScope, SessionId, ExecutionId, InvocationId, BatchId } from "../../common/managed-command-contract"
 import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { BatchCoordinator } from "../command/batch-coordinator"
 import { diagnosticEvent } from "../diagnostics"
@@ -240,7 +240,7 @@ const listDir = (view: WorkspaceView): Tool => ({
 })
 
 const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>): Tool[] => {
-  const { engine, config, scope, authorization, onWait } = managed
+  const { engine, config, scope, authorization, onWait, onWaitSettled, onCancel } = managed
   const status = (executionId: ExecutionId) => engine.status(executionId)
   const jsonResult = (summary: string, value: unknown): ToolResult => ({
     output: JSON.stringify(value),
@@ -281,6 +281,7 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
           condition,
           hostWaitTimeoutMs: config.hostWaitTimeoutMs
         })
+        await onWaitSettled?.({ executionIds, condition, hostWaitTimeoutMs: config.hostWaitTimeoutMs }, result)
         return jsonResult("managed wait result", result)
       }
     },
@@ -311,6 +312,7 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         const args = argumentObject(raw, "run_command_cancel")
         const executionId = textArgument("run_command_cancel", "execution_id", args)?.trim()
         if (!executionId) throw new ToolInputError("run_command_cancel needs execution_id.")
+        onCancel?.([executionId as ExecutionId])
         return jsonResult("cancelled managed execution", await engine.cancel(executionId as ExecutionId))
       }
     },
@@ -343,7 +345,11 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
           await engine.sessions.close(sessionId, "requested")
           return jsonResult("closed managed session", await engine.sessions.get(sessionId))
         }
-        if (action === "cancel") return jsonResult("cancelled managed session", await engine.cancelSession(sessionId))
+        if (action === "cancel") {
+          const cancelled = await engine.cancelSession(sessionId)
+          onCancel?.(cancelled.map((record) => record.executionId))
+          return jsonResult("cancelled managed session", cancelled)
+        }
         throw new ToolInputError("run_command_session action must be list, create, reset, close or cancel.")
       }
     },
@@ -1318,7 +1324,7 @@ const runCommand = (sink: CommandSink): Tool => ({
         ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
         ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode })
       },
-      output: `$ ${line}\n(${status})\n${outcome.output.trim() || "(no output)"}`,
+      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}\n${outcome.output.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }
@@ -1440,6 +1446,12 @@ export interface ToolExtras {
       condition: "one" | "any" | "all"
       hostWaitTimeoutMs: number
     }) => void
+    onWaitSettled?: (request: {
+      executionIds: ExecutionId[]
+      condition: "one" | "any" | "all"
+      hostWaitTimeoutMs: number
+    }, result: { state: "satisfied" | "timed_out" | "cancelled" | "wait_timeout" | "superseded"; executions: readonly EngineExecutionRecord[] }) => void | Promise<void>
+    onCancel?: (executionIds: readonly ExecutionId[]) => void
   }
   codeSearch?: CodeSearch
   workspaceSearch?: WorkspaceSearchProvider

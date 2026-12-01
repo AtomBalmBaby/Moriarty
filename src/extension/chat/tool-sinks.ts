@@ -54,7 +54,7 @@ import { EditorDiagnostic, EditorLocation, EditorSink, FileOpsSink } from "../to
 import { claimWrites, coversWrites, type OperationAuthorization, type WriteOperation, type WriteRequest } from "../tools/operation-authorization"
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
-import type { AuthorizationSnapshot, EngineExecutionRecord, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { ManagedExecutionEngine } from "../command/managed-execution"
 import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import type { CompletedDelivery } from "../command/completion-delivery"
@@ -1468,6 +1468,7 @@ export const managedTerminalCommands = (
     ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
     evidence?: () => CommandEvidenceAdapter | undefined
     hostDelivery?: () => CompletedDelivery | undefined
+    onTerminalFinalized?: (record: EngineExecutionRecord) => void | Promise<void>
   } = {}
 ): CommandSink => ({
   get mode() { return mode("") },
@@ -1480,6 +1481,81 @@ export const managedTerminalCommands = (
     const managedConfig = await config()
     const currentScope = scope()
     const ticket = authorization()
+    const evidence = options.evidence?.()
+    const lifecycleEvents = new Map<ExecutionId, ExecutionLifecycleEvent[]>()
+    const finalizations = new Map<ExecutionId, Promise<EvidenceExecutionRecord | undefined>>()
+    const executionIdentity: { id?: ExecutionId } = {}
+    let unsubscribeEvidence: (() => void) | undefined
+    const terminalTypes = new Set(["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"])
+
+    const finalizeTerminal = (record: EngineExecutionRecord): Promise<EvidenceExecutionRecord | undefined> => {
+      const existing = finalizations.get(record.executionId)
+      if (existing) return existing
+      const promise = (async () => {
+        const page = await managedEngine.readOutput(record.executionId)
+        const capturedBytes = {
+          stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
+          stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
+          terminal: 0
+        }
+        const evidenceRecord = await evidence?.finalize(record.executionId, {
+          execution: record,
+          evidenceRefs: [],
+          capture: {
+            originalBytes: capturedBytes.stdout + capturedBytes.stderr,
+            capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
+            storedBytes: 0,
+            redaction: "none",
+            encoding: "bytes"
+          },
+          capturedComplete: record.capturedComplete
+        })
+        if (evidenceRecord) {
+          const host = options.hostDelivery?.()
+          if (host) {
+            try {
+              await host.notify({
+                executionId: record.executionId,
+                sessionId: record.sessionId,
+                scope: record.scope,
+                type: record.state as ExecutionLifecycleEvent["type"],
+                sequence: Number.MAX_SAFE_INTEGER,
+                at: new Date().toISOString(),
+                exitCode: record.exitCode,
+                signal: record.signal,
+                terminationReason: record.terminationReason
+              }, evidenceRecord)
+            } catch (error) {
+              logger.error(`Managed command completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
+        }
+        await options.onTerminalFinalized?.(record)
+        unsubscribeEvidence?.()
+        return evidenceRecord
+      })()
+      finalizations.set(record.executionId, promise)
+      return promise
+    }
+
+    if (evidence) {
+      unsubscribeEvidence = managedEngine.subscribe((event) => {
+        if (!executionIdentity.id) {
+          if (terminalTypes.has(event.type)) {
+            const events = lifecycleEvents.get(event.executionId) ?? []
+            events.push(event)
+            lifecycleEvents.set(event.executionId, events)
+          }
+          return
+        }
+        if (event.executionId !== executionIdentity.id) return
+        void evidence.recordLifecycle(event)
+        if (terminalTypes.has(event.type)) {
+          void managedEngine.status(event.executionId).then(finalizeTerminal)
+        }
+      })
+    }
+
     const execution = await managedEngine.start({
       invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
       scope: currentScope,
@@ -1490,56 +1566,13 @@ export const managedTerminalCommands = (
       executionTimeoutMs: managedConfig.executionTimeoutMs,
       authorization: ticket
     })
-    const evidence = options.evidence?.()
-    let unsubscribeEvidence: (() => void) | undefined
-    let terminalHandled = false
-    const finalizeTerminal = async (record: EngineExecutionRecord) => {
-      if (terminalHandled) return
-      terminalHandled = true
-      const page = await managedEngine.readOutput(record.executionId)
-      const capturedBytes = {
-        stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
-        stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
-        terminal: 0
-      }
-      const evidenceRecord = await evidence?.finalize(record.executionId, {
-        execution: record,
-        evidenceRefs: [],
-        capture: {
-          originalBytes: capturedBytes.stdout + capturedBytes.stderr,
-          capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
-          storedBytes: 0,
-          redaction: "none",
-          encoding: "bytes"
-        },
-        capturedComplete: record.capturedComplete
-      })
-      if (evidenceRecord) {
-        const host = options.hostDelivery?.()
-        if (host) {
-          await host.notify({
-            executionId: record.executionId,
-            sessionId: record.sessionId,
-            scope: record.scope,
-            type: record.state as ExecutionLifecycleEvent["type"],
-            sequence: Number.MAX_SAFE_INTEGER,
-            at: new Date().toISOString(),
-            exitCode: record.exitCode,
-            signal: record.signal,
-            terminationReason: record.terminationReason
-          }, evidenceRecord)
-        }
-      }
-      unsubscribeEvidence?.()
-    }
+    executionIdentity.id = execution.executionId
     if (evidence) {
       await evidence.recordStarted(execution)
-      unsubscribeEvidence = managedEngine.subscribe((event) => {
-        void evidence.recordLifecycle(event)
-        if (["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) {
-          void managedEngine.status(event.executionId).then(finalizeTerminal)
-        }
-      })
+      for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+        void evidence.recordLifecycle(missed)
+        if (terminalTypes.has(missed.type)) void managedEngine.status(execution.executionId).then(finalizeTerminal)
+      }
     }
     let stoppedByUser = false
     const stop = () => {
@@ -1563,7 +1596,7 @@ export const managedTerminalCommands = (
     const page = await managedEngine.readOutput(settled.executionId)
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
-    if (evidence) {
+    if (evidence && runOptions?.mode !== "background") {
       await finalizeTerminal(settled)
     }
     const timedOut = settled.state === "timed_out"
