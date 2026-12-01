@@ -291,6 +291,34 @@ test("successful commit reconciliation leaves creation files untracked, not stag
   })
 })
 
+test("committing a newly created file preserves an existing staged deletion in the real index", async () => {
+  await withProject({ "deleted.ts": "delete me\n", "kept.ts": "keep me\n" }, async ({ repo, service, index, approve }) => {
+    fs.rmSync(path.join(repo, "deleted.ts"))
+    git(repo, ["add", "-u", "--", "deleted.ts"])
+    const before = realIndex(repo)
+    const indexEntriesBefore = git(repo, ["ls-files", "-s"])
+    assert.match(git(repo, ["status", "--porcelain"]), /^D {2}deleted\.ts/m)
+
+    const file = "created.ts"
+    fs.writeFileSync(path.join(repo, file), "agent created\n")
+    const recorded = index.note({
+      conversationId: CONVERSATION,
+      path: file,
+      provenance: "native_edit",
+      preDigest: ABSENT_STATE_DIGEST,
+      postDigest: contentDigest("agent created\n")
+    })
+    assert.ok(!("code" in recorded), JSON.stringify(recorded))
+    const call = { paths: [file], message: "add the created file while deletion stays staged" }
+    const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-create-delete-1" }))
+    const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-create-delete-2" })
+    assert.equal((committed as { state?: string }).state, "succeeded", JSON.stringify(committed))
+    assert.equal(realIndex(repo).equals(before), true, "the commit reconciliation rewrote no real-index state")
+    assert.equal(git(repo, ["ls-files", "-s"]), indexEntriesBefore, "the staged deletion and every unrelated index entry survived exactly")
+    assert.equal(git(repo, ["ls-files", "-s", "--", "created.ts"]), "", "the private commit did not add the new file to the real index")
+  })
+})
+
 test("successful commit reconciliation leaves deletions unstaged and preserves the real index", async () => {
   await withProject({ "deleted.ts": "delete me\n" }, async ({ repo, service, index, approve }) => {
     fs.rmSync(path.join(repo, "deleted.ts"))

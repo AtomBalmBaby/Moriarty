@@ -40,6 +40,28 @@ test("Git push approvals distinguish one, session and project lifetimes", async 
   fs.rmSync(directory, { recursive: true, force: true })
 })
 
+test("session grants survive conversation reopening but not conversation switching", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "git-approval-session-"))
+  const values = new Map<string, unknown>()
+  const memento = {
+    get<T>(key: string): T | undefined { return values.get(key) as T | undefined },
+    async update(key: string, value: unknown): Promise<void> { values.set(key, value) }
+  }
+  const repository = path.join(directory, "outer", "nested")
+  fs.mkdirSync(repository, { recursive: true })
+  const project = path.join(directory, "project")
+
+  const first = new GitApprovalStore(memento, () => project, () => "conversation-open")
+  await first.add("push", repository, "session")
+
+  const reopened = new GitApprovalStore(memento, () => project, () => "conversation-open")
+  assert.equal(reopened.allows("push", repository), true)
+
+  const switched = new GitApprovalStore(memento, () => project, () => "conversation-other")
+  assert.equal(switched.allows("push", repository), false)
+  fs.rmSync(directory, { recursive: true, force: true })
+})
+
 test("narrow approval buttons wrap and keep full labels readable", () => {
   const cssPath = path.resolve(process.cwd(), "src/webview/styles/tool-steps.module.css")
   const css = fs.readFileSync(cssPath, "utf8")

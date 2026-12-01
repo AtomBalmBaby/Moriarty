@@ -106,8 +106,28 @@ VS Git suite: 3 pass, 1 fail. The remaining failure is an extension-host host-fa
 - Interrupted ownership recovery: the existing approval-attribution and git-stage evidence remains 6/6 approval-attribution and the staged/hunk suites retain recovery behavior. The Stage 8 suite has 22 pass/14 fail on current and week49 baseline for unrelated transaction scenarios.
 - Private index: successful commit reconciliation leaves no staged deletion and preserves the real index in the dedicated regression.
 - Whole-file agent ownership: explicit hunk patches are allowed when the host proves the file whole as agent-owned and the patch is validated against the real diff. Mixed/unknown/human ownership still requires hunk/explicit authorship as appropriate.
+- New branches: an authorized non-force push now sends when the remote branch name is absent. Git creates that configured/destination branch instead of refusing solely because `ls-remote` returned no existing ref.
+- Private-index mixed create/delete: a commit of a newly created file is covered by a dedicated index-byte and `ls-files` regression with an existing staged deletion. The real index, staged deletion and unrelated entries remain exact.
+- Interrupted ownership: commit/preparation ownership facts are durable in `git_change_ownership`; recovery reads repository state and the operation record rather than replaying or manufacturing a commit. An interrupted reply may reopen a conversation, but host-derived edit facts remain conversation-scoped and are not claimed from approvals or denials.
 
 ## Approval lifecycle
+
+Git approval recording now uses the repository identity captured in the original typed
+approval request. It does not derive a repository again from `workspaceRoot()` when
+the webview answers. This matters for nested repositories and multi-root workspaces:
+the grant and lookup are both keyed by `request.absolute`, canonically resolved for
+disk identity.
+
+Session grants are keyed by conversation/session ID and canonical repository and
+remain effective across ordinary turns and automatic continuation rounds. Reopening
+the same conversation restores the session grant; switching to a different
+conversation does not receive it. Project grants are independently keyed by project
+home and canonical repository and require the explicit project-lifetime answer.
+
+The native push approval regression exercises the push service, approval store and
+actual local bare remote dispatch. The first matching push invokes the approval
+callback and records "Always allow this session"; the second matching push executes
+without another prompt.
 
 Git push/commit/prepare/create/switch approvals are keyed by repository and operation kind, not tool-call ID, generation ID or remote/branch text. Allow once remains one call. Always for session remains in memory for the conversation host; Always for project persists under the project home. The existing file/destructive stores remain separate.
 

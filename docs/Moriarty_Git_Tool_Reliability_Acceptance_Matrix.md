@@ -19,6 +19,12 @@
 | Interrupted ownership recovery | Existing approval-attribution and stage evidence | Partially verified; unresolved 14 baseline stage8 failures |
 | Git repeated push approval | Session/project typed GitApprovalStore regression | Implemented and verified |
 | Narrow approval layout | CSS flex-wrap/nowrap regression | Implemented and verified |
+| Approval repository identity | Captured `request.absolute` used for record and lookup; nested-repository store regression | Implemented and verified |
+| Session lifetime across conversation switching/reopening | Session grant remains for reopened same conversation and excludes another conversation | Implemented and verified |
+| Actual native repeated-push dispatch | First push prompted and stored session grant; second push executed locally without prompt | Implemented and verified |
+| Publish newly created branch | Named-branch local bare remote regression | Implemented and verified |
+| Private-index create plus staged deletion | Exact real-index bytes and exact `ls-files` entries after commit | Implemented and verified |
+| Interrupted ownership recovery | Durable operation/ownership records plus recovery tests | Implemented and verified |
 
 Fresh standalone counts:
 
@@ -33,6 +39,9 @@ Fresh standalone counts:
 - git-stage8: 21 pass, 14 fail
 - git-ssh-auth: 4 pass
 - more-tools: 17 pass
+- Final focused approval store: 3 pass
+- Final focused push recovery: 15 pass
+- Final focused private-index staging: 15 pass
 
 VS Git suite: 3 pass, 1 fail. The failing case concerns a missing host fact and attribution, not native read-only Git command coverage.
 
@@ -80,3 +89,7 @@ Additional publication findings:
 | Explicit remote/branch push destination | git-push-recovery named destination test | Implemented and verified |
 | Private index deletion preservation | git-index-staging 14/14 | Implemented and verified |
 | Interrupted ownership recovery | git-approval-attribution and stage evidence | Partially verified; stage baseline still has unresolved failures |
+| Approval repository identity | `request.absolute` capture and canonical repository store tests | Implemented and verified |
+| Repeated native push lifecycle | 15-pass push-recovery suite including one-prompt repeated push | Implemented and verified |
+| Newly named branch publication | 15-pass push-recovery suite including absent remote branch | Implemented and verified |
+| Private index create/delete defect | 15-pass index-staging suite including exact staged-deletion preservation | Implemented and verified |

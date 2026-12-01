@@ -374,6 +374,8 @@ export class Chat extends Base {
   private readonly _accessStore: AccessStore
   private readonly _destructiveApprovals: DestructiveApprovalStore
   private readonly _gitApprovals: GitApprovalStore
+  /** Repository identity captured by the original Git approval request, not inferred again when the webview answers it. */
+  private _pendingGitApprovalRequest?: GitOperationRequest
   private readonly _stopSubscription: { dispose(): void }
   /** What agent replies changed, kept so each can be compared or undone from the chat. */
   private _changes?: { store: ChangeStore; editor: ReplyChangesEditor }
@@ -712,7 +714,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       const kind = step.args.operation
       if (kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") {
         const lifetime = project ? "project" : always ? "session" : undefined
-        const repository = this.workspaceRoot()
+        const repository = this._pendingGitApprovalRequest?.absolute
         if (lifetime && repository) void this._gitApprovals.add(kind, repository, lifetime)
       }
     }
@@ -2344,10 +2346,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       this._gitApprovals.allows(kind, request.absolute)) {
       return Promise.resolve(true)
     }
+    this._pendingGitApprovalRequest = request
     const detail = request.kind === "push"
       ? `git push to ${request.remote || "the configured remote"}/${request.branch || "the current branch"}`
       : `git ${request.kind} in ${request.absolute}`
-    return this._steps.approve(detail, "change")
+    return this._steps.approve(detail, "change").finally(() => {
+      if (this._pendingGitApprovalRequest === request) this._pendingGitApprovalRequest = undefined
+    })
   }
   /** Stage 6's durable store for this conversation, when the host has a project to write to. */
   private gitDurableStore(): GitDurableBackend | undefined {
