@@ -29,6 +29,7 @@ export class ManagedSessionManager {
   private readonly transportFactory: ManagedSessionManagerOptions["transportFactory"]
   private engineCancelCoordinator?: ManagedSessionManagerOptions["engineCancelCoordinator"]
   private creationQueue: Promise<void> = Promise.resolve()
+  private readonly failedLifecycleSessionIds = new Set<SessionId>()
 
   constructor(options: ManagedSessionManagerOptions) {
     this.config = options.config
@@ -88,6 +89,7 @@ export class ManagedSessionManager {
     } catch (error) {
       this.sessions.set(id, { ...record, state: "failed", updatedAt: new Date().toISOString() })
       this.experimentalSessionIds.delete(id)
+      this.failedLifecycleSessionIds.delete(id)
       throw error
     }
     return this.sessions.get(id)!
@@ -106,16 +108,23 @@ export class ManagedSessionManager {
       session.scope.conversationId === scope.conversationId &&
       session.scope.ownerId === scope.ownerId &&
       session.scope.securityContextId === scope.securityContextId &&
-      this.isActiveSession(session))
+      (session.state === "idle" || session.state === "running"))
   }
 
   async reset(sessionId: SessionId): Promise<ShellSessionRecord> {
     const record = this.sessions.get(sessionId)
     if (!record) throw new Error(`Unknown session ${sessionId}`)
+    if (record.state === "closed" || record.state === "closing" ||
+        record.state === "failed" || record.state === "resetting") {
+      throw new Error(`Session ${sessionId} is not resettable`)
+    }
     this.sessions.set(sessionId, { ...record, state: "resetting", updatedAt: new Date().toISOString() })
     const transport = this.transports.get(sessionId)
     try {
       await transport?.close()
+      if (this.sessions.get(sessionId)?.state !== "resetting") {
+        throw new Error(`Session ${sessionId} changed during reset`)
+      }
       this.transports.delete(sessionId)
       const reset: ShellSessionRecord = {
         ...record,
@@ -130,13 +139,27 @@ export class ManagedSessionManager {
       this.sessions.set(sessionId, reset)
       return reset
     } catch (error) {
-      this.transports.delete(sessionId)
-      this.sessions.set(sessionId, {
-        ...record,
-        state: "failed",
-        activeExecutionId: undefined,
-        updatedAt: new Date().toISOString()
-      })
+      const current = this.sessions.get(sessionId)
+      if (current?.state === "closing" || current?.state === "closed") {
+        throw error
+      }
+      if (this.transports.has(sessionId) && transport) {
+        this.failedLifecycleSessionIds.add(sessionId)
+        this.sessions.set(sessionId, {
+          ...record,
+          state: "failed",
+          activeExecutionId: undefined,
+          updatedAt: new Date().toISOString()
+        })
+      } else {
+        this.failedLifecycleSessionIds.delete(sessionId)
+        this.sessions.set(sessionId, {
+          ...record,
+          state: "failed",
+          activeExecutionId: undefined,
+          updatedAt: new Date().toISOString()
+        })
+      }
       throw error
     }
   }
@@ -148,9 +171,18 @@ export class ManagedSessionManager {
     this.sessions.set(sessionId, { ...record, state: "closing", updatedAt: new Date().toISOString() })
     try {
       await this.transports.get(sessionId)?.close()
-    } finally {
       this.transports.delete(sessionId)
+      this.failedLifecycleSessionIds.delete(sessionId)
       this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
+    } catch (error) {
+      this.failedLifecycleSessionIds.add(sessionId)
+      this.sessions.set(sessionId, {
+        ...record,
+        state: "failed",
+        activeExecutionId: undefined,
+        updatedAt: new Date().toISOString()
+      })
+      throw error
     }
   }
 
@@ -179,9 +211,9 @@ export class ManagedSessionManager {
   }
 
   private isActiveSession(session: ShellSessionRecord): boolean {
-    return session.state !== "closed" &&
-      session.state !== "failed" &&
-      session.state !== "closing"
+    if (session.state === "closed") return false
+    if (session.state === "failed") return this.failedLifecycleSessionIds.has(session.sessionId)
+    return true
   }
 }
 

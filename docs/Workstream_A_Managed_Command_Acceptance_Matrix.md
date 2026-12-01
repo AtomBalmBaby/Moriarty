@@ -42,6 +42,26 @@
 | Concurrent global session limit | active sessions across all projects enforce maxConcurrentSessions | Passing |
 | Experimental concurrency opt-in | allowExperimentalConcurrency requires experimentalConcurrency and creates independent sessions | Passing |
 | Concurrent/failed lifecycle admission | serialized global admission, initializing reservations, failed/closing release capacity, reset replacement no extra count | Passing |
+| Closing-session capacity retention | close retains capacity until transport close boundary; close failure retains failed-lifecycle capacity | Passing |
+| Close/reset race protection | competing reset/close barrier test prevents replacement transport resurrection | Passing |
+
+## Frozen Contract and Audit Notes
+
+- Shared contract diff from the original `run-command` revision: only `EngineExecutionRecord.cleanupState?: "verified" \| "unresolved"` was added. This property was provisionally authorized for Workstream A. No other shared contract fields or interfaces changed.
+- Internal transport additions such as `reuseEstablished` are not part of the frozen shared contract.
+- Session lifecycle logical availability and physical transport ownership are separate: closing retains capacity until cleanup, failed close retains physical ownership, and successful close releases capacity.
+
+## Deferred or Incomplete Work
+
+- Evidence persistence, durable evidence finalization and notification delivery remain Workstream B dependencies.
+- Detached/reparented descendants outside discoverable shell ancestry and `/proc` observation-to-signal PID races remain documented Linux limitations.
+- PTY/TTY behavior is not modeled.
+- Batch admission failure without a resolvable session has no evidence record contract; batch command/nonzero/timeout stop behavior is verified, while synthetic-session failure reporting remains unresolved.
+- Background and foreground execution share the persistent transport; host wait/continuation behavior is implemented, but dedicated background scheduling/evidence presentation is not fully verified.
+
+## Evidence Metadata Note
+
+- `test-results/session-limits-before-20261201T000000Z-1/result.txt` and `test-results/session-limits-after-20261201T010000Z-1/result.txt` contain hardcoded timestamps. Those timestamps are not actual invocation timestamps and must not be treated as evidence of when the runs occurred.
 
 ## Known Limits
 

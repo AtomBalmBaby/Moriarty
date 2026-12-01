@@ -41,6 +41,27 @@ class StubTransport implements ChildProcessTransport {
   async close(): Promise<void> {}
 }
 
+class BarrierCloseTransport implements ChildProcessTransport {
+  readonly pid = 0
+  readonly closeEntered = createBarrier()
+  readonly closeRelease = createBarrier()
+  closeError?: Error
+  dispatch(_request: TransportDispatchRequest): Promise<TransportCompletion> { throw new Error("not used") }
+  async cancelActive(_reason: "cancel" | "timeout"): Promise<TransportCompletion> { throw new Error("not used") }
+  async reset(): Promise<void> {}
+  async close(): Promise<void> {
+    this.closeEntered.resolve()
+    await this.closeRelease.promise
+    if (this.closeError) throw this.closeError
+  }
+}
+
+function createBarrier(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 test("implicit session reuses and experimental sessions enforce limits", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-sessions-"))
   const scope: ManagedCommandScope = {
@@ -235,6 +256,69 @@ test("experimental concurrency is disabled by flag and project limits are not co
         }
       }
     }
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("close retains capacity until cleanup and failed close retains ownership", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-close-admission-"))
+  const limited = { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 }
+  const transport = new BarrierCloseTransport()
+  const manager = new ManagedSessionManager({ config: limited, transportFactory: () => transport })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try {
+    const first = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const closing = manager.close(first.sessionId, "requested")
+    await transport.closeEntered.promise
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
+    transport.closeRelease.resolve()
+    await closing
+    const after = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(after.sessionId)
+  } finally {
+    for (const session of await manager.list(scope)) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+
+  const failedTransport = new BarrierCloseTransport()
+  failedTransport.closeError = new Error("intentional close failure")
+  const failedManager = new ManagedSessionManager({ config: limited, transportFactory: () => failedTransport })
+  try {
+    const failed = await failedManager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const closing = failedManager.close(failed.sessionId, "requested")
+    await failedTransport.closeEntered.promise
+    await assert.rejects(() => failedManager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
+    failedTransport.closeRelease.resolve()
+    await assert.rejects(closing, /close failure/)
+    assert.equal((await failedManager.get(failed.sessionId))?.state, "failed")
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("competing reset and close cannot create replacement transport", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reset-close-race-"))
+  const transport = new BarrierCloseTransport()
+  let factoryCalls = 0
+  const manager = new ManagedSessionManager({
+    config,
+    transportFactory: () => {
+      factoryCalls++
+      return transport
+    }
+  })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try {
+    const session = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const reset = manager.reset(session.sessionId)
+    await transport.closeEntered.promise
+    const closing = manager.close(session.sessionId, "requested")
+    transport.closeRelease.resolve()
+    await assert.rejects(reset, /changed|closed|resetting/)
+    await closing
+    assert.equal((await manager.get(session.sessionId))?.state, "closed")
+    assert.equal(factoryCalls, 1)
+  } finally {
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

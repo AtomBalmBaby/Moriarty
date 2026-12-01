@@ -248,7 +248,10 @@ export class ManagedExecutionEngine implements ExecutionEngine {
           record.scope.securityContextId !== request.scope.securityContextId) {
         throw new Error("Selected session is outside execution scope")
       }
-      if (record.state === "closed" || record.state === "failed") throw new Error(`Session ${request.sessionId} is unavailable`)
+      if (record.state === "closed" || record.state === "failed" ||
+          record.state === "closing" || record.state === "resetting") {
+        throw new Error(`Session ${request.sessionId} is unavailable`)
+      }
       return record
     }
     const record = await this.sessions.create({
