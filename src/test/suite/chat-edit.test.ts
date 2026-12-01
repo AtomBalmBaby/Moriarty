@@ -5,6 +5,7 @@ import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
+import { Chat } from "../../extension/chat/index"
 import { ChangeStore, ReplyChanges, viewOf } from "../../extension/chat/reply-changes"
 import { ReplyChangesEditor } from "../../extension/chat/reply-changes-editor"
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../extension/chat/tool-sinks"
 import { ChatEditMode, InlineEditService } from "../../extension/edit/service"
 import { GenerationTracker } from "../../extension/generations"
+import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { planReplacement, Replacement } from "../../extension/tools/edit"
 import { contentHash } from "../../extension/tools/line-edit"
 import { WorkspaceView } from "../../extension/tools/view"
@@ -69,6 +71,62 @@ suite("Chat edit_file", () => {
       fs.rmSync(tempRoot, { recursive: true, force: true })
       throw error
     }
+  })
+
+  test("host acceptance and undo handlers keep partial acceptance and Keep all", async function () {
+    this.timeout(30000)
+    const context = fakeContext(tempRoot)
+    const bridge = { handleAll: () => undefined, handle: () => undefined, emit: () => undefined } as unknown as ExtensionBridge
+    const chat = new Chat(new GenerationTracker(), undefined, context, bridge, undefined)
+
+    const a = path.join(tempRoot, "accepted.ts")
+    const b = path.join(tempRoot, "unaccepted.ts")
+    fs.writeFileSync(a, "before accepted\n")
+    fs.writeFileSync(b, "before unaccepted\n")
+    const changes = new ReplyChanges(tempRoot, openDocumentText)
+    await changes.touch(a)
+    await changes.touch(b)
+    fs.writeFileSync(a, "agent accepted\n")
+    fs.writeFileSync(b, "agent unaccepted\n")
+    const record = (await changes.record())!
+    const store = new ChangeStore(path.join(context.storageUri!.fsPath, "agent-changes"))
+    store.save(record)
+
+    const document = await vscode.workspace.openTextDocument(a)
+    const editor = await vscode.window.showTextDocument(document)
+    await editor.edit((edit) => edit.replace(new vscode.Range(0, 0, 1, 0), "dirty accepted\n"))
+    assert.strictEqual(document.isDirty, true)
+
+    const accepted = await chat.acceptChanges(record.id, ["accepted.ts"])
+    assert.strictEqual(accepted.error, undefined)
+    assert.strictEqual(document.getText(), "dirty accepted\n")
+    assert.strictEqual(document.isDirty, true)
+    assert.strictEqual(fs.readFileSync(a, "utf8"), "agent accepted\n")
+
+    const undone = await chat.undoChanges(record.id)
+    assert.strictEqual(undone.error, undefined)
+    assert.strictEqual(document.getText(), "dirty accepted\n")
+    assert.strictEqual(document.isDirty, true)
+    assert.strictEqual(fs.readFileSync(a, "utf8"), "agent accepted\n")
+    assert.strictEqual(fs.readFileSync(b, "utf8"), "before unaccepted\n")
+
+    const c = path.join(tempRoot, "keep-all-a.ts")
+    const d = path.join(tempRoot, "keep-all-b.ts")
+    fs.writeFileSync(c, "before c\n")
+    fs.writeFileSync(d, "before d\n")
+    const allChanges = new ReplyChanges(tempRoot, openDocumentText)
+    await allChanges.touch(c)
+    await allChanges.touch(d)
+    fs.writeFileSync(c, "keep c\n")
+    fs.writeFileSync(d, "keep d\n")
+    const allRecord = (await allChanges.record())!
+    const allStore = new ChangeStore(path.join(context.storageUri!.fsPath, "agent-changes"))
+    allStore.save(allRecord)
+    const keepAll = await chat.acceptChanges(allRecord.id)
+    assert.strictEqual(keepAll.error, undefined)
+    assert.ok(keepAll.view?.files.every((file) => file.accepted))
+    assert.strictEqual(fs.readFileSync(c, "utf8"), "keep c\n")
+    assert.strictEqual(fs.readFileSync(d, "utf8"), "keep d\n")
   })
 
   teardown(async () => {

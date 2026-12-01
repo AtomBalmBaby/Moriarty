@@ -131,6 +131,8 @@ export interface FileChangeView {
   removed: number
   /** Put back as it was before the reply. */
   undone?: boolean
+  /** Accepted as the reply's change; kept visible for comparison and evidence. */
+  accepted?: boolean
   /** No copy was kept (binary, or too large), so it cannot be undone from the chat. */
   noUndo?: boolean
 }

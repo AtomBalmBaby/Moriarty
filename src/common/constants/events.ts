@@ -68,6 +68,7 @@ export const EVENT_NAME = {
   twinnySteer: "twinny-steer",
   twinnyOpenChange: "twinny-open-change",
   twinnyUndoChanges: "twinny-undo-changes",
+  twinnyAcceptChanges: "twinny-accept-changes",
   twinnyOpenAgentSettings: "twinny-open-agent-settings",
   twinnyToolSteps: "twinny-tool-steps",
   twinnyToolInventory: "twinny-tool-inventory",

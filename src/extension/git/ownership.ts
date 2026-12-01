@@ -399,7 +399,13 @@ export const factFromEditOperation = (
   ...(host.model !== undefined ? { model: host.model } : {})
 })
 
-/** What one reply changed, as `chat/reply-changes.ts` keeps it: the first copy is what the reply found. */
+/**
+ * What one reply changed, as `chat/reply-changes.ts` keeps it: the first copy is what the reply found.
+ *
+ * Git commit reconciliation is intentionally deferred: reliable integration needs exact post-digest
+ * and change identity from the ongoing Git reliability work. A committed filename alone is not enough
+ * because it may contain changes from several replies or subsequent unstaged edits.
+ */
 export const factsFromReplyChangeRecord = (record: ChangeRecord, conversationId: string, host: GitSessionHost = {}): HostChangeFact[] =>
   record.files.map((file) => ({
     conversationId,

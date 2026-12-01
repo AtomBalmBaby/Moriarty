@@ -39,6 +39,17 @@ test("copy controls copy full content and never bubble their click", () => {
   assert.match(replyChanges, /styles\.disclosureChevron/)
 })
 
+test("keep and undo controls stay flexible in narrow change panels", () => {
+  const styles = source("src/webview/styles/reply-changes.module.css")
+  assert.match(styles, /\.head\s*\{[^}]*flex-wrap:\s*wrap;/)
+  assert.match(styles, /\.actions,[\s\S]*?margin-left:\s*auto;/)
+
+  const replyChanges = source("src/webview/reply-changes.tsx")
+  assert.match(replyChanges, /changes-keep-all/)
+  assert.match(replyChanges, /changes-keep/)
+  assert.match(replyChanges, /changes-undo/)
+})
+
 test("tool terminal and copy actions sit before a rightmost chevron", () => {
   const toolSteps = source("src/webview/tool-steps.tsx")
   const head = toolSteps.slice(toolSteps.indexOf("className={styles.head}"), toolSteps.indexOf("{waiting &&"))

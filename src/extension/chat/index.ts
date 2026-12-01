@@ -135,7 +135,7 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "./reasoning-interruption"
-import { ChangeStore, ReplyChanges, viewOf } from "./reply-changes"
+import { ChangeStore, hydrateConversationChanges, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
 import { type RoleReply, type RoleResolution,structuredReply } from "./role-inference"
 import { DiagnosticRegressionMonitor, SafeEditCheckpoints } from "./safe-edit-recovery"
@@ -771,6 +771,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /** Put a reply's changed files (all, or `paths`) back as they were. */
   public undoChanges(id: string, paths?: string[]) {
     return this.changes().editor.undo(id, paths)
+  }
+
+  /** Accept a reply's changed files without changing workspace or Git state. */
+  public acceptChanges(id: string, paths?: string[]) {
+    return this.changes().editor.accept(id, paths)
+  }
+
+  /** Refresh serialized historical summaries from their persistent change records. */
+  public hydrateConversationChanges(conversation: Conversation | undefined) {
+    return conversation ? hydrateConversationChanges(conversation, this.changes().store) : undefined
   }
 
   /** The stop button on a running command: ends it, and the reply carries on. */

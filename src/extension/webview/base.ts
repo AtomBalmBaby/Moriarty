@@ -480,6 +480,8 @@ export class BaseProvider {
         void vscode.commands.executeCommand("workbench.action.openSettings", "twinny.agents"),
       [EVENT_NAME.twinnyUndoChanges]: async ({ id, paths }) =>
         (await this.chat?.undoChanges(id, paths)) ?? { error: "The chat is not ready." },
+      [EVENT_NAME.twinnyAcceptChanges]: async ({ id, paths }) =>
+        (await this.chat?.acceptChanges(id, paths)) ?? { error: "The chat is not ready." },
       [EVENT_NAME.twinnySymbolSearch]: ({ query }) => searchSymbols(query),
       [EVENT_NAME.twinnyTextSelection]: () => getTextSelection()
     })
