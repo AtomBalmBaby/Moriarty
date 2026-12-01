@@ -31,4 +31,7 @@
 - Per-event project evidence append test passes.
 - Production build compiles; lint has warnings only and no lint errors.
 - Complete standalone gate: 1622 passing, 0 failing.
+- VS Code managed-command suite: 1 passing, 0 failing.
+- Native management tools: status/wait/read/cancel/session/batch implemented and tested in chat-tools standalone.
+- Complete standalone gate: 1622 passing, 0 failing.
 - VS Code managed-command grep: no tests selected, exit 1; no managed-command integration test file matched.

@@ -504,6 +504,7 @@ export class Chat extends Base {
     const gitHome = this.gitProjectHome()
     this._gitConfigSource = createGitConfigSource(gitHome, this.gitPreferences())
     this._managedConfigSource = createCommandConfigSource(gitHome)
+    this._managedEngine = new ManagedExecutionEngine({ config: DEFAULT_COMMAND_CONFIG })
     this._gitBaselines = createGitBaselineStore(this._gitConfigSource, { hostKey: currentAccessHostKey() })
     this._gitOwnership = createGitOwnershipStore(this._gitBaselines)
     this._destructiveApprovals = new DestructiveApprovalStore(
@@ -3220,6 +3221,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                 evidence: () => this._managedEvidence()
               }
             ),
+      managedCommands: this._managedEngine
+        ? {
+            engine: this._managedEngine,
+            config: DEFAULT_COMMAND_CONFIG,
+            scope: () => this._managedCommandScope(),
+            authorization: () => this._managedAuthorization()
+          }
+        : undefined,
       codeSearch: search?.available
         ? indexSearch(search, () =>
             Number(

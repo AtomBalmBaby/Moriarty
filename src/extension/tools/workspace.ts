@@ -10,6 +10,9 @@
  * model's context fills after a couple of whole files.
  */
 import type { CaptureMode, ToolResultIntegrity } from "../../common/types"
+import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope, SessionId, ExecutionId, InvocationId, BatchId } from "../../common/managed-command-contract"
+import type { ManagedExecutionEngine } from "../command/managed-execution"
+import { BatchCoordinator } from "../command/batch-coordinator"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"
@@ -235,6 +238,145 @@ const listDir = (view: WorkspaceView): Tool => ({
     }
   }
 })
+
+const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>): Tool[] => {
+  const { engine, config, scope, authorization } = managed
+  const status = (executionId: ExecutionId) => engine.status(executionId)
+  const jsonResult = (summary: string, value: unknown): ToolResult => ({
+    output: JSON.stringify(value),
+    summary
+  })
+  return [
+    {
+      name: "run_command_status",
+      description: "Get the authoritative state of one managed execution.",
+      guidance: "Use this only when you have an execution ID; it does not rerun the command.",
+      parameters: [{ name: "execution_id", description: "Execution ID returned by run_command or run_command_batch." }],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_status")
+        const executionId = textArgument("run_command_status", "execution_id", args)?.trim()
+        if (!executionId) throw new ToolInputError("run_command_status needs execution_id.")
+        return jsonResult(`execution ${executionId} status`, await status(executionId as ExecutionId))
+      }
+    },
+    {
+      name: "run_command_wait",
+      description: "Wait for one, any or all managed executions without re-running them.",
+      guidance: "The host wait timeout does not cancel executions.",
+      parameters: [
+        { name: "execution_ids", description: "Execution IDs to wait on." },
+        { name: "condition", description: "one, any or all.", optional: true }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_wait")
+        const ids = args.execution_ids
+        if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new ToolInputError("run_command_wait needs execution_ids.")
+        const condition = args.condition === "all" ? "all" : args.condition === "any" ? "any" : "one"
+        const result = await engine.wait({
+          invocationId: `inv-wait-${Date.now()}` as InvocationId,
+          scope: scope(),
+          executionIds: ids.map((id) => id as ExecutionId),
+          condition,
+          hostWaitTimeoutMs: config.hostWaitTimeoutMs
+        })
+        return jsonResult("managed wait result", result)
+      }
+    },
+    {
+      name: "run_command_read_output",
+      description: "Read retained stdout/stderr for an execution without rerunning it.",
+      guidance: "Use byte cursors and limits to retrieve only the range needed.",
+      parameters: [
+        { name: "execution_id", description: "Execution ID." },
+        { name: "cursor", description: "Optional stdout/stderr byte cursors.", optional: true },
+        { name: "limit", description: "Optional output chunk limit.", optional: true }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_read_output")
+        const executionId = textArgument("run_command_read_output", "execution_id", args)?.trim()
+        if (!executionId) throw new ToolInputError("run_command_read_output needs execution_id.")
+        const cursor = args.cursor && typeof args.cursor === "object" ? args.cursor as { stdout?: number; stderr?: number; terminal?: number } : undefined
+        const limit = typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : undefined
+        return jsonResult("managed output page", await engine.readOutput(executionId as ExecutionId, cursor, limit))
+      }
+    },
+    {
+      name: "run_command_cancel",
+      description: "Cancel one managed execution.",
+      guidance: "Cancellation preserves the execution record and cleanup facts.",
+      parameters: [{ name: "execution_id", description: "Execution ID." }],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_cancel")
+        const executionId = textArgument("run_command_cancel", "execution_id", args)?.trim()
+        if (!executionId) throw new ToolInputError("run_command_cancel needs execution_id.")
+        return jsonResult("cancelled managed execution", await engine.cancel(executionId as ExecutionId))
+      }
+    },
+    {
+      name: "run_command_session",
+      description: "List, create, reset or close persistent managed shell sessions.",
+      guidance: "Session operations are scoped to the current project, conversation and authorization.",
+      parameters: [
+        { name: "action", description: "list, create, reset, close or cancel." },
+        { name: "session_id", description: "Session ID for reset, close or cancel.", optional: true },
+        { name: "cwd", description: "Optional cwd for create/reset.", optional: true }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_session")
+        const action = textArgument("run_command_session", "action", args)?.trim()
+        const currentScope = scope()
+        if (action === "list") return jsonResult("managed sessions", await engine.sessions.list(currentScope))
+        if (action === "create") {
+          const cwd = textArgument("run_command_session", "cwd", args)
+          return jsonResult("managed session", await engine.sessions.create({
+            scope: currentScope,
+            cwd,
+            allowExperimentalConcurrency: config.experimentalConcurrency
+          }))
+        }
+        const sessionId = textArgument("run_command_session", "session_id", args)?.trim() as SessionId | undefined
+        if (!sessionId) throw new ToolInputError("run_command_session needs session_id for reset, close or cancel.")
+        if (action === "reset") return jsonResult("reset managed session", await engine.sessions.reset(sessionId))
+        if (action === "close") {
+          await engine.sessions.close(sessionId, "requested")
+          return jsonResult("closed managed session", await engine.sessions.get(sessionId))
+        }
+        if (action === "cancel") return jsonResult("cancelled managed session", await engine.cancelSession(sessionId))
+        throw new ToolInputError("run_command_session action must be list, create, reset, close or cancel.")
+      }
+    },
+    {
+      name: "run_command_batch",
+      description: "Run an ordered batch of managed commands in one session.",
+      guidance: "stop_on_failure prevents later commands from launching.",
+      parameters: [
+        { name: "commands", description: "Ordered command strings." },
+        { name: "session_id", description: "Optional session ID.", optional: true },
+        { name: "stop_on_failure", description: "Whether to stop after the first failure.", optional: true }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_batch")
+        const commands = args.commands
+        if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) throw new ToolInputError("run_command_batch needs commands.")
+        const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2)}` as BatchId
+        const sessionId = typeof args.session_id === "string" ? args.session_id as SessionId : undefined
+        const coordinator = new BatchCoordinator(engine)
+        const result = await coordinator.execute({
+          invocationId: `inv-batch-${batchId}` as InvocationId,
+          batchId,
+          scope: scope(),
+          sessionId,
+          commands,
+          stopOnFailure: args.stop_on_failure !== false,
+          executionTimeoutMsPerCommand: config.executionTimeoutMs,
+          toolCallWaitMs: config.toolCallWaitMs,
+          authorization: authorization()
+        })
+        return jsonResult("managed batch result", result)
+      }
+    }
+  ]
+}
 
 const clampReadLines = (limit: number | undefined) => {
   const value = Number.isFinite(limit) ? Math.round(limit as number) : DEFAULT_READ_LINES
@@ -1270,6 +1412,12 @@ export interface ToolExtras {
    */
   legacyEditFile?: boolean
   commands?: CommandSink
+  managedCommands?: {
+    engine: ManagedExecutionEngine
+    config: ManagedCommandConfig
+    scope: () => ManagedCommandScope
+    authorization: () => AuthorizationSnapshot
+  }
   codeSearch?: CodeSearch
   workspaceSearch?: WorkspaceSearchProvider
   /** The editor's language servers and open files. */
@@ -1381,6 +1529,7 @@ export const workspaceTools = (
     tools.push(moveFile(view, ops), deleteFile(view, ops))
   }
   if (commands) tools.push(runCommand(commands))
+  if (extras.managedCommands) tools.push(...managedCommandTools(extras.managedCommands))
   if (extras.todos) tools.push(...todoTools(extras.todos.repository, extras.todos.scope, extras.todos.onChanged, extras.todos.options))
   if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access))
   for (const spec of extras.mcp?.tools ?? []) tools.push(mcpTool(spec, extras.mcp!))

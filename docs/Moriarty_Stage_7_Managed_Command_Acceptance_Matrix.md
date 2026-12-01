@@ -16,7 +16,8 @@
 | Workstream B persistence wiring | ProjectEvidenceStore incremental append and SQLite host events | Implemented |
 | Complete escaped/reparented process containment | `/proc` limitations | Architecture limitation |
 | 100-command reused-session workload | 100 sequential real commands, exact outputs, one session | Passing |
-| VS Code managed-command filter | No tests selected; integration runner reports filter mismatch | Unverified |
+| VS Code managed-command integration | VS Code suite selected and passed 1/1 | Passing |
+| Native management operations | status/wait/read/cancel/session/batch tools | Implemented and standalone-verified |
 
 ## Remaining Integration Work
 
