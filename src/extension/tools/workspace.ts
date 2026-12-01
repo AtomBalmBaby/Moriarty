@@ -1119,10 +1119,10 @@ const MAX_SEARCH_OUTPUT_CHARS = 6000
 const runCommand = (sink: CommandSink): Tool => ({
   name: "run_command",
   description:
-    "Run a shell command in the workspace root and get its exit code and the end of its output: tests, builds, type checks." +
+    "Run a managed shell command with independent stdout/stderr, persistent session state and actual exit status: tests, builds, type checks." +
     (sink.mode === "ask" ? " The user is asked before it runs and may skip it." : " It runs straight away."),
   guidance:
-    "Use run_command to check your work (tests, type checks, builds). Never run commands that delete files, rewrite history or install software unless the user asked for exactly that. Nothing can answer a prompt, and you get the output after two minutes at most: no interactive commands, servers or watch modes.",
+    "Use run_command to check your work (tests, type checks, builds). Use managed waiting for long-running work and repeated commands in the same session. Do not claim a command was stopped merely because a tool-call wait timed out.",
   parameters: [{ name: "command", description: "One command line for the user's shell." }],
   async run(raw, context) {
     const a = argumentReader("run_command", raw)

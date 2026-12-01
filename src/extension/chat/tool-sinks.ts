@@ -54,6 +54,9 @@ import { EditorDiagnostic, EditorLocation, EditorSink, FileOpsSink } from "../to
 import { claimWrites, coversWrites, type OperationAuthorization, type WriteOperation, type WriteRequest } from "../tools/operation-authorization"
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
+import type { AuthorizationSnapshot, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import { ManagedExecutionEngine } from "../command/managed-execution"
+import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
 
 import { changesBetween, MAX_COMMAND_CHANGES, snapshotTree, TreeChange, TreeSnapshot } from "./command-snapshot"
 import { forbiddenDeleteReason } from "./execution-reconciliation"
@@ -1383,6 +1386,7 @@ export const terminalCommands = (
     changes?: Pick<ReplyChanges, "touchWith" | "hold">
     visible?: (file: string) => boolean
     ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
+    evidence?: () => CommandEvidenceAdapter | undefined
   } = {}
 ): CommandSink => ({
   get mode() {
@@ -1437,6 +1441,112 @@ export const terminalCommands = (
       if (before && options.changes) {
         await options.changes.hold(keepCommandChanges(before, cwd, command, options.changes, options.visible, options.ownership))
       }
+    }
+  }
+})
+
+/**
+ * The production managed-command sink: one persistent engine/session boundary,
+ * authoritative completion and independent stdout/stderr capture.
+ */
+export const managedTerminalCommands = (
+  mode: (command: string) => "ask" | "allow",
+  engine: () => Promise<ManagedExecutionEngine>,
+  config: () => Promise<ManagedCommandConfig>,
+  scope: () => ManagedCommandScope,
+  authorization: () => AuthorizationSnapshot,
+  approve: (command: string) => Promise<boolean> = askInNotification,
+  options: {
+    place?: ChatCommandPlace
+    onOutput?: (output: string) => void
+    onStart?: (stop: () => void) => void
+    lifetime?: AbortSignal
+    changes?: Pick<ReplyChanges, "touchWith" | "hold">
+    visible?: (file: string) => boolean
+    ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
+    evidence?: () => CommandEvidenceAdapter | undefined
+  } = {}
+): CommandSink => ({
+  get mode() { return mode("") },
+  async run(command, signal) {
+    if (mode(command) === "ask" && !(await approve(command))) {
+      return { ran: false, output: "" }
+    }
+    if (signal?.aborted) return { ran: false, output: "" }
+    const managedEngine = await engine()
+    const managedConfig = await config()
+    const currentScope = scope()
+    const ticket = authorization()
+    const execution = await managedEngine.start({
+      invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
+      scope: currentScope,
+      command,
+      mode: "foreground",
+      toolCallWaitMs: managedConfig.toolCallWaitMs,
+      executionTimeoutMs: managedConfig.executionTimeoutMs,
+      authorization: ticket
+    })
+    const evidence = options.evidence?.()
+    let unsubscribeEvidence: (() => void) | undefined
+    if (evidence) {
+      await evidence.recordStarted(execution)
+      unsubscribeEvidence = managedEngine.subscribe((event) => {
+        void evidence.recordLifecycle(event)
+      })
+    }
+    let stoppedByUser = false
+    const stop = () => {
+      stoppedByUser = true
+      void managedEngine.cancel(execution.executionId)
+    }
+    options.onStart?.(stop)
+    signal?.addEventListener("abort", stop, { once: true })
+    options.lifetime?.addEventListener("abort", stop, { once: true })
+    let settled = execution
+    if (["accepted", "queued", "starting", "running"].includes(settled.state)) {
+      await managedEngine.wait({
+        invocationId: settled.invocationId,
+        scope: settled.scope,
+        executionIds: [settled.executionId],
+        condition: "one",
+        hostWaitTimeoutMs: managedConfig.hostWaitTimeoutMs
+      })
+      settled = await managedEngine.status(settled.executionId)
+    }
+    const page = await managedEngine.readOutput(settled.executionId)
+    const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
+    if (evidence) {
+      const capturedBytes = {
+        stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
+        stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
+        terminal: 0
+      }
+      await evidence.finalize(settled.executionId, {
+        execution: settled,
+        evidenceRefs: [],
+        capture: {
+          originalBytes: capturedBytes.stdout + capturedBytes.stderr,
+          capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
+          storedBytes: 0,
+          redaction: "none",
+          encoding: "bytes"
+        },
+        capturedComplete: settled.capturedComplete
+      })
+      unsubscribeEvidence?.()
+    }
+    const timedOut = settled.state === "timed_out" ? "stopped" : settled.state === "running" ? "running" : undefined
+    const output = [stdout, stderr].filter(Boolean).join(stderr && stdout ? "\n" : "")
+    options.onOutput?.(stripAnsi(output))
+    return {
+      ran: true,
+      output,
+      exitCode: settled.exitCode,
+      timedOut,
+      stoppedByUser,
+      streams: stdout || stderr ? { stdout: stdout || undefined, stderr: stderr || undefined } : undefined,
+      captureMode: settled.captureMode
     }
   }
 })

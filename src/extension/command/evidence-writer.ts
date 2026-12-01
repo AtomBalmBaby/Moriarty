@@ -251,12 +251,12 @@ type CaptureLike = {
  * written first, and retrieval reads the row the store holds.
  */
 export const storeEvidenceWriter = (store: ProjectEvidenceStore): CommandEvidenceWriter => ({
-  mode: "settle_at_finalize",
+  mode: "per_event",
   async pending(captured, scope) {
     return store.beginPending({ ...captured, chunks: [] }, scope)
   },
   async event(event, captured, scope) {
-    throw new Error(`the project byte store has no per-event append (${event.type} at ${event.sequence}); the adapter commits at finalization for this binding (integration change #1), invocation ${captured.invocationId}, scope ${scope.projectId}`)
+    await store.appendEvent(event, captured, scope)
   },
   async settle(captured, scope) {
     return store.record(captured, scope)

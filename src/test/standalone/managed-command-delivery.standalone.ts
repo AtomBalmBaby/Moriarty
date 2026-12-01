@@ -4,10 +4,14 @@
  * and a storage failure is reported as a storage failure rather than answered with an invented event.
  */
 import assert from "node:assert"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { test } from "node:test"
 
 import type { EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, InvocationId, ManagedCommandScope, ObservationId, SessionId } from "../../common/managed-command-contract"
-import { CompletedDelivery, memoryHostEventStore } from "../../extension/command/completion-delivery"
+import { CompletedDelivery, memoryHostEventStore, sqliteHostEventStore } from "../../extension/command/completion-delivery"
+import { SqliteFile } from "../../extension/todos/sqlite"
 
 const scope: ManagedCommandScope = { projectId: "p1", conversationId: "c1", ownerId: "o1", workspaceRoots: ["/workspace/project"], securityContextId: "sc1" }
 const EXECUTION = "exec-1" as ExecutionId
@@ -175,6 +179,26 @@ test("a dispatch that did not reach the model leaves the event unacknowledged an
   assert.equal(replayed.length, 1)
   assert.equal(replayed[0].deliveryId, envelope.deliveryId, "replay uses the original delivery ID")
   assert.equal((await store.pending(scope)).length, 1, "replay does not enqueue a second envelope")
+})
+
+test("SQLite host event store appends once and persists state transitions", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-host-events-"))
+  const sqlite = new SqliteFile(path.join(directory, "state.sqlite"))
+  try {
+    const store = sqliteHostEventStore(sqlite)
+    const delivery = new CompletedDelivery({ store })
+    await delivery.lifecycle(scope, "active")
+    const envelope = await delivery.notify(event("exited", 16), ready(true))
+    const duplicate = await store.append(envelope)
+    assert.equal(duplicate.deliveryId, envelope.deliveryId)
+    assert.equal((await store.pending(scope)).length, 1)
+    await store.update(scope, [envelope.eventId], { state: "delivered", operationId: "op-sqlite", at: at() })
+    await store.update(scope, [envelope.eventId], { state: "acknowledged", at: at() })
+    assert.equal((await store.get(scope, envelope.eventId))?.state, "acknowledged")
+  } finally {
+    sqlite.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test("closed conversation replay does not resurrect expired events", async () => {

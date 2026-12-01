@@ -16,6 +16,8 @@ import type {
   HostEventDeliveryId, HostEventEnvelope, HostEventId, HostGeneratedCommandCompletedEvent, HostGeneratedEvent,
   InterStepInput, ManagedCommandScope
 } from "../../common/managed-command-contract"
+import type { Database } from "../todos/sqlite"
+import { SqliteFile } from "../todos/sqlite"
 
 /** Where a delivery attempt is recorded. The store decides persistence; this module never claims more. */
 export interface HostEventStore {
@@ -227,6 +229,90 @@ export const memoryHostEventStore = (): HostEventStore => {
         updated.push(next)
       }
       return updated
+    }
+  }
+}
+
+/** SQLite-backed host event store using the same project database, not a second store. */
+export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => {
+  const ensure = (database: Database): void => {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS host_events (
+        event_id TEXT PRIMARY KEY,
+        delivery_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        security_context_id TEXT NOT NULL,
+        envelope_json TEXT NOT NULL,
+        state TEXT NOT NULL,
+        queued_at TEXT NOT NULL,
+        offered_at TEXT,
+        delivered_at TEXT,
+        acknowledged_at TEXT,
+        expired_at TEXT,
+        operation_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS host_events_scope ON host_events(project_id, conversation_id, owner_id, security_context_id);
+    `)
+  }
+  const parse = (row: { envelope_json: string }): HostEventEnvelope => JSON.parse(row.envelope_json) as HostEventEnvelope
+  return {
+    async append(envelope) {
+      return sqlite.write((database) => {
+        ensure(database)
+        const existing = database.prepare("SELECT envelope_json FROM host_events WHERE event_id = ?").get(envelope.eventId) as { envelope_json: string } | undefined
+        if (existing) return JSON.parse(existing.envelope_json) as HostEventEnvelope
+        database.prepare(
+          "INSERT INTO host_events(event_id, delivery_id, project_id, conversation_id, owner_id, security_context_id, envelope_json, state, queued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).run(envelope.eventId, envelope.deliveryId, envelope.scope.projectId, envelope.scope.conversationId, envelope.scope.ownerId, envelope.scope.securityContextId, JSON.stringify(envelope), envelope.state, envelope.queuedAt)
+        return envelope
+      })
+    },
+    async pending(scope) {
+      return sqlite.read((database) => {
+        ensure(database)
+        const rows = database.prepare(
+          "SELECT envelope_json FROM host_events WHERE project_id = ? AND conversation_id = ? AND owner_id = ? AND security_context_id = ? ORDER BY queued_at"
+        ).all(scope.projectId, scope.conversationId, scope.ownerId, scope.securityContextId) as { envelope_json: string }[]
+        return rows.map(parse)
+      })
+    },
+    async get(scope, eventId) {
+      return sqlite.read((database) => {
+        ensure(database)
+        const row = database.prepare(
+          "SELECT envelope_json FROM host_events WHERE event_id = ? AND project_id = ? AND conversation_id = ?"
+        ).get(eventId, scope.projectId, scope.conversationId) as { envelope_json: string } | undefined
+        return row ? parse(row) : undefined
+      })
+    },
+    async update(scope, eventIds, changes) {
+      return sqlite.write((database) => {
+        ensure(database)
+        const updated: HostEventEnvelope[] = []
+        for (const eventId of eventIds) {
+          const row = database.prepare(
+            "SELECT envelope_json FROM host_events WHERE event_id = ? AND project_id = ? AND conversation_id = ?"
+          ).get(eventId, scope.projectId, scope.conversationId) as { envelope_json: string } | undefined
+          if (!row) continue
+          const envelope = JSON.parse(row.envelope_json) as HostEventEnvelope
+          if (keyOf(envelope.scope) !== keyOf(scope)) continue
+          const next: HostEventEnvelope = {
+            ...envelope,
+            ...(changes.state === undefined ? {} : { state: changes.state }),
+            ...(changes.operationId === undefined ? {} : { operationId: changes.operationId })
+          }
+          if (changes.state === "offered") next.offeredAt = changes.at
+          if (changes.state === "delivered") next.deliveredAt = changes.at
+          if (changes.state === "acknowledged") next.acknowledgedAt = changes.at
+          database.prepare(
+            "UPDATE host_events SET envelope_json = ?, state = ?, offered_at = ?, delivered_at = ?, acknowledged_at = ?, expired_at = ?, operation_id = ? WHERE event_id = ?"
+          ).run(JSON.stringify(next), next.state, next.offeredAt ?? null, next.deliveredAt ?? null, next.acknowledgedAt ?? null, changes.state === "expired" ? changes.at ?? null : null, next.operationId ?? null, eventId)
+          updated.push(next)
+        }
+        return updated
+      })
     }
   }
 }

@@ -1166,6 +1166,10 @@ export class TodoRepository {
    * by project, host key and the roots this repository was given before any content is read, and it grants
    * nothing: a known observation id or a matching hash conveys no permission (Rule 7).
    */
+  projectEvidenceStore(): ProjectEvidenceStore | undefined {
+    return this.evidenceStore
+  }
+
   evidenceAccess(request: ProjectEvidenceRequest): Promise<EvidenceAccess> {
     return this.sqlite.read((database) => {
       const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]

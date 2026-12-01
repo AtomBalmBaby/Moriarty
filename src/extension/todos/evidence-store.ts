@@ -322,8 +322,35 @@ export class ProjectEvidenceStore implements EvidenceStore {
       for (const measurement of measurementsOf(captured)) {
         for (const chunk of measurement.chunks) {
           if (chunk.byteEnd <= chunk.byteStart) continue
-          execute(database, "INSERT INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, chunk.byteEnd, chunk.receivedAt])
+          execute(database, "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, chunk.byteEnd, chunk.receivedAt])
         }
+      }
+      return this.readOutcome(database, scope.projectId, outcomeId)!
+    })
+  }
+
+  async appendEvent(event: {
+    type: string
+    stream?: string
+    sequence: number
+    at: string
+    byteStart?: number
+    byteEnd?: number
+  }, captured: CapturedResult, scope: CaptureScope): Promise<StoredOutcome> {
+    const reading = await this.policySource.effective()
+    if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
+    return this.sqlite.write((database) => {
+      const observationId = this.ensureObservation(database, captured, scope)
+      const outcomeId = this.ensurePendingRecord(database, captured, scope, observationId)
+      if (event.type === "output" && event.stream && event.byteStart !== undefined && event.byteEnd !== undefined) {
+        execute(database,
+          "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)",
+          [outcomeId, event.stream, event.sequence, event.byteStart, event.byteEnd, event.at])
+      } else if (event.type === "stdin_write" || event.type === "stdin_close") {
+        const seq = (rows<CountRow>(database, "SELECT COALESCE(MAX(seq), -1) AS n FROM evidence_io_events WHERE outcome_id = ?", [outcomeId])[0]?.n ?? -1) + 1
+        execute(database,
+          "INSERT INTO evidence_io_events(id, outcome_id, seq, kind, byte_count, result, occurred_at, details_json) VALUES (?, ?, ?, ?, NULL, 'received', ?, NULL)",
+          [randomUUID(), outcomeId, seq, event.type, event.at])
       }
       return this.readOutcome(database, scope.projectId, outcomeId)!
     })
@@ -457,7 +484,7 @@ export class ProjectEvidenceStore implements EvidenceStore {
   private recordChunks(database: Database, outcomeId: string, measurement: Measurement, retainedBytes: number): void {
     for (const chunk of measurement.chunks) {
       if (chunk.byteEnd <= chunk.byteStart || chunk.byteStart >= retainedBytes) continue
-      execute(database, "INSERT INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, Math.min(chunk.byteEnd, retainedBytes), chunk.receivedAt])
+      execute(database, "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, Math.min(chunk.byteEnd, retainedBytes), chunk.receivedAt])
     }
   }
   private streamState(measurement: Measurement, blob: BlobRow | undefined, storedBytes: number, redaction: "none" | "applied" | "excluded_by_policy", gapReason: StorageGapReason | undefined, coverage: { fromByte: number; toByte: number }[], evicted: boolean): StoredStreamState {

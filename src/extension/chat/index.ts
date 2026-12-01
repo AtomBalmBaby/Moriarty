@@ -39,6 +39,7 @@ import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
 import type { TodoListSnapshot } from "../../common/types"
+import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import {
   ChatCompletionMessage,
   Conversation,
@@ -102,6 +103,10 @@ import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS } from "../tools/budget"
 import { formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
+import { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import { storeEvidenceWriter } from "../command/evidence-writer"
+import { ManagedExecutionEngine } from "../command/managed-execution"
+import { createCommandConfigSource, DEFAULT_COMMAND_CONFIG, type CommandConfigSource } from "../command/config"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
@@ -151,7 +156,7 @@ import {
   normalCommand,
   openDocumentText,
   openDocumentVersion,
-  terminalCommands
+  managedTerminalCommands
 } from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
@@ -429,6 +434,9 @@ export class Chat extends Base {
   private readonly _gitConfigSource: GitConfigSource
   private readonly _gitBaselines: GitBaselineStore
   private readonly _gitOwnership: GitOwnershipStore
+  private _managedEngine?: ManagedExecutionEngine
+  private _managedConfigSource?: CommandConfigSource
+  private _managedEvidenceAdapter?: CommandEvidenceAdapter
   /** What this chat's own tool calls wrote, keyed by path and conversation. Entries expire so an old
    * operation cannot attribute a later human save merely because both happen to restore the same bytes. */
   private readonly _agentOperationWrites = new Map<string, { conversationId: string; digest: string; expiresAt: number }>()
@@ -495,6 +503,7 @@ export class Chat extends Base {
     this._accessStore = new AccessStore(extensionContext.globalState, currentAccessHostKey())
     const gitHome = this.gitProjectHome()
     this._gitConfigSource = createGitConfigSource(gitHome, this.gitPreferences())
+    this._managedConfigSource = createCommandConfigSource(gitHome)
     this._gitBaselines = createGitBaselineStore(this._gitConfigSource, { hostKey: currentAccessHostKey() })
     this._gitOwnership = createGitOwnershipStore(this._gitBaselines)
     this._destructiveApprovals = new DestructiveApprovalStore(
@@ -1453,6 +1462,51 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    */
   private agentMode(): boolean {
     return !currentTeamPolicy()?.agent?.off && isAgentSelectionEnabled(this._requestAgentSelection)
+  }
+
+  private async _managedCommandConfig(): Promise<ManagedCommandConfig> {
+    const reading = await this._managedConfigSource?.effective()
+    return reading?.state === "effective" ? reading.reading.config : { ...DEFAULT_COMMAND_CONFIG }
+  }
+
+  private async _managedCommandEngine(): Promise<ManagedExecutionEngine> {
+    const config = await this._managedCommandConfig()
+    if (!this._managedEngine) this._managedEngine = new ManagedExecutionEngine({ config })
+    return this._managedEngine
+  }
+
+  private _managedCommandScope(): ManagedCommandScope {
+    const root = this.workspaceRoot() || os.tmpdir()
+    return {
+      projectId: PROJECT_FINGERPRINT,
+      conversationId: this._activeConversationId ?? "conversation",
+      ownerId: currentAccessHostKey(),
+      securityContextId: currentAccessHostKey(),
+      workspaceRoots: [root]
+    }
+  }
+
+  private _managedEvidence(): CommandEvidenceAdapter | undefined {
+    if (this._managedEvidenceAdapter) return this._managedEvidenceAdapter
+    const store = this._todoRepository?.projectEvidenceStore()
+    if (!store) return undefined
+    this._managedEvidenceAdapter = new CommandEvidenceAdapter({
+      writer: storeEvidenceWriter(store),
+      storeScope: () => ({ projectId: PROJECT_FINGERPRINT }),
+      toolName: "run_command"
+    })
+    return this._managedEvidenceAdapter
+  }
+
+  private _managedAuthorization(): AuthorizationSnapshot {
+    const scope = this._managedCommandScope()
+    return {
+      ticketId: randomUUID(),
+      scope,
+      mode: "allow",
+      workspaceRoots: scope.workspaceRoots,
+      grantedAt: new Date().toISOString()
+    }
   }
 
   private _activeProviderIdentity(): { provider?: string; model?: string } {
@@ -3131,9 +3185,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       commands:
         commandMode === "off"
           ? undefined
-          : terminalCommands(
+          : managedTerminalCommands(
               (command) => this.commandMode(commandMode, command),
-              view.root,
+              () => this._managedCommandEngine(),
+              () => this._managedCommandConfig(),
+              () => this._managedCommandScope(),
+              () => this._managedAuthorization(),
               (command) => this._steps.approve(command, "command", { always: !team?.commands }),
               {
                 place: this.config.get<ChatCommandPlace>("chatToolsCommandsRunIn", "background"),
@@ -3149,7 +3206,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                   for (const fact of factsFromCommandSnapshot(before, after, changed, this._activeConversationId)) {
                     reading.note(fact)
                   }
-                }
+                },
+                evidence: () => this._managedEvidence()
               }
             ),
       codeSearch: search?.available

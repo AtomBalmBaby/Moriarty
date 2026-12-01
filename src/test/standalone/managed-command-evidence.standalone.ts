@@ -168,7 +168,7 @@ test("against the project store, the pending record is written first and retriev
     execution: { ...input, state: "exited", exitCode: 0 }, evidenceRefs: [],
     capture: { originalBytes: 6, capturedBytes: 6, storedBytes: 6, redaction: "none", encoding: "utf8" }, capturedComplete: "complete"
   })
-  assert.equal(writer.mode, "settle_at_finalize")
+  assert.equal(writer.mode, "per_event")
   assert.ok(record.observationId.length > 0)
   const again = await adapter.retrieve(input.executionId)
   assert.equal(again?.observationId, record.observationId, "retrieval reads the same record; nothing is re-run and no second observation is created")
