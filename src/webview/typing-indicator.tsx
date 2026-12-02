@@ -30,8 +30,6 @@ export interface TypingActivity {
   activeTask?: string
   /** The agent's state glyph and label, the same ones the agent picker shows. */
   status?: { glyph: string; label: string }
-  /** TODO items verified complete, out of all items in the list. */
-  verified?: { done: number; total: number }
   /** Live provider progress for this operation; absent until the provider or fallback reports it. */
   inference?: InferenceProgressView
 }
@@ -52,9 +50,6 @@ const operationOf = (
   const additionalStatus: string[] = []
   if (activity?.continuation) additionalStatus.push(`continuation ${activity.continuation}`)
   if (activity?.activeTask) additionalStatus.push(`task: ${activity.activeTask}`)
-  if (activity?.verified?.total) {
-    additionalStatus.push(`${activity.verified.done}/${activity.verified.total} tasks verified`)
-  }
 
   const waiting = steps?.find((step) => step.status === "waiting")
   if (waiting) {

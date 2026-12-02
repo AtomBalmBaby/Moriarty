@@ -1744,8 +1744,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   const currentTodo = todoSnapshot?.conversationId === conversation?.id ? todoSnapshot : undefined
   const activeTask = currentTodo?.items.find((item) => item.status === "in_progress")?.title
-  const verifiedDone = currentTodo?.items.filter((item) => item.status === "completed").length ?? 0
-  const verifiedTotal = currentTodo?.items.length ?? 0
   const lastToolStep = toolSteps[toolSteps.length - 1]
   const glyphState = agentGlyphState({
     enabled: agentSelection !== "off",
@@ -1764,8 +1762,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
     continuation,
     activeTask,
     inference: inferenceProgress,
-    status: AGENT_GLYPHS[glyphState],
-    verified: { done: verifiedDone, total: verifiedTotal }
+    status: AGENT_GLYPHS[glyphState]
   }
 
   const chatRows = useMemo(
