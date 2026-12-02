@@ -223,8 +223,14 @@ export const repairJson = (text: string): string => {
         out += valid ? `\\${next}` : `\\\\${next}`
         i++
       } else if (char === "\"") {
-        inString = false
-        out += char
+        let next = i + 1
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text[next] === "," || text[next] === "}" || text[next] === "]") {
+          inString = false
+          out += char
+        } else {
+          out += "\\\""
+        }
       } else if (char === "\n") out += "\\n"
       else if (char === "\r") out += "\\r"
       else if (char === "\t") out += "\\t"
@@ -416,7 +422,15 @@ export const parseStrictJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLIC
     if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
     return { value: strict }
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    try {
+      const repaired = repairJson(text)
+      const strict = JSON.parse(repaired)
+      const duplicates = duplicateJsonKeys(repaired)
+      if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+      return { value: strict }
+    } catch {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
   }
 }
 

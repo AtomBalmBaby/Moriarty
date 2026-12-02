@@ -55,12 +55,30 @@ export interface ToolErrorDetail {
   current_text?: string
   /** Number of source lines in the authoritative snapshot. */
   total_lines?: number
+  /** Approximate character location in malformed encoded argument text. */
+  location?: { position: number; line: number; column: number }
+  /** A bounded excerpt around the localized encoding defect. */
+  excerpt?: string
+  /** Whether JSON or ABE encoding is active for this repair. */
+  encoding_policy?: "json" | "abe" | "mixed"
+  /** No mutation is claimed for argument reconstruction failures. */
+  mutation_occurred?: false
 }
 
 export const argumentFailure = (
   code: ToolErrorCode,
   message: string,
-  extra: { required_argument?: string; candidates?: string[]; recovery?: string; current_text?: string; total_lines?: number } = {}
+  extra: {
+    required_argument?: string
+    candidates?: string[]
+    recovery?: string
+    current_text?: string
+    total_lines?: number
+    location?: { position: number; line: number; column: number }
+    excerpt?: string
+    encoding_policy?: "json" | "abe" | "mixed"
+    mutation_occurred?: false
+  } = {}
 ): ToolErrorDetail => ({ code, message, executed: false, ...extra })
 
 /** A tool's contract said one thing and the call brought another. */
@@ -320,6 +338,11 @@ export const declaredTypeOf = (type: string | undefined): "string" | "integer" |
 
 type ArgumentJsonSchema = Record<string, unknown>
 
+const argumentRecoveryNotes = new WeakMap<ToolArguments, readonly string[]>()
+
+export const getArgumentRecoveryNotes = (args: ToolArguments): readonly string[] =>
+  argumentRecoveryNotes.get(args) ?? []
+
 const schemaType = (schema: ArgumentJsonSchema | undefined): string | undefined =>
   typeof schema?.type === "string" ? schema.type : undefined
 
@@ -340,6 +363,152 @@ const invalidSchemaArgument = (
       }
     )
   )
+}
+
+const boundedExcerpt = (text: string, position: number, radius = 72): string => {
+  const safe = Math.max(0, Math.min(text.length, position))
+  const start = Math.max(0, safe - radius)
+  const end = Math.min(text.length, safe + radius)
+  return `${start ? "..." : ""}${text.slice(start, end).replace(/\r/g, "\\r").replace(/\n/g, "\\n")}${end < text.length ? "..." : ""}`
+}
+
+const jsonLocation = (text: string, error: unknown): { position: number; line: number; column: number } => {
+  const message = error instanceof Error ? error.message : String(error)
+  const match = message.match(/position\s+(\d+)/i) ?? message.match(/at character\s+(\d+)/i)
+  const position = match ? Math.max(0, Math.min(text.length, Number(match[1]))) : 0
+  const before = text.slice(0, position)
+  const line = before.split("\n").length
+  const column = position - before.lastIndexOf("\n")
+  return { position, line, column }
+}
+
+const stripTrailingCommas = (text: string): string => {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      out += char
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === "\"") inString = false
+      continue
+    }
+    if (char === "\"") inString = true
+    if (char === ",") {
+      let next = i + 1
+      while (next < text.length && /\s/.test(text[next])) next++
+      if (text[next] === "}" || text[next] === "]") continue
+    }
+    out += char
+  }
+  return out
+}
+
+const repairEmbeddedQuotes = (text: string): string => {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (!inString) {
+      out += char
+      if (char === "\"") inString = true
+      continue
+    }
+    if (escaped) {
+      out += char
+      escaped = false
+      continue
+    }
+    if (char === "\\") {
+      out += char
+      escaped = true
+      continue
+    }
+    if (char === "\"") {
+      let next = i + 1
+      while (next < text.length && /\s/.test(text[next])) next++
+      if (text[next] === ":" || text[next] === "," || text[next] === "}" || text[next] === "]") {
+        inString = false
+        out += char
+      } else {
+        out += "\\\""
+      }
+      continue
+    }
+    out += char
+  }
+  return out
+}
+
+const repairMissingCommas = (text: string): string => {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      out += char
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === "\"") inString = false
+      continue
+    }
+    if (char === "\"") {
+      let close = i + 1
+      escaped = false
+      while (close < text.length) {
+        if (escaped) escaped = false
+        else if (text[close] === "\\") escaped = true
+        else if (text[close] === "\"") break
+        close++
+      }
+      if (close < text.length) {
+        let next = close + 1
+        while (next < text.length && /\s/.test(text[next])) next++
+        out += text.slice(i, close + 1)
+        i = close
+        if (text[next] === "\"") out += ","
+        continue
+      }
+    }
+    out += char
+  }
+  return out
+}
+
+const repairUnknownBackslashes = (text: string): string => {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (!inString) {
+      out += char
+      if (char === "\"") inString = true
+      continue
+    }
+    if (escaped) {
+      out += char
+      escaped = false
+      continue
+    }
+    if (char === "\\") {
+      const next = text[i + 1]
+      if (next && "\"\\bfnrtu/".includes(next)) {
+        out += char
+        escaped = true
+      } else {
+        out += "\\\\"
+      }
+      continue
+    }
+    if (char === "\"") inString = false
+    out += char
+  }
+  return out
 }
 
 const validateArgumentSchema = (
@@ -422,6 +591,89 @@ const validateArgumentSchema = (
   }
 }
 
+export type ArgumentRecovery =
+  | {
+  recovered: true
+  value: unknown
+  encoding: "json" | "abe" | "mixed"
+  repairs: readonly string[]
+} | {
+  recovered: false
+  encoding: "json" | "abe" | "mixed"
+  error: string
+  location: { position: number; line: number; column: number }
+  excerpt: string
+}
+
+/**
+ * Recovers one JSON-encoded array or object at the shared argument boundary.
+ * It accepts only candidates that parse and validate against the declared
+ * schema; if more than one distinct valid interpretation remains, recovery
+ * refuses rather than choosing one.
+ */
+export const recoverEncodedArgument = (
+  tool: string,
+  name: string,
+  text: string,
+  schema: ArgumentJsonSchema,
+  encoding: "json" | "abe" | "mixed" = "json"
+): ArgumentRecovery => {
+  const candidates: Array<{ value: unknown; repair: string }> = []
+  const consider = (candidate: string, repair: string) => {
+    try {
+      let parsed: unknown = JSON.parse(candidate)
+      for (let depth = 0; depth < 3; depth++) {
+        if (typeof parsed !== "string") break
+        parsed = JSON.parse(parsed)
+      }
+      validateArgumentSchema(tool, name, parsed, schema)
+      const key = JSON.stringify(parsed)
+      if (!candidates.some((entry) => JSON.stringify(entry.value) === key)) {
+        candidates.push({ value: parsed, repair })
+      }
+    } catch {
+      // A candidate that is not valid JSON or does not satisfy the schema is not recovery.
+    }
+  }
+
+  consider(text, "none")
+  const trailing = stripTrailingCommas(text)
+  if (trailing !== text) consider(trailing, "removed trailing commas")
+  const missingCommas = repairMissingCommas(trailing)
+  if (missingCommas !== trailing) consider(missingCommas, "inserted missing structural commas")
+  const quoted = repairEmbeddedQuotes(missingCommas)
+  if (quoted !== missingCommas) consider(quoted, "escaped embedded quotation marks")
+  const backslash = repairUnknownBackslashes(quoted)
+  if (backslash !== quoted) consider(backslash, "escaped backslashes")
+
+  if (candidates.length === 1) {
+    return {
+      recovered: true,
+      value: candidates[0].value,
+      encoding,
+      repairs: candidates[0].repair === "none" ? [] : [candidates[0].repair]
+    }
+  }
+  let originalError: unknown = candidates.length === 0
+    ? new SyntaxError("The supplied encoded argument is malformed.")
+    : new SyntaxError("The supplied encoded argument has more than one valid interpretation.")
+  try {
+    JSON.parse(text)
+  } catch (error) {
+    originalError = error
+  }
+  const location = jsonLocation(text, originalError)
+  return {
+    recovered: false,
+    encoding,
+    error: candidates.length === 0
+      ? "No unique schema-valid repair was found."
+      : "Multiple distinct schema-valid repairs were found.",
+    location,
+    excerpt: boundedExcerpt(text, location.position)
+  }
+}
+
 /**
  * Shared provider-bound argument normalization.
  *
@@ -437,6 +689,7 @@ export const normalizeDeclaredArguments = (
   schema?: ArgumentJsonSchema
 ): ToolArguments => {
   const result = { ...args }
+  const recoveries: string[] = []
   const topSchema = schema ?? {}
   const properties = isPlainObject(topSchema.properties)
     ? topSchema.properties as Record<string, ArgumentJsonSchema>
@@ -487,29 +740,79 @@ export const normalizeDeclaredArguments = (
       }
     }
     if (typeof value === "string" && (type === "array" || type === "object")) {
-      let decoded: unknown
       try {
-        decoded = JSON.parse(value)
+        let direct: unknown = JSON.parse(value)
+        for (let depth = 0; depth < 3; depth++) {
+          if (typeof direct !== "string") break
+          direct = JSON.parse(direct)
+        }
+        validateArgumentSchema(tool, parameter.name, direct, declared)
+        result[parameter.name] = direct
+        continue
       } catch (error) {
+        if (error instanceof ToolArgumentError) throw error
+      }
+      const recovered = recoverEncodedArgument(tool, parameter.name, value, declared)
+      if (recovered.recovered) {
+        result[parameter.name] = recovered.value
+        if (recovered.repairs.length) {
+          recoveries.push(`${parameter.name}: ${recovered.repairs.join(", ")}`)
+        }
+        continue
+      }
+      const location = recovered.location
         throw new ToolArgumentError(
           argumentFailure(
             "malformed_arguments",
-            `${tool}: ${parameter.name} is a JSON-encoded ${type} but could not be parsed${error instanceof Error ? `: ${error.message}` : "."}`,
+            `${tool}: ${parameter.name} is a malformed JSON-encoded ${type} at line ${location.line} column ${location.column}. ${recovered.error} No mutation occurred.`,
             {
               required_argument: parameter.name,
-              recovery: `Send ${parameter.name} as a JSON ${type}, not surrounding text.`
+              recovery: `Send ${parameter.name} as a direct JSON ${type}; for ABE, use the active ABE delimiter policy for source strings.`,
+              location,
+              excerpt: recovered.excerpt,
+              encoding_policy: recovered.encoding,
+              mutation_occurred: false
             }
           )
         )
-      }
-      validateArgumentSchema(tool, parameter.name, decoded, declared)
-      result[parameter.name] = decoded
-      continue
     }
 
     validateArgumentSchema(tool, parameter.name, value, declared)
   }
+  if (recoveries.length) argumentRecoveryNotes.set(result, recoveries)
   return result
+}
+
+/**
+ * Proposed targeted invocation repair contract. It changes only one named
+ * argument in a preserved invocation envelope, re-runs complete schema
+ * validation, and never executes or partially executes mutations. Observations
+ * and invocation IDs remain the durable evidence keys; this function is the
+ * reconstruction boundary, before normal source-fingerprint and authorization
+ * checks.
+ */
+export interface TargetedArgumentRepairRequest {
+  observationId: string
+  tool: string
+  argument: string
+  replacement: unknown
+}
+
+export const prepareTargetedArgumentRepair = (
+  original: ToolArguments,
+  repair: TargetedArgumentRepairRequest,
+  parameters: readonly { name: string; type?: string; optional?: boolean; schema?: ArgumentJsonSchema }[],
+  schema?: ArgumentJsonSchema
+): { repaired: ToolArguments } | { error: string } => {
+  if (!argumentWasSent(original, repair.argument)) {
+    return { error: `The repaired argument ${repair.argument} was not present in invocation ${repair.observationId}.` }
+  }
+  const candidate = { ...original, [repair.argument]: repair.replacement }
+  try {
+    return { repaired: normalizeDeclaredArguments(repair.tool, parameters, candidate, schema) }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "The targeted repair did not satisfy the tool schema." }
+  }
 }
 
 /**

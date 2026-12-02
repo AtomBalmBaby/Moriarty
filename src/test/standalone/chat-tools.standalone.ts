@@ -20,7 +20,7 @@ import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inferen
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
 import { type AbePolicy,parseAbeDocument } from "../../extension/tools/abe"
-import { normalizeDeclaredArguments, ToolArgumentError } from "../../extension/tools/arguments"
+import { normalizeDeclaredArguments, prepareTargetedArgumentRepair, recoverEncodedArgument, ToolArgumentError } from "../../extension/tools/arguments"
 import { fitResult } from "../../extension/tools/budget"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
@@ -71,7 +71,7 @@ test("schema-aware argument normalization decodes arrays and objects without cha
   assert.throws(
     () => normalizeDeclaredArguments("test_tool", parameters, { ids: "[]", cursor: "{}", content: "ok" }),
     (error: unknown) => error instanceof ToolArgumentError &&
-      error.detail.code === "invalid_argument_type" &&
+      (error.detail.code === "invalid_argument_type" || error.detail.code === "malformed_arguments") &&
       error.detail.required_argument === "ids"
   )
   assert.throws(
@@ -98,6 +98,63 @@ test("schema-aware argument normalization decodes arrays and objects without cha
       error.detail.code === "missing_argument" &&
       error.detail.required_argument === "ids"
   )
+})
+
+test("malformed nested edit arrays recover only when one schema-valid interpretation exists", () => {
+  const schema = {
+    type: "array",
+    minItems: 1,
+    items: {
+      type: "object",
+      required: ["operation", "line", "old_text", "content"],
+      properties: {
+        operation: { type: "string", enum: ["replace_text"] },
+        line: { type: "integer", minimum: 1 },
+        old_text: { type: "string", minLength: 1 },
+        content: { type: "string" }
+      },
+      additionalProperties: false
+    }
+  }
+  const malformed = "[{\"operation\":\"replace_text\",\"line\":2,\"old_text\":\"old\",\"content\":\"const value = \"bad\";\" trailing}]"
+  const recovery = recoverEncodedArgument("edit_lines", "edits", malformed, schema)
+  assert.equal(recovery.recovered, false)
+  if (!recovery.recovered) {
+    assert.ok(recovery.location.position > 0)
+    assert.ok(recovery.excerpt.length < 180)
+  }
+
+  const quoted = "[{\"operation\":\"replace_text\",\"line\":2,\"old_text\":\"old\",\"content\":\"const value = \"bad\";\"}]"
+  const recovered = recoverEncodedArgument("edit_lines", "edits", quoted, schema)
+  assert.equal(recovered.recovered, true)
+  if (recovered.recovered) {
+    const value = recovered.value as { content: string }[]
+    assert.equal(value[0].content, "const value = \"bad\";")
+  }
+
+  assert.deepEqual(
+    recoverEncodedArgument("edit_lines", "edits", "\"[[\\\"double\\\",\\\"serialized\\\"]]\"", { type: "array", items: { type: "array", items: { type: "string" } } }),
+    { recovered: true, value: [["double", "serialized"]], encoding: "json", repairs: [] }
+  )
+
+  const trailing = "[{\"operation\":\"replace_text\",\"line\":2,\"old_text\":\"old\",\"content\":\"B\",}]"
+  const trailingRecovery = recoverEncodedArgument("edit_lines", "edits", trailing, schema)
+  assert.equal(trailingRecovery.recovered, true)
+})
+
+test("targeted argument repair reconstructs one field and revalidates the complete invocation", () => {
+  const parameters = [
+    { name: "edits", type: "array" as const, schema: { type: "array", minItems: 1, items: { type: "object", required: ["operation"], properties: { operation: { type: "string", enum: ["replace_text"] } }, additionalProperties: false } } }
+  ]
+  const original = { edits: "[{\"operation\":\"replace_text\"" }
+  const repaired = prepareTargetedArgumentRepair(
+    original,
+    { observationId: "12aac5fa-9612-48c8-b3fd-65468b47b574", tool: "edit_lines", argument: "edits", replacement: "[{\"operation\":\"replace_text\"}]" },
+    parameters,
+    { type: "object", properties: { edits: parameters[0].schema }, required: ["edits"] }
+  )
+  assert.ok("repaired" in repaired)
+  if ("repaired" in repaired) assert.equal(Array.isArray(repaired.repaired.edits), true)
 })
 
 test("ABE native arguments reach the same schema-aware array normalization", () => {

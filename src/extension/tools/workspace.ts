@@ -20,7 +20,7 @@ import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
-import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, jsonType, normalizeDeclaredArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError,type ToolArguments, type ToolErrorDetail } from "./arguments"
+import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
@@ -976,6 +976,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   name: "edit_lines",
   description:
     "Change an existing source file atomically with the whole-file expected_hash from read_file. " +
+    "Send edits as a direct JSON array of operation objects. Encode source-code strings normally in JSON; do not double-serialize the edits array. " +
     "expected_hash is mandatory and both identifies the target and proves the source snapshot. " +
     "A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. " +
     "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
@@ -1617,6 +1618,7 @@ export const workspaceTools = (
         rawArgs,
         tool.schema as Record<string, unknown> | undefined
       )
+      const argumentRecovery = getArgumentRecoveryNotes(args)
       checkDeclaredArguments(call.name, tool.parameters, args)
       /** Whether this call reads, as the tool says when the call itself decides (a typed git operation). */
       const reads = tool.readOnlyFor ? tool.readOnlyFor(args) : tool.readOnly
@@ -1655,7 +1657,18 @@ export const workspaceTools = (
         // The write approval comes only from this call's authorization, never from the caller's context.
         return tool.run(args, { ...context, write, source })
       }
-      const result = withFolderInstructions(call, await (reads ? run() : serializeMutation(run)))
+      let result = withFolderInstructions(call, await (reads ? run() : serializeMutation(run)))
+      if (argumentRecovery.length) {
+        try {
+          const parsed = JSON.parse(result.output) as unknown
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const recoveredOutput = { ...(parsed as Record<string, unknown>), argument_recovery: argumentRecovery }
+            result = { ...result, output: JSON.stringify(recoveredOutput), rawOutput: JSON.stringify(recoveredOutput) }
+          }
+        } catch {
+          // Text-only tool results keep their existing shape; recovery remains in diagnostics.
+        }
+      }
       diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
         toolName: call.name,
         implementationType: "native",
