@@ -206,7 +206,7 @@ const saveAndVerify = async (
   const ranges = refreshedRangesForEdit(original, expected, text, patches)
   const totalLines = sourceLineCount(text)
   if (reconciliation.reconciliation === "conflicted") {
-    const message = "The save completed, but one or more requested mutations were removed, contradicted or replaced. No success is claimed; reread the authoritative final snapshot before editing."
+    const message = "The save completed and the final snapshot is identified, but one or more requested mutations were removed, contradicted or replaced. Inspect the affected ranges before another edit."
     return {
       ok: false,
       message,
@@ -226,8 +226,29 @@ const saveAndVerify = async (
       finalText: text
     }
   }
+  if (reconciliation.reconciliation === "partially_applied") {
+    const message = "The save completed, but only some requested mutations are verified in the final saved snapshot. Inspect the affected ranges before making another edit."
+    return {
+      ok: false,
+      message,
+      error: lineEditFailure("application_failed", message, finalHash),
+      contentHash: finalHash,
+      contentSource,
+      persisted: true,
+      postSave: reconciliation.reconciliation,
+      requestedEdits: reconciliation.requestedEdits,
+      previousHash,
+      intendedHash,
+      sourceVersion: "changed",
+      previousSourceVersion: "superseded",
+      refreshedRanges: ranges,
+      transformationNotice: "Only a portion of the requested mutations survived save-time processing.",
+      totalLines,
+      finalText: text
+    }
+  }
   if (reconciliation.reconciliation === "unresolved") {
-    const message = "The save completed, but the requested mutations cannot be conclusively verified. Reread the final snapshot before editing."
+    const message = "The save completed, but the requested mutations cannot be conclusively verified. Inspect the affected ranges if this edit depends on exact bytes."
     return {
       ok: false,
       message,

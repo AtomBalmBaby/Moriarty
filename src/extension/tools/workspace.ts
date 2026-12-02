@@ -868,29 +868,21 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
     const rel = view.relative(absolute)
     const outcome = await sink.create(absolute, content, context?.write, context?.diagnostic?.requestId)
     if (!outcome.ok) {
-      const rich = outcome.createStatus || outcome.contentHash || outcome.finalText
+      const rich = outcome.createStatus || outcome.contentHash
       if (!rich) return { output: outcome.message, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true }
-      const text = outcome.finalText ?? ""
-      const ranges = outcome.createStatus === "unresolved" && text
-        ? [{ startLine: 1, endLine: linesOf(text).length }]
-        : []
-      const body = text ? linesOf(text).map((line, index) => `${index + 1}: ${line}`).join("\n") : ""
       const rawOutput = [
         `create_file: ${outcome.createStatus ?? "unresolved"}`,
         `save: ${outcome.persisted ? "completed" : "unresolved"}`,
         ...(outcome.contentHash ? [`final_hash: ${outcome.contentHash}`] : []),
         ...(outcome.intendedHash ? [`intended_hash: ${outcome.intendedHash}`] : []),
         "source_version: changed",
-        ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : []),
-        ...(ranges.length ? [`refreshed_ranges:\n${rel}:${ranges[0].startLine}-${ranges[0].endLine}\n${body}`] : [])
+        ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : [])
       ].join("\n")
       return { output: rawOutput, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true, rawOutput }
     }
     view.forgetFiles()
-    if (outcome.createStatus || outcome.finalText) {
-      const finalText = outcome.finalText ?? content
-      const totalLines = outcome.totalLines ?? linesOf(finalText).length
-      const body = linesOf(finalText).map((line, index) => `${index + 1}: ${line}`).join("\n")
+    if (outcome.createStatus || outcome.contentHash) {
+      const totalLines = outcome.totalLines ?? linesOf(content).length
       const rawOutput = [
         `create_file: ${outcome.createStatus ?? "created"}`,
         `save: ${outcome.persisted ? "completed" : "pending"}`,
@@ -902,11 +894,7 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
         "previous_source_version: superseded",
         `total_lines: ${totalLines}`,
         ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : []),
-        ...(outcome.transformationNotice ? [`transformation_notice: ${outcome.transformationNotice}`] : []),
-        "",
-        `${rel} (lines 1-${totalLines} of ${totalLines})`,
-        `content_hash: ${outcome.contentHash ?? ""}; total_lines: ${totalLines}`,
-        body
+        ...(outcome.transformationNotice ? [`transformation_notice: ${outcome.transformationNotice}`] : [])
       ].filter((line, index, array) => !(index === array.length - 1 && line === "")).join("\n")
       return {
         output: rawOutput,
@@ -934,18 +922,14 @@ const serializeMutation = <T>(run: () => Promise<T>): Promise<T> => {
 
 /** The one-line result for an edit_lines refusal: the error as JSON, for the model to read. Failed calls are logged by the loop. */
 const lineEditErrorResult = (error: LineEditFailure): ToolResult => ({
-  output: JSON.stringify({ ok: false, error, ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {}) }),
+  output: JSON.stringify({
+    ok: false,
+    error: { ...error, current_text: undefined },
+    ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {})
+  }),
   summary: `edit_lines failed · ${error.message}`,
   failed: true
 })
-
-const numberedRangeText = (path: string, text: string, range: RefreshedRange): string => {
-  const lines = linesOf(text)
-  const start = Math.max(1, range.startLine)
-  const end = Math.min(lines.length, range.endLine)
-  if (!lines.length || end < start) return `${path}:${start}-${end}`
-  return `${path}:${start}-${end}\n` + lines.slice(start - 1, end).map((line, index) => `${start + index}: ${line}`).join("\n")
-}
 
 const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outcome: EditOutcome): ToolResult => {
   if (!outcome.error) return lineEditErrorResult(lineEditFailure("application_failed", outcome.message))
@@ -964,40 +948,25 @@ const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outco
   })
   const error = {
     ...outcome.error,
-    ...(outcome.finalText !== undefined ? { current_text: outcome.finalText } : {}),
-    ...((outcome.totalLines !== undefined || outcome.finalText !== undefined || outcome.error.current_text !== undefined)
-      ? { total_lines: outcome.totalLines ?? linesOf(outcome.finalText ?? outcome.error.current_text ?? "").length }
+    ...((outcome.totalLines !== undefined)
+      ? { total_lines: outcome.totalLines }
       : {}),
+    current_text: undefined,
     ...(refreshed.length ? { refreshed_ranges: refreshed } : {}),
     ...(mutationOccurred === undefined ? { mutation_occurred: undefined } : { mutation_occurred: mutationOccurred }),
     source_version: sourceVersion
   }
-  const recoveryText = outcome.finalText ?? outcome.error.current_text
-  const recoveryRanges = outcome.refreshedRanges ?? outcome.error.refreshed_ranges
-  const excerpts = recoveryText !== undefined
-    ? (recoveryRanges ?? []).map((range) => {
-        const raw = range as RefreshedRange & { start_line?: number; end_line?: number }
-        return numberedRangeText(rel, recoveryText, {
-          startLine: raw.start_line ?? raw.startLine,
-          endLine: raw.end_line ?? raw.endLine,
-          uncertain: raw.uncertain
-        })
-      }).join("\n")
-    : ""
   const output: Record<string, unknown> = {
     ok: false,
     error,
     ...(outcome.error.current_hash ? { hash_algorithm: outcome.error.current_hash.split(":")[0] } : {}),
     ...(outcome.contentHash ? { content_hash: outcome.contentHash, final_hash: outcome.contentHash, next_expected_hash: outcome.contentHash } : {}),
     ...(!outcome.contentHash && outcome.error.current_hash ? { current_hash: outcome.error.current_hash } : {}),
-    ...(outcome.previousHash ? { previous_hash: outcome.previousHash } : {}),
-    ...(outcome.intendedHash ? { intended_hash: outcome.intendedHash } : {}),
     ...(outcome.postSave ? { post_save: outcome.postSave === "applied_exactly" ? "exact" : outcome.postSave === "applied_and_transformed" ? "transformed" : outcome.postSave } : {}),
     ...(outcome.requestedEdits ? { requested_edits: outcome.requestedEdits } : {}),
     ...(refreshed.length ? { refreshed_ranges: refreshed } : {}),
     source_version: sourceVersion,
-    ...(outcome.previousSourceVersion ? { previous_source_version: outcome.previousSourceVersion } : {}),
-    ...(excerpts ? { recovery_source: excerpts } : {})
+    ...(outcome.previousSourceVersion ? { previous_source_version: outcome.previousSourceVersion } : {})
   }
   const rawOutput = JSON.stringify(output)
   return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, rawOutput }
@@ -1117,7 +1086,6 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       required_argument: source.detail.required_argument,
       candidates: source.detail.candidates,
       recovery: source.detail.recovery,
-      current_text: source.detail.current_text,
       ...(source.detail.total_lines !== undefined ? { total_lines: source.detail.total_lines } : {}),
       ...(source.detail.code === "stale_hash" || source.detail.code === "hash_mismatch" ? { source_version: "unchanged", mutation_occurred: false } : {})
     }))
@@ -1137,7 +1105,11 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     if (!outcome.contentHash) return lineEditErrorResult(lineEditFailure("application_failed", "The editor did not return the resulting document hash."))
     if (outcome.postSave || outcome.finalText !== undefined) {
       const rel = view.relative(absolute)
-      const ranges = outcome.refreshedRanges ?? []
+      const discrepancyRanges = outcome.postSave === "conflicted" ||
+        outcome.postSave === "partially_applied" ||
+        outcome.postSave === "unresolved"
+        ? outcome.refreshedRanges ?? []
+        : []
       const output: Record<string, unknown> = {
         ok: true,
         path: rel,
@@ -1148,10 +1120,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
             ? "exact"
             : outcome.postSave,
         requested_edits: outcome.requestedEdits ?? "verified",
-        previous_hash: outcome.previousHash,
-        intended_hash: outcome.intendedHash,
         content_hash: outcome.contentHash,
-        final_hash: outcome.contentHash,
         next_expected_hash: outcome.contentHash,
         hash_algorithm: outcome.contentHash.split(":")[0],
         content_source: outcome.contentSource,
@@ -1160,20 +1129,18 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         previous_source_version: outcome.previousSourceVersion ?? "superseded",
         ...(outcome.transformationNotice ? { transformation_notice: outcome.transformationNotice } : {}),
         ...(outcome.totalLines !== undefined ? { total_lines: outcome.totalLines } : {}),
-        refreshed_ranges: ranges.map((range) => ({
-          path: rel,
-          start_line: range.startLine,
-          end_line: range.endLine,
-          ...(range.uncertain ? { uncertain: true } : {})
-        })),
+        ...(discrepancyRanges.length ? {
+          refreshed_ranges: discrepancyRanges.map((range) => ({
+            path: rel,
+            start_line: range.startLine,
+            end_line: range.endLine,
+            ...(range.uncertain ? { uncertain: true } : {})
+          }))
+        } : {}),
         index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined,
         message: outcome.message + indexRefreshNote(outcome)
       }
-      const excerpts = outcome.finalText !== undefined
-        ? ranges.map((range) => numberedRangeText(rel, outcome.finalText!, range)).join("\n")
-        : ""
-      const richOutput = excerpts ? { ...output, refreshed_source: excerpts } : output
-      const rawOutput = JSON.stringify(richOutput)
+      const rawOutput = JSON.stringify(output)
       return {
         output: rawOutput,
         summary: `edited \`${rel}\` by lines${errorsNote(outcome)}`,
@@ -1768,7 +1735,6 @@ export const workspaceTools = (
                 }, [])
               : lines.length ? [{ startLine: 1, endLine: Math.min(lines.length, 7) }] : []
             detail = lineEditFailure(detail.code, detail.message, detail.current_hash, {
-              current_text: text,
               total_lines: lines.length,
               refreshed_ranges: ranges,
               source_version: "unchanged",

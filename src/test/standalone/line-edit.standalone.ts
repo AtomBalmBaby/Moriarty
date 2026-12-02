@@ -288,9 +288,9 @@ test("native create_file returns the complete transformed final file and fingerp
   const result = await f.tools.run({ name: "create_file", args: { path: "created.ts", content: "export const x = 1\n" } })
   assert.equal(result.failed, undefined)
   assert.match(result.output, /create_file: created_and_transformed/)
-  assert.match(result.output, /1: \/\/ formatted/)
-  assert.match(result.output, /2: export const x = 1/)
   assert.match(result.output, /next_expected_hash: xxh64:/)
+  assert.doesNotMatch(result.output, /1: \/\/ formatted/)
+  assert.doesNotMatch(result.output, /2: export const x = 1/)
 })
 
 test("native JSON scalars and arrays keep their types through edit_lines dispatch", async () => {
@@ -593,8 +593,11 @@ test("native success carries a final hash and refreshed final-source ranges afte
   assert.equal(output.requested_edits, "verified")
   assert.equal(output.next_expected_hash, await contentHash("top\nNEW\nformatter\nbottom\n"))
   assert.equal(output.source_version, "changed")
-  assert.deepEqual(output.refreshed_ranges, [{ path: "panel.tsx", start_line: 2, end_line: 3 }])
-  assert.match(result.output, /3: formatter/)
+  assert.equal(output.refreshed_ranges, undefined)
+  assert.doesNotMatch(result.output, /3: formatter/)
+  assert.ok(result.output.length < 1000, `model-facing edit response stayed sparse (${result.output.length} chars)`)
+  assert.equal("finalText" in output, false)
+  assert.equal("current_text" in output, false)
 })
 
 test("a legitimate replace through native dispatch is applied and returns the resulting hash", async () => {
@@ -720,7 +723,7 @@ test("save-time reconciliation distinguishes exact, transformed, and conflicting
   assert.deepEqual(reconcileLineEdits(original, intended, conflicted, patches), { reconciliation: "conflicted", requestedEdits: "conflicted" })
 })
 
-test("unequal-line-count ranges reconcile only when all patches survive", async () => {
+test("unequal-line-count ranges classify partial survival separately", async () => {
   const original = "header\nold-a\nold-b\nold-c\nfooter\n"
   const patches = await planLineEdits(original, {
     expected_hash: await contentHash(original),
@@ -737,8 +740,8 @@ test("unequal-line-count ranges reconcile only when all patches survive", async 
   })
   const partial = "header\nnew-a\nexternal\nnew-c\nnew-d\nnew-footer\n"
   assert.deepEqual(reconcileLineEdits(original, intended, partial, patches), {
-    reconciliation: "conflicted",
-    requestedEdits: "conflicted"
+    reconciliation: "partially_applied",
+    requestedEdits: "partial"
   })
 })
 
@@ -825,6 +828,8 @@ test("a genuinely contradicted native sink reports the authoritative final hash 
   assert.equal(output.error.mutation_occurred, true, result.output)
   assert.equal(output.source_version, "changed")
   assert.equal(output.final_hash, await contentHash("a\nOTHER\nc\n"))
+  assert.equal("current_text" in output.error, false)
+  assert.equal("recovery_source" in output, false)
   assert.deepEqual(output.refreshed_ranges, [{ path: "panel.tsx", start_line: 2, end_line: 2 }])
 })
 

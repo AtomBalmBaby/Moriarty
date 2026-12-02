@@ -58,8 +58,8 @@ export interface RefreshedRange {
   uncertain?: boolean
 }
 
-export type EditReconciliation = "applied_exactly" | "applied_and_transformed" | "conflicted" | "unresolved"
-export type RequestedEditVerification = "verified" | "conflicted" | "unresolved"
+export type EditReconciliation = "applied_exactly" | "applied_and_transformed" | "partially_applied" | "conflicted" | "unresolved"
+export type RequestedEditVerification = "verified" | "partial" | "conflicted" | "unresolved"
 
 const normalizedLine = (line: string): string =>
   line.replace(/\r$/, "").trim().replace(/\s+/g, " ")
@@ -198,29 +198,34 @@ const sequenceInText = (text: string, wanted: readonly string[]): boolean => {
   return sequenceInWindow(window, wanted)
 }
 
-const patchSurvived = (patch: LinePatch, original: string, final: string, mapping: readonly (number | undefined)[]): boolean => {
+type PatchVerification = "verified" | "partial" | "conflicted" | "unresolved"
+
+const patchSurvived = (patch: LinePatch, original: string, final: string, mapping: readonly (number | undefined)[]): PatchVerification => {
   const totalLines = textLines(final).length
   if (patch.kind === "replace_text") {
-    if (patch.line === undefined) return false
+    if (patch.line === undefined) return "unresolved"
     const line = mappedLine(mapping, patch.line)
     const range = boundedRange(line, 2, totalLines)
     const window = windowLines(final, range)
-    if (patch.intendedText === patch.oldText) return true
+    if (patch.intendedText === patch.oldText) return "verified"
     if (patch.intendedText === "") {
-      return !window.some((entry) => entry.includes(patch.oldText ?? ""))
+      return window.some((entry) => entry.includes(patch.oldText ?? "")) ? "conflicted" : "verified"
     }
     const target = normalizedLine(patch.intendedText ?? "")
     const absent = normalizedLine(patch.oldText ?? "")
-    return target.length > 0 && window.some((entry) => normalizedLine(entry).includes(target))
-      && (!absent.length || patch.intendedText?.includes(patch.oldText ?? "") === true || !window.some((entry) => normalizedLine(entry).includes(absent)))
+    if (!target.length) return "unresolved"
+    if (window.some((entry) => normalizedLine(entry).includes(target))) return "verified"
+    if (absent.length && window.some((entry) => normalizedLine(entry).includes(absent))) return "conflicted"
+    if (window.some((entry) => normalizedLine(entry).length > 0)) return "conflicted"
+    return "unresolved"
   }
   if (patch.kind === "replace") {
-    if (patch.startLine === undefined) return false
+    if (patch.startLine === undefined) return "unresolved"
     const wanted = textLines(patch.intendedText ?? patch.text)
-    if (!wanted.length) return false
+    if (!wanted.length) return "unresolved"
     const originalTotal = textLines(original).length
     if (patch.startLine === 1 && patch.endLine === originalTotal) {
-      return sequenceInText(final, wanted)
+      return sequenceInText(final, wanted) ? "verified" : "conflicted"
     }
     const start = mappedLine(mapping, patch.startLine)
     const end = patch.endLine === undefined ? start : mappedLine(mapping, patch.endLine)
@@ -230,31 +235,42 @@ const patchSurvived = (patch: LinePatch, original: string, final: string, mappin
       startLine: Math.max(1, Math.min(start, end) - 3),
       endLine: Math.min(Math.max(1, totalLines), Math.max(start, end) + finalSize + 3)
     }
-    return sequenceInWindow(windowLines(final, range), wanted)
+    const window = windowLines(final, range)
+    if (sequenceInWindow(window, wanted)) return "verified"
+    const surviving = wanted.filter((line) =>
+      sequenceInWindow(window, [line])
+    ).length
+    if (surviving > 0) return "partial"
+    if (textLines(patch.originalText ?? "").some((line) => sequenceInWindow(window, [line]))) return "conflicted"
+    if (window.some((line) => normalizedLine(line).length > 0)) return "conflicted"
+    return "unresolved"
   }
   if (patch.kind === "insert") {
-    if (patch.line === undefined) return false
+    if (patch.line === undefined) return "unresolved"
     const line = mappedLine(mapping, patch.line)
     const range = boundedRange(line, 3, totalLines)
     return sequenceInWindow(windowLines(final, range), textLines(patch.intendedText ?? patch.text))
+      ? "verified"
+      : "unresolved"
   }
   if (patch.kind === "delete") {
-    if (patch.startLine === undefined) return false
+    if (patch.startLine === undefined) return "unresolved"
     const line = mappedLine(mapping, patch.startLine)
     const end = patch.endLine === undefined ? line : mappedLine(mapping, patch.endLine)
     const originalTotal = textLines(original).length
     if (patch.startLine === 1 && patch.endLine === originalTotal) {
-      return textLines(final).every((entry) => normalizedLine(entry).length === 0)
+      return textLines(final).every((entry) => normalizedLine(entry).length === 0) ? "verified" : "conflicted"
     }
     const range = boundedRange(line, Math.max(3, Math.abs(end - line) + 3), totalLines)
     const removed = textLines(patch.originalText ?? "")
       .map(normalizedLine)
       .filter((entry) => entry.length)
-    if (!removed.length) return true
+    if (!removed.length) return "unresolved"
     const window = windowLines(final, range).map(normalizedLine).filter((entry) => entry.length)
-    return !sequenceInWindow(window, removed)
+    if (!sequenceInWindow(window, removed)) return "verified"
+    return "conflicted"
   }
-  return false
+  return "unresolved"
 }
 
 /** Conservative operation-associated reconciliation. Save-time formatting is allowed; removed or contradicted mutations are conflicts. */
@@ -268,9 +284,22 @@ export const reconcileLineEdits = (
   if (intended === final) return { reconciliation: "applied_exactly", requestedEdits: "verified" }
   if (!patches.length) return { reconciliation: "unresolved", requestedEdits: "unresolved" }
   const mapping = mappingFromLineDiff(original, final)
-  const verified = patches.every((patch) => patchSurvived(patch, original, final, mapping))
-  if (verified) return { reconciliation: "applied_and_transformed", requestedEdits: "verified" }
-  return { reconciliation: "conflicted", requestedEdits: "conflicted" }
+  const states = patches.map((patch) => patchSurvived(patch, original, final, mapping))
+  if (states.every((state) => state === "verified")) {
+    return { reconciliation: "applied_and_transformed", requestedEdits: "verified" }
+  }
+  if (states.some((state) => state === "partial")) {
+    return { reconciliation: "partially_applied", requestedEdits: "partial" }
+  }
+  if (states.some((state) => state === "conflicted")) {
+    if (states.some((state) => state === "verified")) {
+      return { reconciliation: "partially_applied", requestedEdits: "partial" }
+    }
+    if (states.every((state) => state === "conflicted")) {
+      return { reconciliation: "conflicted", requestedEdits: "conflicted" }
+    }
+  }
+  return { reconciliation: "unresolved", requestedEdits: "unresolved" }
 }
 
 /** The text `patches` leave when applied to `original`; offsets address `original`, end exclusive. Applying them bottom-to-top is what keeps every offset valid. */
