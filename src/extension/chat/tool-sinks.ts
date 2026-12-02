@@ -121,6 +121,8 @@ export interface EditSafetyOptions {
   goal?: string
   runEditCommand?: EditCommandRunner
   recordEditOperation?: EditOperationLedger
+  recordSuccessfulDeletion?(file: string): Promise<void> | void
+  firstDeletionAutoAllow?(): boolean
   /** Records what this call wrote to a path, so the save the editor reports afterwards is read as the agent's own contribution. Approval permitted the change; it did not make it. */
   markAgentWrite?(file: string, digest: string): void
   checkpoints?: SafeEditCheckpoints
@@ -817,7 +819,8 @@ export const editorEdits = (
       const conflict = safety.goal ? forbiddenDeleteReason(safety.goal, relative) : undefined
       if (conflict) return { ok: false, message: `Not deleted: ${conflict}` }
       const lost = mode === "apply" && !isProtected(file) && !(await recoverableFromGit(file))
-      if ((mode === "review" || isProtected(file) || lost) && !(await approve(`delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`, "change", { operation: "remove", resource: file }))) {
+      const needsApproval = mode === "review" || isProtected(file) || lost || safety.firstDeletionAutoAllow?.() === true
+      if (needsApproval && !(await approve(`delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`, "change", { operation: "remove", resource: file }))) {
         return { ok: false, message: "The user chose not to delete it." }
       }
       return held(async () => {
@@ -830,7 +833,9 @@ export const editorEdits = (
         const applied = await workspace.applyEdit(edit)
         if (applied) await safety.checkpoints?.markChanged([file])
         if (!applied) return { ok: false, message: `The editor refused to delete ${relative}.` }
-        return await refreshed(view, safety, [{ path: file, kind: "delete" }], { ok: true, message: `Deleted ${relative}.` })
+        const checked = await refreshed(view, safety, [{ path: file, kind: "delete" }], { ok: true, message: `Deleted ${relative}.` })
+        if (checked.ok) await safety.recordSuccessfulDeletion?.(file)
+        return checked
       })
     },
     async move(from, to, write) {

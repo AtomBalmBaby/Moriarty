@@ -16,6 +16,12 @@ export interface DestructiveApprovalMemento {
 }
 
 export const DESTRUCTIVE_PROJECT_APPROVALS_KEY = "twinny.destructiveProjectApprovals"
+export const SUCCESSFUL_FILE_DELETIONS_KEY = "twinny.successfulFileDeletions"
+
+interface SuccessfulFileDeletion {
+  projectHome: string
+  resource: string
+}
 
 const canonical = (resource: string): string => {
   const absolute = path.resolve(resource)
@@ -34,10 +40,12 @@ const canonical = (resource: string): string => {
 export class DestructiveApprovalStore {
   private readonly session = new Map<string, DestructiveApproval>()
   private project: DestructiveApproval[]
+  private deletions: SuccessfulFileDeletion[]
 
   constructor(
     private readonly memento: DestructiveApprovalMemento | undefined,
-    private readonly projectHome: () => string
+    private readonly projectHome: () => string,
+    private readonly firstDeletionAutoAllow: () => boolean = () => true
   ) {
     const saved = memento?.get<unknown>(DESTRUCTIVE_PROJECT_APPROVALS_KEY)
     this.project = Array.isArray(saved)
@@ -49,6 +57,30 @@ export class DestructiveApprovalStore {
             && typeof item.projectHome === "string"
         }).map((item) => ({ ...item, lifetime: "project" as const }))
       : []
+    const savedDeletions = memento?.get<unknown>(SUCCESSFUL_FILE_DELETIONS_KEY)
+    this.deletions = Array.isArray(savedDeletions)
+      ? savedDeletions.filter((value): value is SuccessfulFileDeletion => {
+          if (!value || typeof value !== "object") return false
+          const item = value as Partial<SuccessfulFileDeletion>
+          return typeof item.projectHome === "string" && typeof item.resource === "string"
+        })
+      : []
+  }
+
+  private projectRelative(resource: string): string | undefined {
+    const home = this.projectHome()
+    if (!home) return undefined
+    const absolute = canonical(resource)
+    const canonicalHome = canonical(home)
+    const relative = path.relative(canonicalHome, absolute)
+    if (!relative || relative === "" || relative.startsWith(".."+path.sep) || relative === ".." || path.isAbsolute(relative)) return undefined
+    return relative.split(path.sep).join("/")
+  }
+
+  private deletionKey(resource: string): string | undefined {
+    const relative = this.projectRelative(resource)
+    if (!relative) return undefined
+    return JSON.stringify([this.projectHome(), relative])
   }
 
   private key(operation: DestructiveOperation, resource: string): string {
@@ -66,10 +98,24 @@ export class DestructiveApprovalStore {
     const key = this.key(operation, resource)
     if (this.session.has(key)) return true
     const home = this.projectHome()
-    return this.project.some((grant) =>
+    if (this.project.some((grant) =>
       grant.projectHome === home &&
       this.key(grant.operation, grant.resource) === key
+    )) return true
+    if (operation !== "remove" || !this.firstDeletionAutoAllow()) return false
+    const deletionKey = this.deletionKey(resource)
+    return deletionKey !== undefined && !this.deletions.some((item) =>
+      JSON.stringify([item.projectHome, item.resource]) === deletionKey
     )
+  }
+
+  async recordSuccessfulDeletion(resource: string): Promise<void> {
+    const relative = this.projectRelative(resource)
+    if (!relative) return
+    const home = this.projectHome()
+    if (this.deletions.some((item) => item.projectHome === home && item.resource === relative)) return
+    this.deletions = [...this.deletions, { projectHome: home, resource: relative }]
+    await this.memento?.update(SUCCESSFUL_FILE_DELETIONS_KEY, this.deletions)
   }
 
   async add(operation: DestructiveOperation, resource: string, lifetime: "session" | "project"): Promise<void> {

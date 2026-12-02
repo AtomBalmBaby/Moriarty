@@ -1080,6 +1080,13 @@
           "markdownDescription": "What happens when the chat model changes a file (with `#twinny.chatTools#` on).",
           "scope": "machine"
         },
+        "twinny.chatToolsFirstDeletionAutoAllow": {
+          "order": 20,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Permit the first successful deletion of each authorized project file without prompting. Recreation does not reset deletion history; later deletions ask for approval.",
+          "scope": "machine"
+        },
         "twinny.chatToolsAllowedPaths": {
           "order": 20,
           "type": "array",

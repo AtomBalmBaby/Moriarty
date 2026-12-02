@@ -550,7 +550,8 @@ export class Chat extends Base {
         } catch {
           return ""
         }
-      }
+      },
+      () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true)
     )
     this._gitApprovals = new GitApprovalStore(
       extensionContext.globalState,
@@ -3472,7 +3473,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       refreshIndex: this._workspaceSearch?.refresh?.bind(this._workspaceSearch),
       runEditCommand: this._editCommands,
       recordEditOperation: this.editOperationLedger(this.activeTodoScope()),
-      markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest)
+      markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest),
+      recordSuccessfulDeletion: (file: string) => this._destructiveApprovals.recordSuccessfulDeletion(file),
+      firstDeletionAutoAllow: () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true)
     }
     hooks.onChanges(changes)
     const approveChange = (

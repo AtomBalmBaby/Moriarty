@@ -165,9 +165,6 @@ const Step = ({ step }: { step: ToolStepView }) => {
             </button>
             {step.approval === "change" && (
               <>
-                <button type="button" className={styles.skip} onClick={() => answerToolStep(step, "session")}>
-                  {t("tool-allow-session")}
-                </button>
                 <button type="button" className={styles.skip} onClick={() => answerToolStep(step, "project")}>
                   {t("tool-allow-project")}
                 </button>
