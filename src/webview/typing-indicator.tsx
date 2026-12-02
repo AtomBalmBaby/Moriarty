@@ -2,6 +2,7 @@ import React from "react"
 
 import { liveOperationStatusFromInference } from "../common/inference-progress"
 import { WorkspaceSearchReport } from "../common/messaging/protocol"
+import { toolActivityDescription } from "../common/tool-activity"
 import type {
   InferenceProgressView,
   LiveOperationStatusData,
@@ -75,9 +76,24 @@ const operationOf = (
       kind: "tool-execution",
       icon: "codicon-loading",
       name: "Running tool",
-      description: running.summary,
+      description: toolActivityDescription(running.name, running.args, "execution"),
       ...(running.startedAtMs !== undefined ? { startedAtMs: running.startedAtMs } : {}),
       ...(running.endedAtMs !== undefined ? { endedAtMs: running.endedAtMs } : {}),
+      ...(additionalStatus.length ? { additionalStatus } : {})
+    }
+  }
+  const preparing = steps?.find((step) => step.status === "preparing")
+  if (preparing) {
+    return {
+      operationId: `${activity?.operationId ?? preparing.id}:tool-preparation`,
+      kind: "tool-call-generation",
+      icon: "codicon-tools",
+      name: "Preparing tool call",
+      description: toolActivityDescription(preparing.name, preparing.args, "preparation"),
+      ...(preparing.preparation?.toolCallTokens !== undefined ? { currentTokens: preparing.preparation.toolCallTokens } : {}),
+      ...(preparing.preparation?.processingRate !== undefined ? { processingRate: preparing.preparation.processingRate } : {}),
+      ...(preparing.preparation?.arguments !== undefined ? { details: preparing.preparation.arguments } : {}),
+      ...(preparing.startedAtMs !== undefined ? { startedAtMs: preparing.startedAtMs } : {}),
       ...(additionalStatus.length ? { additionalStatus } : {})
     }
   }

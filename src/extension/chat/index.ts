@@ -32,6 +32,7 @@ import {
   RoleSelection
 } from "../../common/feedback-settings"
 import { formatCount, logger, redact } from "../../common/logger"
+import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
 import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
 import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
@@ -39,7 +40,6 @@ import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
 import type { TodoListSnapshot } from "../../common/types"
-import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import {
   ChatCompletionMessage,
   Conversation,
@@ -53,6 +53,11 @@ import { composeAgentPrompt } from "../agents/prompt"
 import type { LoadedAgent } from "../agents/registry"
 import { AgentRegistry } from "../agents/registry"
 import { agentToolSelectionDiagnostic, projectTaskRelevantTools, resolveAgentToolSelection } from "../agents/tool-selection"
+import { CompletedDelivery, type HostEventStore,sqliteHostEventStore } from "../command/completion-delivery"
+import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CONFIG } from "../command/config"
+import { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import { storeEvidenceWriter } from "../command/evidence-writer"
+import { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
 import type { EditorVisibility } from "../edit/line-edit"
 import type { ChatEditMode } from "../edit/service"
@@ -104,11 +109,6 @@ import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS } from "../tools/budget"
 import { formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { CommandEvidenceAdapter } from "../command/evidence-adapter"
-import { storeEvidenceWriter } from "../command/evidence-writer"
-import { ManagedExecutionEngine } from "../command/managed-execution"
-import { createCommandConfigSource, DEFAULT_COMMAND_CONFIG, type CommandConfigSource } from "../command/config"
-import { CompletedDelivery, sqliteHostEventStore, type HostEventStore } from "../command/completion-delivery"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
@@ -156,11 +156,10 @@ import {
   EditRecoveryNotice,
   indexSearch,
   isEditOperationInFlight,
+  managedTerminalCommands,
   normalCommand,
   openDocumentText,
-  openDocumentVersion,
-  managedTerminalCommands
-} from "./tool-sinks"
+  openDocumentVersion} from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
 
@@ -1944,6 +1943,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (progress.toolCallPreparations?.length) {
+          for (const call of progress.toolCallPreparations) {
+            this._steps.prepare(call.name, undefined, undefined, call.arguments, call.id)
+          }
+        }
         if (progress.phase === "generating-tool-call") {
           const names = progress.toolCallNames?.length
             ? progress.toolCallNames

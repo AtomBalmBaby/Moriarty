@@ -11,6 +11,7 @@ import { test } from "node:test"
 
 import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { replyParts } from "../../common/reply-parts"
+import { toolActivityDescription } from "../../common/tool-activity"
 import { ToolStepView } from "../../common/types"
 import { isRecordableToolResult, recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
@@ -28,6 +29,25 @@ import { toolModeFor, withTools } from "../../extension/tools/loop"
 import { displayableLength, findToolCall, nameArguments, normalizeToolArgumentsForName, parseLenientJson, repairJson } from "../../extension/tools/protocol"
 import { WorkspaceView } from "../../extension/tools/view"
 import { CommandSink, EditOutcome, EditSink, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
+
+test("friendly tool activity descriptions are centralized and argument-aware", () => {
+  assert.equal(
+    toolActivityDescription("read_file", { path: "src/example.ts" }, "preparation"),
+    "Preparing file read: src/example.ts"
+  )
+  assert.equal(
+    toolActivityDescription("edit_lines", { path: "src/example.ts" }, "execution"),
+    "Editing src/example.ts"
+  )
+  assert.equal(
+    toolActivityDescription("run_command", { command: "npm test" }, "execution"),
+    "Running npm test"
+  )
+  assert.equal(
+    toolActivityDescription("custom__weather", {}, "preparation"),
+    "Preparing custom weather"
+  )
+})
 
 test("schema-aware argument normalization decodes arrays and objects without changing strings", () => {
   const parameters = [
@@ -929,14 +949,14 @@ test("ToolSteps shows each call as it starts and ends, and holds a command for R
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}:${s.summary}`)))
   steps.start({ id: "0.0", name: "grep", args: { pattern: "foo" } })
-  assert.deepStrictEqual(sent.at(-1), ["0.0:running:grep `foo`"])
+  assert.deepStrictEqual(sent.at(-1), ["0.0:running:Searching workspace: foo"])
   steps.finish({ id: "0.0", index: 0, mode: "native", summary: "searched for `foo` · 2 matches", output: "a:1\nb:2", promptChars: 0 })
   assert.deepStrictEqual(sent.at(-1), ["0.0:done:searched for `foo` · 2 matches"])
   assert.strictEqual(steps.steps[0].output, "a:1\nb:2")
 
   steps.start({ id: "1.0", name: "run_command", args: { command: "npm test" } })
   const ran = steps.approve("npm test")
-  assert.deepStrictEqual(sent.at(-1)?.[1], "1.0:waiting:run_command `npm test`")
+  assert.deepStrictEqual(sent.at(-1)?.[1], "1.0:waiting:Running npm test")
   assert.strictEqual(steps.steps[1].command, "npm test")
   steps.answer("1.0", true)
   assert.strictEqual(await ran, true)
@@ -970,6 +990,19 @@ test("ToolSteps registers the approval resolver before a waiting update can answ
     new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 100))
   ])
   assert.strictEqual(answer, true, "an immediate response is resolved through the registered approval")
+})
+
+test("partial native tool arguments remain inspectable during preparation", () => {
+  const steps = new ToolSteps(() => undefined)
+  steps.prepare("read_file", undefined, undefined, "{\"path\":\"src/", "call-read")
+  assert.equal(steps.steps[0].status, "preparing")
+  assert.equal(steps.steps[0].args?.arguments, "{\"path\":\"src/")
+  steps.prepare("read_file", undefined, undefined, "{\"path\":\"src/example.ts\"}", "call-read")
+  assert.equal(steps.steps[0].args?.arguments, "{\"path\":\"src/example.ts\"}")
+  assert.match(steps.steps[0].summary, /Preparing file read/)
+  steps.start({ id: "0.0", name: "read_file", args: { path: "src/example.ts" } })
+  assert.equal(steps.steps[0].status, "running")
+  assert.equal(steps.steps[0].preparation?.arguments, "{\"path\":\"src/example.ts\"}")
 })
 
 test("tool-call preparation is attached by name to the matching historical tool step", () => {

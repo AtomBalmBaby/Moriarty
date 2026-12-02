@@ -441,7 +441,7 @@ test("chat status formats provider prefill without inventing unknown totals", ()
     telemetryFresh: true,
     completion: "active"
   }, 2000)
-  assert.equal(status, "Prefill 47.4% · 5,632 / 11,877 tokens · 307.9 tok/s · ETA 21s")
+  assert.equal(status, "Prefill · 5,632 / 11,877 · 307.9 t/s · ETA 21s")
 
   const unknown = formatInferenceProgressStatus({
     phase: "waiting-for-telemetry",
@@ -508,7 +508,7 @@ test("unified live status maps real telemetry and omits unavailable fields", () 
     completion: "active"
   })
   assert.equal(toolCall.kind, "tool-call-generation")
-  assert.equal(toolCall.name, "Creating tool call: create_file")
+  assert.equal(toolCall.name, "Preparing new file")
   assert.equal(toolCall.icon, "codicon-tools")
   assert.equal(toolCall.currentTokens, 2066)
   assert.equal(toolCall.processingRate, 14.8)

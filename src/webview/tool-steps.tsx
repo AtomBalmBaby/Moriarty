@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import cx from "classnames"
 
 import { EVENT_NAME } from "../common/constants"
+import { toolActivityDescription } from "../common/tool-activity"
 import { ToolStepView } from "../common/types"
 
 import { CopyButton } from "./copy-button"
@@ -12,6 +13,7 @@ import { Code, ToolOutput,toolStepCompleteCopyText } from "./tool-output"
 import styles from "./styles/tool-steps.module.css"
 
 const STATUS_ICON: Record<ToolStepView["status"], string> = {
+  preparing: "codicon-tools",
   running: "codicon-loading codicon-modifier-spin",
   waiting: "codicon-terminal",
   done: "codicon-check",
@@ -61,11 +63,11 @@ const Step = ({ step }: { step: ToolStepView }) => {
   // A command that has had its turn can be copied, or put in the user's terminal to run again.
   const finishedCommand =
     step.name === "run_command" && step.status !== "running" && step.status !== "waiting" ? step.args?.command?.trim() : undefined
-    const preparationText = step.preparation
+  const preparationText = step.preparation
       ? [
-          `Creating tool call: ${step.preparation.toolName}`,
+          toolActivityDescription(step.preparation.toolName, step.args, "preparation"),
           step.preparation.toolCallTokens !== undefined
-            ? `${step.preparation.toolCallTokens.toLocaleString("en-US")} tool-call tokens`
+            ? `${step.preparation.toolCallTokens.toLocaleString("en-US")} generated`
             : "",
           step.preparation.processingRate !== undefined
             ? `${step.preparation.processingRate.toFixed(1)} tok/s`

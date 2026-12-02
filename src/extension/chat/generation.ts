@@ -291,6 +291,15 @@ export class ChatGeneration {
             interruptionMonitor?.recordPromptUsage(chunk.usage.promptTokens)
             progressTracker.recordUsage(chunk.usage.completionTokens)
           }
+          if (chunk.toolCallPreparations?.length) {
+            interruptionMonitor?.protectToolOrResponse()
+            progressTracker.recordToolCall(
+              chunk.toolCallPreparations[0]?.name,
+              undefined,
+              chunk.toolCallPreparations.map((call) => call.name).filter((name): name is string => !!name),
+              chunk.toolCallPreparations
+            )
+          }
           if (chunk.toolCalls?.length) {
             interruptionMonitor?.protectToolOrResponse()
             progressTracker.recordToolCall(

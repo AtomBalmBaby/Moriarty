@@ -45,6 +45,7 @@ export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   toolCallTokens?: number
   toolCallName?: string
   toolCallNames?: readonly string[]
+  toolCallPreparations?: readonly { id: string; name: string; arguments: string }[]
   processingRate?: number
   lastConfirmedProgressMs: number
   lastProviderCommunicationMs: number
@@ -69,6 +70,7 @@ export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot):
     snapshot.toolCallTokens ?? "",
     snapshot.toolCallName ?? "",
     snapshot.toolCallNames?.join(",") ?? "",
+    snapshot.toolCallPreparations?.map((call) => `${call.id}:${call.name}:${call.arguments}`).join("|") ?? "",
     snapshot.processingRate ?? "",
     snapshot.telemetryAvailable ? "1" : "0",
     snapshot.telemetryFresh ? "1" : "0",
@@ -96,6 +98,7 @@ export class InferenceProgressTracker {
   private toolCallTokens?: number
   private toolCallName?: string
   private toolCallNames?: readonly string[]
+  private toolCallPreparations?: readonly { id: string; name: string; arguments: string }[]
   private processingRate?: number
   private readonly startedMs: number
   private endedMs?: number
@@ -129,6 +132,7 @@ export class InferenceProgressTracker {
     this.toolCallTokens = undefined
     this.toolCallName = undefined
     this.toolCallNames = undefined
+    this.toolCallPreparations = undefined
     this.processingRate = undefined
     this.completion = "active"
     this.providerFailure = undefined
@@ -280,7 +284,12 @@ export class InferenceProgressTracker {
     return changed
   }
 
-  recordToolCall(toolName?: string, toolCallTokens?: number, toolNames?: readonly string[]): boolean {
+  recordToolCall(
+    toolName?: string,
+    toolCallTokens?: number,
+    toolNames?: readonly string[],
+    preparations?: readonly { id: string; name: string; arguments: string }[]
+  ): boolean {
     let changed = false
     this.phase = "generating-tool-call"
     const names = toolNames?.filter((name) => !!name)
@@ -291,6 +300,13 @@ export class InferenceProgressTracker {
     if (toolName && toolName !== this.toolCallName) {
       this.toolCallName = toolName
       changed = true
+    }
+    if (preparations?.length) {
+      const next = preparations.filter((call) => !!call.name).map((call) => ({ id: call.id, name: call.name, arguments: call.arguments }))
+      if (JSON.stringify(next) !== JSON.stringify(this.toolCallPreparations)) {
+        this.toolCallPreparations = next
+        changed = true
+      }
     }
     const tokens = validCount(toolCallTokens)
     if (tokens !== undefined && tokens !== this.toolCallTokens) {
@@ -337,6 +353,7 @@ export class InferenceProgressTracker {
       ...(this.toolCallTokens !== undefined ? { toolCallTokens: this.toolCallTokens } : {}),
       ...(this.toolCallName !== undefined ? { toolCallName: this.toolCallName } : {}),
       ...(this.toolCallNames?.length ? { toolCallNames: [...this.toolCallNames] } : {}),
+      ...(this.toolCallPreparations?.length ? { toolCallPreparations: [...this.toolCallPreparations] } : {}),
       ...(this.processingRate !== undefined ? { processingRate: this.processingRate } : {}),
       lastConfirmedProgressMs: this.lastConfirmedProgressMs,
       lastProviderCommunicationMs: this.lastProviderCommunicationMs,

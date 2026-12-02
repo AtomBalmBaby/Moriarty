@@ -20,6 +20,7 @@ const countLabel = (value: number): string =>
 
 const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusProps) => {
   const [clockTick, setClockTick] = useState(Date.now())
+  const [detailsOpen, setDetailsOpen] = useState(false)
 
   useEffect(() => {
     const now = Date.now()
@@ -45,13 +46,6 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
   if (operation.description) parts.push(operation.description)
 
   if (
-    typeof operation.progressPercentage === "number" &&
-    Number.isFinite(operation.progressPercentage)
-  ) {
-    parts.push(`${Math.min(100, Math.max(0, operation.progressPercentage)).toFixed(1)}%`)
-  }
-
-  if (
     typeof operation.currentTokens === "number" &&
     Number.isFinite(operation.currentTokens)
   ) {
@@ -60,9 +54,15 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
       Number.isFinite(operation.totalTokens) &&
       operation.totalTokens > 0
     ) {
-      parts.push(`${countLabel(operation.currentTokens)} / ${countLabel(operation.totalTokens)} tokens`)
+      if (operation.kind === "prefill") {
+        parts.push(`${countLabel(operation.currentTokens)} / ${countLabel(operation.totalTokens)}`)
+      } else {
+        parts.push(`${countLabel(operation.currentTokens)} / ${countLabel(operation.totalTokens)} tokens`)
+      }
     } else {
-      parts.push(`${countLabel(operation.currentTokens)} tokens`)
+      parts.push(operation.kind === "prefill"
+        ? countLabel(operation.currentTokens)
+        : `${countLabel(operation.currentTokens)} tokens`)
     }
   }
 
@@ -71,7 +71,9 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
     Number.isFinite(operation.processingRate) &&
     operation.processingRate > 0
   ) {
-    parts.push(`${operation.processingRate.toFixed(1)} tok/s`)
+    parts.push(operation.kind === "prefill"
+      ? `${operation.processingRate.toFixed(1)} t/s`
+      : `${operation.processingRate.toFixed(1)} tok/s`)
   }
 
   if (
@@ -100,16 +102,24 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
 
   return (
     <div
-      className={styles.status}
+      className={styles.statusWrap}
       role="status"
       aria-live="polite"
       data-live-operation-id={operation.operationId}
       data-live-operation-kind={operation.kind}
     >
-      <span className={styles.icon} aria-hidden="true">
-        <span className={`${iconClass} ${operation.icon.includes("loading") ? "codicon-modifier-spin" : ""}`} />
-      </span>
-      {percentage !== undefined ? (
+      <div className={styles.status}>
+        <span className={styles.icon} aria-hidden="true">
+          <span
+            className={[
+              iconClass,
+              operation.icon.includes("loading") ? "codicon-modifier-spin" : "",
+              operation.kind === "prefill" ? styles.prefillIcon : "",
+              operation.kind === "thinking" ? styles.thinkingIcon : ""
+            ].filter(Boolean).join(" ")}
+          />
+        </span>
+        {percentage !== undefined ? (
         <div
           className={styles.progressBar}
           role="progressbar"
@@ -128,8 +138,24 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
           />
           <div className={styles.progressText}>{text}</div>
         </div>
-      ) : (
-        <div className={styles.text}>{text}</div>
+        ) : (
+          <div className={styles.text}>{text}</div>
+        )}
+        {operation.details !== undefined && (
+          <button
+            type="button"
+            className={styles.detailsToggle}
+            aria-expanded={detailsOpen}
+            aria-label={detailsOpen ? "Hide generated tool arguments" : "Show generated tool arguments"}
+            title={detailsOpen ? "Hide generated tool arguments" : "Show generated tool arguments"}
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            <span className={`codicon ${detailsOpen ? "codicon-chevron-down" : "codicon-chevron-right"}`} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {detailsOpen && operation.details !== undefined && (
+        <pre className={styles.details}>{operation.details}</pre>
       )}
     </div>
   )

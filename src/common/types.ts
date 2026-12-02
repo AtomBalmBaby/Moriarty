@@ -247,6 +247,8 @@ export interface ToolCallPreparationView {
   toolName: string
   toolCallTokens?: number
   processingRate?: number
+  /** Partially or fully streamed native argument text, kept for inspection. */
+  arguments?: string
 }
 
 /** One tool call as the chat shows it: collapsed to a line, open to what went in and came out. */
@@ -269,7 +271,7 @@ export interface ToolStepView {
   /** Characters of the arguments (all of them together) that were cut before being kept. */
   argsOmitted?: number
   /** `stopped`: the reply was stopped while the tool was running or waiting. */
-  status: "running" | "waiting" | "done" | "failed" | "skipped" | "stopped"
+  status: "preparing" | "running" | "waiting" | "done" | "failed" | "skipped" | "stopped"
   /** For a step waiting on the user: the command that would run, or the change that would be made. */
   command?: string
   /** What the user is asked to approve: a shell command, or a change with no diff to review (a rename, a delete). */
@@ -378,6 +380,7 @@ export interface LiveOperationStatusData {
   progressPercentage?: number
   estimatedTimeRemainingMs?: number
   additionalStatus?: readonly string[]
+  details?: string
 }
 
 /** Live inference status sent to the chat. Historical reply metadata never uses this shape. */
@@ -398,6 +401,7 @@ export interface InferenceProgressView {
   toolCallTokens?: number
   toolCallName?: string
   toolCallNames?: readonly string[]
+  toolCallPreparations?: readonly { id: string; name: string; arguments: string }[]
   processingRate?: number
   lastConfirmedProgressMs: number
   lastProviderCommunicationMs: number

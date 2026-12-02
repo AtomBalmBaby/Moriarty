@@ -304,6 +304,12 @@ const toolCallCollector = () => {
         .map((call, i) => ({ ...call, id: call.id || `call_${i}` }))
       calls.length = 0
       return done.length ? done : undefined
+    },
+    snapshot(): ChatToolCall[] | undefined {
+      const prepared = calls
+        .filter((call) => call?.name)
+        .map((call, i) => ({ ...call, id: call.id || `call_${i}` }))
+      return prepared.length ? prepared : undefined
     }
   }
 }
@@ -452,6 +458,7 @@ const llamaCppChat = async function* (
           | undefined
         const delta = choice?.delta
         toolCalls.add(delta?.tool_calls)
+        const toolCallPreparations = toolCalls.snapshot()
         const reasoning = reasoningOf(delta)
         const usage = usageFromResponse(part)
         const finishReason = finishReasonOf(choice?.finish_reason)
@@ -460,12 +467,13 @@ const llamaCppChat = async function* (
           ...(promptProgress ? { promptProgress } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(finishReason ? { finishReason } : {}),
-          ...(calls ? { toolCalls: calls } : {})
+          ...(calls ? { toolCalls: calls } : {}),
+          ...(toolCallPreparations ? { toolCallPreparations } : {})
         }
         if (usage) yield { content: delta?.content || "", usage, ...extras }
         else if (delta?.content) yield { content: delta.content, ...extras }
         else if (promptProgress) yield { content: "", ...extras }
-        else if (reasoning || finishReason) yield { content: "", ...extras }
+        else if (reasoning || finishReason || toolCallPreparations) yield { content: "", ...extras }
       }
       const unfinished = toolCalls.take()
       if (unfinished) yield { content: "", toolCalls: unfinished }
@@ -1039,6 +1047,7 @@ export async function* fluencyChat(
           (part.choices[0]?.delta as { tool_calls?: unknown } | undefined)
             ?.tool_calls
         )
+        const toolCallPreparations = toolCalls.snapshot()
         const reasoning = reasoningOf(part.choices[0]?.delta)
         const promptProgress = promptProgressOf(part)
         if (reasoning) diagnosticEvent("thinking", "provider.reasoning.delta", {
@@ -1070,12 +1079,13 @@ export async function* fluencyChat(
           ...(promptProgress ? { promptProgress } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(finishReason ? { finishReason } : {}),
-          ...(calls ? { toolCalls: calls } : {})
+          ...(calls ? { toolCalls: calls } : {}),
+          ...(toolCallPreparations ? { toolCallPreparations } : {})
         }
         if (usage) yield { content: delta || "", usage, ...extras }
         else if (delta) yield { content: delta, ...extras }
         else if (promptProgress) yield { content: "", ...extras }
-        else if (reasoning || finishReason) yield { content: "", ...extras }
+        else if (reasoning || finishReason || toolCallPreparations) yield { content: "", ...extras }
       }
       // A server that ends the stream without a finish reason still made its calls.
       const unfinished = toolCalls.take()

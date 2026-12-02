@@ -134,11 +134,14 @@ test("one live operation status renders prefill and all fallback operations", ()
   assert.match(status, /role="progressbar"/)
   assert.match(status, /backgroundColor: config\.fillColor/)
   assert.match(status, /opacity: config\.fillOpacity/)
+  assert.doesNotMatch(status, /progressPercentage\).*toFixed/)
 
   const styles = source("src/webview/styles/live-operation-status.module.css")
   assert.match(styles, /\.progressBar\s*\{[^}]*height: 18px;/)
   assert.match(styles, /\.progressFill\s*\{[^}]*transition: width 240ms ease-out;/)
   assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
+  assert.match(styles, /\.prefillIcon/)
+  assert.match(styles, /\.thinkingIcon/)
 })
 
 test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {
@@ -151,7 +154,7 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(loop, /chunk\.content && !chunk\.toolCalls\?\.length/)
 
   const status = source("src/common/inference-progress.ts")
-  assert.match(status, /Creating tool call: \$\{snapshot\.toolCallName\}/)
+  assert.match(status, /toolActivityDescription\(snapshot\.toolCallName/)
   assert.doesNotMatch(status, /name: "Tool call"/)
 
   const toolSteps = source("src/extension/chat/tool-steps.ts")
@@ -159,7 +162,7 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(toolSteps, /matching.*shift/)
 
   const details = source("src/webview/tool-steps.tsx")
-  assert.match(details, /Creating tool call: \$\{step\.preparation\.toolName\}/)
+  assert.match(details, /toolActivityDescription/)
   assert.match(details, /data-tool-status=\{step\.status\}/)
   assert.match(details, /data-tool-id=\{step\.id\}/)
 })
