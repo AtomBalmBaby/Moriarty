@@ -39,6 +39,10 @@ import {
   TWINNY_COMMAND_NAME
 } from "../../common/constants"
 import { logger } from "../../common/logger"
+import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { CompletedDelivery } from "../command/completion-delivery"
+import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import { ManagedExecutionEngine } from "../command/managed-execution"
 import { EditorVisibility, revealEditor, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
 import { type ChatEditMode, type ChatEditOutcome, preauthorizedNow } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
@@ -54,10 +58,6 @@ import { EditorDiagnostic, EditorLocation, EditorSink, FileOpsSink } from "../to
 import { claimWrites, coversWrites, type OperationAuthorization, type WriteOperation, type WriteRequest } from "../tools/operation-authorization"
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
-import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
-import { ManagedExecutionEngine } from "../command/managed-execution"
-import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
-import type { CompletedDelivery } from "../command/completion-delivery"
 
 import { changesBetween, MAX_COMMAND_CHANGES, snapshotTree, TreeChange, TreeSnapshot } from "./command-snapshot"
 import { forbiddenDeleteReason } from "./execution-reconciliation"

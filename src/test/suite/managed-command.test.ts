@@ -14,7 +14,7 @@ import { CommandEvidenceAdapter } from "../../extension/command/evidence-adapter
 import { memoryEvidenceWriter } from "../../extension/command/evidence-writer"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { GenerationTracker } from "../../extension/generations"
-import { providerRegistry, type ChatRequest, type InferenceProvider } from "../../extension/inference"
+import { type ChatRequest, type InferenceProvider,providerRegistry } from "../../extension/inference"
 import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { PROJECT_FINGERPRINT, TodoRepository } from "../../extension/todos/repository"
 import { SqliteFile } from "../../extension/todos/sqlite"

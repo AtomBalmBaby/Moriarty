@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { logger } from "../../common/logger"
 import type { ResultGap, ToolResultIntegrity } from "../../common/types"
 
+import { CurrentEvidenceResolver } from "./current-resolution"
 import { DependencyIndex } from "./dependency-index"
 import {
   displayArguments,
@@ -1175,19 +1176,66 @@ export class TodoRepository {
   }
 
   evidenceAccess(request: ProjectEvidenceRequest): Promise<EvidenceAccess> {
-    return this.sqlite.read((database) => {
-      const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
-      if (!project) throw new Error("the project database holds no project for this fingerprint, so no evidence can be read from it")
-      const namedRoots = this.rootsOf().map((root) => toPosixPath(root))
-      const roots = this.sourceRoots!
-      const scope: EvidenceAccessScope = {
-        projectId: project.id,
-        ...(this.hostKey === "" ? {} : { hostKey: this.hostKey }),
-        roots,
-        authorized: (root) => root.kind === "home" || namedRoots.includes(root.locator)
-      }
-      return new ProjectEvidenceAccess(this.sqlite, scope, this.policySource!, this.homePath, { boundary: this.boundary })
-    })
+    return this.accessScope(request).then((scope) => new ProjectEvidenceAccess(this.sqlite, scope, this.policySource!, this.homePath, { boundary: this.boundary }))
+  }
+
+  /** The scope a read is decided in, before any content is touched. It grants nothing by itself. */
+  private async accessScope(request: ProjectEvidenceRequest): Promise<EvidenceAccessScope> {
+    const project = await this.sqlite.read((database) => rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0])
+    if (!project) throw new Error("the project database holds no project for this fingerprint, so no evidence can be read from it")
+    const namedRoots = this.rootsOf().map((root) => toPosixPath(root))
+    return {
+      projectId: project.id,
+      ...(this.hostKey === "" ? {} : { hostKey: this.hostKey }),
+      roots: this.sourceRoots!,
+      authorized: (root) => root.kind === "home" || namedRoots.includes(root.locator)
+    }
+  }
+
+  /**
+   * Stage 5's explicit stale-to-current lookup (§4.4), reading through the same access service, boundary and
+   * index this repository owns. A lookup grants nothing: the scope is decided before any content is read, a
+   * record held by another project is refused without naming what it holds, and nothing outside the roots this
+   * caller may read is named. The one read it performs is recorded as an observation with provenance to the
+   * record the caller named, and the lookup itself is recorded as one access event - never as a copy of the
+   * bytes it read, and never as evidence of evidence.
+   */
+  currentResolution(request: TodoWriteRequest, host: { refused?: (canonicalPath: string) => string | undefined } = {}): Promise<CurrentEvidenceResolver> {
+    return this.accessScope(request).then((scope) => new CurrentEvidenceResolver({
+      scope,
+      access: new ProjectEvidenceAccess(this.sqlite, scope, this.policySource!, this.homePath, { boundary: this.boundary }),
+      boundary: this.boundary!,
+      index: this.recordedIndex!,
+      store: (input, supersedesObservationId) => this.recordToolObservation(request, input).then(async (recorded) => {
+        // The provenance link is recorded only for the relationship this lookup established.
+        await this.sqlite.read(() => this.dependencyIndex().recordEdge({ derivedObservationId: recorded.id, sourceObservationId: supersedesObservationId, kind: "supersedes" }, now()))
+        return recorded
+      }),
+      event: (arguments_, outcome, observationId) => this.recordLookupEvent(scope, observationId, "resolve_current", arguments_, outcome),
+      refused: host.refused,
+      projectOf: (identity) => this.projectOfRecord(identity)
+    }))
+  }
+
+  /**
+   * One access event for a lookup: what it asked for and what it answered, with no copy of the bytes.
+   * An event attaches to a record that exists. An identity that names no observation row - a request id,
+   * or an unknown one - is reported in the answer and is not stored as an event for a record that is not there.
+   */
+  private async recordLookupEvent(scope: EvidenceAccessScope, identity: string, operation: string, arguments_: Record<string, unknown>, outcome: string): Promise<void> {
+    const row = await this.sqlite.read((database) => rows<{ id: string }>(database,
+      "SELECT id FROM todo_tool_observations WHERE id = ? OR request_id = ?", [identity, identity])[0])
+    if (row === undefined) return
+    await this.sqlite.write((database) => execute(database,
+      "INSERT INTO evidence_access_events(id, project_id, observation_id, operation, arguments_json, outcome, execution_id, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+      [randomUUID(), scope.projectId, row.id, operation, JSON.stringify(arguments_), outcome, now()]))
+  }
+
+  /** Which project holds a record. Read to decide refusal only: it names nothing the caller may not read. */
+  private async projectOfRecord(identity: string): Promise<string | undefined> {
+    const holder = await this.sqlite.read((database) => rows<{ project_id: string }>(database,
+      "SELECT project_id FROM todo_tool_observations WHERE id = ? OR request_id = ?", [identity, identity])[0])
+    return holder?.project_id
   }
 
   /**

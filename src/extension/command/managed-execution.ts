@@ -15,10 +15,10 @@ import type {
   OutputChunk,
   SessionId} from "../../common/managed-command-contract"
 import type { ExecutionState, TerminationReason } from "../../common/types"
-import type { TransportCompletion } from "./transport-protocol"
 
 import { ExecutionRegistry } from "./execution-registry"
 import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manager"
+import type { TransportCompletion } from "./transport-protocol"
 
 export interface ManagedExecutionOptions {
   config: ManagedCommandConfig

@@ -12,8 +12,9 @@
  * through the evidence adapter. Detection uses a small shell tokenizer rather than substring matching: a
  * pattern is only reported when the parsed structure says so.
  */
-import type { CommandPolicyDecision, ExecutionId, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope, NativeToolPreference } from "../../common/managed-command-contract"
 import { posix as pathPosix } from "node:path"
+
+import type { CommandPolicyDecision, ExecutionId, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope, NativeToolPreference } from "../../common/managed-command-contract"
 
 /** What the policy recognized, as a name and what it was seen on. */
 export interface PolicyPattern {

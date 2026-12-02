@@ -9,10 +9,10 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
+import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity } from "../../common/types"
-import type { AuthorizationSnapshot, EngineExecutionRecord, ManagedCommandConfig, ManagedCommandScope, SessionId, ExecutionId, InvocationId, BatchId } from "../../common/managed-command-contract"
-import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { BatchCoordinator } from "../command/batch-coordinator"
+import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"

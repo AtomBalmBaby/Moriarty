@@ -8040,3 +8040,48 @@ test("the lookup reports the class the boundary decided and writes a stale notic
     removeAll(state.directory, root)
   }
 })
+
+/* Stage 5, through the production Feedback path: a stale projection names only what was observed, and a current fingerprint comes only from an explicit authorized lookup. */
+
+test("the invalidation projection carries only the hash as it was observed, while the current version comes only from an explicit authorized resolution", async () => {
+  const root = sourceWorkspace()
+  const state = await fixture(acceptedFactPlan, false, EVIDENCE_REQUEST, () => [root], {
+    readText: async (canonical: string) => {
+      const absolute = path.join(root, canonical)
+      return fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : undefined
+    }
+  })
+  try {
+    const { observation } = await establishFact(state, root, { count: 0 })
+    const observed = (await state.repository.listAcceptedEvidence(state.scope, { symbol: "read_file", path: READ_FILE_SOURCE }))[0].sourceHash
+    const changed = `${realWorkspaceSource}// changed after the fact was accepted\n`
+    fs.writeFileSync(path.join(root, READ_FILE_SOURCE), changed)
+    const currentHash = await fingerprintContent(changed)
+
+    const locate = itemTitled(state, "locate").id
+    await setStatus(state.repository, state.scope, locate, "in_progress", "reopen-locate-stage5")
+    const projected = await lookupEvidence(state, { symbol: "read_file", path: READ_FILE_SOURCE }, boundaryOf(state))
+    const reported = projected.body!.facts[0] as { reference?: { class?: string }; notice?: Record<string, unknown> }
+    assert.equal(reported.reference?.class, "stale", "the fact is stale for the plan task that depends on it")
+    assert.deepEqual({ ...(reported.notice ?? {}) }, { observationId: observation.id, originalHash: observed, reason: "source_modified" }, `DIAG ${JSON.stringify(projected.body)}`)
+    assert.ok(!JSON.stringify(projected.body).includes(currentHash), `the projection carries no current hash: ${JSON.stringify(projected.body)}`)
+
+    // Only an explicit, authorized lookup on this project can name the version that is there now.
+    const resolver = await state.repository.currentResolution(state.scope)
+    const resolution = await resolver.resolve({ observationId: observation.id })
+    if (resolution.state !== "current") throw new Error(`the fact is stale for the plan, so an explicit authorized lookup should have read the version that is there now: ${JSON.stringify(resolution)}`)
+    assert.equal(resolution.contentHash, currentHash, "the fingerprint the boundary read now, not the one the fact recorded")
+    assert.equal(resolution.answeredFrom, "explicit_read_at_lookup_time", "no stored observation covered this content, so this lookup made the one read it stored")
+
+    // The historical record is untouched: the accepted fact still carries the hash as it was observed.
+    const after = (await state.repository.listAcceptedEvidence(state.scope, { symbol: "read_file", path: READ_FILE_SOURCE }))[0]
+    assert.equal(after.sourceHash, observed, "the resolution did not rewrite the accepted fact")
+    const again = await lookupEvidence(state, { symbol: "read_file", path: READ_FILE_SOURCE }, boundaryOf(state))
+    assert.ok(!JSON.stringify(again.body).includes(currentHash), "and the projection still names only what was observed")
+
+    const events = withSqlite(state.databasePath, (database) => Number((database.prepare("SELECT COUNT(*) AS n FROM evidence_access_events WHERE operation = 'resolve_current'").get() as { n: number }).n))
+    assert.equal(events, 1, "the lookup is recorded as one access event with its arguments and outcome")
+  } finally {
+    removeAll(root, state.directory)
+  }
+})

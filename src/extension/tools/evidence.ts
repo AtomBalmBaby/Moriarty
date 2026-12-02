@@ -12,9 +12,12 @@
  * current one (Rule 3).
  *
  * This file owns Stage 3's envelope shape. It changes no frozen contract: §4.2 fields keep their meaning,
- * and §4.3 stays the service this tool only calls.
+ * and §4.3 stays the service this tool only calls. Stage 5 adds the explicit stale-to-current lookup on top of
+ * the same envelope rules: it is read-only, it answers through the resolver, and it grants nothing.
  */
 import type { ResultStream } from "../../common/types"
+import type { CurrentEvidenceResolver, ResolveCurrentRequest, ResolvedLookup } from "../todos/current-resolution"
+import { MAX_AMBIGUOUS_CANDIDATES } from "../todos/current-resolution"
 import type { ByteRange, EvidenceAccess, EvidenceFilter, RetrievalState, RetrievedSpan, SearchPage, SpanCoverage } from "../todos/types"
 
 import { argumentFailure, type ArgumentReader, argumentReader, describeValue, ToolArgumentError } from "./arguments"
@@ -23,6 +26,9 @@ import type { Tool, ToolResult, WorkspaceTools } from "./workspace"
 
 /** The tool's name. It is only ever recommended when it is registered, so a message cannot invent it. */
 export const QUERY_EVIDENCE_TOOL = "query_evidence"
+
+/** Stage 5's explicit lookup. It is advertised only when a resolver is registered with it. */
+export const RESOLVE_CURRENT_TOOL = "resolve_current_evidence"
 
 /** §4.7: a complete, unexceptional short result stays plain text. Past the presentation budget the delivery has to be stated. */
 const PLAIN_RESULT_CHARS = 1200
@@ -333,22 +339,104 @@ const isoArgument = (a: ArgumentReader, name: string): string | undefined => {
   return value
 }
 
-/** Stage 3's one read-only tool, and nothing else: the tool list stays what the model may actually call. */
-export const evidenceTools = (access: EvidenceAccess): Tool[] => [queryEvidence(access)]
+/** A line number as this tool declares it: whole, from 1. */
+const lineNumber = (a: ArgumentReader, name: string): number | undefined => {
+  const value = a.number(name)
+  if (value === undefined) return undefined
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new ToolArgumentError(argumentFailure("invalid_range", `${RESOLVE_CURRENT_TOOL}: ${name} must be a whole line number from 1, got "${describeValue(value)}".`, {
+      required_argument: name,
+      recovery: `Send ${name} as a whole line number from 1, or leave it out.`
+    }))
+  }
+  return value
+}
+
+/** A resolution is status-bearing, so the envelope carries it; a state has no default and is never dropped (Rule 4). */
+const resolutionResult = (answer: ResolvedLookup): ToolResult => {
+  const value = sparse({
+    state: answer.state,
+    observation_id: "observationId" in answer ? answer.observationId : undefined,
+    previous_observation_id: "previousObservationId" in answer ? answer.previousObservationId : undefined,
+    content_hash: "contentHash" in answer ? answer.contentHash : undefined,
+    path: "path" in answer ? answer.path : undefined,
+    content_ref: "contentRef" in answer ? answer.contentRef : undefined,
+    link: "link" in answer ? answer.link : undefined,
+    candidates: "candidates" in answer ? answer.candidates : undefined,
+    reason: "reason" in answer ? answer.reason : undefined,
+    suggested_operation: "suggestedOperation" in answer ? answer.suggestedOperation : undefined,
+    answered_from: answer.answeredFrom,
+    verified_against: answer.verifiedAgainst,
+    range: answer.range === undefined ? undefined : sparse({ from_line: answer.range.fromLine, to_line: answer.range.toLine, text: answer.range.text, state: answer.range.state })
+  })
+  const listed = "candidates" in answer ? answer.candidates : undefined
+  // A bound is reported as a bound: this response never claims it saw the whole set.
+  const bounded = listed !== undefined && listed.length >= MAX_AMBIGUOUS_CANDIDATES ? ` · candidates bounded at ${MAX_AMBIGUOUS_CANDIDATES}, not the whole set` : ""
+  const id = "observationId" in answer ? answer.observationId : "previousObservationId" in answer ? answer.previousObservationId : undefined
+  const where = answer.verifiedAgainst === undefined ? "" : ` · verified against the ${answer.verifiedAgainst}`
+  return {
+    output: JSON.stringify(value),
+    summary: `${RESOLVE_CURRENT_TOOL} · ${answer.state}${answer.answeredFrom === undefined ? "" : ` · answered from ${answer.answeredFrom}`}${where}${bounded}`,
+    observationId: id
+  }
+}
+
+/** Stage 5's explicit lookup, registered only when a resolver is given: an unregistered tool is never advertised. */
+const resolveCurrentEvidence = (resolve: CurrentEvidenceResolver): Tool => ({
+  name: RESOLVE_CURRENT_TOOL,
+  readOnly: true,
+  description: "Resolve one recorded observation, or a fingerprint with enough scope to name which record it was, to the source version verified at lookup time. It answers only on an explicit request, and it grants nothing.",
+  guidance: `Send ${RESOLVE_CURRENT_TOOL} with observation_id — a UUID, never a permission — or with content_hash plus path or root when identity cannot be established from content alone. A current fingerprint is reported only for a source this stage verified now; an invalidation notice keeps naming the hash as it was observed. What is answered here satisfies no write check: a lookup grants nothing, widens no access and names no candidate outside the scope this project was given. Nothing is rerun; a stored run or test stays history and gets a suggested new authorized call instead. A bounded current range asked for in the same call comes back with the answer, served from what the store holds.`,
+  parameters: [
+    { name: "observation_id", description: "The UUID of the recorded observation to resolve.", optional: true, type: "string" },
+    { name: "content_hash", description: "The fingerprint as it was observed, only with enough scope to disambiguate which record.", optional: true, type: "string" },
+    { name: "path", description: "The source path that disambiguates a hash inside this project's scope.", optional: true, type: "string" },
+    { name: "root", description: "The resource root that disambiguates a hash.", optional: true, type: "string" },
+    { name: "start_line", description: "First line of the current range to return with the answer, from 1.", optional: true, type: "integer" },
+    { name: "end_line", description: "Last line of that range, inclusive.", optional: true, type: "integer" }
+  ],
+  async run(raw) {
+    const a = argumentReader(RESOLVE_CURRENT_TOOL, raw)
+    const observationId = a.text("observation_id")?.trim()
+    const contentHash = a.text("content_hash")?.trim()
+    if (!observationId && !contentHash) {
+      throw new ToolArgumentError(argumentFailure("missing_argument", `${RESOLVE_CURRENT_TOOL} needs observation_id, or content_hash with path or root enough to name which record.`, {
+        required_argument: "observation_id",
+        recovery: `Send observation_id, or ${RESOLVE_CURRENT_TOOL} with content_hash plus path.`
+      }))
+    }
+    const first = lineNumber(a, "start_line")
+    const last = lineNumber(a, "end_line")
+    const request: ResolveCurrentRequest = {
+      ...(observationId === undefined || observationId === "" ? {} : { observationId }),
+      ...(contentHash === undefined || contentHash === "" ? {} : { contentHash }),
+      ...(a.text("path")?.trim() === undefined ? {} : { path: a.text("path") as string }),
+      ...(a.text("root")?.trim() === undefined ? {} : { root: a.text("root") as string }),
+      ...(first === undefined ? {} : { startLine: first }),
+      ...(last === undefined ? {} : { endLine: last })
+    }
+    return resolutionResult(await resolve.resolve(request))
+  }
+})
+
+/** Stage 3's retrieval tool, plus Stage 5's lookup when a resolver is registered with it. */
+export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver): Tool[] =>
+  current === undefined ? [queryEvidence(access)] : [queryEvidence(access), resolveCurrentEvidence(current)]
 
 /**
  * Adds the tool to a set that is assembled elsewhere, without changing how its existing tools dispatch. A
- * call that is not this tool goes to the set's own run, so nothing about an existing tool changes.
+ * call that is not one of these goes to the set's own run, so nothing about an existing tool changes.
  */
-export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess): WorkspaceTools => {
-  const tool = queryEvidence(access)
-  if (tools.tools.some((candidate) => candidate.name === tool.name)) return tools
+export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess, current?: CurrentEvidenceResolver): WorkspaceTools => {
+  const added = evidenceTools(access, current).filter((tool) => !tools.tools.some((candidate) => candidate.name === tool.name))
+  if (added.length === 0) return tools
   const run = tools.run
   return {
     ...tools,
-    tools: [...tools.tools, tool],
+    tools: [...tools.tools, ...added],
     async run(call, context) {
-      if (call.name === tool.name) return tool.run(call.args, context)
+      const tool = added.find((candidate) => candidate.name === call.name)
+      if (tool !== undefined) return tool.run(call.args, context)
       return run(call, context)
     }
   }
