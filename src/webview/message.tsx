@@ -21,6 +21,7 @@ import {
 
 import { useSuggestion } from "./hooks/useSuggestion"
 import CodeBlock from "./code-block"
+import { useCollapseHeaderAnchor } from "./collapse-anchor"
 import { CopyButton } from "./copy-button"
 import { createCustomImageExtension } from "./image-extension"
 import { MentionExtension } from "./mention-extention"
@@ -115,7 +116,9 @@ const ThinkingSection = React.memo(
     const [isCollapsed, setIsCollapsed] = React.useState(initialCollapsed)
     const prevThinkingRef = useRef(thinking)
     const isStreamingRef = useRef(false)
+    const headerRef = useRef<HTMLDivElement>(null)
     const reasoningScroll = useReasoningScroll(thinking, !isCollapsed)
+    useCollapseHeaderAnchor(headerRef, !isCollapsed)
 
     useEffect(() => {
       // If thinking content changed and is longer, we're streaming
@@ -137,7 +140,7 @@ const ThinkingSection = React.memo(
 
     return (
       <div className={styles.thinkingSection} data-action-row="reasoning">
-        <div className={styles.thinkingHeader} onClick={handleToggle}>
+        <div ref={headerRef} className={styles.thinkingHeader} onClick={handleToggle}>
           <span>{t("thinking")}</span>
           <div className={styles.thinkingActions}>
             <CopyButton

@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import cx from "classnames"
 
@@ -6,6 +6,7 @@ import { EVENT_NAME } from "../common/constants"
 import { toolActivityDescription } from "../common/tool-activity"
 import { ToolStepView } from "../common/types"
 
+import { useCollapseHeaderAnchor } from "./collapse-anchor"
 import { CopyButton } from "./copy-button"
 import { emit } from "./messaging"
 import { Code, ToolOutput,toolStepCompleteCopyText } from "./tool-output"
@@ -57,6 +58,8 @@ const Step = ({ step }: { step: ToolStepView }) => {
   const { t } = useTranslation()
   const waiting = step.status === "waiting"
   const [open, setOpen] = useState(false)
+  const headerRef = useRef<HTMLDivElement>(null)
+  useCollapseHeaderAnchor(headerRef, open)
   const inspectable = !!step.output || !!Object.keys(step.args ?? {}).length
   // A command's output shows as it prints, without a click, until it ends.
   const live = step.status === "running" && step.name === "run_command" && !!step.output?.trim()
@@ -81,7 +84,7 @@ const Step = ({ step }: { step: ToolStepView }) => {
       data-tool-id={step.id}
       data-tool-status={step.status}
     >
-      <div className={styles.head}>
+      <div ref={headerRef} className={styles.head}>
         <button
           type="button"
           className={styles.row}

@@ -69,6 +69,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     if (!stateRef.current.following) return
     const scrollerElement = scrollerRef.current
     if (!scrollerElement) return
+    if (scrollerElement.dataset.collapseAnchoring === "true") return
 
     const scrollerRect = scrollerElement.getBoundingClientRect()
     const scrollTopBefore = scrollerElement.scrollTop

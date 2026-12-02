@@ -5,6 +5,7 @@ import { EVENT_NAME } from "../common/constants"
 import { formatDuration } from "../common/time"
 import type { ReasoningRoundView } from "../common/types"
 
+import { useCollapseHeaderAnchor } from "./collapse-anchor"
 import { CopyButton } from "./copy-button"
 import { bridge, useServerEvent } from "./messaging"
 import type { ReasoningView } from "./reasoning-rounds"
@@ -75,6 +76,8 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
   const [choice, setChoice] = useState<boolean | undefined>(() => choices.get(round.id))
   // Streaming opens the round; finishing collapses it unless the reader chose otherwise.
   const open = choice ?? active
+  const headerRef = useRef<HTMLDivElement>(null)
+  useCollapseHeaderAnchor(headerRef, open)
   const reasoningScroll = useReasoningScroll(round.text, open)
 
   const toggle = () => {
@@ -99,6 +102,7 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
       data-reasoning-state={active ? "active" : round.complete ? "complete" : interrupted ?? "stopped"}
     >
       <div
+        ref={headerRef}
         className={styles.thinkingHeader}
         role="button"
         tabIndex={0}

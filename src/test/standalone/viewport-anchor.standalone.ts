@@ -6,6 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 
+import { collapseAnchorAdjustment, useCollapseHeaderAnchor } from "../../webview/collapse-anchor"
 import { useViewportAnchor } from "../../webview/hooks/useViewportAnchor"
 import {
   advanceToLive,
@@ -47,6 +48,113 @@ test("anchor spacer fills the space below a short response and vanishes once it 
   assert.equal(anchorSpacer(600, 600), 0)
   assert.equal(anchorSpacer(600, 900), 0)
   assert.equal(anchorSpacer(600.7, 150), 450)
+})
+
+test("panel collapse compensation preserves the header geometry without a downward scroll", () => {
+  assert.equal(collapseAnchorAdjustment(500, 480), -20)
+  assert.equal(collapseAnchorAdjustment(500, 520), 20)
+  assert.equal(collapseAnchorAdjustment(500, 500), 0)
+})
+
+test("automatic panel collapse restores the header position before the browser paint", async () => {
+  const dom = new JSDOM("<!doctype html><html><body><div id=\"root\"></div></body></html>", {
+    pretendToBeVisual: true
+  })
+  const { window } = dom
+  class Observer {
+    observe(): void {}
+    disconnect(): void {}
+  }
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    ResizeObserver: globalThis.ResizeObserver,
+    MutationObserver: globalThis.MutationObserver,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
+  }
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    ResizeObserver: Observer,
+    MutationObserver: Observer,
+    requestAnimationFrame: (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => window.clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true
+  })
+
+  try {
+    const Harness = () => {
+      const [open, setOpen] = React.useState(true)
+      const headerRef = React.useRef<HTMLDivElement | null>(null)
+      useCollapseHeaderAnchor(headerRef, open)
+      return React.createElement(
+        "div",
+        { "data-testid": "virtuoso-scroller", "data-scroll-top": "0" },
+        React.createElement("button", {
+          "data-testid": "collapse-toggle",
+          onClick: () => setOpen(false)
+        }, "Collapse"),
+        React.createElement(
+          "div",
+          {
+            ref: (element: HTMLDivElement | null) => {
+              headerRef.current = element
+              if (element) {
+                element.getBoundingClientRect = () => {
+                  const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
+                  const scrollTop = scroller?.scrollTop ?? 0
+                  return {
+                    top: 500 - scrollTop,
+                    bottom: 512 - scrollTop,
+                    left: 0, right: 800, width: 800, height: 12, x: 0, y: 500 - scrollTop,
+                    toJSON: () => ({})
+                  }
+                }
+              }
+            },
+            "data-testid": "collapse-header"
+          },
+          "Thought"
+        ),
+        open ? React.createElement("div", { "data-testid": "collapse-body" }, "Reasoning body") : null
+      )
+    }
+    const root = createRoot(window.document.getElementById("root")!)
+    await act(async () => root.render(React.createElement(Harness)))
+    const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")!
+    const header = window.document.querySelector<HTMLElement>("[data-testid=\"collapse-header\"]")!
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 0 })
+    scroller.getBoundingClientRect = () => ({
+      top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0,
+      toJSON: () => ({})
+    })
+    await act(async () => {
+      const toggle = window.document.querySelector<HTMLButtonElement>("[data-testid=\"collapse-toggle\"]")!
+      toggle.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+      scroller.scrollTop = 20
+      await new Promise((resolve) => window.setTimeout(resolve, 40))
+    })
+    const headerTopAfter = header.getBoundingClientRect().top
+    assert.equal(headerTopAfter, 500, `header top; scroll=${scroller.scrollTop}`)
+    assert.equal(scroller.scrollTop, 0, `scroll position; header=${headerTopAfter}`)
+    await act(async () => root.unmount())
+  } finally {
+    dom.window.close()
+    Object.assign(globalThis, {
+      window: previous.window,
+      document: previous.document,
+      HTMLElement: previous.HTMLElement,
+      ResizeObserver: previous.ResizeObserver,
+      MutationObserver: previous.MutationObserver,
+      requestAnimationFrame: previous.requestAnimationFrame,
+      cancelAnimationFrame: previous.cancelAnimationFrame,
+      IS_REACT_ACT_ENVIRONMENT: previous.IS_REACT_ACT_ENVIRONMENT
+    })
+  }
 })
 
 test("following chases only overflowing growth", () => {
@@ -109,6 +217,7 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
   assert.match(hook, /align: "start"/)
   assert.match(hook, /align: "end"/)
   assert.match(hook, /data-live-operation-id/)
+  assert.match(hook, /collapseAnchoring/)
   assert.match(hook, /behavior: "auto"/)
   assert.match(hook, /top: Infinity/)
   assert.match(hook, /liveRect\.bottom/)
