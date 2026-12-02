@@ -17,6 +17,24 @@ packages/**
 target
 .vscode-test.json
 twinny/**
+test-results/**
+benchmark-results/**
+.maxential/**
+*.log
+*.tap
+**/*.fixture
+**/*.fixture.*
+**/fixtures/**
+**/__fixtures__/**
+bug-report.md
+COPILOT_HAIKU_TASK.md
+Copilot_Twinny_Custom_Agents_Prompt.md
+CUSTOM_AGENT_PROFILES.md
+INTENT.md
+MCP_STREAMABLE_HTTP.md
+MORIARTY_TODO_FEEDBACK_ARCHITECTURE_NATIVE_SQLITE.md
+TWINNY_EVIDENCE_MANIFESTO.md
+Twinny_Custom_Agents_Spec.md
 
 # Never in the extension: local state, editor-side tooling, compiled tests, packages.
 .claude/**
