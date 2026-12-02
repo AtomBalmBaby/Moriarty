@@ -280,16 +280,15 @@ test("live reasoning and tool activity rows use compact vertical spacing", () =>
   assert.doesNotMatch(toolSource, /codicon-chevron-up/)
 })
 
-test("agent glyph precedence keeps blocked and failed states visible and celebrates only when idle", () => {
-  const idle = { enabled: true, toolsRunning: false, toolsWaiting: false, toolFailed: false, feedbackPlanning: false, feedbackFailed: false, todoBlocked: false, generating: false }
+test("agent glyph precedence keeps blocked states visible and celebrates only when idle", () => {
+  const idle = { enabled: true, toolsRunning: false, toolsWaiting: false, toolFailed: false, todoBlocked: false, generating: false }
   assert.equal(agentGlyphState(idle), "ready")
   assert.equal(agentGlyphState({ ...idle, enabled: false, toolFailed: true }), "off")
   assert.equal(agentGlyphState({ ...idle, generating: true, todoBlocked: true, toolsRunning: true }), "blocked")
-  assert.equal(agentGlyphState({ ...idle, feedbackFailed: true, feedbackPlanning: true }), "blocked")
+  assert.equal(agentGlyphState({ ...idle, todoBlocked: true }), "blocked")
   assert.equal(agentGlyphState({ ...idle, toolFailed: true, generating: true }), "blocked")
   assert.equal(agentGlyphState({ ...idle, toolsWaiting: true, toolsRunning: true }), "waiting")
-  assert.equal(agentGlyphState({ ...idle, toolsRunning: true, feedbackPlanning: true, generating: true }), "tools")
-  assert.equal(agentGlyphState({ ...idle, feedbackPlanning: true, generating: true }), "verifying")
+  assert.equal(agentGlyphState({ ...idle, toolsRunning: true, generating: true }), "tools")
   assert.equal(agentGlyphState({ ...idle, generating: true }), "thinking")
   assert.equal(agentGlyphState({ ...idle, celebration: "complete" }), "complete")
   assert.equal(agentGlyphState({ ...idle, celebration: "milestone", generating: true }), "thinking")

@@ -31,7 +31,6 @@ import {
   MentionType,
   PrefillProgressConfig,
   ReplyChangesView,
-  TodoFeedbackStatus,
   TodoListSnapshot,
   ToolStepView,
   TwinnyProvider} from "../common/types"
@@ -507,7 +506,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   const [continuation, setContinuation] = useState(0)
   const [todoSnapshot, setTodoSnapshot] = useState<TodoListSnapshot>()
-  const [feedbackState, setFeedbackState] = useState<TodoFeedbackStatus>()
   const [celebration, setCelebration] = useState<"milestone" | "complete">()
   const celebrationTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const progressRef = useRef<Pick<TodoListSnapshot, "id" | "conversationId" | "revision"> & { verified: number }>()
@@ -549,10 +547,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
   }, [conversation?.id])
 
   useServerEvent(TODO_EVENT_NAME.changed, acceptTodoSnapshot)
-
-  useServerEvent(TODO_EVENT_NAME.feedbackStatus, (next) => {
-    if (next.conversationId === conversationIdRef.current) setFeedbackState(next)
-  })
 
   const handleAddMessage = (added: ChatCompletionMessage | undefined) => {
     // A reply message does not end the operation; the host's terminal event does.
@@ -1749,8 +1743,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
   )
 
   const currentTodo = todoSnapshot?.conversationId === conversation?.id ? todoSnapshot : undefined
-  const currentFeedback = feedbackState?.conversationId === conversation?.id ? feedbackState : undefined
-  const feedbackPlanning = currentFeedback?.state === "planning" || currentFeedback?.state === "retrying"
   const activeTask = currentTodo?.items.find((item) => item.status === "in_progress")?.title
   const verifiedDone = currentTodo?.items.filter((item) => item.status === "completed").length ?? 0
   const verifiedTotal = currentTodo?.items.length ?? 0
@@ -1760,8 +1752,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
     toolsRunning: toolSteps.some((step) => step.status === "running"),
     toolsWaiting: toolSteps.some((step) => step.status === "waiting"),
     toolFailed: isLoading && lastToolStep?.status === "failed",
-    feedbackPlanning,
-    feedbackFailed: currentFeedback?.state === "failed",
     todoBlocked: !!currentTodo?.items.some((item) => item.status === "blocked"),
     generating: isLoading,
     celebration
@@ -1774,7 +1764,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
     continuation,
     activeTask,
     inference: inferenceProgress,
-    feedbackPlanning,
     status: AGENT_GLYPHS[glyphState],
     verified: { done: verifiedDone, total: verifiedTotal }
   }

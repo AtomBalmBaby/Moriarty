@@ -923,24 +923,6 @@
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Chat Base Instructions is set to Custom Markdown File."
         },
-        "twinny.feedback.enabled": {
-          "order": 20,
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Enable **Feedback**: Twinny plans TODOs from your agent requests, tracks task progress and tool evidence, independently evaluates completed work and reconciles what remains. Works with ordinary and compiled prompts alike and never depends on the Prompt Compiler. Replaces `#twinny.chatToolsFeedbackEvaluatorEnabled#`."
-        },
-        "twinny.feedback.provider": {
-          "order": 20,
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Provider used by Feedback for TODO planning and evaluation, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for **Feedback** in the providers panel. An unknown provider is reported as an error; Twinny never switches to another provider on its own."
-        },
-        "twinny.feedback.model": {
-          "order": 20,
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Model used by Feedback. Leave empty to use the model configured on the Feedback provider."
-        },
         "twinny.promptCompiler.enabled": {
           "order": 20,
           "type": "boolean",
@@ -951,7 +933,7 @@
           "order": 20,
           "type": "string",
           "default": "",
-          "markdownDescription": "Provider used by the Prompt Compiler, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for **Feedback** in the providers panel. Compiler failures never affect Feedback or TODOs."
+          "markdownDescription": "Provider used by the Prompt Compiler, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for Prompt Compiler. Compiler failures never affect TODOs."
         },
         "twinny.promptCompiler.model": {
           "order": 20,
@@ -991,11 +973,6 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Prompt Compiler base instructions are set to `custom`."
-        },
-        "twinny.chatToolsFeedbackEvaluatorEnabled": {
-          "type": "boolean",
-          "default": true,
-          "markdownDeprecationMessage": "Replaced by `#twinny.feedback.enabled#`. An explicitly set value is still honoured until the new setting is set."
         },
         "twinny.chatToolsIntentCompilerEnabled": {
           "type": "boolean",
@@ -1039,7 +1016,7 @@
           "default": 12,
           "minimum": 1,
           "maximum": 20,
-          "markdownDescription": "Maximum Feedback reconciliation and automatic continuation turns for one agent task."
+          "markdownDescription": "Maximum automatic continuation turns for one agent task."
         },
         "twinny.chatToolsReconciliationMaxNoProgressTurns": {
           "order": 23,

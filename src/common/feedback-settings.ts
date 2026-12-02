@@ -86,8 +86,10 @@ const isBoolean = (value: unknown): value is boolean => typeof value === "boolea
 const isString = (value: unknown): value is string => typeof value === "string"
 const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
 
-export const isFeedbackEnabled = (config: ConfigurationReader): boolean =>
-  readCompatibleSetting(config, FEEDBACK_ENABLED_KEY, true, isBoolean)
+export const isFeedbackEnabled = (config: ConfigurationReader): boolean => {
+  void config
+  return false
+}
 
 /** A capability toggle only: it never makes the compiler run by itself. */
 export const isPromptCompilerEnabled = (config: ConfigurationReader): boolean =>

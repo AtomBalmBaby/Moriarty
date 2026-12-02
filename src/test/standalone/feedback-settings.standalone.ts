@@ -38,9 +38,9 @@ const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.js
 }
 const properties = manifest.contributes.configuration.properties
 
-test("new users get Feedback on and the Prompt Compiler off", () => {
+test("Feedback is removed and the Prompt Compiler stays off", () => {
   const empty = config({})
-  assert.equal(isFeedbackEnabled(empty), true)
+  assert.equal(isFeedbackEnabled(empty), false)
   assert.equal(isPromptCompilerEnabled(empty), false)
   assert.equal(promptCompilerMaxTurns(empty), 3)
 })
@@ -98,11 +98,8 @@ test("the full request trace is off unless twinny.toolTrace.fullRequests is set"
   assert.equal(isToolRequestTraceEnabled(config({ [TOOL_REQUEST_TRACE_KEY]: { globalValue: true } })), true)
 })
 
-test("Feedback and Prompt Compiler settings are contributed to the VS Code Settings UI", () => {
+test("Prompt Compiler settings are contributed and Feedback settings are removed", () => {
   const expected: Record<string, { type: string; default: unknown }> = {
-    "twinny.feedback.enabled": { type: "boolean", default: true },
-    "twinny.feedback.provider": { type: "string", default: "" },
-    "twinny.feedback.model": { type: "string", default: "" },
     "twinny.promptCompiler.enabled": { type: "boolean", default: false },
     "twinny.promptCompiler.provider": { type: "string", default: "" },
     "twinny.promptCompiler.model": { type: "string", default: "" },
@@ -129,6 +126,9 @@ test("Feedback and Prompt Compiler settings are contributed to the VS Code Setti
   assert.ok(properties["twinny.promptCompiler.baseInstructionsMode"])
   assert.ok(properties["twinny.promptCompiler.baseInstructionsFile"])
   assert.match(String(properties["twinny.promptCompiler.enabled"].markdownDescription ?? properties["twinny.promptCompiler.enabled"].description), /Click/)
+  assert.equal(properties["twinny.feedback.enabled"], undefined)
+  assert.equal(properties["twinny.feedback.provider"], undefined)
+  assert.equal(properties["twinny.feedback.model"], undefined)
 })
 
 test("legacy Intent settings stay registered only as deprecated", () => {

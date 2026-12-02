@@ -27,8 +27,6 @@ export interface TypingActivity {
   continuation: number
   /** The TODO item marked in progress, when there is one. */
   activeTask?: string
-  /** Feedback is planning the TODO list. */
-  feedbackPlanning: boolean
   /** The agent's state glyph and label, the same ones the agent picker shows. */
   status?: { glyph: string; label: string }
   /** TODO items verified complete, out of all items in the list. */
@@ -104,18 +102,6 @@ const operationOf = (
       }
     }
     return status
-  }
-  if (activity?.feedbackPlanning) {
-    return {
-      operationId: activity.operationId ?? "feedback-plan",
-      kind: "processing",
-      icon: "codicon-search",
-      name: "Feedback",
-      description: "Reviewing the plan",
-      ...(activity.startedAtMs !== undefined ? { startedAtMs: activity.startedAtMs } : {}),
-      ...(activity.endedAtMs !== undefined ? { endedAtMs: activity.endedAtMs } : {}),
-      ...(additionalStatus.length ? { additionalStatus } : {})
-    }
   }
   if (activity?.reasoning.activeId) {
     const activeRound = activity.reasoning.rounds.find((round) => round.id === activity.reasoning.activeId)

@@ -126,7 +126,7 @@ import { ChatContextBuilder } from "./context"
 import { ContextEntry, formatContextEntries } from "./context-files"
 import { DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
-import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, type FeedbackRetryOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
+import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
 import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
@@ -578,7 +578,6 @@ export class Chat extends Base {
       resolve: () => this.roleResolution("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny"))),
       repository: () => this._todoRepository,
       onSnapshot: (snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot),
-      onStatus: (status) => this._bridge.emit(TODO_EVENT_NAME.feedbackStatus, status),
       onFailure: (message) => this._bridge.emit(EVENT_NAME.twinnyNotification, message)
     })
     this._childReviewer = new ChildTodoReviewer({
@@ -1129,12 +1128,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return text || undefined
   }
 
-  /** Options for the native TODO tools: Feedback reviews child proposals only when Feedback is on. */
+  /** Options for the native TODO tools and evidence access. */
   private todoToolOptions(): TodoToolOptions {
     return {
-      review: isFeedbackEnabled(workspace.getConfiguration("twinny"))
-        ? (proposal, context, signal) => this._childReviewer.review(proposal, context, signal)
-        : undefined,
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
       executionId: this._activeExecution?.executionId
@@ -1155,7 +1151,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (!provider) return { error: `${role} provider "${selection.provider}" is not configured. Choose an existing provider ID or label, or clear the setting.` }
     } else {
       provider = this.getIntentProvider()
-      if (!provider) return { error: `${role} has no provider. Select a Feedback provider in Twinny's providers panel or set the ${role === "Feedback" ? "twinny.feedback.provider" : "twinny.promptCompiler.provider"} setting.` }
+      if (!provider) return { error: `${role} has no provider. Set the ${role === "Feedback" ? "provider" : "twinny.promptCompiler.provider"} setting.` }
     }
     return { provider: selection.model ? { ...provider, modelName: selection.model } : provider }
   }
@@ -1848,11 +1844,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   public async evaluateTodoTask(scope: TodoWriteRequest, itemId: string): Promise<TodoListSnapshot> {
     await this.reviewTodoTasks(scope, itemId)
     return this._todoRepository!.getList(scope)
-  }
-
-  /** Re-runs Feedback planning for the held message after a failure; the turn starts only once that plan is synchronized. */
-  public async retryFeedback(conversationId: string): Promise<FeedbackRetryOutcome> {
-    return this._feedbackGate.retry(conversationId)
   }
 
   /** Records the outgoing tool definitions as a trusted host observation, only when they change for the active TODO. */

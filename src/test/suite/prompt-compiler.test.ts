@@ -114,7 +114,6 @@ const SETTING_KEYS = [
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   "chatToolsIntentCompilerEnabled",
   "chatToolsIntentCompilerMode",
-  "chatToolsFeedbackEvaluatorEnabled",
   "chatBaseInstructionsMode",
   "chatBaseInstructionsFile"
 ]

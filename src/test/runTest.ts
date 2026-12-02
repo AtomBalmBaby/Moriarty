@@ -176,9 +176,7 @@ async function main() {
   }
 
   const settings = {
-    "twinny.feedback.enabled": false,
     "twinny.projectHome": projectHomeDir,
-    "twinny.chatToolsFeedbackEvaluatorEnabled": false,
     "twinny.chatToolsIntentCompilerEnabled": false,
     "twinny.promptCompiler.enabled": false,
     "twinny.agents.startupSelection": "off",
