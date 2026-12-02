@@ -51,12 +51,16 @@ export interface ToolErrorDetail {
   candidates?: string[]
   /** The smallest step that would make the same call work. */
   recovery?: string
+  /** Current authoritative text after a stale or mismatched source snapshot. */
+  current_text?: string
+  /** Number of source lines in the authoritative snapshot. */
+  total_lines?: number
 }
 
 export const argumentFailure = (
   code: ToolErrorCode,
   message: string,
-  extra: { required_argument?: string; candidates?: string[]; recovery?: string } = {}
+  extra: { required_argument?: string; candidates?: string[]; recovery?: string; current_text?: string; total_lines?: number } = {}
 ): ToolErrorDetail => ({ code, message, executed: false, ...extra })
 
 /** A tool's contract said one thing and the call brought another. */

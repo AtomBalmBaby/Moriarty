@@ -497,7 +497,7 @@ export class InlineEditService extends Base {
           sourceVersion: "changed",
           previousSourceVersion: "superseded",
           finalText: document.getText(),
-          totalLines: document.lineCount,
+          totalLines: linesOf(document.getText()).length,
           createStatus: "unresolved",
           operationId: invocationId
         }
@@ -518,7 +518,7 @@ export class InlineEditService extends Base {
           sourceVersion: "changed",
           previousSourceVersion: "superseded",
           finalText: document.getText(),
-          totalLines: document.lineCount,
+          totalLines: linesOf(document.getText()).length,
           createStatus: "unresolved",
           operationId: invocationId
         }
@@ -545,7 +545,7 @@ export class InlineEditService extends Base {
           sourceVersion: "changed",
           previousSourceVersion: "superseded",
           finalText: document.getText(),
-          totalLines: document.lineCount,
+          totalLines: linesOf(document.getText()).length,
           createStatus: "unresolved",
           operationId: invocationId
         }
@@ -566,7 +566,7 @@ export class InlineEditService extends Base {
           sourceVersion: "changed",
           previousSourceVersion: "superseded",
           finalText: document.getText(),
-          totalLines: document.lineCount,
+          totalLines: linesOf(document.getText()).length,
           createStatus: "unresolved",
           operationId: invocationId
         }

@@ -937,7 +937,7 @@ const lineEditErrorResult = (error: LineEditFailure): ToolResult => ({
 })
 
 const numberedRangeText = (path: string, text: string, range: RefreshedRange): string => {
-  const lines = text ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n") : []
+  const lines = linesOf(text)
   const start = Math.max(1, range.startLine)
   const end = Math.min(lines.length, range.endLine)
   if (!lines.length || end < start) return `${path}:${start}-${end}`
@@ -962,7 +962,9 @@ const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outco
   const error = {
     ...outcome.error,
     ...(outcome.finalText !== undefined ? { current_text: outcome.finalText } : {}),
-    ...(outcome.totalLines !== undefined ? { total_lines: outcome.totalLines } : {}),
+    ...((outcome.totalLines !== undefined || outcome.finalText !== undefined || outcome.error.current_text !== undefined)
+      ? { total_lines: outcome.totalLines ?? linesOf(outcome.finalText ?? outcome.error.current_text ?? "").length }
+      : {}),
     ...(refreshed.length ? { refreshed_ranges: refreshed } : {}),
     ...(mutationOccurred === undefined ? { mutation_occurred: undefined } : { mutation_occurred: mutationOccurred }),
     source_version: sourceVersion
@@ -1112,6 +1114,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       required_argument: source.detail.required_argument,
       candidates: source.detail.candidates,
       recovery: source.detail.recovery,
+      current_text: source.detail.current_text,
+      ...(source.detail.total_lines !== undefined ? { total_lines: source.detail.total_lines } : {}),
       ...(source.detail.code === "stale_hash" || source.detail.code === "hash_mismatch" ? { source_version: "unchanged", mutation_occurred: false } : {})
     }))
     const absolute = source.absolute

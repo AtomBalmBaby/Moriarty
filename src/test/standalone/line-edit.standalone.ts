@@ -5,6 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
 
+import { sourceLineCount, sourceLines } from "../../common/source-lines"
 import { parseReadFile } from "../../common/tool-output"
 import { resolveAgentToolSelection } from "../../extension/agents/tool-selection"
 import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
@@ -64,6 +65,63 @@ test("read_file hashes the entire authoritative dirty document, not its range or
   assert.ok(reread.output.includes(await contentHash(f.text())))
 })
 
+test("source line counting is shared across trailing newline, CRLF and empty snapshots", () => {
+  const cases: Array<[string, string[], number]> = [
+    ["", [], 0],
+    ["single", ["single"], 1],
+    ["a\n", ["a"], 1],
+    ["a\r\n", ["a"], 1],
+    ["a\n\n", ["a", ""], 2],
+    ["a\r\n\r\n", ["a", ""], 2],
+    ["a\r\nb\r\n", ["a", "b"], 2],
+    ["\n", [""], 1]
+  ]
+  for (const [text, lines, count] of cases) {
+    assert.deepEqual(sourceLines(text), lines)
+    assert.equal(sourceLineCount(text), count)
+  }
+})
+
+test("read_file and edit_lines address the same final reported line", async () => {
+  for (const [name, initial] of [
+    ["LF", "one\ntwo\n"],
+    ["CRLF", "one\r\ntwo\r\n"],
+    ["multiple trailing newlines", "one\ntwo\n\n"]
+  ] as Array<[string, string]>) {
+    const f = fixture(initial)
+    const total = sourceLineCount(initial)
+    const read = await f.tools.run({
+      name: "read_file",
+      args: { path: "panel.tsx", start_line: String(total), end_line: String(total) }
+    })
+    assert.equal(read.failed, undefined, `${name}: ${read.output}`)
+    assert.match(read.output, new RegExp(`total_lines: ${total}`))
+    const last = sourceLines(initial)[total - 1]
+    assert.equal(parseReadFile(read.output)?.code, last)
+    const result = await f.edit([{ operation: "replace", start_line: total, end_line: total, content: [name === "multiple trailing newlines" ? "TWO" : "TWO"] }])
+    assert.equal(result.failed, undefined, `${name}: ${result.output}`)
+    assert.equal(f.text(), name === "LF" ? "one\nTWO\n" : name === "CRLF" ? "one\r\nTWO\r\n" : "one\ntwo\nTWO\n")
+  }
+})
+
+test("invalid ranges and stale snapshots report the shared total line count", async () => {
+  const f = fixture("one\ntwo\n")
+  const read = await f.tools.run({ name: "read_file", args: { path: "panel.tsx" } })
+  assert.match(read.output, /total_lines: 2/)
+  const hash = await contentHash("one\ntwo\n")
+  const invalid = await f.edit([{ operation: "replace", start_line: 169, end_line: 510, content: ["bad"] }], hash)
+  assert.equal(invalid.failed, true)
+  const detail = JSON.parse(invalid.output)
+  assert.equal(detail.error.total_lines, 2, invalid.output)
+  assert.match(detail.error.message, /expected lines 1 through 2/)
+
+  f.change("one\ntwo\nthree\n")
+  const stale = await f.edit([{ operation: "replace", start_line: 3, end_line: 3, content: ["THREE"] }], hash)
+  assert.equal(stale.failed, true)
+  const staleDetail = JSON.parse(stale.output)
+  assert.equal(staleDetail.error.total_lines, 3, stale.output)
+})
+
 test("long JSX lines with repeated closing tags are returned intact and edited without exact-text matching", async () => {
   const jsx = "  return <section>" + "<div><span>repeated</span></div>".repeat(900) + "</section>"
   const f = fixture("function Panel() {\n" + jsx + "\n}\n")
@@ -98,6 +156,27 @@ const cases: [string, string, unknown[], string][] = [
   ["CRLF preserved", "a\r\nb\r\nc\r\n", [{ operation: "replace", start_line: 2, end_line: 2, content: ["B", "extra"] }, { operation: "insert_after", line: 3, content: ["d"] }], "a\r\nB\r\nextra\r\nc\r\nd\r\n"],
   ["nonoverlapping original coordinates", "a\nb\nc\nd\ne\n", [{ operation: "replace", start_line: 4, end_line: 4, content: ["D"] }, { operation: "insert_before", line: 1, content: ["new", "top"] }, { operation: "delete", start_line: 2, end_line: 2 }], "new\ntop\na\nc\nD\ne\n"]
 ]
+
+test("final-line delete, whole-file replace, and edge insertion use the shared snapshot", async () => {
+  const trailing = fixture("a\nb\n")
+  assert.equal((await trailing.edit([{ operation: "delete", start_line: 2, end_line: 2 }])).failed, undefined)
+  assert.equal(trailing.text(), "a\n")
+
+  const crlf = fixture("one\r\ntwo\r\n")
+  assert.equal((await crlf.edit([{ operation: "replace", start_line: 1, end_line: 2, content: ["whole"] }])).failed, undefined)
+  assert.equal(crlf.text(), "whole\r\n")
+
+  const empty = fixture("")
+  assert.equal((await empty.edit([{ operation: "insert_before", line: 1, content: ["first"] }])).failed, undefined)
+  assert.equal(empty.text(), "first")
+
+  const single = fixture("only")
+  assert.equal((await single.edit([{ operation: "insert_before", line: 1, content: ["before"] }])).failed, undefined)
+  assert.equal(single.text(), "before\nonly")
+  assert.equal((await single.edit([{ operation: "insert_after", line: 2, content: ["after"] }])).failed, undefined)
+  assert.equal(single.text(), "before\nonly\nafter")
+})
+
 for (const [name, before, edits, after] of cases) test(name, async () => {
   const f = fixture(before)
   const result = await f.edit(edits)

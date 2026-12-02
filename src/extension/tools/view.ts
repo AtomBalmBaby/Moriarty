@@ -15,6 +15,7 @@ import fs from "fs"
 import ignore, { Ignore } from "ignore"
 import path from "path"
 
+import { sourceLines } from "../../common/source-lines"
 import { isIndexablePath, looksBinary } from "../embeddings/indexable"
 
 import { canonicalPath, GrantScope, isFilesystemRoot, isWithin } from "./access-grants"
@@ -31,11 +32,8 @@ export const clip = (line: string) =>
 export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
-/** A file's lines as the tools number them: no carriage returns, and no empty line for the final newline. */
-export const linesOf = (text: string): string[] => {
-  const unix = text.replace(/\r\n/g, "\n")
-  return unix === "" ? [] : unix.replace(/\n$/, "").split("\n")
-}
+/** A file's lines as every source-reading and editing operation numbers them. */
+export const linesOf = sourceLines
 
 /** Whether anything is at `file`, a link that leads nowhere included. */
 const present = (file: string) => {

@@ -1,3 +1,4 @@
+import { sourceEol } from "../../common/source-lines"
 import { diffLines } from "../edit/diff"
 
 import { fingerprintContent, verifyContentFingerprint } from "./fingerprint"
@@ -300,7 +301,6 @@ export const lineEditFailure = (
 ): LineEditFailure =>
   ({ code, message, ...(current_hash ? { current_hash } : {}), ...extra })
 
-function invalid(message: string): never { throw new LineEditError(lineEditFailure("invalid_range", message)) }
 
 /** The operations `edit_lines` accepts. Each names its own fields; nothing else is read as one, and no operation falls back to another. */
 export const LINE_EDIT_OPERATIONS = ["replace", "delete", "insert_before", "insert_after", "replace_text"]
@@ -310,11 +310,15 @@ const occurrencesOf = (haystack: string, needle: string): number => haystack.spl
 
 
 /** All offsets address the original text. A terminal newline is not an extra source line. */
-export const planLineEdits = async (text: string, request: LineEditRequest, eol = text.includes("\r\n") ? "\r\n" : "\n"): Promise<LinePatch[]> => {
+export const planLineEdits = async (text: string, request: LineEditRequest, eol = sourceEol(text)): Promise<LinePatch[]> => {
+  const lines = linesOf(text)
+  function invalid(message: string): never {
+    throw new LineEditError(lineEditFailure("invalid_range", message, undefined, { total_lines: lines.length }))
+  }
   const matches = await verifyContentFingerprint(text, request.expected_hash)
   if (!matches) {
     const hash = await contentHash(text)
-    throw new LineEditError(lineEditFailure("stale_hash", "The file changed. Reread it and use the current expected_hash; no changes were applied.", hash))
+    throw new LineEditError(lineEditFailure("stale_hash", "The file changed. Reread it and use the current expected_hash; no changes were applied.", hash, { total_lines: lines.length }))
   }
   if (!Array.isArray(request.edits) || !request.edits.length) {
     throw new LineEditError(lineEditFailure(
@@ -324,10 +328,9 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       { required_argument: "edits", recovery: "Send edits as an array; for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
     ))
   }
-  const lines = linesOf(text)
   const starts = [0]
-  for (const match of text.matchAll(/\r?\n/g)) starts.push(match.index! + match[0].length)
-  const terminated = text.endsWith("\n")
+  for (const match of text.matchAll(/\r\n|\r|\n/g)) starts.push(match.index! + match[0].length)
+  const terminated = /(?:\r\n|\r|\n)$/.test(text)
   const integer = (value: unknown, min: number, max: number): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max
   const planned = request.edits.map((raw: unknown, index: number): LinePatch => {

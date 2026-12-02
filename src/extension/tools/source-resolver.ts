@@ -16,6 +16,7 @@
  */
 import path from "path"
 
+import { sourceLineCount } from "../../common/source-lines"
 import { diagnosticEvent } from "../diagnostics"
 
 import type { AccessOutcome, AccessTarget } from "./access-preflight"
@@ -124,7 +125,7 @@ export interface ResolveRequest {
   signal?: AbortSignal
 }
 
-const refuse = (tool: string, code: ToolErrorDetail["code"], message: string, extra: { required_argument?: string; candidates?: string[]; recovery?: string; current_hash?: string } = {}): ResolvedTarget =>
+const refuse = (tool: string, code: ToolErrorDetail["code"], message: string, extra: { required_argument?: string; candidates?: string[]; recovery?: string; current_hash?: string; current_text?: string; total_lines?: number } = {}): ResolvedTarget =>
   ({ ok: false, detail: argumentFailure(code, `${tool}: ${message}`, extra) })
 
 /**
@@ -217,7 +218,9 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
         return refuse(request.tool, "stale_hash", `${options.view.relative(absolute)} is not the content this call was sent with; nothing was changed.`, {
           required_argument: "path",
           recovery: "Read the file again to get its current fingerprint, then edit that.",
-          current_hash: await fingerprintContent(text)
+          current_hash: await fingerprintContent(text),
+          current_text: text,
+          total_lines: sourceLineCount(text)
         })
     }
     return { ok: true, path: options.view.relative(absolute), absolute, via: "path", fingerprint: hash ?? "", cost: report(request, { source: "none", proven: true, candidates: 0, verified: 0, scanned: 0, ms: Date.now() - started }) }
@@ -284,7 +287,8 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   if (text === undefined || !(await sameFingerprint(text)))
     return refuse(request.tool, "stale_hash", `${relative} changed while this call was resolving it; nothing was changed.`, {
       required_argument: "path",
-      recovery: "Read it again to get its current fingerprint."
+      recovery: "Read it again to get its current fingerprint.",
+      ...(text !== undefined ? { current_text: text, total_lines: sourceLineCount(text), current_hash: await fingerprintContent(text) } : {})
     })
   return { ok: true, path: relative, absolute, via: "hash", fingerprint: hash!, ...(write ? { write } : {}), cost: { ...cost, verified: Math.max(cost.verified, 1) } }
 }

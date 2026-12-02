@@ -590,7 +590,7 @@ export const editorEdits = (
         if (error instanceof LineEditError) {
           if (error.detail.code === "stale_hash" || error.detail.code === "hash_mismatch") {
             const text = document.getText()
-            const totalLines = text.length ? text.split(/\r\n|\r|\n/).length : 0
+            const totalLines = linesOf(text).length
             const lines = request.edits
               ? (Array.isArray(request.edits) ? request.edits : []) as Array<Record<string, unknown>>
               : []
@@ -622,7 +622,7 @@ export const editorEdits = (
             ok: false,
             message: error.message,
             error: lineEditFailure(error.detail.code, error.detail.message, error.detail.current_hash, {
-              total_lines: document.lineCount,
+              total_lines: linesOf(document.getText()).length,
               mutation_occurred: false
             })
           }

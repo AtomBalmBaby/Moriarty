@@ -1,5 +1,6 @@
 import { EndOfLine, Range, TextDocument, TextEditor, Uri, window, workspace } from "vscode"
 
+import { sourceLineCount } from "../../common/source-lines"
 import { contentHash, ContentSource, LineEditError, lineEditFailure, LineEditFailureCode, LineEditRequest, LinePatch, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit } from "../tools/line-edit"
 
 import type { ChatEditOutcome } from "./service"
@@ -17,8 +18,6 @@ export interface DocumentEditOptions {
   save: boolean
   visibility: EditorVisibility
 }
-
-
 /** The text a file holds on disk, or undefined when its bytes cannot be read as UTF-8 or UTF-16 with a byte-order mark. */
 const decodePersisted = (bytes: Uint8Array): string | undefined => {
   try {
@@ -95,7 +94,7 @@ export const applyDocumentLineEdits = async (file: string, request: LineEditRequ
         sourceVersion: "changed",
         previousSourceVersion: "superseded",
         refreshedRanges: refreshedRangesForEdit(original, expected, expected, patches),
-        totalLines: document.lineCount,
+        totalLines: sourceLineCount(expected),
         finalText: expected,
         message
       }
@@ -161,7 +160,7 @@ const saveAndVerify = async (
       sourceVersion: "changed",
       previousSourceVersion: "superseded",
       refreshedRanges: refreshedRangesForEdit(original, expected, document.getText(), patches),
-      totalLines: document.lineCount,
+      totalLines: sourceLineCount(document.getText()),
       finalText: document.getText(),
       persisted: false
     }
@@ -195,7 +194,7 @@ const saveAndVerify = async (
       sourceVersion: "changed",
       previousSourceVersion: "superseded",
       refreshedRanges: refreshedRangesForEdit(original, expected, document.getText(), patches),
-      totalLines: document.lineCount,
+      totalLines: sourceLineCount(document.getText()),
       finalText: document.getText(),
       persisted: false
     }
@@ -205,7 +204,7 @@ const saveAndVerify = async (
   const intendedHash = await contentHash(expected)
   const previousHash = await contentHash(original)
   const ranges = refreshedRangesForEdit(original, expected, text, patches)
-  const totalLines = textLinesCount(text)
+  const totalLines = sourceLineCount(text)
   if (reconciliation.reconciliation === "conflicted") {
     const message = "The save completed, but one or more requested mutations were removed, contradicted or replaced. No success is claimed; reread the authoritative final snapshot before editing."
     return {
@@ -271,5 +270,3 @@ const saveAndVerify = async (
     message
   }
 }
-
-const textLinesCount = (text: string): number => text.length ? text.replace(/\r\n/g, "\n").replace(/\r$/, "").split("\n").length : 0
