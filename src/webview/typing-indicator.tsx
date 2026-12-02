@@ -54,7 +54,7 @@ const operationOf = (
   if (activity?.continuation) additionalStatus.push(`continuation ${activity.continuation}`)
   if (activity?.activeTask) additionalStatus.push(`task: ${activity.activeTask}`)
   if (activity?.verified?.total) {
-    additionalStatus.push(`verified ${activity.verified.done}/${activity.verified.total}`)
+    additionalStatus.push(`${activity.verified.done}/${activity.verified.total} tasks verified`)
   }
 
   const waiting = steps?.find((step) => step.status === "waiting")
@@ -85,12 +85,25 @@ const operationOf = (
   }
 
   if (activity?.inference) {
-    return liveOperationStatusFromInference(
+    const status = liveOperationStatusFromInference(
       activity.inference,
       undefined,
       additionalStatus,
       activity.operationId
     )
+    if (activity.inference.phase === "thinking") {
+      const activeRound = activity.reasoning.rounds.find((round) => round.id === activity.reasoning.activeId)
+      if (activeRound?.startedAtMs !== undefined) {
+        return {
+          ...status,
+          operationId: `${status.operationId}:thinking:${activeRound.id}`,
+          startedAtMs: activeRound.startedAtMs,
+          elapsedMs: undefined,
+          endedAtMs: undefined
+        }
+      }
+    }
+    return status
   }
   if (activity?.feedbackPlanning) {
     return {
@@ -105,12 +118,14 @@ const operationOf = (
     }
   }
   if (activity?.reasoning.activeId) {
+    const activeRound = activity.reasoning.rounds.find((round) => round.id === activity.reasoning.activeId)
     return {
-      operationId: activity.operationId ?? activity.reasoning.activeId,
+      operationId: `${activity.operationId ?? activity.reasoning.activeId}:thinking:${activeRound?.id ?? activity.reasoning.activeId}`,
       kind: "thinking",
       icon: "codicon-brain",
       name: "Thinking",
-      ...(activity.startedAtMs !== undefined ? { startedAtMs: activity.startedAtMs } : {}),
+      ...(activeRound?.startedAtMs !== undefined ? { startedAtMs: activeRound.startedAtMs } : {}),
+      ...(activeRound?.startedAtMs === undefined && activity.startedAtMs !== undefined ? { startedAtMs: activity.startedAtMs } : {}),
       ...(activity.endedAtMs !== undefined ? { endedAtMs: activity.endedAtMs } : {}),
       ...(additionalStatus.length ? { additionalStatus } : {})
     }

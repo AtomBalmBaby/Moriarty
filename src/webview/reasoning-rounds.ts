@@ -65,6 +65,7 @@ export const toReasoningViews = (rounds: LiveReasoningRound[]): ReasoningRoundVi
       id,
       text,
       complete,
+      startedAtMs: startedAt,
       ...(complete && endedAt !== undefined ? { durationMs: Math.max(0, endedAt - startedAt) } : {}),
       ...(at !== undefined ? { at } : {}),
       ...(order !== undefined ? { order } : {})

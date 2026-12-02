@@ -72,12 +72,12 @@ test("continuous reasoning paragraphs preserve the round start across text updat
 test("completion ends the active round and reports its duration", () => {
   const rounds = closeReasoning(stream([["a:0", "think"]], 1000), true, 4500)
   assert.equal(activeReasoningId(rounds), undefined)
-  assert.deepEqual(toReasoningViews(rounds), [{ id: "a:0", text: "think", complete: true, durationMs: 3500 }])
+  assert.deepEqual(toReasoningViews(rounds), [{ id: "a:0", text: "think", complete: true, startedAtMs: 1000, durationMs: 3500 }])
 })
 
 test("an interrupted round keeps its text but has no duration", () => {
   const rounds = closeReasoning(stream([["a:0", "partial"]], 1000), false, 4500)
-  assert.deepEqual(toReasoningViews(rounds), [{ id: "a:0", text: "partial", complete: false }])
+  assert.deepEqual(toReasoningViews(rounds), [{ id: "a:0", text: "partial", complete: false, startedAtMs: 1000 }])
 })
 
 test("rounds without text are dropped rather than shown as empty blocks", () => {
@@ -96,8 +96,8 @@ test("a round keeps where it opened and its order into the reply's view", () => 
   const rounds = appendReasoning([], "a:0", "think", 0, () => ({ at: 0, order: 1 }))
   const later = appendReasoning(rounds, "a:1", "more", 10, () => ({ at: 9, order: 3 }))
   assert.deepEqual(toReasoningViews(closeReasoning(later, true, 20)), [
-    { id: "a:0", text: "think", complete: true, durationMs: 10, at: 0, order: 1 },
-    { id: "a:1", text: "more", complete: true, durationMs: 10, at: 9, order: 3 }
+    { id: "a:0", text: "think", complete: true, startedAtMs: 0, durationMs: 10, at: 0, order: 1 },
+    { id: "a:1", text: "more", complete: true, startedAtMs: 10, durationMs: 10, at: 9, order: 3 }
   ])
 })
 
@@ -114,7 +114,7 @@ test("a round's place is read once, when it opens, and not for its later text", 
 
 test("rounds opened without a place carry none, as saved replies always did", () => {
   assert.deepEqual(toReasoningViews(closeReasoning(stream([["a:0", "think"]], 0), true, 5)), [
-    { id: "a:0", text: "think", complete: true, durationMs: 5 }
+    { id: "a:0", text: "think", complete: true, startedAtMs: 0, durationMs: 5 }
   ])
 })
 

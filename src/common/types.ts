@@ -114,6 +114,8 @@ export interface ReasoningRoundView {
   text: string
   /** Finished normally; an interrupted round has no completed duration. */
   complete: boolean
+  /** When this round started; used only for the live operation timer. */
+  startedAtMs?: number
   /** Only when both ends of the round were seen. */
   durationMs?: number
   /** How much of the reply's text was written when the round opened; see `ToolStepView.at`. */
