@@ -40,6 +40,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
   const scrollerRef = useRef<HTMLElement | null>(null)
   const observerRef = useRef<ResizeObserver | null>(null)
   const mutationRef = useRef<MutationObserver | null>(null)
+  const containmentFrameRef = useRef<number | null>(null)
   const contentHeightRef = useRef(0)
   const frameRef = useRef<number | null>(null)
   const programmaticRef = useRef(false)
@@ -64,89 +65,66 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     setFollowing(next.following)
   }, [])
 
-  const scrollToLiveStatus = useCallback(() => {
+  const checkLiveContainment = useCallback(() => {
     if (!stateRef.current.following) return
-    if (frameRef.current !== null) return
-    frameRef.current = requestAnimationFrame(() => {
-      frameRef.current = null
-      if (!stateRef.current.following) return
-      const scrollerElement = scrollerRef.current
-      if (!scrollerElement) return
+    const scrollerElement = scrollerRef.current
+    if (!scrollerElement) return
 
-      const scrollerRect = scrollerElement.getBoundingClientRect()
-      const scrollTopBefore = scrollerElement.scrollTop
-      const liveStatus = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
-      const liveRow = liveStatus?.closest<HTMLElement>("[data-index]")
-      const liveRect = liveStatus?.getBoundingClientRect()
+    const scrollerRect = scrollerElement.getBoundingClientRect()
+    const scrollTopBefore = scrollerElement.scrollTop
+    const liveStatus = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
+    const liveRect = liveStatus?.getBoundingClientRect()
+    const liveRow = liveStatus?.closest<HTMLElement>("[data-index]")
+    const liveRowRect = liveRow?.getBoundingClientRect()
+    const anchorRow = scrollerElement.querySelector<HTMLElement>(
+      `[data-index="${anchorRowRef.current}"]`
+    )
+    const activeRect = anchorRow?.getBoundingClientRect()
 
-      let requestedAdvancement = 0
-      if (liveRect) {
-        if (liveRect.bottom > scrollerRect.bottom - CONTAINMENT_TOLERANCE) {
-          requestedAdvancement =
-            liveRect.bottom - scrollerRect.bottom + BOTTOM_GROWTH_ROOM
-        } else if (liveRect.top < scrollerRect.top + CONTAINMENT_TOLERANCE) {
-          requestedAdvancement = -(scrollerRect.top - liveRect.top)
-        }
-
-        const anchorRow = scrollerElement.querySelector<HTMLElement>(
-          `[data-index="${anchorRowRef.current}"]`
-        )
-        const activeRect = anchorRow?.getBoundingClientRect()
-        if (
-          activeRect &&
-          requestedAdvancement === 0 &&
-          activeRect.top < scrollerRect.top + CONTAINMENT_TOLERANCE
-        ) {
-          requestedAdvancement = -(scrollerRect.top - activeRect.top)
-        }
-      } else if (liveRow) {
-        const liveRowRect = liveRow.getBoundingClientRect()
-        if (liveRowRect.bottom > scrollerRect.bottom - CONTAINMENT_TOLERANCE) {
-          requestedAdvancement =
-            liveRowRect.bottom - scrollerRect.bottom + BOTTOM_GROWTH_ROOM
-        }
+    let requestedAdvancement = 0
+    if (liveRect) {
+      if (liveRect.top < scrollerRect.top - CONTAINMENT_TOLERANCE) {
+        requestedAdvancement = -(scrollerRect.top - liveRect.top)
+      } else if (liveRect.bottom > scrollerRect.bottom - CONTAINMENT_TOLERANCE) {
+        requestedAdvancement =
+          liveRect.bottom - scrollerRect.bottom + BOTTOM_GROWTH_ROOM
       }
+    } else if (liveRowRect &&
+      liveRowRect.bottom > scrollerRect.bottom - CONTAINMENT_TOLERANCE
+    ) {
+      requestedAdvancement =
+        liveRowRect.bottom - scrollerRect.bottom + BOTTOM_GROWTH_ROOM
+    }
 
-      const measurementKey = [
-        scrollerElement.scrollHeight,
-        scrollerElement.clientHeight,
-        scrollerRect.top,
-        scrollerRect.bottom,
-        liveStatus?.getAttribute("data-live-operation-id") ?? "none",
-        liveRect?.top ?? "none",
-        liveRect?.bottom ?? "none",
-        scrollTopBefore
-      ].join("|")
+    if (
+      activeRect &&
+      activeRect.top < scrollerRect.top - CONTAINMENT_TOLERANCE &&
+      requestedAdvancement === 0
+    ) {
+      requestedAdvancement = -(scrollerRect.top - activeRect.top)
+    }
 
-      console.log("[live-conversation-containment]", {
-        automaticFollowing: stateRef.current.following,
-        viewportTop: scrollerRect.top,
-        viewportBottom: scrollerRect.bottom,
-        liveStatusTop: liveRect?.top,
-        liveStatusBottom: liveRect?.bottom,
-        scrollPosition: scrollTopBefore,
-        requestedViewportAdvancement: requestedAdvancement,
-        actualViewportAdvancement: 0
-      })
+    const targetScrollTop = Math.min(
+      Math.max(0, scrollerElement.scrollHeight - scrollerElement.clientHeight),
+      Math.max(0, scrollTopBefore + requestedAdvancement)
+    )
 
-      if (requestedAdvancement === 0) {
-        lastScrollKeyRef.current = measurementKey
-        return
-      }
-      if (lastScrollKeyRef.current === measurementKey) return
-      lastScrollKeyRef.current = measurementKey
+    console.log("[live-conversation-containment-frame]", {
+      automaticFollowing: stateRef.current.following,
+      viewportTop: scrollerRect.top,
+      viewportBottom: scrollerRect.bottom,
+      liveStatusTop: liveRect?.top,
+      liveStatusBottom: liveRect?.bottom,
+      liveRowTop: liveRowRect?.top,
+      activeLeadingTop: activeRect?.top,
+      scrollPosition: scrollTopBefore,
+      requestedViewportAdvancement: requestedAdvancement,
+      actualViewportAdvancement: 0
+    })
 
-      const maxScrollTop = Math.max(
-        0,
-        scrollerElement.scrollHeight - scrollerElement.clientHeight
-      )
-      const targetScrollTop = Math.min(
-        maxScrollTop,
-        Math.max(0, scrollTopBefore + requestedAdvancement)
-      )
+    if (targetScrollTop !== scrollTopBefore) {
       markProgrammatic()
       scrollerElement.scrollTop = targetScrollTop
-
       const actualViewportAdvancement =
         scrollerElement.scrollTop - scrollTopBefore
       console.log("[live-conversation-containment-advanced]", {
@@ -155,16 +133,48 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
         viewportBottom: scrollerRect.bottom,
         liveStatusTop: liveRect?.top,
         liveStatusBottom: liveRect?.bottom,
+        liveRowTop: liveRowRect?.top,
+        activeLeadingTop: activeRect?.top,
         scrollPosition: scrollerElement.scrollTop,
         requestedViewportAdvancement: requestedAdvancement,
         actualViewportAdvancement
       })
-
-      requestAnimationFrame(() => {
-        if (stateRef.current.following) scrollToLiveStatus()
-      })
-    })
+    }
   }, [markProgrammatic])
+
+  const startContainmentFrameLoop = useCallback(() => {
+    if (!stateRef.current.following) return
+    if (containmentFrameRef.current !== null) return
+    const run = () => {
+      if (!stateRef.current.following) {
+        containmentFrameRef.current = null
+        return
+      }
+      checkLiveContainment()
+      containmentFrameRef.current = requestAnimationFrame(run)
+    }
+    containmentFrameRef.current = requestAnimationFrame(run)
+  }, [checkLiveContainment])
+
+  const stopContainmentFrameLoop = useCallback(() => {
+    if (containmentFrameRef.current !== null) {
+      cancelAnimationFrame(containmentFrameRef.current)
+      containmentFrameRef.current = null
+    }
+  }, [])
+
+  const scrollToLiveStatus = useCallback(() => {
+    checkLiveContainment()
+  }, [checkLiveContainment])
+
+  useEffect(() => {
+    if (scroller && following) {
+      startContainmentFrameLoop()
+    } else {
+      stopContainmentFrameLoop()
+    }
+    return stopContainmentFrameLoop
+  }, [following, scroller, startContainmentFrameLoop, stopContainmentFrameLoop])
 
   useEffect(() => {
     if (!scroller) return
@@ -245,6 +255,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       observerRef.current = null
       mutation.disconnect()
       mutationRef.current = null
+      stopContainmentFrameLoop()
       scroller.removeEventListener("wheel", onWheel)
       scroller.removeEventListener("touchmove", onDrag)
       scroller.removeEventListener("pointerdown", onDrag)
@@ -256,7 +267,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       programmaticFrameRef.current = null
       programmaticRef.current = false
     }
-  }, [scroller, commit, scrollToLiveStatus])
+  }, [scroller, commit, scrollToLiveStatus, stopContainmentFrameLoop])
 
   const observeLiveLayout = useCallback(() => {
     const scrollerElement = scrollerRef.current

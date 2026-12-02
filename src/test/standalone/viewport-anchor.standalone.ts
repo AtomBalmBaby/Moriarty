@@ -113,6 +113,8 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
   assert.match(hook, /top: Infinity/)
   assert.match(hook, /liveRect\.bottom/)
   assert.match(hook, /lastScrollKeyRef/)
+  assert.match(hook, /containmentFrameRef/)
+  assert.match(hook, /requestAnimationFrame\(run\)/)
   assert.match(css, /\.chatOptionsEmpty/)
   assert.match(base, /if \(this\.webView === webView\) return/)
   assert.match(sidebar, /if \(this\.webView === webView\) return/)
@@ -130,11 +132,16 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
     unobserve(): void {}
     disconnect(): void {}
   }
+  class InertMutationObserver {
+    observe(): void {}
+    disconnect(): void {}
+  }
   const previous = {
     window: globalThis.window,
     document: globalThis.document,
     HTMLElement: globalThis.HTMLElement,
     ResizeObserver: globalThis.ResizeObserver,
+    MutationObserver: globalThis.MutationObserver,
     requestAnimationFrame: globalThis.requestAnimationFrame,
     cancelAnimationFrame: globalThis.cancelAnimationFrame,
     IS_REACT_ACT_ENVIRONMENT: (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
@@ -144,6 +151,7 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
     document: window.document,
     HTMLElement: window.HTMLElement,
     ResizeObserver: InertResizeObserver,
+    MutationObserver: InertMutationObserver,
     requestAnimationFrame: (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0),
     cancelAnimationFrame: (id: number) => window.clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true
@@ -218,6 +226,36 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
     })
 
     await act(async () => {
+      liveStatus.getBoundingClientRect = () => ({
+        top: 620,
+        bottom: 650,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 30,
+        x: 0,
+        y: 620,
+        toJSON: () => ({})
+      })
+      await new Promise((resolve) => window.setTimeout(resolve, 40))
+    })
+    assert.ok(
+      scroller.scrollTop >= 82,
+      "automatic following advances on the same rendered growth frame, before the status becomes occluded"
+    )
+    liveStatus.getBoundingClientRect = () => ({
+      top: 500,
+      bottom: 520,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: 20,
+      x: 0,
+      y: 500,
+      toJSON: () => ({})
+    })
+
+    await act(async () => {
       const wheel = new window.Event("wheel") as WheelEvent
       Object.defineProperty(wheel, "deltaY", { value: -10 })
       scroller.dispatchEvent(wheel)
@@ -247,6 +285,7 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
       document: previous.document,
       HTMLElement: previous.HTMLElement,
       ResizeObserver: previous.ResizeObserver,
+      MutationObserver: previous.MutationObserver,
       requestAnimationFrame: previous.requestAnimationFrame,
       cancelAnimationFrame: previous.cancelAnimationFrame,
       IS_REACT_ACT_ENVIRONMENT: previous.IS_REACT_ACT_ENVIRONMENT
