@@ -289,6 +289,35 @@
   opacity: 0;
 }
 
+.reasoningScroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+
+.reasoningScroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.reasoningScroll::-webkit-scrollbar-track {
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+
+.reasoningScroll::-webkit-scrollbar-thumb {
+  min-height: 24px;
+  background: var(--vscode-scrollbarSlider-background);
+  border: 2px solid var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  border-radius: 5px;
+}
+
+.reasoningScroll::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
 .reasoningText {
   white-space: pre-wrap;
 }

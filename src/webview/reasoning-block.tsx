@@ -1,13 +1,55 @@
-import React, { useState } from "react"
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
+import { EVENT_NAME } from "../common/constants"
 import { formatDuration } from "../common/time"
 import type { ReasoningRoundView } from "../common/types"
 
 import { CopyButton } from "./copy-button"
+import { bridge, useServerEvent } from "./messaging"
 import type { ReasoningView } from "./reasoning-rounds"
 
 import styles from "./styles/message.module.css"
+
+const DEFAULT_REASONING_MAX_HEIGHT = 300
+const REASONING_MAX_HEIGHT_KEY = "reasoningMaxHeight"
+
+export const useReasoningScroll = (text: string, open: boolean) => {
+  const [maxHeight, setMaxHeight] = useState(DEFAULT_REASONING_MAX_HEIGHT)
+  const ref = useRef<HTMLDivElement>(null)
+  const followBottom = useRef(true)
+
+  useEffect(() => {
+    bridge
+      .request(EVENT_NAME.twinnyGetConfigValue, { key: REASONING_MAX_HEIGHT_KEY })
+      .then(({ value }) => {
+        if (typeof value === "number" && Number.isFinite(value) && value >= 100) {
+          setMaxHeight(Math.min(2000, Math.round(value)))
+        }
+      })
+      .catch(() => undefined)
+  }, [])
+
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
+    if (key === REASONING_MAX_HEIGHT_KEY && typeof value === "number" && Number.isFinite(value) && value >= 100) {
+      setMaxHeight(Math.min(2000, Math.round(value)))
+    }
+  })
+
+  useLayoutEffect(() => {
+    if (open && followBottom.current && ref.current) {
+      ref.current.scrollTop = ref.current.scrollHeight
+    }
+  }, [text, open, maxHeight])
+
+  const onScroll = () => {
+    const element = ref.current
+    if (!element) return
+    followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 2
+  }
+
+  return { ref, maxHeight, onScroll }
+}
 
 /**
  * The reader's open or closed choice for each round, kept for the life of the
@@ -33,6 +75,7 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
   const [choice, setChoice] = useState<boolean | undefined>(() => choices.get(round.id))
   // Streaming opens the round; finishing collapses it unless the reader chose otherwise.
   const open = choice ?? active
+  const reasoningScroll = useReasoningScroll(round.text, open)
 
   const toggle = () => {
     rememberChoice(round.id, !open)
@@ -79,7 +122,16 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
           <span className={`codicon ${open ? "codicon-chevron-down" : "codicon-chevron-right"} ${styles.reasoningChevron}`} aria-hidden="true" />
         </div>
       </div>
-      {open && <div className={`${styles.thinkingContent} ${styles.reasoningText}`}>{round.text}</div>}
+      {open && (
+        <div
+          ref={reasoningScroll.ref}
+          className={`${styles.thinkingContent} ${styles.reasoningText} ${styles.reasoningScroll}`}
+          style={{ maxHeight: `${reasoningScroll.maxHeight}px` }}
+          onScroll={reasoningScroll.onScroll}
+        >
+          {round.text}
+        </div>
+      )}
     </div>
   )
 }

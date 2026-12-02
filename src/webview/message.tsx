@@ -25,7 +25,7 @@ import { CopyButton } from "./copy-button"
 import { createCustomImageExtension } from "./image-extension"
 import { MentionExtension } from "./mention-extention"
 import { emit } from "./messaging"
-import { ReasoningRound } from "./reasoning-block"
+import { ReasoningRound, useReasoningScroll } from "./reasoning-block"
 import { ReplyChanges } from "./reply-changes"
 import { useToast } from "./toast"
 import ToolSteps from "./tool-steps"
@@ -115,6 +115,7 @@ const ThinkingSection = React.memo(
     const [isCollapsed, setIsCollapsed] = React.useState(initialCollapsed)
     const prevThinkingRef = useRef(thinking)
     const isStreamingRef = useRef(false)
+    const reasoningScroll = useReasoningScroll(thinking, !isCollapsed)
 
     useEffect(() => {
       // If thinking content changed and is longer, we're streaming
@@ -152,8 +153,11 @@ const ThinkingSection = React.memo(
           </div>
         </div>
         <div
-          className={`${styles.thinkingContent} ${isCollapsed ? styles.collapsed : ""
+          ref={reasoningScroll.ref}
+          className={`${styles.thinkingContent} ${styles.reasoningScroll} ${isCollapsed ? styles.collapsed : ""
             }`}
+          style={isCollapsed ? undefined : { maxHeight: `${reasoningScroll.maxHeight}px` }}
+          onScroll={reasoningScroll.onScroll}
         >
           <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
             {thinking}

@@ -1274,6 +1274,15 @@
           "markdownDescription": "How long a model request may observe no confirmed inference progress, in seconds, before it is stopped as stalled. It counts prompt, reasoning, generation and tool-call progress, not keepalives or unchanged telemetry. `0` turns this limit off. Positive integers have no extension-imposed upper limit.",
           "scope": "machine"
         },
+        "twinny.reasoningMaxHeight": {
+          "order": 24,
+          "type": "integer",
+          "default": 300,
+          "minimum": 100,
+          "maximum": 2000,
+          "markdownDescription": "Maximum height in pixels for expanded model reasoning panels. Long reasoning streams remain vertically scrollable within this height.",
+          "scope": "window"
+        },
         "twinny.chatInferenceMaxOutputTokens": {
           "order": 23,
           "type": "number",

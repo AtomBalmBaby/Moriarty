@@ -511,6 +511,10 @@ export class BaseProvider {
           const value = vscode.workspace.getConfiguration("twinny").get(key)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
         }
+        if (event.affectsConfiguration("twinny.reasoningMaxHeight")) {
+          const value = vscode.workspace.getConfiguration("twinny").get<number>("reasoningMaxHeight", 300)
+          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "reasoningMaxHeight", value })
+        }
         if (event.affectsConfiguration("twinny.agents")) {
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {
             key: "agents",
