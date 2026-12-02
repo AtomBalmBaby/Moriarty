@@ -386,6 +386,8 @@ export class Chat extends Base {
   private readonly _stopSubscription: { dispose(): void }
   /** What agent replies changed, kept so each can be compared or undone from the chat. */
   private _changes?: { store: ChangeStore; editor: ReplyChangesEditor }
+  /** The active recovery checkpoints for Keep/Keep All reclamation. */
+  private _safeEditCheckpoints?: SafeEditCheckpoints
   /** The MCP servers in the user's settings, running for this chat. */
   private readonly _mcp = new McpHost(
     () => this.config.get<Record<string, unknown>>("chatToolsMcpServers", {}),
@@ -839,7 +841,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** Accept a reply's changed files without changing workspace or Git state. */
   public acceptChanges(id: string, paths?: string[]) {
-    return this.changes().editor.accept(id, paths)
+    const answer = this.changes().editor.accept(id, paths)
+    if (!answer.error) {
+      const record = this.changes().store.load(id)
+      if (record) {
+        const selected = record.files
+          .filter(file => !file.undone && (!paths || paths.includes(file.path)))
+          .map(file => path.join(record.root, ...file.path.split("/")))
+        void this._safeEditCheckpoints?.release(selected)
+      } else if (!paths) {
+        void this._safeEditCheckpoints?.release()
+      }
+    }
+    return answer
   }
 
   /** Refresh serialized historical summaries from their persistent change records. */
@@ -2954,7 +2968,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     let tracked: ReplyChanges | undefined
     let changed: ReplyChangesView | undefined
     let recoveryNotice: EditRecoveryNotice | undefined
-    const activeCheckpoints = checkpoints ?? (view ? createSafeEditCheckpoints(this._extensionContext.globalStorageUri) : undefined)
+    const checkpointBytes = clampNumericSetting(
+      this.config.get<number>("chatToolsCheckpointStorageBytes", 5 * 1024 * 1024),
+      64 * 1024,
+      64 * 1024 * 1024,
+      5 * 1024 * 1024
+    )
+    const activeCheckpoints = checkpoints ?? (view
+      ? createSafeEditCheckpoints(this._extensionContext.globalStorageUri, {
+          enabled: this.config.get<boolean>("chatToolsCheckpointsEnabled", true),
+          maxBytes: checkpointBytes
+        })
+      : undefined)
+    this._safeEditCheckpoints = activeCheckpoints
     const usage: ToolLoopUsage = {}
     let outOfSteps = false
     const providerFailures: unknown[] = []

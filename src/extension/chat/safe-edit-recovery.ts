@@ -152,26 +152,78 @@ export const MAX_CHECKPOINT_FILES = 32
 export const MAX_CHECKPOINT_BYTES = 5 * 1024 * 1024
 const MAX_FILE_BYTES = 1024 * 1024
 
+export interface SafeEditCheckpointOptions {
+  enabled?: boolean
+  maxBytes?: number
+  maxFiles?: number
+  maxFileBytes?: number
+}
+
+export interface CheckpointCaptureResult {
+  captured: boolean
+  unavailable: readonly string[]
+}
+
 export class SafeEditCheckpoints {
   private readonly _files = new Map<string, CheckpointFile>()
   private _bytes = 0
+  private readonly _unavailable = new Map<string, string>()
+  private readonly _enabled: boolean
+  private readonly _maxBytes: number
+  private readonly _maxFiles: number
+  private readonly _maxFileBytes: number
 
-  constructor(private readonly _adapter: CheckpointAdapter) {}
+  constructor(private readonly _adapter: CheckpointAdapter, options: SafeEditCheckpointOptions = {}) {
+    this._enabled = options.enabled !== false
+    this._maxBytes = options.maxBytes && options.maxBytes > 0 ? options.maxBytes : MAX_CHECKPOINT_BYTES
+    this._maxFiles = options.maxFiles && options.maxFiles > 0 ? options.maxFiles : MAX_CHECKPOINT_FILES
+    this._maxFileBytes = options.maxFileBytes && options.maxFileBytes > 0 ? options.maxFileBytes : MAX_FILE_BYTES
+  }
 
-  async capture(paths: string[]): Promise<void> {
+  async capture(paths: string[]): Promise<CheckpointCaptureResult> {
+    if (!this._enabled) {
+      const unavailable = [...new Set(paths)].filter(path => !!path)
+      for (const path of unavailable) this._unavailable.set(path, "Safe edit checkpoints are disabled.")
+      return { captured: false, unavailable }
+    }
+    const unavailable: string[] = []
     for (const path of [...new Set(paths)]) {
       if (this._files.has(path)) continue
-      if (this._files.size >= MAX_CHECKPOINT_FILES) throw new Error("Safe edit checkpoint limit reached; refusing further workspace changes.")
       const before = await this._adapter.read(path)
       if (before === undefined) throw new Error(`Cannot safely checkpoint ${path}; refusing the workspace change.`)
       const bytes = before === null ? 0 : Buffer.byteLength(before, "utf8")
-      if (bytes > MAX_FILE_BYTES || this._bytes + bytes > MAX_CHECKPOINT_BYTES) {
-        throw new Error(`Safe edit checkpoint storage limit reached for ${path}; refusing the workspace change.`)
+      if (bytes > this._maxFileBytes) {
+        const reason = `Safe edit checkpoint unavailable for ${path}: file exceeds the checkpoint size limit.`
+        this._unavailable.set(path, reason)
+        unavailable.push(reason)
+        continue
+      }
+      while (this._files.size >= this._maxFiles || this._bytes + bytes > this._maxBytes) {
+        const reclaimed = this._files.keys().next().value as string | undefined
+        if (reclaimed === undefined) break
+        this.reclaim(reclaimed)
+      }
+      if (this._bytes + bytes > this._maxBytes) {
+        const reason = `Safe edit checkpoint unavailable for ${path}: storage capacity cannot fit the file.`
+        this._unavailable.set(path, reason)
+        unavailable.push(reason)
+        continue
       }
       this._bytes += bytes
       this._files.set(path, { path, before, expectedHash: checkpointHash(before) })
+      this._unavailable.delete(path)
     }
-    await this.persist()
+    try {
+      await this.persistSafely()
+    } catch (error) {
+      const reason = `Safe edit checkpoint persistence unavailable: ${error instanceof Error ? error.message : String(error)}`
+      for (const path of [...new Set(paths)]) {
+        if (this._files.has(path)) this.reclaim(path)
+        this._unavailable.set(path, reason)
+        unavailable.push(reason)
+      }
+    }
+    return { captured: unavailable.length === 0, unavailable }
   }
 
   async commit(paths: string[]): Promise<void> {
@@ -182,8 +234,26 @@ export class SafeEditCheckpoints {
       if (current === undefined) continue
       const previousBytes = checkpoint.before === null ? 0 : Buffer.byteLength(checkpoint.before, "utf8")
       const currentBytes = current === null ? 0 : Buffer.byteLength(current, "utf8")
+      if (currentBytes > this._maxFileBytes) {
+        await this.release([path])
+        const reason = `Safe edit checkpoint unavailable for ${path}: file exceeds the checkpoint size limit.`
+        this._unavailable.set(path, reason)
+        continue
+      }
       const nextBytes = this._bytes - previousBytes + currentBytes
-      if (currentBytes > MAX_FILE_BYTES || nextBytes > MAX_CHECKPOINT_BYTES) continue
+      if (nextBytes > this._maxBytes) {
+        while (this._bytes - previousBytes + currentBytes > this._maxBytes) {
+          const reclaimable = [...this._files.keys()].find(candidate => candidate !== path)
+          if (reclaimable === undefined) break
+          this.reclaim(reclaimable)
+        }
+      }
+      if (this._bytes - previousBytes + currentBytes > this._maxBytes) {
+        await this.release([path])
+        const reason = `Safe edit checkpoint unavailable for ${path}: storage capacity cannot fit the file.`
+        this._unavailable.set(path, reason)
+        continue
+      }
       this._bytes = nextBytes
       checkpoint.before = current
       checkpoint.expectedHash = checkpointHash(current)
@@ -258,6 +328,45 @@ export class SafeEditCheckpoints {
     await this._adapter.clear()
     this._files.clear()
     this._bytes = 0
+    this._unavailable.clear()
+  }
+
+  /** Reclaim checkpoints no longer needed after Keep or Keep All. */
+  async release(paths?: string[]): Promise<void> {
+    const scope = paths ? new Set(paths) : undefined
+    for (const file of [...this._files.values()].filter(file => !scope || scope.has(file.path))) {
+      this._files.delete(file.path)
+      this._bytes -= file.before === null ? 0 : Buffer.byteLength(file.before, "utf8")
+      if (this._bytes < 0) this._bytes = 0
+    }
+    if (scope) for (const path of scope) this._unavailable.delete(path)
+    else this._unavailable.clear()
+    if (this._files.size) await this.persist()
+    else await this._adapter.clear()
+  }
+
+  checkpointAvailable(path: string): boolean {
+    return this._files.has(path)
+  }
+
+  unavailableReason(path: string): string | undefined {
+    return this._unavailable.get(path)
+  }
+
+  unavailableReasons(): ReadonlyMap<string, string> {
+    return new Map(this._unavailable)
+  }
+
+  private async persistSafely(): Promise<void> {
+    await this.persist()
+  }
+
+  private reclaim(path: string): void {
+    const file = this._files.get(path)
+    if (!file) return
+    this._files.delete(path)
+    this._bytes -= file.before === null ? 0 : Buffer.byteLength(file.before, "utf8")
+    if (this._bytes < 0) this._bytes = 0
   }
 
   private persist(): Promise<void> {

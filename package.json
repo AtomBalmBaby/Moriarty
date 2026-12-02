@@ -1042,6 +1042,22 @@
           "maximum": 2000,
           "markdownDescription": "Cumulative new errors threshold used with a single-edit increase of at least eight errors."
         },
+        "twinny.chatToolsCheckpointsEnabled": {
+          "order": 26,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Create bounded safe-edit checkpoints for automatic rollback and recovery. Disabling checkpoints permits authorized edits but removes checkpoint-based Undo for this chat.",
+          "scope": "machine"
+        },
+        "twinny.chatToolsCheckpointStorageBytes": {
+          "order": 27,
+          "type": "number",
+          "default": 5242880,
+          "minimum": 65536,
+          "maximum": 67108864,
+          "markdownDescription": "Maximum metadata storage budget for active safe-edit checkpoints, in bytes. Oldest eligible checkpoints are reclaimed automatically.",
+          "scope": "machine"
+        },
         "twinny.chatToolsEdits": {
           "order": 20,
           "type": "string",

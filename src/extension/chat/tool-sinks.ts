@@ -139,7 +139,10 @@ export interface EditSafetyOptions {
   reconcileMutations?(files: string[]): void
 }
 
-export const createSafeEditCheckpoints = (storageUri: Uri): SafeEditCheckpoints => {
+export const createSafeEditCheckpoints = (
+  storageUri: Uri,
+  options: { enabled?: boolean; maxBytes?: number } = {}
+): SafeEditCheckpoints => {
   const metadataUri = Uri.joinPath(storageUri, "active-execution-edit-checkpoint.json")
   const readSnapshot = async (file: string): Promise<string | null | undefined> => {
     const document = workspace.textDocuments.find((entry) => entry.uri.scheme === "file" && entry.uri.fsPath === file)
@@ -209,7 +212,9 @@ export const createSafeEditCheckpoints = (storageUri: Uri): SafeEditCheckpoints 
     },
     persist: async (files) => {
       const data = Buffer.from(JSON.stringify({ version: 1, files }), "utf8")
-      if (data.length > 5 * 1024 * 1024) throw new Error("Safe edit recovery metadata exceeded its storage limit.")
+      if (options.maxBytes !== undefined && data.length > options.maxBytes) {
+        throw new Error("Safe edit recovery metadata exceeded its storage limit.")
+      }
       await workspace.fs.createDirectory(storageUri)
       await workspace.fs.writeFile(metadataUri, data)
     },
@@ -530,7 +535,10 @@ export const editorEdits = (
     // was incorrect or that it should be rolled back. Commit the successful
     // authorized transaction so later checkpoints reflect valid intermediate edits.
     await safety.checkpoints?.commit([file])
-    return outcome
+    const unavailable = safety.checkpoints?.unavailableReason(file)
+    return unavailable
+      ? { ...outcome, message: `${outcome.message} Checkpoint-based Undo is unavailable: ${unavailable}` }
+      : outcome
   }
   const runCommand: EditCommandRunner = safety.runEditCommand ?? ((command, ...args) => commands.executeCommand(command, ...args))
   type PendingEdit = { id: string; ticket?: EditOperationTicket; file: string; preDigest: string }

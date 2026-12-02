@@ -613,7 +613,7 @@ suite("Hash-verified native line edits", () => {
     const checkpoints = createSafeEditCheckpoints(vscode.Uri.file(path.join(root, "storage")))
     const captured: string[] = []
     const capture = checkpoints.capture.bind(checkpoints)
-    checkpoints.capture = async (files) => { captured.push(...files); await capture(files) }
+    checkpoints.capture = async (files) => { captured.push(...files); return capture(files) }
     const tools = workspaceTools(root, [], {
       edits: editorEdits(new WorkspaceView(root), "review", async (detail) => { asked.push(detail); return approved }, undefined, { checkpoints }),
       git: false, instructions: false
