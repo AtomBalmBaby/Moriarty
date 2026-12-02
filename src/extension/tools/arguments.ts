@@ -318,6 +318,200 @@ export const declaredTypeOf = (type: string | undefined): "string" | "integer" |
   }
 }
 
+type ArgumentJsonSchema = Record<string, unknown>
+
+const schemaType = (schema: ArgumentJsonSchema | undefined): string | undefined =>
+  typeof schema?.type === "string" ? schema.type : undefined
+
+const invalidSchemaArgument = (
+  tool: string,
+  name: string,
+  expected: string,
+  value: unknown,
+  detail?: string
+): never => {
+  throw new ToolArgumentError(
+    argumentFailure(
+      "invalid_argument_type",
+      `${tool}: ${name} must be ${expected}, got ${jsonType(value)}${detail ? `: ${detail}` : "."}`,
+      {
+        required_argument: name,
+        recovery: `Send ${name} as a JSON ${expected}.`
+      }
+    )
+  )
+}
+
+const validateArgumentSchema = (
+  tool: string,
+  name: string,
+  value: unknown,
+  schema: ArgumentJsonSchema
+): void => {
+  const type = schemaType(schema)
+  if (type === "string") {
+    if (typeof value !== "string") invalidSchemaArgument(tool, name, "text", value)
+    const textValue = value as string
+    if (typeof schema.minLength === "number" && textValue.length < schema.minLength) {
+      invalidSchemaArgument(tool, name, "a non-empty string", value)
+    }
+    if (typeof schema.pattern === "string") {
+      try {
+        if (!new RegExp(schema.pattern).test(textValue)) invalidSchemaArgument(tool, name, `text matching ${schema.pattern}`, value)
+      } catch {
+        invalidSchemaArgument(tool, name, "text matching the declared pattern", value)
+      }
+    }
+  } else if (type === "integer" || type === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      invalidSchemaArgument(tool, name, type === "integer" ? "an integer" : "a number", value)
+    }
+    const numberValue = value as number
+    if (type === "integer" && !Number.isSafeInteger(numberValue)) {
+      invalidSchemaArgument(tool, name, "an integer", value)
+    }
+    if (typeof schema.minimum === "number" && numberValue < schema.minimum) {
+      invalidSchemaArgument(tool, name, `a value at least ${schema.minimum}`, value)
+    }
+    if (typeof schema.maximum === "number" && numberValue > schema.maximum) {
+      invalidSchemaArgument(tool, name, `a value at most ${schema.maximum}`, value)
+    }
+  } else if (type === "boolean") {
+    if (typeof value !== "boolean") invalidSchemaArgument(tool, name, "true or false", value)
+  } else if (type === "array") {
+    if (!Array.isArray(value)) invalidSchemaArgument(tool, name, "an array", value)
+    const arrayValue = value as unknown[]
+    if (typeof schema.minItems === "number" && arrayValue.length < schema.minItems) {
+      invalidSchemaArgument(tool, name, `an array with at least ${schema.minItems} items`, value)
+    }
+    if (isPlainObject(schema.items)) {
+      arrayValue.forEach((item, index) =>
+        validateArgumentSchema(tool, `${name}[${index}]`, item, schema.items as ArgumentJsonSchema)
+      )
+    }
+  } else if (type === "object") {
+    if (!isPlainObject(value)) invalidSchemaArgument(tool, name, "an object", value)
+    const objectValue = value as Record<string, unknown>
+    if (Array.isArray(schema.required)) {
+      for (const required of schema.required) {
+        if (typeof required === "string" && !argumentWasSent(objectValue, required)) {
+          throw new ToolArgumentError(
+            argumentFailure("missing_argument", `${tool}: ${name}.${required} is required.`, {
+              required_argument: `${name}.${required}`,
+              recovery: `Send ${name}.${required} as part of the JSON object.`
+            })
+          )
+        }
+      }
+    }
+    if (isPlainObject(schema.properties)) {
+      for (const [property, propertySchema] of Object.entries(schema.properties)) {
+        if (argumentWasSent(objectValue, property) && isPlainObject(propertySchema)) {
+          validateArgumentSchema(tool, `${name}.${property}`, objectValue[property], propertySchema)
+        }
+      }
+      if (schema.additionalProperties === false) {
+        const propertyDefinitions = schema.properties as Record<string, unknown>
+        const unexpected = Object.keys(objectValue).find((property) => !Object.prototype.hasOwnProperty.call(propertyDefinitions, property))
+        if (unexpected) invalidSchemaArgument(tool, `${name}.${unexpected}`, "a declared object property", objectValue[unexpected])
+      }
+    }
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.some((candidate) => Object.is(candidate, value))) {
+    invalidSchemaArgument(tool, name, `one of ${schema.enum.map(describeValue).join(", ")}`, value)
+  }
+}
+
+/**
+ * Shared provider-bound argument normalization.
+ *
+ * Only strings whose declared schema is array or object are candidates for
+ * JSON decoding. Declared string arguments, including source code, are never
+ * parsed or rewritten. Array/object contents are then checked against the
+ * provider-bound JSON schema.
+ */
+export const normalizeDeclaredArguments = (
+  tool: string,
+  parameters: readonly { name: string; type?: string; optional?: boolean; schema?: ArgumentJsonSchema }[],
+  args: ToolArguments,
+  schema?: ArgumentJsonSchema
+): ToolArguments => {
+  const result = { ...args }
+  const topSchema = schema ?? {}
+  const properties = isPlainObject(topSchema.properties)
+    ? topSchema.properties as Record<string, ArgumentJsonSchema>
+    : {}
+  const required = new Set(Array.isArray(topSchema.required)
+    ? topSchema.required.filter((name): name is string => typeof name === "string")
+    : [])
+
+  for (const parameter of parameters) {
+    const propertySchema = properties[parameter.name]
+    if (!argumentWasSent(result, parameter.name)) {
+      const declared = propertySchema ?? parameter.schema ?? { type: parameter.type ?? "string" }
+      const type = schemaType(declared) ?? parameter.type ?? "string"
+      if (
+        (type === "array" || type === "object") &&
+        (!parameter.optional || required.has(parameter.name))
+      ) {
+        throw new ToolArgumentError(
+          argumentFailure("missing_argument", `${tool}: missing required argument ${parameter.name}.`, {
+            required_argument: parameter.name,
+            recovery: `Send ${parameter.name} in the arguments object.`
+          })
+        )
+      }
+      continue
+    }
+
+    const declared = propertySchema ?? parameter.schema ?? { type: parameter.type ?? "string" }
+    const type = schemaType(declared) ?? parameter.type ?? "string"
+    const value = result[parameter.name]
+
+    if (typeof value === "string" && (type === "integer" || type === "number")) {
+      const text = value.trim()
+      const number = text === "" ? NaN : Number(text)
+      if (Number.isFinite(number)) {
+        validateArgumentSchema(tool, parameter.name, number, declared)
+        result[parameter.name] = number
+        continue
+      }
+    }
+    if (typeof value === "string" && type === "boolean") {
+      const text = value.trim().toLowerCase()
+      if (text === "true" || text === "false") {
+        const boolean = text === "true"
+        validateArgumentSchema(tool, parameter.name, boolean, declared)
+        result[parameter.name] = boolean
+        continue
+      }
+    }
+    if (typeof value === "string" && (type === "array" || type === "object")) {
+      let decoded: unknown
+      try {
+        decoded = JSON.parse(value)
+      } catch (error) {
+        throw new ToolArgumentError(
+          argumentFailure(
+            "malformed_arguments",
+            `${tool}: ${parameter.name} is a JSON-encoded ${type} but could not be parsed${error instanceof Error ? `: ${error.message}` : "."}`,
+            {
+              required_argument: parameter.name,
+              recovery: `Send ${parameter.name} as a JSON ${type}, not surrounding text.`
+            }
+          )
+        )
+      }
+      validateArgumentSchema(tool, parameter.name, decoded, declared)
+      result[parameter.name] = decoded
+      continue
+    }
+
+    validateArgumentSchema(tool, parameter.name, value, declared)
+  }
+  return result
+}
+
 /**
  * Each argument the tool advertises, checked against what it advertises: a type
  * that does not match is refused before the handler runs, and nothing the call

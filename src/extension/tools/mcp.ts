@@ -5,7 +5,7 @@
  */
 import { HttpMcpClient } from "./mcp/http"
 import { StdioMcpClient } from "./mcp/stdio"
-import type { ToolArguments } from "./arguments"
+import { normalizeDeclaredArguments, type ToolArguments } from "./arguments"
 import type { ToolParameter, ToolSpec } from "./protocol"
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -128,26 +128,13 @@ const typeOf = (schema: JsonSchema | undefined) => (Array.isArray(schema?.type) 
  */
 export const coerceArguments = (schema: JsonSchema | undefined, args: ToolArguments): Record<string, unknown> => {
   const properties = schema?.properties ?? {}
-  return Object.fromEntries(
-    Object.entries(args).map(([name, value]) => {
-      const type = typeOf(properties[name])
-      // A value that already has the shape the schema asks for is left alone.
-      if (typeof value !== "string") return [name, value]
-      if (type === "number" || type === "integer") {
-        const number = Number(value)
-        return [name, Number.isFinite(number) && value.trim() !== "" ? number : value]
-      }
-      if (type === "boolean") return [name, value === "true" ? true : value === "false" ? false : value]
-      if (type === "object" || type === "array" || type === "null") {
-        try {
-          return [name, JSON.parse(value)]
-        } catch {
-          return [name, value]
-        }
-      }
-      return [name, value]
-    })
-  )
+  const required = new Set(schema?.required ?? [])
+  const parameters = Object.entries(properties).map(([name, property]) => ({
+    name,
+    optional: !required.has(name),
+    type: typeOf(property)
+  }))
+  return normalizeDeclaredArguments("MCP tool", parameters, args, schema as unknown as Record<string, unknown>)
 }
 
 export interface McpToolSpec extends ToolSpec {
@@ -165,6 +152,7 @@ export const mcpToolSpecs = (server: string, tools: McpTool[], taken: Set<string
     const parameters: ToolParameter[] = Object.entries(schema.properties ?? {}).map(([parameter, property]) => ({
       name: parameter,
       description: clipDescription(property?.description) || parameter,
+      schema: property as unknown as Record<string, unknown>,
       ...(required.has(parameter) ? {} : { optional: true }),
       type: typeOf(property) === "integer" || typeOf(property) === "number"
         ? "integer"

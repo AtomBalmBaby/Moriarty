@@ -9,10 +9,10 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
+import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity } from "../../common/types"
-import type { AuthorizationSnapshot, EngineExecutionRecord, ManagedCommandConfig, ManagedCommandScope, SessionId, ExecutionId, InvocationId, BatchId } from "../../common/managed-command-contract"
-import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { BatchCoordinator } from "../command/batch-coordinator"
+import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"
@@ -20,7 +20,7 @@ import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
-import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, jsonType, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError,type ToolArguments, type ToolErrorDetail } from "./arguments"
+import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, jsonType, normalizeDeclaredArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError,type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
@@ -265,8 +265,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
       description: "Wait for one, any or all managed executions without re-running them.",
       guidance: "The host wait timeout does not cancel executions.",
       parameters: [
-        { name: "execution_ids", description: "Execution IDs to wait on." },
-        { name: "condition", description: "one, any or all.", optional: true }
+        { name: "execution_ids", description: "Execution IDs to wait on.", type: "array", schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
+        { name: "condition", description: "one, any or all.", optional: true, type: "string", schema: { type: "string", enum: ["one", "any", "all"] } }
       ],
       async run(raw) {
         const args = argumentObject(raw, "run_command_wait")
@@ -292,8 +292,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
       guidance: "Use byte cursors and limits to retrieve only the range needed.",
       parameters: [
         { name: "execution_id", description: "Execution ID." },
-        { name: "cursor", description: "Optional stdout/stderr byte cursors.", optional: true },
-        { name: "limit", description: "Optional output chunk limit.", optional: true }
+        { name: "cursor", description: "Optional stdout/stderr byte cursors.", optional: true, type: "object", schema: { type: "object", properties: { stdout: { type: "integer", minimum: 0 }, stderr: { type: "integer", minimum: 0 }, terminal: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+        { name: "limit", description: "Optional output chunk limit.", optional: true, type: "integer", schema: { type: "integer", minimum: 1 } }
       ],
       async run(raw) {
         const args = argumentObject(raw, "run_command_read_output")
@@ -362,9 +362,9 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
       description: "Run an ordered batch of managed commands in one session.",
       guidance: "stop_on_failure prevents later commands from launching.",
       parameters: [
-        { name: "commands", description: "Ordered command strings." },
-        { name: "session_id", description: "Optional session ID.", optional: true },
-        { name: "stop_on_failure", description: "Whether to stop after the first failure.", optional: true }
+        { name: "commands", description: "Ordered command strings.", type: "array", schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
+        { name: "session_id", description: "Optional session ID.", optional: true, type: "string" },
+        { name: "stop_on_failure", description: "Whether to stop after the first failure.", optional: true, type: "boolean" }
       ],
       async run(raw) {
         const args = argumentObject(raw, "run_command_batch")
@@ -1643,7 +1643,13 @@ export const workspaceTools = (
       authorizationDecision: "checking"
     })
     try {
-      const args = argumentObject(call.args, call.name)
+      const rawArgs = argumentObject(call.args, call.name)
+      const args = normalizeDeclaredArguments(
+        call.name,
+        tool.parameters,
+        rawArgs,
+        tool.schema as Record<string, unknown> | undefined
+      )
       checkDeclaredArguments(call.name, tool.parameters, args)
       /** Whether this call reads, as the tool says when the call itself decides (a typed git operation). */
       const reads = tool.readOnlyFor ? tool.readOnlyFor(args) : tool.readOnly

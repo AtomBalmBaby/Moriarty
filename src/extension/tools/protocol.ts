@@ -535,6 +535,7 @@ export interface ToolParameter {
   description: string
   optional?: boolean
   type?: "string" | "integer" | "boolean" | "array" | "object"
+  schema?: Record<string, unknown>
 }
 
 export interface ToolSpec {
@@ -583,7 +584,7 @@ export const toolDefinition = (tool: ToolSpec) => ({
   parameters: tool.schema ?? {
     type: "object",
     properties: Object.fromEntries(
-      tool.parameters.map((p) => [p.name, { type: p.type ?? "string", description: p.description }])
+      tool.parameters.map((p) => [p.name, p.schema ?? { type: p.type ?? "string", description: p.description }])
     ),
     required: tool.parameters.filter((p) => !p.optional).map((p) => p.name)
   }

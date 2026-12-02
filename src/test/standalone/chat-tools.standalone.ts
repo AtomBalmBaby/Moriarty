@@ -9,13 +9,17 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
 
+import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { replyParts } from "../../common/reply-parts"
 import { ToolStepView } from "../../common/types"
 import { isRecordableToolResult, recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
+import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
+import { type AbePolicy,parseAbeDocument } from "../../extension/tools/abe"
+import { normalizeDeclaredArguments, ToolArgumentError } from "../../extension/tools/arguments"
 import { fitResult } from "../../extension/tools/budget"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
@@ -24,8 +28,75 @@ import { toolModeFor, withTools } from "../../extension/tools/loop"
 import { displayableLength, findToolCall, nameArguments, normalizeToolArgumentsForName, parseLenientJson, repairJson } from "../../extension/tools/protocol"
 import { WorkspaceView } from "../../extension/tools/view"
 import { CommandSink, EditOutcome, EditSink, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
-import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
-import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+
+test("schema-aware argument normalization decodes arrays and objects without changing strings", () => {
+  const parameters = [
+    { name: "ids", type: "array" as const, schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
+    { name: "cursor", type: "object" as const, schema: { type: "object", properties: { stdout: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+    { name: "content", type: "string" as const }
+  ]
+  assert.deepStrictEqual(
+    normalizeDeclaredArguments("test_tool", parameters, {
+      ids: "[\"execution-1\",\"execution-2\"]",
+      cursor: "{\"stdout\":12}",
+      content: "const source = \"[not an array]\";"
+    }),
+    {
+      ids: ["execution-1", "execution-2"],
+      cursor: { stdout: 12 },
+      content: "const source = \"[not an array]\";"
+    }
+  )
+
+  assert.throws(
+    () => normalizeDeclaredArguments("test_tool", parameters, { ids: "[]", cursor: "{}", content: "ok" }),
+    (error: unknown) => error instanceof ToolArgumentError &&
+      error.detail.code === "invalid_argument_type" &&
+      error.detail.required_argument === "ids"
+  )
+  assert.throws(
+    () => normalizeDeclaredArguments("test_tool", parameters, { ids: "[\"execution-1\"]", cursor: "{\"unexpected\":1}", content: "ok" }),
+    (error: unknown) => error instanceof ToolArgumentError &&
+      error.detail.code === "invalid_argument_type" &&
+      error.detail.required_argument === "cursor.unexpected"
+  )
+  assert.throws(
+    () => normalizeDeclaredArguments("test_tool", parameters, { ids: "[42]", content: "ok" }),
+    (error: unknown) => error instanceof ToolArgumentError &&
+      error.detail.code === "invalid_argument_type" &&
+      error.detail.required_argument === "ids[0]"
+  )
+  assert.throws(
+    () => normalizeDeclaredArguments("test_tool", parameters, { ids: "[\"execution-1\"]", cursor: "{", content: "ok" }),
+    (error: unknown) => error instanceof ToolArgumentError &&
+      error.detail.code === "malformed_arguments" &&
+      error.detail.required_argument === "cursor"
+  )
+  assert.throws(
+    () => normalizeDeclaredArguments("test_tool", parameters, { cursor: "{}" }),
+    (error: unknown) => error instanceof ToolArgumentError &&
+      error.detail.code === "missing_argument" &&
+      error.detail.required_argument === "ids"
+  )
+})
+
+test("ABE native arguments reach the same schema-aware array normalization", () => {
+  const policy: AbePolicy = { enabled: true, preferred: "square", accepted: ["square"] }
+  const parsed = parseAbeDocument(
+    "{\"execution_ids\":⟦[\"execution-1\"]⟧,\"condition\":\"one\"}",
+    policy
+  )
+  assert.ok("value" in parsed)
+  const normalized = normalizeDeclaredArguments(
+    "run_command_wait",
+    [
+      { name: "execution_ids", type: "array", schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
+      { name: "condition", type: "string", optional: true, schema: { type: "string", enum: ["one", "any", "all"] } }
+    ],
+    parsed.value as Record<string, unknown>
+  )
+  assert.deepStrictEqual(normalized, { execution_ids: ["execution-1"], condition: "one" })
+})
 
 test("reads the JSON form as soon as its object closes, and not before", () => {
   const text = "Let me look.\n<tool_call>\n{\"name\": \"grep\", \"arguments\": {\"pattern\": \"foo\"}}\n</tool_call>"
@@ -750,6 +821,11 @@ test("native managed status wait read cancel session and batch operations use th
     const wait = tools.tools.find((tool) => tool.name === "run_command_wait")!
     const waitResult = await wait.run({ execution_ids: [execution.executionId], condition: "one" })
     assert.match(waitResult.output, /satisfied/)
+    const normalizedWaitResult = await tools.run({
+      name: "run_command_wait",
+      args: { execution_ids: JSON.stringify([execution.executionId]), condition: "one" }
+    })
+    assert.match(normalizedWaitResult.output, /satisfied/)
     const read = tools.tools.find((tool) => tool.name === "run_command_read_output")!
     const readResult = await read.run({ execution_id: execution.executionId })
     const readPage = JSON.parse(readResult.output)
