@@ -24,6 +24,7 @@ import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments
 import { formatResultIntegrity } from "./budget"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
+import { getContentHashAlgorithm } from "./fingerprint"
 import { indexChangeNote } from "./helpers"
 import { FolderInstructions, folderInstructionsNote, InstructionFile, readRootInstructions } from "./instructions"
 import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, RefreshedRange, RequestedEditVerification } from "./line-edit"
@@ -1001,6 +1002,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   name: "edit_lines",
   description:
     "Change an existing source file atomically with the whole-file expected_hash from read_file. " +
+    "expected_hash is mandatory and both identifies the target and proves the source snapshot. " +
+    "A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. " +
     "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
     "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
     "Whole-line/line-block operations: replace needs start_line/end_line or line plus content; delete needs start_line/end_line or line and forbids content. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
@@ -1011,6 +1014,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "Uses existing permissions and workspace scope; protected/review files require approval.",
   guidance:
     "Read read_file first and send its content_hash as expected_hash. " +
+    "expected_hash is mandatory and both the target identifier and source-version precondition. " +
+    "If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. " +
     "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
     "For replace/delete, use line alone for a one-line range or use start_line/end_line together; never combine line with either range field. " +
     "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"new_text\":\"timeout = 2000\"}. Do not reproduce the complete line. " +
@@ -1096,8 +1101,9 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   },
   async run(raw, context) {
     const a = argumentReader("edit_lines", raw)
+    if (!a.sent("expected_hash")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", undefined, { required_argument: "expected_hash", recovery: "Read the file with read_file, then send its content_hash as expected_hash." }))
     const hash = normalizeFingerprint(a.raw("expected_hash"))
-    if (!hash) return lineEditErrorResult(lineEditFailure("invalid_hash", "edit_lines needs expected_hash: the content fingerprint read_file gave for this file.", undefined, { required_argument: "expected_hash", recovery: "Read the file to get its fingerprint, then edit that." }))
+    if (!hash) return lineEditErrorResult(lineEditFailure("invalid_hash", "expected_hash is not a content fingerprint this tool can check.", undefined, { required_argument: "expected_hash", recovery: `Send it as ${getContentHashAlgorithm()}:<hex> exactly as read_file printed it.` }))
     const source = context?.source ?? (await resolve(raw, context))
     if (!source.ok) return lineEditErrorResult(lineEditFailure(source.detail.code, source.detail.message, source.detail.current_hash, {
       required_argument: source.detail.required_argument,
@@ -1108,6 +1114,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     const absolute = source.absolute
     // A real boolean stays a boolean: false means do not save, and an absent field keeps the default.
     const save = a.sent("save") ? a.flag("save") : true
+    if (!a.sent("edits")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires edits as a JSON array of operation objects.", undefined, { required_argument: "edits", recovery: "Read the file if needed, then send edits as an array of operation objects." }))
     const operations = a.raw("edits")
     if (!Array.isArray(operations)) return lineEditErrorResult(lineEditFailure(
       "invalid_argument_type",

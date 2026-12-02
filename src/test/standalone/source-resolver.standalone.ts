@@ -32,6 +32,7 @@ test("normal path resolution stays available and stale hashes return stale_hash"
     kind: "write",
     operation: "edit"
   })
+
   assert.equal(exact.ok, true)
   if (exact.ok) assert.equal(exact.via, "path")
 
@@ -44,6 +45,39 @@ test("normal path resolution stays available and stale hashes return stale_hash"
   assert.equal(stale.ok, false)
   if (!stale.ok) assert.equal(stale.detail.code, "stale_hash")
   fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("missing, malformed and conflicting edit targets are rejected precisely", async () => {
+  const { view } = fixture({ "a.ts": "a\n", "b.ts": "b\n" })
+  const missing = await resolveSourceTarget({ view }, {
+    tool: "edit_lines",
+    args: { path: "a.ts" },
+    kind: "write",
+    operation: "edit"
+  })
+  assert.equal(missing.ok, false)
+  if (!missing.ok) {
+    assert.equal(missing.detail.code, "missing_target")
+    assert.equal(missing.detail.required_argument, "expected_hash")
+  }
+
+  const malformed = await resolveSourceTarget({ view }, {
+    tool: "edit_lines",
+    args: { path: "a.ts", expected_hash: "not-a-fingerprint" },
+    kind: "write",
+    operation: "edit"
+  })
+  assert.equal(malformed.ok, false)
+  if (!malformed.ok) assert.equal(malformed.detail.code, "invalid_hash")
+
+  const conflict = await resolveSourceTarget({ view }, {
+    tool: "edit_lines",
+    args: { path: "a.ts", expected_hash: await fingerprintContent("b\n") },
+    kind: "write",
+    operation: "edit"
+  })
+  assert.equal(conflict.ok, false)
+  if (!conflict.ok) assert.equal(conflict.detail.code, "stale_hash")
 })
 
 test("hash-only resolution requires exactly one current authorized match", async () => {

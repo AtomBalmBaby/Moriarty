@@ -334,13 +334,61 @@ test("native schema, text dispatch, inventory and explicit tool selection expose
   assert.equal(workspaceTools(f.root).tools.some((entry) => entry.name === "edit_lines"), false)
 })
 
+test("edit_lines requires expected_hash and edits through production dispatch", async () => {
+  const f = fixture("a\n")
+  const missingHash = await f.tools.run({
+    name: "edit_lines",
+    args: { path: "panel.tsx", edits: [{ operation: "replace", line: 1, content: ["b"] }] }
+  })
+  assert.equal(JSON.parse(missingHash.output).error.code, "missing_argument")
+  assert.equal(JSON.parse(missingHash.output).error.required_argument, "expected_hash")
+
+  const missingHashOnly = await f.tools.run({
+    name: "edit_lines",
+    args: { edits: [{ operation: "replace", line: 1, content: ["b"] }] }
+  })
+  assert.equal(JSON.parse(missingHashOnly.output).error.code, "missing_argument")
+
+  const missingEdits = await f.tools.run({
+    name: "edit_lines",
+    args: { path: "panel.tsx", expected_hash: hash(f.text()) }
+  })
+  assert.equal(JSON.parse(missingEdits.output).error.code, "missing_argument")
+  assert.equal(JSON.parse(missingEdits.output).error.required_argument, "edits")
+})
+
+test("a subsequent hash-only edit uses the preceding result fingerprint", async () => {
+  const f = fixture("a\n")
+  const first = await f.tools.run({
+    name: "edit_lines",
+    args: { expected_hash: hash(f.text()), edits: [{ operation: "replace", line: 1, content: ["b"] }] }
+  })
+  assert.equal(first.failed, undefined, first.output)
+  const firstOutput = JSON.parse(first.output)
+  const returnedHash = firstOutput.next_expected_hash ?? firstOutput.content_hash
+  assert.equal(returnedHash, await contentHash(f.text()))
+
+  const second = await f.tools.run({
+    name: "edit_lines",
+    args: { expected_hash: returnedHash, edits: [{ operation: "replace", line: 1, content: ["c"] }] }
+  })
+  assert.equal(second.failed, undefined, second.output)
+  assert.equal(f.text(), "c\n")
+})
+
 test("llama.cpp is told the operation key, the operations and their fields for edit_lines", () => {
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const request = buildStreamingRequest({ id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never, [{ role: "user", content: "Edit." }], { tools: [toolDefinition(tool)] }) as unknown as {
-    tools: Array<{ function: { parameters: { properties: { edits: { items: { required?: string[]; properties?: Record<string, { description?: string; enum?: string[] }> } } } } } }>
+    tools: Array<{ function: { parameters: { required?: string[]; properties: { path: { type: string }; expected_hash: { type: string }; edits: { type: string; items: { required?: string[]; properties?: Record<string, { description?: string; enum?: string[] }> } }; save: { type: string } } } } }>
   }
-  const items = request.tools[0].function.parameters.properties.edits.items
+  const parameters = request.tools[0].function.parameters
+  assert.deepEqual(parameters.required, ["expected_hash", "edits"])
+  assert.equal(parameters.properties.path.type, "string")
+  assert.equal(parameters.properties.expected_hash.type, "string")
+  assert.equal(parameters.properties.edits.type, "array")
+  assert.equal(parameters.properties.save.type, "boolean")
+  const items = parameters.properties.edits.items
   assert.deepEqual(items.required, ["operation"])
   assert.deepEqual(items.properties!.operation.enum, ["replace", "delete", "insert_before", "insert_after", "replace_text"])
   for (const field of ["start_line", "end_line", "line", "content"]) assert.ok(items.properties![field], field)
@@ -367,6 +415,13 @@ test("llama.cpp preserves operation discriminators and Strata retains the full e
   assert.ok(llamaBranches.every((branch) => branch.additionalProperties === false), "llama.cpp keeps forbidden-property constraints")
   assert.equal((llamaItem.properties as Record<string, unknown>).old_text !== undefined, true)
   assert.deepEqual((llamaItem.properties as Record<string, unknown>).match_scope, { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." })
+  assert.deepEqual((llama.tools[0].function.parameters as { required?: string[] }).required, ["expected_hash", "edits"])
+  assert.deepEqual((strata.tools[0].function.parameters as { required?: string[] }).required, ["expected_hash", "edits"])
+  const llamaProperties = (llama.tools[0].function.parameters as { properties: Record<string, unknown> }).properties
+  assert.ok(llamaProperties.path, "path remains an optional disambiguator")
+  assert.ok(llamaProperties.expected_hash)
+  assert.ok(llamaProperties.edits)
+  assert.ok(llamaProperties.save)
   assert.deepStrictEqual(strata.tools[0].function.parameters, definition.parameters, "Strata/OpenAI-compatible receives the unmodified full schema")
 })
 

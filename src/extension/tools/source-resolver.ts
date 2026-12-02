@@ -173,10 +173,10 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const started = Date.now()
   const hash = normalizeFingerprint(request.args.expected_hash)
   const named = typeof request.args.path === "string" ? request.args.path.trim() : ""
-  if (!named && !hash)
-    return refuse(request.tool, "missing_target", "name the file with path, or send a content fingerprint from read_file as expected_hash.", {
-      required_argument: "path",
-      recovery: "Send path, or an expected_hash that names one current file."
+  if (request.args.expected_hash === undefined || request.args.expected_hash === null)
+    return refuse(request.tool, "missing_target", "expected_hash is mandatory; supply the whole-file fingerprint from read_file.", {
+      required_argument: "expected_hash",
+      recovery: "Read the file with read_file to obtain content_hash, then send that value as expected_hash."
     })
   if (request.args.expected_hash !== undefined && request.args.expected_hash !== null && !hash)
     return refuse(request.tool, "invalid_hash", "expected_hash is not a content fingerprint this tool can check.", {

@@ -8,7 +8,7 @@ import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inferen
 import { ABE_PAIRS, abeEncodingInstructions, abeObjectEnd, AbePolicy, encodeAbeString, parseAbeDocument, resolveAbePolicy } from "../../extension/tools/abe"
 import { contentHash, patchedText, planLineEdits } from "../../extension/tools/line-edit"
 import { withTools } from "../../extension/tools/loop"
-import { findToolCall, parseStrictJson, toolInstructions } from "../../extension/tools/protocol"
+import { findToolCall, parseStrictJson, toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 
 const enabled = (accepted: AbePolicy["accepted"] = ["square"], preferred: AbePolicy["preferred"] = accepted[0]): AbePolicy =>
@@ -146,6 +146,21 @@ test("encoding diagnostics distinguish JSON, ABE and mixed string values", () =>
 test("provider-bound tool prompt adds ABE once only when enabled", () => {
   const policy = enabled(["abe-ceiling"], "abe-ceiling")
   const instruction = abeEncodingInstructions(policy)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-schema-"))
+  fs.writeFileSync(path.join(root, "panel.tsx"), "a\n")
+  const editSink: EditSink = {
+    mode: "apply",
+    read: async () => "a\n",
+    edit: async () => ({ ok: true, message: "applied" }),
+    create: async () => ({ ok: true, message: "created" }),
+    editLines: async () => ({ ok: true, message: "applied", contentHash: "xxh64:0000000000000000", persisted: true })
+  }
+  const editTool = workspaceTools(root, [], { edits: editSink, git: false, instructions: false }).tools.find((tool) => tool.name === "edit_lines")
+  if (editTool) {
+    const native = toolDefinition(editTool)
+    assert.deepEqual((native.parameters as { required: string[] }).required, ["expected_hash", "edits"])
+  }
+  fs.rmSync(root, { recursive: true, force: true })
   const enabledPrompt = toolInstructions(
     [{ name: "edit_lines", description: "Edit lines", parameters: [] }],
     "",
