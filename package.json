@@ -1426,7 +1426,7 @@
     "test:list": "node ./scripts/test-harness.mjs --list",
     "test:status": "node ./scripts/test-harness.mjs --status",
     "test:cancel": "node ./scripts/test-harness.mjs --cancel",
-    "vscode:package": "npm run build && npm exec vsce -- package --allow-missing-repository",
+    "vscode:package": "npm run build && npm exec vsce -- package --allow-missing-repository --out moriarty.vsix",
     "vscode:prepublish": "npm run package",
     "vscode:publish": "npm exec vsce publish",
     "watch-tests": "tsc -p . -w --outDir out",
