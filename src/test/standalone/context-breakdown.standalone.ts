@@ -120,15 +120,15 @@ test("a native request names its system prompt, schemas, context, history, calls
   const [first, second] = rec.seen.map((entry) => entry.breakdown)
 
   assert.strictEqual(chars(first, "system"), "You are twinny.".length + 2, "agent instructions, and the separator after them")
-  assert.strictEqual(chars(first, "context"), context.length + 2, "the TODO context, with its separator")
+  assert.strictEqual(chars(first, "context"), 0, "dynamic TODO state is conversation history, not a rewritten system prompt")
   assert.strictEqual(chars(first, "schemas"), JSON.stringify(tools.tools.map(toolDefinition)).length, "the schemas the loop sends")
-  assert.strictEqual(chars(first, "history"), "Read a.ts.".length, "the user's question is history")
+  assert.strictEqual(chars(first, "history"), "Read a.ts.".length + context.length, "the question and appended state are history")
   assert.strictEqual(chars(first, "results"), 0)
 
   const toolMessage = requests[1].messages.find((m) => m.role === "tool")
   assert.strictEqual(chars(second, "results"), String(toolMessage?.content).length, "the tool result is results")
   assert.strictEqual(chars(second, "calls"), "read_file".length + read("1", "a.ts").arguments.length, "the call the model made")
-  assert.strictEqual(chars(second, "history"), "Read a.ts.".length, "no assistant text, so only the question")
+  assert.strictEqual(chars(second, "history"), "Read a.ts.".length + context.length, "appended state and the question remain history")
   assert.deepStrictEqual(rec.counted, [{ step: 1, tokens: 4321 }], "the server's count is set against the second request")
 })
 
@@ -237,6 +237,45 @@ test("the trace block lists each part with tokens and characters, then a total",
   assert.match(text, /^ {2}tool results\s+4,200 tokens\s+\(\s*12,600 chars\)$/m)
   assert.match(text, /^ {2}-+$/m)
   assert.match(text, /^ {2}total\s+10,100 tokens\s+\(\s*30,300 chars\)$/m)
+})
+
+test("ordinary tool-loop requests preserve the provider-bound prefix and append changed state", async () => {
+  const root = workspace({ "a.ts": "export const a = 1\n" })
+  const tools = workspaceTools(root)
+  let plan = "[current_plan]\nstep 1"
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { text: "done", usage: { promptTokens: 200 } }
+  ])
+  await collect(
+    withTools(client, tools, {
+      mode: "native",
+      requestContext: () => plan
+    }).chat(withSystem("You are twinny.", "Read a.ts."))
+  )
+
+  assert.strictEqual(requests.length, 2)
+  const first = requests[0].messages
+  const second = requests[1].messages
+  assert.deepStrictEqual(second.slice(0, first.length), first, "ordinary continuation keeps the existing ordered prefix")
+  assert.strictEqual(first[0].role, "system")
+  assert.ok(typeof first[0].content === "string" && first[0].content.startsWith("You are twinny."),
+    "the static system instructions remain the system prefix")
+  assert.ok(second.some((message) => typeof message.content === "string" && message.content.includes("step 1")))
+
+  plan = "[current_plan]\nstep 2"
+  const changed = scripted([
+    { calls: [read("2", "a.ts")] },
+    { text: "done", usage: { promptTokens: 220 } }
+  ])
+  await collect(
+    withTools(changed.client, tools, {
+      mode: "native",
+      requestContext: () => plan
+    }).chat(withSystem("You are twinny.", "Read a.ts."))
+  )
+  const changedFirst = changed.requests[0].messages
+  assert.ok(changedFirst.some((message) => typeof message.content === "string" && message.content.includes("step 2")))
 })
 
 test("the server's count is set against the breakdown's estimate", () => {

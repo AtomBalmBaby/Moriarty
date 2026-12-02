@@ -447,6 +447,7 @@ export class Chat extends Base {
   private _hostEventStore?: HostEventStore
   private _hostDelivery?: CompletedDelivery
   private _hostEventInputs: string[] = []
+  private _lastDeliveredPlanContext: string | undefined
   private _pendingHostEventIds: HostEventId[] = []
   private _managedLifecycleState: AgentLifecycleState = "idle"
   private readonly _managedWaitRegistrations = new Map<string, {
@@ -907,7 +908,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const host = this._hostEventInputs
     this._hostEventInputs = []
     const plan = await this.planRequestContext()
-    return [plan, ...host].filter((entry): entry is string => !!entry?.trim()).join("\n\n") || undefined
+    let planUpdate: string | undefined
+    const normalizedPlan = plan?.trim()
+    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) {
+      planUpdate = `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${normalizedPlan}`
+      this._lastDeliveredPlanContext = normalizedPlan
+    } else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) {
+      planUpdate = "[current_plan]\nAuthoritative current plan: no active plan state."
+      this._lastDeliveredPlanContext = undefined
+    }
+    return [planUpdate, ...host.map((entry) => `[managed_host_event]\n${entry}`)]
+      .filter((entry): entry is string => !!entry?.trim())
+      .join("\n\n") || undefined
   }
 
   private async waitForManagedEvidence(executionIds: readonly ExecutionId[]): Promise<void> {
@@ -1251,7 +1263,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     conversationId?: string,
     continuation?: ChatContinuation
   ): Promise<string | undefined> {
+    if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
     this._activeConversationId = conversationId
+    if (!conversationId) this._lastDeliveredPlanContext = undefined
     this._managedLifecycleState = conversationId ? "active" : "idle"
     if (conversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "active")
     if (conversationId) await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, true)
@@ -3361,6 +3375,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       stepLines: false,
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
+      conversationId: () => conversationId,
+      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -3677,6 +3693,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       stepLines: false,
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
+      conversationId: () => conversationId,
+      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,

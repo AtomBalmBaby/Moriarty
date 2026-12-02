@@ -283,6 +283,10 @@ export interface ToolLoopOptions {
    * as given. Unknown leaves the conversation untrimmed.
    */
   contextWindow?(): Promise<number | ContextCapacity | undefined> | number | ContextCapacity | undefined
+  /** Conversation identity for provider prompt-continuity diagnostics. */
+  conversationId?(): string | undefined
+  /** Emit lightweight message/tool fingerprints at the provider boundary. */
+  promptContinuityDiagnostics?: boolean
   /**
    * Whether the reply text carries a `> summary` line per call. On by
    * default; a host that shows the steps itself turns it off.
@@ -394,6 +398,29 @@ const charsOf = (messages: ChatMessage[]) =>
     0
   )
 
+const stableFingerprint = (value: unknown): string => {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  let hash1 = 0x811c9dc5
+  let hash2 = 0x9e3779b9
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    hash1 = Math.imul(hash1 ^ code, 0x01000193)
+    hash2 = Math.imul(hash2 ^ code, 0x85ebca6b)
+  }
+  return `${(hash1 >>> 0).toString(16).padStart(8, "0")}${(hash2 >>> 0).toString(16).padStart(8, "0")}`
+}
+
+export const promptContinuityFingerprint = (messages: ChatMessage[], tools: readonly unknown[]) =>
+  stableFingerprint({
+    messages: messages.map((message) => ({
+      role: message.role,
+      content: textOf(message.content),
+      tool_calls: callsOf(message),
+      tool_call_id: (message as { tool_call_id?: string }).tool_call_id
+    })),
+    tools
+  })
+
 /** The conversation with the tool section added to its system prompt. */
 const withToolPrompt = (messages: ChatMessage[], section: string): ChatMessage[] => {
   const [first, ...rest] = messages
@@ -414,12 +441,6 @@ const withClosingPrompt = (messages: ChatMessage[]): ChatMessage[] => {
   return final?.role === USER && typeof final.content === "string"
     ? [...messages.slice(0, -1), { ...final, content: `${final.content}\n\n${FINAL_ANSWER_PROMPT}` }]
     : [...messages, { role: USER, content: FINAL_ANSWER_PROMPT }]
-}
-
-/** The conversation with host state added to its system prompt for one request only. */
-const withRequestContext = (messages: ChatMessage[], context: string | undefined): ChatMessage[] => {
-  if (!context?.trim()) return messages
-  return withToolPrompt(messages, context)
 }
 
 const stepLine = (summary: string) => `> ${summary}\n\n`
@@ -738,13 +759,12 @@ class ToolLoop {
    * What the request is made of, in characters, from what is sent. The rows
    * add up to the characters `charsOf` counts for `sent`, plus the schemas.
    */
-  private measure(sent: ChatMessage[], context: string | undefined, closing: boolean, schemas: number) {
-    const contextApplied = !!context?.trim()
-    // The system prompt is trimmed at its end when context follows it.
+  private measure(sent: ChatMessage[], closing: boolean, schemas: number) {
+    // Dynamic state is appended to conversation history, never to this system section.
     const section = this._sections.join("\n\n")
-    const sectionChars = contextApplied ? section.trimEnd().length : section.length
+    const sectionChars = section.length
     const toolChars = Math.min(this._sections[0]?.length ?? 0, sectionChars)
-    const contextChars = contextApplied ? context!.length + 2 : 0
+    const contextChars = 0
     const systemChars = sent[0]?.role === SYSTEM ? textOf(sent[0].content).length : 0
 
     const base = this._messages[0]?.role === SYSTEM ? this._messages.slice(1) : this._messages
@@ -797,6 +817,11 @@ class ToolLoop {
     let requestSequence = 0
     let providerRetries = 0
     let preservedPrefixMessages = request.strataPrefix?.messages
+    let previousSent: ChatMessage[] | undefined
+    let previousPromptChars = 0
+    let previousToolFingerprint: string | undefined
+    let lastRequestContext: string | undefined
+    let reconstructionReason: string | undefined
     let interruptionContinuation = false
     const interruptionMonitor = new CooperativeReasoningMonitor(
       this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -830,7 +855,9 @@ class ToolLoop {
       const closing = last && !settled
 
       const context = await this._options.requestContext?.()
-      await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (context?.length ?? 0), step)
+      const nextContext = context?.trim()
+      const contextChanged = !!nextContext && nextContext !== lastRequestContext
+      await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (contextChanged ? nextContext!.length : 0), step)
       if (outer?.aborted) {
         inferenceEvent("request.cancelled_before_dispatch", {
           operation_id: operationId,
@@ -841,23 +868,74 @@ class ToolLoop {
         }, "warn")
         throw cancelled(outer.reason)
       }
-      const sent = withRequestContext(closing ? withClosingPrompt(this._messages) : this._messages, context)
+      if (nextContext) {
+        lastRequestContext = nextContext
+      }
+      if (contextChanged) reconstructionReason = undefined
+      if (contextChanged) this.keep({ role: USER, content: context!.trim() })
+      const sent = closing ? withClosingPrompt(this._messages) : this._messages
       if (
         step === 0 &&
         preservedPrefixMessages === undefined
       ) {
         preservedPrefixMessages = sent.length
       }
+      const requestId = `${operationId}-request-${++requestSequence}`
       const promptChars = charsOf(sent) + (tools ? definitionChars : 0)
-      const breakdown = this.measure(sent, context, closing, tools ? definitionChars : 0)
+      const breakdown = this.measure(sent, closing, tools ? definitionChars : 0)
       this._options.onRequest?.(promptChars, step, this._mode, this._estimator.tokens(promptChars), breakdown)
       this._options.onRequestPayload?.(step, { mode: this._mode, messages: sent, tools: tools ?? [] })
+      const currentToolFingerprint = stableFingerprint(tools ?? [])
+      if (this._options.promptContinuityDiagnostics) {
+        let firstDifferentMessage = previousSent
+          ? sent.findIndex((message, index) => {
+              const prior = previousSent![index]
+              return !prior || promptContinuityFingerprint([prior], []) !== promptContinuityFingerprint([message], [])
+            })
+          : 0
+        if (firstDifferentMessage < 0) firstDifferentMessage = Math.min(previousSent?.length ?? 0, sent.length)
+        const unchangedPrefix = firstDifferentMessage < 0 ? sent.length : firstDifferentMessage
+        const appendOnly = !!previousSent &&
+          sent.length >= previousSent.length &&
+          previousSent.every((message, index) => {
+            const current = sent[index]
+            return !!current && promptContinuityFingerprint([current], []) === promptContinuityFingerprint([message], [])
+          }) &&
+          previousToolFingerprint === currentToolFingerprint
+        let reason = reconstructionReason
+        if (closing) reason = "final-answer-closure"
+        if (this._flattened) reason = "context-compaction"
+        if (!previousSent) reason = "initial-request"
+        diagnosticEvent("prompts", "provider.prompt_continuity", {
+          conversationId: this._options.conversationId?.(),
+          operationId,
+          requestId,
+          step: step + 1
+        }, {
+          previousPromptChars,
+          currentPromptChars: promptChars,
+          previousPromptSizeTokens: previousPromptChars ? this._estimator.tokens(previousPromptChars) : undefined,
+          currentPromptSizeTokens: this._estimator.tokens(promptChars),
+          messageFingerprint: promptContinuityFingerprint(sent, tools ?? []),
+          previousMessageFingerprint: previousSent ? promptContinuityFingerprint(previousSent, tools ?? []) : undefined,
+          toolDefinitionFingerprint: currentToolFingerprint,
+          previousToolDefinitionFingerprint: previousToolFingerprint,
+          firstDifferentMessageIndex: previousSent ? firstDifferentMessage : undefined,
+          unchangedMessagePrefixLength: previousSent ? unchangedPrefix : sent.length,
+          appendOnly,
+          reconstructsExistingContent: previousSent ? !appendOnly : false,
+          intentionalReconstructionReason: reason,
+          distinction: "client_prompt_change"
+        })
+      }
+      previousSent = sent.map((message) => ({ ...message }))
+      previousPromptChars = promptChars
+      previousToolFingerprint = currentToolFingerprint
       const limitsBeforeRequest = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
       const configuredOutputBeforeRequest = limitsBeforeRequest.maxOutputTokens > 0 ? limitsBeforeRequest.maxOutputTokens : undefined
       const maxOutputTokensBeforeRequest = configuredOutputBeforeRequest && this._plan
         ? Math.min(configuredOutputBeforeRequest, Math.max(1, this._plan.effectiveOutputTokens))
         : configuredOutputBeforeRequest
-      const requestId = `${operationId}-request-${++requestSequence}`
       diagnosticEvent("prompts", "provider.request.effective", {
         operationId,
         requestId,
@@ -916,6 +994,8 @@ class ToolLoop {
       let finishReason: ChatFinishReason | undefined
       let promptTokens: number | undefined
       let completionTokens: number | undefined
+      let processedPromptTokens: number | undefined
+      let cachedPromptTokens: number | undefined
       const watch = monitor.timed
         ? setInterval(() => {
           const stop = monitor.exceeded()
@@ -955,6 +1035,8 @@ class ToolLoop {
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
           if (chunk.promptProgress) {
+            processedPromptTokens = chunk.promptProgress.processed
+            cachedPromptTokens = chunk.promptProgress.cache
             const progressChanged = monitor.progress(
               chunk.promptProgress.processed,
               chunk.promptProgress.total,
@@ -1210,6 +1292,21 @@ class ToolLoop {
 
       this.count(promptChars, promptTokens, completionTokens)
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
+      if (this._options.promptContinuityDiagnostics) {
+        diagnosticEvent("prompts", "provider.prompt_continuity.cache", {
+          conversationId: this._options.conversationId?.(),
+          operationId,
+          requestId,
+          step: step + 1
+        }, {
+          promptTokens,
+          processedPromptTokens,
+          cachedPromptTokens,
+          reusedPromptTokens: cachedPromptTokens,
+          cacheSource: cachedPromptTokens === undefined ? "provider_not_reported" : "provider_prompt_progress",
+          distinction: "provider_reported_cache_or_slot_metrics"
+        })
+      }
       diagnosticEvent("transport", "provider.response.summary", {
         operationId,
         requestId,

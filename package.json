@@ -583,6 +583,11 @@
           "default": false,
           "markdownDescription": "Enable complete Moriarty prompt and provider request payload tracing."
         },
+        "twinny.debug.promptContinuity": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Enable lightweight provider-bound prompt continuity fingerprints, prefix changes and cache-reuse metrics. Complete prompts are not included."
+        },
         "twinny.debug.thinking": {
           "type": "boolean",
           "default": false,
