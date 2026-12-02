@@ -376,6 +376,41 @@ test("a subsequent hash-only edit uses the preceding result fingerprint", async 
   assert.equal(f.text(), "c\n")
 })
 
+test("replace_text accepts content and an empty replacement", async () => {
+  const f = fixture("const value = old;\n")
+  const edit = (replacement: string, oldText = "old") => f.tools.run({
+    name: "edit_lines",
+    args: {
+      expected_hash: hash(f.text()),
+      edits: [{ operation: "replace_text", line: 1, old_text: oldText, content: replacement }]
+    }
+  })
+
+  const byContent = await edit("content-value")
+  assert.equal(byContent.failed, undefined, byContent.output)
+  assert.equal(f.text(), "const value = content-value;\n")
+
+  f.change("const value = remove-me;\n")
+  const empty = await edit("", "remove-me")
+  assert.equal(empty.failed, undefined, empty.output)
+  assert.equal(f.text(), "const value = ;\n")
+})
+
+test("replace_text requires content and rejects a missing replacement", async () => {
+  const f = fixture("const value = old;\n")
+  const before = f.text()
+  const result = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      expected_hash: hash(before),
+      edits: [{ operation: "replace_text", line: 1, old_text: "old" }]
+    }
+  })
+  assert.equal(result.failed, true)
+  assert.equal(JSON.parse(result.output).error.code, "invalid_range")
+  assert.equal(f.text(), before)
+})
+
 test("llama.cpp is told the operation key, the operations and their fields for edit_lines", () => {
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
@@ -471,7 +506,7 @@ test("native success carries a final hash and refreshed final-source ranges afte
   const hashValue = await contentHash(f.text())
   const result = await tools.run({
     name: "edit_lines",
-    args: { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace_text", line: 2, old_text: "old", new_text: "NEW" }] }
+    args: { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace_text", line: 2, old_text: "old", content: "NEW" }] }
   })
   assert.equal(result.failed, undefined)
   const output = JSON.parse(result.output.split("\n\n")[0])
@@ -511,12 +546,12 @@ test("invalid operations name the unsupported field or value", async () => {
 
 test("rapid sequential edits use the returned final hash after a transformed save", async () => {
   const f = fixture("a\nb\nc\n")
-  const first = await f.edit([{ operation: "replace_text", line: 2, old_text: "b", new_text: "B" }])
+  const first = await f.edit([{ operation: "replace_text", line: 2, old_text: "b", content: "B" }])
   assert.equal(first.failed, undefined)
   const firstOutput = JSON.parse(first.output.split("\n\n")[0])
   const returned = (firstOutput.next_expected_hash ?? firstOutput.content_hash) as string
   assert.equal(returned, await contentHash(f.text()))
-  const second = await f.edit([{ operation: "replace_text", line: 2, old_text: "B", new_text: "B2" }], returned)
+  const second = await f.edit([{ operation: "replace_text", line: 2, old_text: "B", content: "B2" }], returned)
   assert.equal(second.failed, undefined)
   assert.equal(f.text(), "a\nB2\nc\n")
 })
@@ -717,7 +752,7 @@ test("a genuinely contradicted native sink reports the authoritative final hash 
 test("refreshed ranges use final line coordinates and merge adjacent or distant regions", async () => {
   const original = "top\nold\nmiddle\nbottom\n"
   const edits = [
-    { operation: "replace_text", line: 2, old_text: "old", new_text: "NEW" },
+    { operation: "replace_text", line: 2, old_text: "old", content: "NEW" },
     { operation: "insert_after", line: 4, content: ["tail"] }
   ]
   const patches = await planLineEdits(original, { expected_hash: await contentHash(original), edits })
@@ -784,14 +819,14 @@ for (const [name, edits, code] of orderRejections) {
 }
 
 const substringCases: [string, string, unknown[], string][] = [
-  ["replaces the substring on the line it names", "first\nsecond\nthird\n", [{ operation: "replace_text", line: 2, old_text: "second", new_text: "SECOND" }], "first\nSECOND\nthird\n"],
-  ["accepts an empty new_text and removes the match", "first\nsecond\nthird\n", [{ operation: "replace_text", line: 2, old_text: "second", new_text: "" }], "first\n\nthird\n"],
-  ["leaves the prefix, the suffix and the neighbouring lines alone", "keep|target|keep\nneighbour\n", [{ operation: "replace_text", line: 1, old_text: "target", new_text: "replaced" }], "keep|replaced|keep\nneighbour\n"],
-  ["keeps CRLF endings and the terminal newline", "one\r\ntwo three\r\nfour\r\n", [{ operation: "replace_text", line: 2, old_text: "three", new_text: "THREE" }], "one\r\ntwo THREE\r\nfour\r\n"],
-  ["takes two independently identified targets on one line", "one two three\nsecond\n", [{ operation: "replace_text", line: 1, old_text: "one", new_text: "ONE" }, { operation: "replace_text", line: 1, old_text: "three", new_text: "THREE" }], "ONE two THREE\nsecond\n"],
-  ["takes two touching targets on one line", "abcdef\n", [{ operation: "replace_text", line: 1, old_text: "abc", new_text: "ABC" }, { operation: "replace_text", line: 1, old_text: "def", new_text: "DEF" }], "ABCDEF\n"],
-  ["mixed ranges of different sizes in one batch", "one\ntwo\nthree\nfour\nfive\n", [{ operation: "replace_text", line: 2, old_text: "two", new_text: "TWO" }, { operation: "delete", start_line: 3, end_line: 4 }, { operation: "insert_after", line: 5, content: ["last"] }], "one\nTWO\nfive\nlast\n"],
-  ["stays compatible with insert, replace and delete in one batch", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "a", new_text: "A" }, { operation: "delete", start_line: 2, end_line: 2 }, { operation: "insert_after", line: 3, content: ["end"] }], "A\nc\nend\n"]
+  ["replaces the substring on the line it names", "first\nsecond\nthird\n", [{ operation: "replace_text", line: 2, old_text: "second", content: "SECOND" }], "first\nSECOND\nthird\n"],
+  ["accepts an empty content and removes the match", "first\nsecond\nthird\n", [{ operation: "replace_text", line: 2, old_text: "second", content: "" }], "first\n\nthird\n"],
+  ["leaves the prefix, the suffix and the neighbouring lines alone", "keep|target|keep\nneighbour\n", [{ operation: "replace_text", line: 1, old_text: "target", content: "replaced" }], "keep|replaced|keep\nneighbour\n"],
+  ["keeps CRLF endings and the terminal newline", "one\r\ntwo three\r\nfour\r\n", [{ operation: "replace_text", line: 2, old_text: "three", content: "THREE" }], "one\r\ntwo THREE\r\nfour\r\n"],
+  ["takes two independently identified targets on one line", "one two three\nsecond\n", [{ operation: "replace_text", line: 1, old_text: "one", content: "ONE" }, { operation: "replace_text", line: 1, old_text: "three", content: "THREE" }], "ONE two THREE\nsecond\n"],
+  ["takes two touching targets on one line", "abcdef\n", [{ operation: "replace_text", line: 1, old_text: "abc", content: "ABC" }, { operation: "replace_text", line: 1, old_text: "def", content: "DEF" }], "ABCDEF\n"],
+  ["mixed ranges of different sizes in one batch", "one\ntwo\nthree\nfour\nfive\n", [{ operation: "replace_text", line: 2, old_text: "two", content: "TWO" }, { operation: "delete", start_line: 3, end_line: 4 }, { operation: "insert_after", line: 5, content: ["last"] }], "one\nTWO\nfive\nlast\n"],
+  ["stays compatible with insert, replace and delete in one batch", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "a", content: "A" }, { operation: "delete", start_line: 2, end_line: 2 }, { operation: "insert_after", line: 3, content: ["end"] }], "A\nc\nend\n"]
 ]
 for (const [name, before, edits, after] of substringCases) test(`replace_text ${name}`, async () => {
   const f = fixture(before)
@@ -803,25 +838,25 @@ for (const [name, before, edits, after] of substringCases) test(`replace_text ${
 })
 
 const substringRejections: [string, string, unknown[], string][] = [
-  ["line 0", "a\nb\nc\n", [{ operation: "replace_text", line: 0, old_text: "a", new_text: "A" }], "invalid_range"],
-  ["a line past the snapshot", "a\nb\nc\n", [{ operation: "replace_text", line: 4, old_text: "a", new_text: "A" }], "invalid_range"],
-  ["no line at all", "a\nb\nc\n", [{ operation: "replace_text", old_text: "a", new_text: "A" }], "invalid_range"],
-  ["a string line", "a\nb\nc\n", [{ operation: "replace_text", line: "1", old_text: "a", new_text: "A" }], "invalid_range"],
-  ["a fractional line", "a\nb\nc\n", [{ operation: "replace_text", line: 2.5, old_text: "b", new_text: "B" }], "invalid_range"],
-  ["a substring that is on another line", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "b", new_text: "B" }], "invalid_range"],
-  ["an ambiguous substring on the line named", "x x\ny\n", [{ operation: "replace_text", line: 1, old_text: "x", new_text: "z" }], "invalid_range"],
-  ["a case that does not match exactly", "b\n", [{ operation: "replace_text", line: 1, old_text: "B", new_text: "z" }], "invalid_range"],
-  ["an empty old_text", "a\n", [{ operation: "replace_text", line: 1, old_text: "", new_text: "z" }], "invalid_range"],
-  ["an old_text holding a newline", "a\nb\n", [{ operation: "replace_text", line: 1, old_text: "a\nb", new_text: "z" }], "invalid_range"],
-  ["a new_text holding a newline", "a\nb\n", [{ operation: "replace_text", line: 1, old_text: "a", new_text: "z\ny" }], "invalid_range"],
-  ["an operand holding a carriage return", "a\r\nb\r\n", [{ operation: "replace_text", line: 1, old_text: "a\r", new_text: "z" }], "invalid_range"],
-  ["a new_text that is not a string", "a\n", [{ operation: "replace_text", line: 1, old_text: "a", new_text: 3 }], "invalid_range"],
-  ["content instead of old_text and new_text", "a\n", [{ operation: "replace_text", line: 1, content: ["z"] }], "invalid_range"],
-  ["start_line and end_line with replace_text", "a\n", [{ operation: "replace_text", start_line: 1, end_line: 1, old_text: "a", new_text: "A" }], "invalid_range"],
-  ["two overlapping substring targets on one line", "ab\n", [{ operation: "replace_text", line: 1, old_text: "a", new_text: "A" }, { operation: "replace_text", line: 1, old_text: "ab", new_text: "B" }], "overlapping_edits"],
-  ["a substring inside a full-line replace", "a\nb\n", [{ operation: "replace", start_line: 1, end_line: 1, content: ["X"] }, { operation: "replace_text", line: 1, old_text: "a", new_text: "A" }], "overlapping_edits"],
-  ["a substring inside a deleted line", "a\nb\n", [{ operation: "delete", start_line: 1, end_line: 1 }, { operation: "replace_text", line: 1, old_text: "a", new_text: "A" }], "overlapping_edits"],
-  ["an invalid edit later in the batch", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "a", new_text: "A" }, { operation: "replace_text", line: 9, old_text: "z", new_text: "y" }], "invalid_range"]
+  ["line 0", "a\nb\nc\n", [{ operation: "replace_text", line: 0, old_text: "a", content: "A" }], "invalid_range"],
+  ["a line past the snapshot", "a\nb\nc\n", [{ operation: "replace_text", line: 4, old_text: "a", content: "A" }], "invalid_range"],
+  ["no line at all", "a\nb\nc\n", [{ operation: "replace_text", old_text: "a", content: "A" }], "invalid_range"],
+  ["a string line", "a\nb\nc\n", [{ operation: "replace_text", line: "1", old_text: "a", content: "A" }], "invalid_range"],
+  ["a fractional line", "a\nb\nc\n", [{ operation: "replace_text", line: 2.5, old_text: "b", content: "B" }], "invalid_range"],
+  ["a substring that is on another line", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "b", content: "B" }], "invalid_range"],
+  ["an ambiguous substring on the line named", "x x\ny\n", [{ operation: "replace_text", line: 1, old_text: "x", content: "z" }], "invalid_range"],
+  ["a case that does not match exactly", "b\n", [{ operation: "replace_text", line: 1, old_text: "B", content: "z" }], "invalid_range"],
+  ["an empty old_text", "a\n", [{ operation: "replace_text", line: 1, old_text: "", content: "z" }], "invalid_range"],
+  ["an old_text holding a newline", "a\nb\n", [{ operation: "replace_text", line: 1, old_text: "a\nb", content: "z" }], "invalid_range"],
+  ["a content holding a newline", "a\nb\n", [{ operation: "replace_text", line: 1, old_text: "a", content: "z\ny" }], "invalid_range"],
+  ["an operand holding a carriage return", "a\r\nb\r\n", [{ operation: "replace_text", line: 1, old_text: "a\r", content: "z" }], "invalid_range"],
+  ["a content that is not a string", "a\n", [{ operation: "replace_text", line: 1, old_text: "a", content: 3 }], "invalid_range"],
+  ["content instead of old_text and content", "a\n", [{ operation: "replace_text", line: 1, content: ["z"] }], "invalid_range"],
+  ["start_line and end_line with replace_text", "a\n", [{ operation: "replace_text", start_line: 1, end_line: 1, old_text: "a", content: "A" }], "invalid_range"],
+  ["two overlapping substring targets on one line", "ab\n", [{ operation: "replace_text", line: 1, old_text: "a", content: "A" }, { operation: "replace_text", line: 1, old_text: "ab", content: "B" }], "overlapping_edits"],
+  ["a substring inside a full-line replace", "a\nb\n", [{ operation: "replace", start_line: 1, end_line: 1, content: ["X"] }, { operation: "replace_text", line: 1, old_text: "a", content: "A" }], "overlapping_edits"],
+  ["a substring inside a deleted line", "a\nb\n", [{ operation: "delete", start_line: 1, end_line: 1 }, { operation: "replace_text", line: 1, old_text: "a", content: "A" }], "overlapping_edits"],
+  ["an invalid edit later in the batch", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "a", content: "A" }, { operation: "replace_text", line: 9, old_text: "z", content: "y" }], "invalid_range"]
 ]
 for (const [name, before, edits, code] of substringRejections) test(`rejects replace_text ${name} without modification`, async () => {
   const f = fixture(before)
@@ -835,13 +870,13 @@ for (const [name, before, edits, code] of substringRejections) test(`rejects rep
 test("replace_text names the line it was asked for and the edit that failed", async () => {
   const source = "one\ntwo two\nthree\n"
   const f = fixture(source)
-  const absent = await f.edit([{ operation: "replace_text", line: 1, old_text: "two", new_text: "TWO" }])
+  const absent = await f.edit([{ operation: "replace_text", line: 1, old_text: "two", content: "TWO" }])
   assert.equal(absent.failed, true, absent.output)
   const message = JSON.parse(absent.output).error.message
   assert.match(message, /Edit 1/, "the failed edit is named")
   assert.match(message, /not on line 1/)
   assert.match(message, /line 2/, "it says where the text actually is, without using that line")
-  const ambiguous = await f.edit([{ operation: "replace_text", line: 2, old_text: "two", new_text: "TWO" }])
+  const ambiguous = await f.edit([{ operation: "replace_text", line: 2, old_text: "two", content: "TWO" }])
   assert.equal(ambiguous.failed, true, ambiguous.output)
   assert.match(JSON.parse(ambiguous.output).error.message, /Edit 1.*occurs 2 times on line 2/)
   assert.equal(f.text(), source)
@@ -851,7 +886,7 @@ test("a stale expected_hash refuses a replace_text batch before anything is plan
   const f = fixture("first\nsecond\n")
   const stale = hash(f.text())
   f.change("dirty buffer\nsecond\n")
-  const result = await f.edit([{ operation: "replace_text", line: 1, old_text: "first", new_text: "FIRST" }], stale)
+  const result = await f.edit([{ operation: "replace_text", line: 1, old_text: "first", content: "FIRST" }], stale)
   assert.equal(result.failed, true)
   assert.equal(JSON.parse(result.output).error.code, "stale_hash")
   assert.equal(JSON.parse(result.output).error.current_hash, await contentHash("dirty buffer\nsecond\n"))
@@ -864,7 +899,7 @@ test("a substring inside a 4,000 character table row is changed without retyping
   assert.ok(row.length > 4_000, "the row is the long one the failure was about")
   const source = "heading\n" + row + "\nfooter\n"
   const f = fixture(source)
-  const edits = [{ operation: "replace_text", line: 2, old_text: "scratch logs in `/tmp` only.", new_text: "scratch logs in `/tmp` only. Closing verification completed." }]
+  const edits = [{ operation: "replace_text", line: 2, old_text: "scratch logs in `/tmp` only.", content: "scratch logs in `/tmp` only. Closing verification completed." }]
   assert.ok(JSON.stringify(edits).length < 200, "the call names the substring, not the whole 4,000 character row")
   const result = await f.edit(edits)
   assert.equal(result.failed, undefined, result.output)
@@ -878,14 +913,14 @@ test("a substring inside a 4,000 character table row is changed without retyping
 
 test("replace_text patches address the original snapshot and are planned bottom-to-top", async () => {
   const source = "one\ntwo\nthree\nfour\nfive\n"
-  const substringEdit = { operation: "replace_text", line: 2, old_text: "two", new_text: "TWO" }
+  const substringEdit = { operation: "replace_text", line: 2, old_text: "two", content: "TWO" }
   const edits = [substringEdit, { operation: "replace", start_line: 4, end_line: 4, content: ["FOUR", "extra"] }, { operation: "insert_after", line: 5, content: ["five-b"] }]
   const expected = "one\nTWO\nthree\nFOUR\nextra\nfive\nfive-b\n"
   for (const order of [edits, [...edits].reverse()]) {
     const patches = await planLineEdits(source, { expected_hash: hash(source), edits: order })
     const starts = patches.map((patch) => patch.start)
     assert.deepEqual(starts, [...starts].sort((a, b) => b - a), "planned from the bottom up whatever order the call supplied")
-    const patch = patches.find((entry) => entry.text === substringEdit.new_text)
+    const patch = patches.find((entry) => entry.text === substringEdit.content)
     assert.ok(patch, `the patch for ${substringEdit.old_text}`)
     assert.equal(source.slice(patch.start, patch.end), substringEdit.old_text, "the range still addresses the line it named in the snapshot")
     assert.equal(patchedText(source, patches), expected)
@@ -894,14 +929,14 @@ test("replace_text patches address the original snapshot and are planned bottom-
 
 test("two replace_text targets on one line stay separately identified", async () => {
   const source = "one two three\n"
-  const edits = [{ operation: "replace_text", line: 1, old_text: "two", new_text: "TWO" }, { operation: "replace_text", line: 1, old_text: "three", new_text: "THREE" }]
+  const edits = [{ operation: "replace_text", line: 1, old_text: "two", content: "TWO" }, { operation: "replace_text", line: 1, old_text: "three", content: "THREE" }]
   assert.equal(patchedText(source, await planLineEdits(source, { expected_hash: hash(source), edits })), "one TWO THREE\n")
 })
 
 test("unique replace_text replaces one exact substring without a line number", async () => {
   const source = "first\nconst timeout = 500;\nlast\n"
   const f = fixture(source)
-  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", new_text: "timeout = 2000" }])
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", content: "timeout = 2000" }])
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), "first\nconst timeout = 2000;\nlast\n")
   assert.equal(f.transactions(), 1)
@@ -911,7 +946,7 @@ test("unique replace_text handles very long lines and unsaved authoritative text
   const f = fixture("disk stale\n")
   f.change("unsaved prefix\n" + ("x".repeat(4000)) + " UNIQUE_TARGET suffix\n")
   const result = await f.edit([
-    { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE_TARGET", new_text: "NEW_TARGET" }
+    { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE_TARGET", content: "NEW_TARGET" }
   ])
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), "unsaved prefix\n" + ("x".repeat(4000)) + " NEW_TARGET suffix\n")
@@ -921,7 +956,7 @@ test("unique replace_text handles very long lines and unsaved authoritative text
 test("unique replace_text matching is case-sensitive", async () => {
   const f = fixture("Unique\n")
   const result = await f.edit([
-    { operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "other" }
+    { operation: "replace_text", match_scope: "unique", old_text: "unique", content: "other" }
   ])
   assert.equal(result.failed, true)
   assert.equal(JSON.parse(result.output).error.code, "invalid_range")
@@ -932,13 +967,13 @@ test("unique replace_text matching is case-sensitive", async () => {
 
 test("unique replace_text supports empty replacement, quotes, backslashes, regex text and Unicode", async () => {
   const source = "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"
-  for (const [oldText, newText, after] of [
+  for (const [oldText, content, after] of [
     ["C:\\\\tmp\\\\a", "C:\\\\work\\\\b", "const a = \"C:\\\\work\\\\b\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"],
     ["/a[bc]+/", "/z+/g", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /z+/g;\nconst u = \"😀𠜎\";\n"],
     ["😀𠜎", "", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"\";\n"]
   ] as Array<[string, string, string]>) {
     const f = fixture(source)
-    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, new_text: newText }])
+    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, content: content }])
     assert.equal(result.failed, undefined, result.output)
     assert.equal(f.text(), after)
   }
@@ -948,7 +983,7 @@ test("unique replace_text rejects missing and ambiguous matches without modifica
   const f = fixture("alpha\nbeta alpha\nalpha\n")
   const hashValue = await contentHash(f.text())
   for (const [oldText, code] of [["missing", "invalid_range"], ["alpha", "invalid_range"]] as Array<[string, string]>) {
-    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, new_text: "X" }], hashValue)
+    const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, content: "X" }], hashValue)
     assert.equal(result.failed, true)
     assert.equal(JSON.parse(result.output).error.code, code)
     assert.equal(f.text(), "alpha\nbeta alpha\nalpha\n")
@@ -960,7 +995,7 @@ test("unique replace_text handles large documents and bounds repeated-match diag
   const large = ("x".repeat(20_000) + "\n").repeat(20)
   const f = fixture(large + "ONLY_ONCE\n")
   const result = await f.edit([
-    { operation: "replace_text", match_scope: "unique", old_text: "ONLY_ONCE", new_text: "FOUND" }
+    { operation: "replace_text", match_scope: "unique", old_text: "ONLY_ONCE", content: "FOUND" }
   ])
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), large + "FOUND\n")
@@ -968,7 +1003,7 @@ test("unique replace_text handles large documents and bounds repeated-match diag
   const repeated = Array.from({ length: 101 }, () => "repeated").join("\n") + "\n"
   const ambiguous = fixture(repeated)
   const refused = await ambiguous.edit([
-    { operation: "replace_text", match_scope: "unique", old_text: "repeated", new_text: "X" }
+    { operation: "replace_text", match_scope: "unique", old_text: "repeated", content: "X" }
   ])
   assert.equal(refused.failed, true)
   assert.match(JSON.parse(refused.output).error.message, /101 matching occurrences/)
@@ -981,7 +1016,7 @@ test("unique replace_text handles large documents and bounds repeated-match diag
 
 test("unique replace_text rejects overlapping occurrences on one line", async () => {
   const f = fixture("aaaa\n")
-  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "aaa", new_text: "x" }])
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "aaa", content: "x" }])
   assert.equal(result.failed, true)
   assert.match(JSON.parse(result.output).error.message, /2 matching occurrences|multiple|ambiguous/i)
   assert.equal(f.text(), "aaaa\n")
@@ -990,7 +1025,7 @@ test("unique replace_text rejects overlapping occurrences on one line", async ()
 
 test("unique replace_text rejects line and unique targeting conflicts", async () => {
   const f = fixture("one unique two\n")
-  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", line: 1, old_text: "unique", new_text: "X" }])
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", line: 1, old_text: "unique", content: "X" }])
   assert.equal(result.failed, true)
   assert.match(JSON.parse(result.output).error.message, /line.*match_scope|match_scope.*line|conflict/i)
   assert.equal(f.text(), "one unique two\n")
@@ -1000,7 +1035,7 @@ test("unique replace_text rejects line and unique targeting conflicts", async ()
 test("unique replace_text revalidates stale fingerprints before target resolution", async () => {
   const f = fixture("old unique\n")
   const stale = await contentHash("different\n")
-  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "new" }], stale)
+  const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "unique", content: "new" }], stale)
   assert.equal(result.failed, true)
   assert.equal(JSON.parse(result.output).error.code, "stale_hash")
   assert.equal(f.text(), "old unique\n")
@@ -1010,8 +1045,8 @@ test("unique replace_text revalidates stale fingerprints before target resolutio
 test("multiple and mixed unique replacements apply against the original snapshot", async () => {
   const f = fixture("alpha\nbeta\ngamma\n")
   const result = await f.edit([
-    { operation: "replace_text", match_scope: "unique", old_text: "gamma", new_text: "GAMMA" },
-    { operation: "replace_text", match_scope: "unique", old_text: "alpha", new_text: "ALPHA" },
+    { operation: "replace_text", match_scope: "unique", old_text: "gamma", content: "GAMMA" },
+    { operation: "replace_text", match_scope: "unique", old_text: "alpha", content: "ALPHA" },
     { operation: "replace", start_line: 2, end_line: 2, content: ["BETA"] }
   ])
   assert.equal(result.failed, undefined, result.output)
@@ -1022,8 +1057,8 @@ test("multiple and mixed unique replacements apply against the original snapshot
 test("mixed targeting detects overlap between unique and conventional patches", async () => {
   const f = fixture("prefix target suffix\n")
   const result = await f.edit([
-    { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "TARGET" },
-    { operation: "replace_text", line: 1, old_text: "prefix target", new_text: "PREFIX" }
+    { operation: "replace_text", match_scope: "unique", old_text: "target", content: "TARGET" },
+    { operation: "replace_text", line: 1, old_text: "prefix target", content: "PREFIX" }
   ])
   assert.equal(result.failed, true)
   assert.equal(JSON.parse(result.output).error.code, "overlapping_edits")
@@ -1045,12 +1080,12 @@ test("the edit_lines schema and instructions advertise replace_text with its own
   assert.deepEqual((items.properties.operation as { enum: string[] }).enum, LINE_EDIT_OPERATIONS)
   const branchFor = (operation: string) => items.oneOf.find((entry) => (entry.properties.operation as { enum: string[] }).enum[0] === operation)!
   const substring = branchFor("replace_text")
-  assert.deepEqual(substring.required, ["operation", "old_text", "new_text"])
-  assert.ok((substring as unknown as { anyOf: unknown[] }).anyOf, "replace_text requires line or match_scope=unique")
+  assert.deepEqual(substring.required, ["operation", "old_text", "content"])
+  assert.ok((substring as unknown as { allOf: unknown[] }).allOf, "replace_text requires line or match_scope=unique and content")
   assert.deepEqual((items.properties.match_scope as { enum: string[] }).enum, ["unique"])
   assert.equal(substring.additionalProperties, false)
-  assert.ok(!substring.properties.content, "replace_text takes no content")
-  assert.ok(items.properties.old_text && items.properties.new_text, "the fields are described for the model")
+  assert.ok(substring.properties.content, "replace_text prefers content")
+  assert.ok(items.properties.old_text && items.properties.content, "the fields are described for the model")
   const deletion = branchFor("delete")
   assert.deepEqual(deletion.required, ["operation"])
   assert.ok((deletion as unknown as { anyOf: unknown[] }).anyOf, "delete accepts range fields or line shorthand")
@@ -1065,7 +1100,7 @@ test("native and text guidance distinguish whole-line and surgical replacements 
     "Whole-line/line-block",
     "replace_text",
     "old_text",
-    "new_text",
+    "content",
     "newline",
     "1-based",
     "original snapshot",
@@ -1075,7 +1110,7 @@ test("native and text guidance distinguish whole-line and surgical replacements 
   assert.ok(native.includes("{\"operation\":\"replace\""), "native guidance includes a whole-line replace JSON example")
 
   const text = toolInstructions([tool], "", false)
-  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "new_text", "newline", "1-based", "original snapshot", "match_scope"]) {
+  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "content", "newline", "1-based", "original snapshot", "match_scope"]) {
     assert.ok(text.includes(needle), `text guidance names ${needle}`)
   }
 })

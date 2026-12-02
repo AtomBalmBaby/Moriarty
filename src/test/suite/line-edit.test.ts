@@ -109,7 +109,7 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, await request(original, [
-      { operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", new_text: "timeout = 2000" }
+      { operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", content: "timeout = 2000" }
     ]))
     assert.ok(result.ok, result.message)
     const expected = "first\nconst timeout = 2000;\nlast\n"
@@ -124,7 +124,7 @@ suite("Hash-verified native line edits", () => {
     await editor.edit((builder) => builder.insert(new vscode.Position(1, 0), "UNIQUE "))
     const dirty = document.getText()
     const result = await applyDocumentLineEdits(file, await request(dirty, [
-      { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE second", new_text: "resolved" }
+      { operation: "replace_text", match_scope: "unique", old_text: "UNIQUE second", content: "resolved" }
     ]))
     assert.ok(result.ok, result.message)
     assert.strictEqual(document.getText(), "first\nresolved\n")
@@ -136,7 +136,7 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, await request(original, [
-      { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "X" }
+      { operation: "replace_text", match_scope: "unique", old_text: "target", content: "X" }
     ]))
     assert.strictEqual(result.ok, false)
     assert.strictEqual(document.getText(), original)
@@ -150,7 +150,7 @@ suite("Hash-verified native line edits", () => {
     const stale = await contentHash("different\n")
     const result = await applyDocumentLineEdits(file, {
       expected_hash: stale,
-      edits: [{ operation: "replace_text", match_scope: "unique", old_text: "unique", new_text: "resolved" }]
+      edits: [{ operation: "replace_text", match_scope: "unique", old_text: "unique", content: "resolved" }]
     })
     assert.strictEqual(result.ok, false)
     assert.strictEqual(document.getText(), original)
@@ -162,9 +162,9 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, await request(original, [
-      { operation: "replace_text", match_scope: "unique", old_text: "gamma", new_text: "GAMMA" },
+      { operation: "replace_text", match_scope: "unique", old_text: "gamma", content: "GAMMA" },
       { operation: "replace", start_line: 2, end_line: 2, content: ["BETA"] },
-      { operation: "replace_text", match_scope: "unique", old_text: "alpha", new_text: "ALPHA" }
+      { operation: "replace_text", match_scope: "unique", old_text: "alpha", content: "ALPHA" }
     ]))
     assert.ok(result.ok, result.message)
     const expected = "ALPHA\nBETA\nGAMMA\n"
@@ -177,8 +177,8 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, await request(original, [
-      { operation: "replace_text", match_scope: "unique", old_text: "target", new_text: "TARGET" },
-      { operation: "replace_text", line: 1, old_text: "prefix target", new_text: "PREFIX" }
+      { operation: "replace_text", match_scope: "unique", old_text: "target", content: "TARGET" },
+      { operation: "replace_text", line: 1, old_text: "prefix target", content: "PREFIX" }
     ]))
     assert.strictEqual(result.ok, false)
     assert.strictEqual(document.getText(), original)
@@ -190,7 +190,7 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, await request(original, [
-      { operation: "replace_text", line: 2, old_text: "old", new_text: "new" }
+      { operation: "replace_text", line: 2, old_text: "old", content: "new" }
     ]))
     assert.ok(result.ok, result.message)
     const expected = "before\nnew value\nafter\n"
@@ -1298,7 +1298,7 @@ suite("Hash-verified native line edits", () => {
     const target = orderingFile("plan-row.md", "heading\n" + rowText + "\nfooter\n")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(target))
     const expected = "heading\n" + rowText.replace("only.", "only. Closing verification completed.") + "\nfooter\n"
-    const result = await applyDocumentLineEdits(target, await request(document.getText(), [{ operation: "replace_text", line: 2, old_text: "scratch logs in `/tmp` only.", new_text: "scratch logs in `/tmp` only. Closing verification completed." }]))
+    const result = await applyDocumentLineEdits(target, await request(document.getText(), [{ operation: "replace_text", line: 2, old_text: "scratch logs in `/tmp` only.", content: "scratch logs in `/tmp` only. Closing verification completed." }]))
     assert.ok(result.ok, result.message)
     assert.strictEqual(document.getText(), expected, "only the matched substring changed; the rest of the row and its neighbouring lines are as they were")
     assert.strictEqual(fs.readFileSync(target, "utf8"), expected, "the saved file is the same")
@@ -1311,7 +1311,7 @@ suite("Hash-verified native line edits", () => {
     fs.writeFileSync(file, ["one", "two|target|three", "four", ""].join(eol))
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const expected = ["one", "two|replaced|three", "four", ""].join(eol)
-    const result = await applyDocumentLineEdits(file, await request(document.getText(), [{ operation: "replace_text", line: 2, old_text: "target", new_text: "replaced" }]))
+    const result = await applyDocumentLineEdits(file, await request(document.getText(), [{ operation: "replace_text", line: 2, old_text: "target", content: "replaced" }]))
     assert.ok(result.ok, result.message)
     assert.strictEqual(document.getText(), expected)
     assert.strictEqual(fs.readFileSync(file, "utf8"), expected, "the persisted bytes keep the line endings")
@@ -1323,10 +1323,10 @@ suite("Hash-verified native line edits", () => {
     const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.contentChanges.length) events++ })
     try {
       for (const [target, edits, code, named] of [
-        [file, [{ operation: "replace_text", line: 2, old_text: "first", new_text: "FIRST" }], "invalid_range", /Edit 1/],
-        [file, [{ operation: "replace_text", line: 1, old_text: "first", new_text: "F" }, { operation: "replace_text", line: 3, old_text: "nobody", new_text: "x" }], "invalid_range", /Edit 2/],
-        [ambiguous, [{ operation: "replace_text", line: 2, old_text: "two", new_text: "TWO" }], "invalid_range", /Edit 1/],
-        [file, [{ operation: "replace_text", line: 1, old_text: "first", new_text: "F" }, { operation: "delete", start_line: 1, end_line: 1 }], "overlapping_edits", /overlap/]
+        [file, [{ operation: "replace_text", line: 2, old_text: "first", content: "FIRST" }], "invalid_range", /Edit 1/],
+        [file, [{ operation: "replace_text", line: 1, old_text: "first", content: "F" }, { operation: "replace_text", line: 3, old_text: "nobody", content: "x" }], "invalid_range", /Edit 2/],
+        [ambiguous, [{ operation: "replace_text", line: 2, old_text: "two", content: "TWO" }], "invalid_range", /Edit 1/],
+        [file, [{ operation: "replace_text", line: 1, old_text: "first", content: "F" }, { operation: "delete", start_line: 1, end_line: 1 }], "overlapping_edits", /overlap/]
       ] as const) {
         const text = fs.readFileSync(target, "utf8")
         const result = await applyDocumentLineEdits(target, await request(text, edits))
@@ -1346,7 +1346,7 @@ suite("Hash-verified native line edits", () => {
     const { ledger, recorded } = ledgerRecording()
     fs.chmodSync(file, 0o444)
     try {
-      const result = await sinkFor("background", ledger).editLines!(file, await request(original, [{ operation: "replace_text", line: 2, old_text: "second", new_text: "SECOND" }]), true)
+      const result = await sinkFor("background", ledger).editLines!(file, await request(original, [{ operation: "replace_text", line: 2, old_text: "second", content: "SECOND" }]), true)
       assert.strictEqual(result.ok, false, result.message)
       assert.strictEqual(result.error?.code, "save_failed", result.message)
       assert.strictEqual(result.error?.current_hash, await contentHash(document.getText()))
@@ -1367,13 +1367,13 @@ suite("Hash-verified native line edits", () => {
     const { order, recorded, ledger } = orderRecording()
     const { calls, saw, refreshIndex } = refreshSpy(order)
     const sink = refreshSinkFor(ledger, refreshIndex)
-    const changed = await sink.editLines!(file, await request(original, [{ operation: "replace_text", line: 2, old_text: "second", new_text: "SECOND" }]), true)
+    const changed = await sink.editLines!(file, await request(original, [{ operation: "replace_text", line: 2, old_text: "second", content: "SECOND" }]), true)
     assert.ok(changed.ok, changed.message)
     assert.deepStrictEqual(order, ["recorded", "refresh", "settled"], "the saved file is caught up before the record settles")
     assert.deepStrictEqual(calls, [[{ path: file, kind: "write" }]], "the edited file, as the tool layer passes it to the index")
     assert.deepStrictEqual(saw, ["first\nSECOND\nthird\nfourth\n"], "the file was already saved when the refresh ran")
     assert.strictEqual(changed.contentHash, await contentHash("first\nSECOND\nthird\nfourth\n"), "and the hash is the actual final content")
-    const refused = await sink.editLines!(file, await request("first\nSECOND\nthird\nfourth\n", [{ operation: "replace_text", line: 2, old_text: "no such text", new_text: "x" }]), true)
+    const refused = await sink.editLines!(file, await request("first\nSECOND\nthird\nfourth\n", [{ operation: "replace_text", line: 2, old_text: "no such text", content: "x" }]), true)
     assert.strictEqual(refused.ok, false, refused.message)
     assert.strictEqual(refused.error?.code, "invalid_range")
     assert.deepStrictEqual(order, ["recorded", "refresh", "settled"], "the refused edit was never recorded or caught up with")
@@ -1387,7 +1387,7 @@ suite("Hash-verified native line edits", () => {
     const source = "one\ntwo\nthree\nfour\nfive\nsix\n"
     const expected = "one\nTWO\nthree\nFOUR\nextra\nfive\nsix\nlast\n"
     const batch = [
-      { operation: "replace_text", line: 2, old_text: "two", new_text: "TWO" },
+      { operation: "replace_text", line: 2, old_text: "two", content: "TWO" },
       { operation: "replace", start_line: 4, end_line: 4, content: ["FOUR", "extra"] },
       { operation: "insert_after", line: 6, content: ["last"] }
     ]

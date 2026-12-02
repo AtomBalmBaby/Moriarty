@@ -39,14 +39,14 @@ test("all delimiter profiles and mixed JSON values round-trip exactly", () => {
 
 test("mixed ordinary and ABE values decode without reinterpreting payload brackets", () => {
   const policy = enabled()
-  const source = "{\"name\":\"replace_text\",\"arguments\":{\"path\":\"x.ts\",\"old_text\":\"a {\\\"b\\\": 1}\",\"new_text\":⟦b = /[{}]+/;\nconst s = \"x\";\n⟧}}"
+  const source = "{\"name\":\"replace_text\",\"arguments\":{\"path\":\"x.ts\",\"old_text\":\"a {\\\"b\\\": 1}\",\"content\":⟦b = /[{}]+/;\nconst s = \"x\";\n⟧}}"
   const parsed = parseAbeDocument(source, policy)
   assert.equal("error" in parsed, false)
   if (!("error" in parsed)) {
     const value = parsed.value as Record<string, unknown>
     const args = (value.arguments as Record<string, unknown>)
     assert.equal(args.old_text, "a {\"b\": 1}")
-    assert.equal(args.new_text, "b = /[{}]+/;\nconst s = \"x\";\n")
+    assert.equal(args.content, "b = /[{}]+/;\nconst s = \"x\";\n")
   }
 })
 
@@ -192,7 +192,7 @@ test("fragmented native ABE arguments dispatch exact edit_lines replace_text res
     const argumentsText =
       `{"path":"source.ts","expected_hash":"${await contentHash(original)}","edits":[` +
       "{\"operation\":\"replace_text\",\"line\":2,\"old_text\":" +
-      `⟦${text}⟧,"new_text":⟦${replacement}⟧}]}`
+      `⟦${text}⟧,"content":⟦${replacement}⟧}]}`
     const first = argumentsText.slice(0, Math.floor(argumentsText.length / 2))
     const second = argumentsText.slice(Math.floor(argumentsText.length / 2))
     const requests: ChatRequest[] = []

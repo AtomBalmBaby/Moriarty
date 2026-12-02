@@ -1007,8 +1007,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
     "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
     "Whole-line/line-block operations: replace needs start_line/end_line or line plus content; delete needs start_line/end_line or line and forbids content. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
-    "Surgical replace_text needs line, old_text and new_text, or match_scope=\"unique\" with old_text/new_text without line. Do not reproduce the complete line. Unique mode requires exactly one exact match in the document; old_text/new_text forbid newline/CR, and empty new_text removes the match. " +
-    "Ranges are inclusive. content is newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
+    "Surgical replace_text needs line, old_text and content, or match_scope=\"unique\" with old_text/content without line. content is a string. An empty replacement removes old_text. " +
+    "Ranges are inclusive. replace_text content is a replacement string, including \"\" to remove the match; line-based replace/insert content is an array of newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is allowed only when the task explicitly requests unsaved changes and the existing visible-editor requirements are satisfied; it leaves disk unchanged. background editing avoids taking focus. " +
     "persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. " +
     "Uses existing permissions and workspace scope; protected/review files require approval.",
@@ -1018,8 +1018,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. " +
     "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
     "For replace/delete, use line alone for a one-line range or use start_line/end_line together; never combine line with either range field. " +
-    "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"new_text\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"new_text\":\"timeout = 2000\"}. Do not reproduce the complete line. " +
-    "Empty new_text removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. Neither operand may contain newline/CR. " +
+    "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"content\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"content\":\"timeout = 2000\"}. " +
+    "Empty content removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. old_text and replacement strings cannot contain newline/CR. " +
     "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. " +
     "A file may be named by path or uniquely resolved by expected_hash. When more than one file matches, ambiguous_hash is returned and no file is chosen.",
@@ -1028,7 +1028,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   parameters: [
     { name: "path", description: "Workspace-relative file path; optional when expected_hash names exactly one current file the tools may use.", optional: true, type: "string" },
     { name: "expected_hash", description: "Prefixed content_hash from read_file; legacy unprefixed 64-character SHA-256 is accepted.", type: "string" },
-    { name: "edits", description: "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or line-specific replace_text {operation,line,old_text,new_text} or unique replace_text {operation,match_scope:\"unique\",old_text,new_text}.", type: "array" },
+    { name: "edits", description: "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or replace_text {operation,line,old_text,content} or {operation,match_scope:\"unique\",old_text,content}.", type: "array" },
     { name: "save", description: "Optional, default true. false leaves the edit unsaved for review; use it only when the task explicitly requests unsaved changes and the editor is in visible mode.", optional: true, type: "boolean" }
   ],
   schema: {
@@ -1044,16 +1044,15 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         description: "Line operations in any order, all against the original snapshot. Each object's key is operation, set to replace, delete, insert_before, insert_after or replace_text; not type, op or action.",
         items: {
           type: "object",
-          description: "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both; never combine line with start_line or end_line. insert_before and insert_after use line. replace_text is either line-specific (line plus exact old_text/new_text) or document-wide unique (match_scope=\"unique\" plus exact old_text/new_text without line). replace and inserts require content, an array of complete lines.",
+          description: "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both; never combine line with start_line or end_line. insert_before and insert_after use line. replace_text is line-specific (line plus exact old_text/content) or document-wide unique (match_scope=\"unique\" plus exact old_text/content without line). replace and inserts require content, an array of complete lines.",
           required: ["operation"],
           properties: {
             operation: { type: "string", enum: LINE_EDIT_OPERATIONS, description: "The change to make; this key is required." },
             start_line: { type: "integer", minimum: 1, description: "replace or delete: first line, 1-based." },
             end_line: { type: "integer", minimum: 1, description: "replace or delete: last line, 1-based, inclusive." },
             line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). Line-specific replace_text: the original-snapshot line to search, 1-based. Omit line for match_scope=\"unique\"." },
-            content: { type: "array", minItems: 1, items: { type: "string" }, description: "replace or insert: the new complete lines, without newline characters." },
             old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace. Line-specific mode requires exactly one occurrence on the named line; unique mode requires exactly one occurrence across the document." },
-            new_text: { type: "string", pattern: "^[^\\r\\n]*$", description: "replace_text: what that substring becomes. An empty string removes it." },
+            content: { oneOf: [{ type: "string", pattern: "^[^\\r\\n]*$" }, { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } }], description: "Preferred replacement text for replace_text (string), or complete lines for replace/insert (array)." },
             match_scope: { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." }
           },
           oneOf: LINE_EDIT_OPERATIONS.map((operation) => {
@@ -1061,13 +1060,13 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
             const substring = operation === "replace_text"
             return {
               type: "object", additionalProperties: false,
-              required: ["operation", ...(substring ? ["old_text", "new_text"] : insertion ? ["line"] : []), ...(operation === "delete" || substring ? [] : ["content"])],
+              required: ["operation", ...(substring ? ["old_text", "content"] : insertion ? ["line"] : []), ...(operation === "delete" || substring ? [] : ["content"])],
               properties: {
                 operation: { type: "string", enum: [operation] },
                 ...(substring ? {
                   line: { type: "integer", minimum: 1 },
                   old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$" },
-                  new_text: { type: "string", pattern: "^[^\\r\\n]*$" },
+                  content: { type: "string", pattern: "^[^\\r\\n]*$", description: "Preferred replacement text. An empty string removes old_text." },
                   match_scope: { type: "string", enum: ["unique"] }
                 } : insertion ? { line: { type: "integer", minimum: operation === "insert_after" ? 0 : 1 } } : {
                   line: { type: "integer", minimum: 1, description: "Shorthand for start_line and end_line for one line." },
@@ -1076,11 +1075,15 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
                 ...(operation === "delete" || substring ? {} : { content: { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } } })
               },
               ...(substring ? {
-                anyOf: [
-                  { required: ["line"] },
-                  { required: ["match_scope"] }
-                ],
-                not: { required: ["line", "match_scope"] }
+                allOf: [
+                  {
+                    anyOf: [
+                      { required: ["line"] },
+                      { required: ["match_scope"] }
+                    ],
+                    not: { required: ["line", "match_scope"] }
+                  }
+                ]
               } : insertion ? {} : {
                 anyOf: [
                   { required: ["line"] },

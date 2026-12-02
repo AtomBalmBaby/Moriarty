@@ -63,7 +63,7 @@ All 59 recorded `invalid_range` observations were examined by parsing the stored
 |---|---:|---|
 | `replace_text.old_text` on another line or no matching line retained | 22 | Structured diagnostic: 13 identify an alternate line, 9 report no match on the named line |
 | Operation-specific unexpected fields | 12 | Structured unexpected-field diagnostics |
-| `replace_text` operand contains newline/carriage return | 12 | 4 `old_text`, 8 `new_text` |
+| `replace_text` operand contains newline/carriage return | 12 | 4 `old_text`, 8 `content` |
 | Ambiguous `line` combined with `start_line`/`end_line` | 4 | Structured ambiguity diagnostic |
 | Missing `operation` | 4 | Structured unknown-operation diagnostic |
 | Insertion boundary outside accepted bounds | 2 | Structured `Invalid insertion line` diagnostic |
@@ -79,7 +79,7 @@ The operation-specific field breakdown within 12 cases is:
 - `replace_text` with `start_line` and `end_line`: 1
 - `delete` with `content`: 2
 - `insert_after` with `start_line` and `end_line`: 1
-- `replace` with `old_text` and `new_text`: 1
+- `replace` with `old_text` and `content`: 1
 - `insert_before` with `start_line` and `end_line`: 1
 
 ### Cause assessment
@@ -99,11 +99,11 @@ Any later successful `edit_lines` call on the same target was found for 58/59 ob
 
 ### Sanitized representative fixtures
 
-- Unexpected fields: `{"operation":"replace_text","line":2,"old_text":"old","new_text":"new","content":["new"]}` is refused for using `content`.
-- Wrong line: `{"operation":"replace_text","line":212,"old_text":"literal","new_text":"replacement"}` can be refused when the literal is on line 209.
-- Multiline operand: `{"operation":"replace_text","line":654,"old_text":"prefix","new_text":"line1\nline2"}` is refused.
+- Unexpected fields: `{"operation":"replace_text","line":2,"old_text":"old","content":"new","content":["new"]}` is refused for using `content`.
+- Wrong line: `{"operation":"replace_text","line":212,"old_text":"literal","content":"replacement"}` can be refused when the literal is on line 209.
+- Multiline operand: `{"operation":"replace_text","line":654,"old_text":"prefix","content":"line1\nline2"}` is refused.
 - Ambiguous range: `{"operation":"replace","line":10,"start_line":10,"end_line":12,"content":["x"]}` is refused.
-- Missing operation: `{"old_text":"old","new_text":"new","line":12}` is refused for lacking `operation`.
+- Missing operation: `{"old_text":"old","content":"new","line":12}` is refused for lacking `operation`.
 
 ## Operation schema correlation
 

@@ -47,7 +47,6 @@ export interface LinePatch {
   endLine?: number
   line?: number
   oldText?: string
-  newText?: string
   originalText?: string
   intendedText?: string
 }
@@ -205,14 +204,14 @@ const patchSurvived = (patch: LinePatch, original: string, final: string, mappin
     const line = mappedLine(mapping, patch.line)
     const range = boundedRange(line, 2, totalLines)
     const window = windowLines(final, range)
-    if (patch.newText === patch.oldText) return true
-    if (patch.newText === "") {
+    if (patch.intendedText === patch.oldText) return true
+    if (patch.intendedText === "") {
       return !window.some((entry) => entry.includes(patch.oldText ?? ""))
     }
-    const target = normalizedLine(patch.newText ?? "")
+    const target = normalizedLine(patch.intendedText ?? "")
     const absent = normalizedLine(patch.oldText ?? "")
     return target.length > 0 && window.some((entry) => normalizedLine(entry).includes(target))
-      && (!absent.length || patch.newText?.includes(patch.oldText ?? "") === true || !window.some((entry) => normalizedLine(entry).includes(absent)))
+      && (!absent.length || patch.intendedText?.includes(patch.oldText ?? "") === true || !window.some((entry) => normalizedLine(entry).includes(absent)))
   }
   if (patch.kind === "replace") {
     if (patch.startLine === undefined) return false
@@ -342,7 +341,7 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     const insertion = operation === "insert_before" || operation === "insert_after"
     const substring = operation === "replace_text"
     const fields = substring
-      ? ["line", "match_scope", "old_text", "new_text"]
+      ? ["line", "match_scope", "old_text", "content"]
       : insertion
         ? ["line"]
         : ["line", "start_line", "end_line"]
@@ -352,10 +351,15 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     if (substring) {
       const name = `Edit ${index + 1}`
       const oldText = edit.old_text
-      const new_text = edit.new_text
+      if (!Object.prototype.hasOwnProperty.call(edit, "content")) {
+        invalid(`${name}: replace_text needs content as a string; an empty string removes old_text.`)
+      }
+      if (typeof edit.content !== "string") {
+        invalid(`${name}: replace_text content must be a string; an empty string removes old_text.`)
+      }
+      const replacement = edit.content
       if (typeof oldText !== "string" || !oldText.length) invalid(`${name}: replace_text needs a nonempty old_text.`)
-      if (typeof new_text !== "string") invalid(`${name}: replace_text needs new_text as a string; an empty string removes old_text.`)
-      for (const [field, value] of [["old_text", oldText], ["new_text", new_text]] as Array<[string, string]>) {
+      for (const [field, value] of [["old_text", oldText], ["content", replacement]] as Array<[string, string]>) {
         if (/[\r\n]/.test(value)) invalid(`${name}: replace_text ${field} cannot hold a carriage return or a newline; the match must stay within one line.`)
       }
       const unique = edit.match_scope === "unique"
@@ -401,13 +405,12 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
         return {
           start,
           end: start + oldText.length,
-          text: new_text,
+          text: replacement,
           kind: "replace_text",
           line,
           oldText,
-          newText: new_text,
           originalText: oldText,
-          intendedText: new_text
+          intendedText: replacement
         }
       }
       // Ordinary replace_text remains line-specific and never falls back to document-wide search.
@@ -426,13 +429,12 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       return {
         start,
         end: start + oldText.length,
-        text: new_text,
+        text: replacement,
         kind: "replace_text",
         line,
         oldText,
-        newText: new_text,
         originalText: oldText,
-        intendedText: new_text
+        intendedText: replacement
       }
     }
     let content = ""
