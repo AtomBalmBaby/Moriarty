@@ -3,6 +3,7 @@ import { type Components, type VirtuosoHandle } from "react-virtuoso"
 
 import {
   anchorResponse,
+  anchorSpacer,
   followingViewport,
   followLatest,
   scrollAway,
@@ -46,11 +47,6 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
   const userScrollRef = useRef(false)
   const lastScrollKeyRef = useRef("")
 
-  const commit = useCallback((next: ViewportAnchor) => {
-    stateRef.current = next
-    setFollowing(next.following)
-  }, [])
-
   const markProgrammatic = useCallback(() => {
     programmaticRef.current = true
     if (programmaticFrameRef.current !== null) cancelAnimationFrame(programmaticFrameRef.current)
@@ -61,6 +57,34 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       })
     })
   }, [])
+
+  const updateLiveDock = useCallback(() => {
+    const spacer = spacerRef.current
+    const scrollerElement = scrollerRef.current
+    if (!spacer || !scrollerElement) return
+    if (!stateRef.current.following) {
+      spacer.style.height = "0px"
+      return
+    }
+    const status = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
+    const liveRow = status?.closest<HTMLElement>("[data-index]")
+    const list = scrollerElement.querySelector<HTMLElement>(ITEM_LIST)
+    if (!liveRow || !list) {
+      spacer.style.height = "0px"
+      return
+    }
+    const listRect = list.getBoundingClientRect()
+    const liveRect = liveRow.getBoundingClientRect()
+    const statusBottomInList = Math.max(0, liveRect.bottom - listRect.top)
+    spacer.style.height = `${anchorSpacer(scrollerElement.clientHeight, statusBottomInList)}px`
+  }, [])
+
+  const commit = useCallback((next: ViewportAnchor) => {
+    stateRef.current = next
+    setFollowing(next.following)
+    if (next.following) requestAnimationFrame(updateLiveDock)
+    else if (spacerRef.current) spacerRef.current.style.height = "0px"
+  }, [updateLiveDock])
 
   const scrollToLiveStatus = useCallback(() => {
     if (!stateRef.current.following) return
@@ -150,6 +174,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     }
 
     const observer = new ResizeObserver(() => {
+      updateLiveDock()
       const spacerHeight = spacerRef.current?.offsetHeight ?? 0
       const height = scroller.scrollHeight - spacerHeight
       if (stateRef.current.following) scrollToLiveStatus()
@@ -195,7 +220,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       programmaticFrameRef.current = null
       programmaticRef.current = false
     }
-  }, [scroller, commit, scrollToLiveStatus])
+  }, [scroller, commit, scrollToLiveStatus, updateLiveDock])
 
   const observeLiveLayout = useCallback(() => {
     const scrollerElement = scrollerRef.current
@@ -230,9 +255,10 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       void rowCount
       void anchorRow
       observeLiveLayout()
+      updateLiveDock()
       requestAnimationFrame(() => scrollToLiveStatus())
     },
-    [observeLiveLayout, scrollToLiveStatus]
+    [observeLiveLayout, scrollToLiveStatus, updateLiveDock]
   )
 
   const anchorOperation = useCallback(

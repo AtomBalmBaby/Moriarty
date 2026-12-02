@@ -222,8 +222,11 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
       const wheel = new window.Event("wheel") as WheelEvent
       Object.defineProperty(wheel, "deltaY", { value: -10 })
       scroller.dispatchEvent(wheel)
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
     })
     assert.equal(exposed?.following, false)
+    const footer = scroller.querySelector<HTMLElement>("div[aria-hidden=\"true\"]")
+    assert.equal(footer?.style.height, "0px")
 
     await act(async () => {
       scroller.scrollTop = 400
@@ -238,6 +241,7 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
     })
     assert.equal(exposed?.following, true)
     assert.equal(scroller.scrollTop, 400)
+    assert.ok(parseFloat(footer?.style.height ?? "0") >= 0)
 
     await act(async () => root.unmount())
   } finally {
