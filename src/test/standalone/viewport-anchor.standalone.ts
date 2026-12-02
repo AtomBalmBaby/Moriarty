@@ -8,6 +8,7 @@ import { test } from "node:test"
 
 import { collapseAnchorAdjustment, useCollapseHeaderAnchor } from "../../webview/collapse-anchor"
 import { useViewportAnchor } from "../../webview/hooks/useViewportAnchor"
+import { reasoningScrollTarget } from "../../webview/reasoning-scroll"
 import {
   advanceToLive,
   anchorResponse,
@@ -54,6 +55,45 @@ test("panel collapse compensation preserves the header geometry without a downwa
   assert.equal(collapseAnchorAdjustment(500, 480), -20)
   assert.equal(collapseAnchorAdjustment(500, 520), 20)
   assert.equal(collapseAnchorAdjustment(500, 500), 0)
+})
+
+test("reasoning internal scroll follows only measured append growth", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true })
+  const { window } = dom
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document
+  }
+  Object.assign(globalThis, {
+    window,
+    document: window.document
+  })
+  try {
+    const panel = window.document.createElement("div")
+    Object.defineProperty(panel, "clientHeight", { configurable: true, value: 300 })
+    Object.defineProperty(panel, "scrollHeight", { configurable: true, value: 400 })
+    Object.defineProperty(panel, "scrollTop", { configurable: true, writable: true, value: 100 })
+
+    const incremental = reasoningScrollTarget(panel.scrollTop, 420, 400, panel.clientHeight, true)
+    Object.defineProperty(panel, "scrollHeight", { configurable: true, value: 420 })
+    panel.scrollTop = incremental
+    assert.equal(incremental, 120, "a 20px content append advances the internal position by 20px")
+
+    const unchanged = reasoningScrollTarget(panel.scrollTop, 420, 420, panel.clientHeight, true)
+    assert.equal(unchanged, 120, "token appends without height growth leave text stationary")
+
+    const shrink = reasoningScrollTarget(panel.scrollTop, 410, 420, panel.clientHeight, true)
+    assert.equal(shrink, 120, "content shrink does not create an upward/downward follow jump")
+
+    const manual = reasoningScrollTarget(panel.scrollTop, 500, 410, panel.clientHeight, false)
+    assert.equal(manual, 120, "manual internal scrolling remains suspended")
+  } finally {
+    dom.window.close()
+    Object.assign(globalThis, {
+      window: previous.window,
+      document: previous.document
+    })
+  }
 })
 
 test("automatic panel collapse restores the header position before the browser paint", async () => {
@@ -206,6 +246,8 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
     fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
   const chat = source("src/webview/chat.tsx")
   const hook = source("src/webview/hooks/useViewportAnchor.ts")
+  const reasoning = source("src/webview/reasoning-block.tsx")
+  const reasoningStyles = source("src/webview/styles/message.module.css")
   const css = source("src/webview/styles/chat.module.css")
   const base = source("src/extension/webview/base.ts")
   const sidebar = source("src/extension/webview/sidebar.ts")
@@ -218,6 +260,9 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
   assert.match(hook, /align: "end"/)
   assert.match(hook, /data-live-operation-id/)
   assert.match(hook, /collapseAnchoring/)
+  assert.match(reasoning, /reasoningScrollTarget/)
+  assert.doesNotMatch(reasoning, /scrollTop\s*=\s*[^\\n]*scrollHeight/)
+  assert.match(reasoningStyles, /scrollbar-gutter:\s*stable/)
   assert.match(hook, /behavior: "auto"/)
   assert.match(hook, /top: Infinity/)
   assert.match(hook, /liveRect\.bottom/)

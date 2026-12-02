@@ -300,6 +300,7 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   overflow-anchor: none;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--vscode-scrollbarSlider-background) var(--vscode-editorWidget-background, var(--tw-surface));
 }
