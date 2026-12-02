@@ -800,8 +800,29 @@ test("run_command reports the exit code and output, or that the user skipped it"
   assert.strictEqual(skipped.summary, "`rm -rf out` skipped")
   const slow = await tools.run({ name: "run_command", args: { command: "npm run build" } })
   assert.match(slow.output, /still running when the wait ran out[\s\S]*compiling…/)
+  assert.strictEqual(slow.failed, undefined, "a nonterminal execution is not a failed tool call")
   assert.deepStrictEqual(asked, ["npm test", "rm -rf out", "npm run build"])
   assert.match((await tools.run({ name: "run_command", args: {} })).output, /needs a command/)
+})
+
+test("run_command exposes cwd and temporary session parameters to the managed sink", async () => {
+  let received: { mode?: "foreground" | "background"; sessionId?: string; cwd?: string; temporary?: boolean } | undefined
+  const tools = workspaceTools(makeWorkspace(), [], {
+    commands: {
+      mode: "allow",
+      run: async (_command, _signal, options) => {
+        received = options
+        return { ran: true, output: "ok", exitCode: 0, cwd: "/tmp/twinny-work" }
+      }
+    }
+  })
+  const result = await tools.run({
+    name: "run_command",
+    args: { command: "npm test", cwd: "/tmp/twinny-work", temporary: "true", mode: "foreground" }
+  })
+  assert.deepStrictEqual(received, { mode: "foreground", sessionId: undefined, cwd: "/tmp/twinny-work", temporary: true })
+  assert.match(result.output, /cwd=\/tmp\/twinny-work/)
+  assert.strictEqual(result.failed, undefined)
 })
 
 test("search_code lists index hits within a budget, first among the tools", async () => {
@@ -1239,16 +1260,17 @@ test("a command result keeps the stream references its sink named and invents no
     const sink: CommandSink = { mode: "allow", run: async () => ({ ran: true, output: "printed on fd 1\n", exitCode: 0, streams: { stdout: "stdout-bytes", stderr: "stderr-bytes" }, captureMode: "pipes" }) }
     const call = { name: "run_command", args: { command: "node --version" } }
     const result = await workspaceTools(root, [], { commands: sink }).run(call)
-    assert.strictEqual(result.output, "$ node --version\n(exit code 0)\nprinted on fd 1", "the text the model sees is exactly what it was")
+    assert.strictEqual(result.output, "$ node --version\n(exit code 0)\nstdout:\nstdout-bytes\nstderr:\nstderr-bytes", "stdout and stderr remain separately labeled")
     assert.deepStrictEqual(result.execution?.streams, { stdout: "stdout-bytes", stderr: "stderr-bytes" }, "the references the sink named reach the result")
     assert.strictEqual(result.execution?.captureMode, "pipes", "the transport the sink used is recorded as what it was")
-    assert.strictEqual(result.rawStreams, undefined, "Stage 1 records no bytes a sink never handed over; Stage 10 supplies them")
+    assert.strictEqual(result.rawStreams?.stdout?.toString(), "stdout-bytes")
+    assert.strictEqual(result.rawStreams?.stderr?.toString(), "stderr-bytes")
     const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage1-stream-refs-1" })
     const outcome = (await repository.projectObservations(scope, { toolName: "run_command" }))[0]?.outcome
     assert.ok(outcome !== undefined)
     assert.strictEqual(outcome!.observationId, observation.id)
-    assert.strictEqual(outcome!.streams.length, 1, "a reference that names no stored bytes earns no invented stream")
-    assert.strictEqual(outcome!.streams[0].stream, "payload", "the payload is the text the tool actually produced")
+    assert.strictEqual(outcome!.streams.length, 2, "separate named stdout and stderr streams are retained")
+    assert.deepStrictEqual(outcome!.streams.map(stream => stream.stream), ["stdout", "stderr"])
     assert.strictEqual(outcome!.captureMode, "pipes", "the mode is what the tool saw, not what the store assumed")
   } finally {
     repository.close()

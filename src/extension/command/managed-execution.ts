@@ -210,6 +210,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
           this.sessions.transport(sessionId) !== transport) return
       if (state === "lost" || state === "failed_to_start" || completion.reuseEstablished === false) {
         void this.sessions.close(sessionId, "host_shutdown")
+      } else if (current?.temporary) {
+        void this.sessions.close(sessionId, "host_shutdown")
       } else {
         this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle", cwd: completion.cwd })
       }
@@ -258,7 +260,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       scope: request.scope,
       cwd: request.cwd,
       env: request.env,
-      allowExperimentalConcurrency: false
+      temporary: request.temporary,
+      allowExperimentalConcurrency: request.temporary ? true : false
     })
     return record
   }

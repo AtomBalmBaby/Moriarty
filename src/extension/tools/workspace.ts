@@ -324,7 +324,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
       parameters: [
         { name: "action", description: "list, create, reset, close or cancel." },
         { name: "session_id", description: "Session ID for reset, close or cancel.", optional: true },
-        { name: "cwd", description: "Optional cwd for create/reset.", optional: true }
+        { name: "cwd", description: "Optional initial working directory for create/reset.", optional: true },
+        { name: "temporary", description: "Whether a newly created session is temporary.", optional: true }
       ],
       async run(raw) {
         const args = argumentObject(raw, "run_command_session")
@@ -333,10 +334,12 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         if (action === "list") return jsonResult("managed sessions", await engine.sessions.list(currentScope))
         if (action === "create") {
           const cwd = textArgument("run_command_session", "cwd", args)
+          const temporary = textArgument("run_command_session", "temporary", args) === "true"
           return jsonResult("managed session", await engine.sessions.create({
             scope: currentScope,
             cwd,
-            allowExperimentalConcurrency: config.experimentalConcurrency
+            temporary,
+            allowExperimentalConcurrency: temporary || config.experimentalConcurrency
           }))
         }
         const sessionId = textArgument("run_command_session", "session_id", args)?.trim() as SessionId | undefined
@@ -1240,7 +1243,7 @@ export interface WorkspaceTools {
  */
 export interface CommandSink {
   mode: "ask" | "allow"
-  run(command: string, signal?: AbortSignal, options?: { mode?: "foreground" | "background"; sessionId?: string }): Promise<CommandOutcome>
+  run(command: string, signal?: AbortSignal, options?: { mode?: "foreground" | "background"; sessionId?: string; cwd?: string; temporary?: boolean }): Promise<CommandOutcome>
 }
 
 export interface CommandOutcome {
@@ -1248,6 +1251,7 @@ export interface CommandOutcome {
   ran: boolean
   executionId?: string
   sessionId?: string
+  cwd?: string
   /** The tail of what it printed, ANSI stripped. */
   output: string
   exitCode?: number
@@ -1288,11 +1292,13 @@ const runCommand = (sink: CommandSink): Tool => ({
     "Run a managed shell command with independent stdout/stderr, persistent session state and actual exit status: tests, builds, type checks." +
     (sink.mode === "ask" ? " The user is asked before it runs and may skip it." : " It runs straight away."),
   guidance:
-    "Use run_command to check your work (tests, type checks, builds). Set mode=background for work that should continue while you do other work, then use run_command_wait. Use managed sessions for repeated commands in the same shell. Do not claim a command was stopped merely because a tool-call wait timed out.",
+    "Use run_command for tests, type checks and builds. Give one independent command per call. Set cwd only when the shell should start in a different workspace directory. Reuse a session_id for subsequent commands in that shell; use temporary=true for an isolated command. Set mode=background for work that should continue, then use run_command_wait or receive the host completion. A tool-call wait never means the command stopped.",
   parameters: [
     { name: "command", description: "One command line for the user's shell." },
     { name: "mode", description: "foreground (wait up to the tool-call wait) or background (return immediately).", optional: true },
-    { name: "session_id", description: "Optional persistent managed session ID.", optional: true }
+    { name: "session_id", description: "Optional existing persistent managed session ID.", optional: true },
+    { name: "cwd", description: "Optional initial working directory for a new session.", optional: true },
+    { name: "temporary", description: "Create an isolated temporary session instead of reusing or retaining a shell.", optional: true }
   ],
   async run(raw, context) {
     const a = argumentReader("run_command", raw)
@@ -1302,7 +1308,9 @@ const runCommand = (sink: CommandSink): Tool => ({
     if (line.length > MAX_COMMAND_CHARS) throw new ToolInputError("That command is too long; write a shorter one.")
     const mode = a.text("mode") === "background" ? "background" : "foreground"
     const sessionId = a.text("session_id")?.trim() || undefined
-    const outcome = await sink.run(line, context?.signal, { mode, sessionId })
+    const cwd = a.text("cwd")?.trim() || undefined
+    const temporary = a.text("temporary") === "true"
+    const outcome = await sink.run(line, context?.signal, { mode, sessionId, cwd, temporary })
     if (!outcome.ran) {
       return {
         output: "The user chose not to run this command. Carry on without it, or ask the user.",
@@ -1327,18 +1335,33 @@ const runCommand = (sink: CommandSink): Tool => ({
     const outcomeWord = outcome.timedOut
       ? outcome.timedOut === "running" ? "still running" : "timed out"
       : outcome.exitCode === undefined ? "done" : `exit ${outcome.exitCode}`
+    const visibleOutput = outcome.streams
+      ? [
+          outcome.streams.stdout === undefined ? undefined : `stdout:\n${outcome.streams.stdout}`,
+          outcome.streams.stderr === undefined ? undefined : `stderr:\n${outcome.streams.stderr}`
+        ].filter((section): section is string => !!section).join("\n")
+      : outcome.output
     return {
-      failed: outcome.timedOut === "running" || (outcome.exitCode !== undefined && outcome.exitCode !== 0),
+      failed: outcome.timedOut === "running"
+        ? undefined
+        : outcome.exitCode !== undefined && outcome.exitCode !== 0
+          ? true
+          : undefined,
       execution: {
         command: line,
-        output: outcome.output,
+        output: visibleOutput,
         exitCode: outcome.exitCode,
         ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
         ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
         ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
         ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode })
       },
-      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}\n${outcome.output.trim() || "(no output)"}`,
+      rawStreams: outcome.streams ? {
+        ...(outcome.streams.stdout === undefined ? {} : { stdout: Buffer.from(outcome.streams.stdout) }),
+        ...(outcome.streams.stderr === undefined ? {} : { stderr: Buffer.from(outcome.streams.stderr) }),
+        ...(outcome.streams.terminal === undefined ? {} : { terminal: Buffer.from(outcome.streams.terminal) })
+      } : undefined,
+      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }
