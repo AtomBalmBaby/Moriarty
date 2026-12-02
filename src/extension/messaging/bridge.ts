@@ -1,4 +1,4 @@
-import { Disposable, Webview } from "vscode"
+import { Disposable, Webview, workspace } from "vscode"
 
 import { messageOf } from "../../common/errors"
 import { logger } from "../../common/logger"
@@ -78,6 +78,14 @@ export class ExtensionBridge implements Disposable {
     data?: ServerPayloadOf<K>
   ): void {
     if (this._disposed) return
+    if (workspace.getConfiguration("twinny").get<boolean>("debug.memoryPayloads", false)) {
+      try {
+        const envelope = { type, data }
+        logger.debug(`[Memory] webview.payload type=${type} bytes=${Buffer.byteLength(JSON.stringify(envelope), "utf8")}`)
+      } catch {
+        // Diagnostics must never affect delivery.
+      }
+    }
     void this._webview.postMessage({ type, data } satisfies Envelope)
   }
 

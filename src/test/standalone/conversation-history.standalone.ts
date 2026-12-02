@@ -1,5 +1,8 @@
 import assert from "assert"
+import fs from "node:fs"
 import Module from "module"
+import os from "node:os"
+import path from "node:path"
 import test from "node:test"
 
 import type { Conversation } from "../../common/types"
@@ -131,4 +134,43 @@ test("startup restoration emits the stored active conversation once", () => {
     ).length,
     1
   )
+})
+
+test("large conversation history migrates to global storage and leaves globalState empty", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-conversations-"))
+  const stored = conversation("conv-disk", "Disk")
+  const state = new Map<string, unknown>([
+    ["twinny.conversations", { "conv-disk": stored }],
+    ["twinny.active-conversation", stored]
+  ])
+  const context = {
+    globalStorageUri: { fsPath: root },
+    globalState: {
+      get: (key: string) => state.get(key),
+      update: async (key: string, value: unknown) => {
+        state.set(key, value)
+      }
+    }
+  }
+  const bridge = { handleAll() { return this }, emit() {} }
+  const chat = {
+    replying: false,
+    discardReply() {},
+    generateSimpleCompletion: async () => "Updated conversation",
+    hydrateConversationChanges: (value: Conversation | undefined) => value
+  }
+  const history = new ConversationHistory(context as never, bridge as never, chat as never)
+
+  assert.equal(history.getConversations()?.["conv-disk"].id, "conv-disk")
+  assert.equal(fs.existsSync(path.join(root, "conversations.json")), true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(state.get("twinny.conversations"), undefined)
+
+  await history.saveConversation(conversation("conv-disk", "Updated", [
+    message("user", "q"),
+    message("assistant", "a")
+  ]))
+  const disk = JSON.parse(fs.readFileSync(path.join(root, "conversations.json"), "utf8")) as Record<string, Conversation>
+  assert.equal(disk["conv-disk"].messages.length, 2)
+  fs.rmSync(root, { recursive: true, force: true })
 })

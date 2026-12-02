@@ -578,6 +578,11 @@
           "default": false,
           "markdownDescription": "Enable Moriarty agent lifecycle diagnostic tracing."
         },
+        "twinny.debug.memoryPayloads": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Emit lightweight byte counts for Moriarty conversation and webview payload diagnostics. Payload contents are never logged."
+        },
         "twinny.debug.prompts": {
           "type": "boolean",
           "default": false,
