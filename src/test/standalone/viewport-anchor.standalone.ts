@@ -106,6 +106,7 @@ test("chat and viewport hook use measured live-following instead of stale one-sh
   assert.match(chat, /initialTopMostItemIndex=\{Math\.max\(0, rows\.length - 1\)\}/)
   assert.match(chat, /chatOptionsEmpty/)
   assert.match(hook, /if \(!programmaticRef\.current\)/)
+  assert.match(hook, /align: "start"/)
   assert.match(hook, /align: "end"/)
   assert.match(hook, /data-live-operation-id/)
   assert.match(hook, /behavior: "auto"/)
@@ -154,7 +155,6 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
       scrolledAway: () => void
       jumpToLatest: () => void
       scrollerRef: (element: HTMLElement | Window | null) => void
-      components: { Footer?: React.ComponentType<{ context?: unknown }> }
     } | undefined
     const virtuosoRef = {
       current: {
@@ -181,8 +181,7 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
           React.createElement("div", { "data-index": "0" }, "Historical"),
           React.createElement("div", { "data-index": "1" },
             React.createElement("div", { "data-live-operation-id": "operation-1", "data-live-operation-kind": "thinking" }, "Thinking")
-          ),
-          React.createElement(viewport.components.Footer!)
+          )
         )
       })
 
@@ -225,8 +224,6 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
       await new Promise((resolve) => window.setTimeout(resolve, 20))
     })
     assert.equal(exposed?.following, false)
-    const footer = scroller.querySelector<HTMLElement>("div[aria-hidden=\"true\"]")
-    assert.equal(footer?.style.height, "0px")
 
     await act(async () => {
       scroller.scrollTop = 400
@@ -241,7 +238,6 @@ test("the live viewport hook resumes at bottom and a jump reveals the status row
     })
     assert.equal(exposed?.following, true)
     assert.equal(scroller.scrollTop, 400)
-    assert.ok(parseFloat(footer?.style.height ?? "0") >= 0)
 
     await act(async () => root.unmount())
   } finally {

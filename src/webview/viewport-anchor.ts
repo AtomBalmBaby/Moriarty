@@ -1,8 +1,9 @@
 /**
- * Viewport state for following the newest response. While following, a new
- * response is anchored near the top of the chat and grows downward; once it
- * overflows the viewport the chat follows its end. A manual scroll suspends
- * following until the user returns to the bottom or chooses Jump to latest.
+ * Viewport state for following the newest live conversation content. While
+ * following, the live status grows down with that content. Once it would leave
+ * the viewport, the active response is advanced towards the leading edge so
+ * the status can grow downwards again. A manual scroll suspends following until
+ * the user returns to the live conversation or chooses Jump to latest.
  */
 
 export interface ViewportAnchor {
