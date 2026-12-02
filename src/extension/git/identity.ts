@@ -218,6 +218,8 @@ export interface CommitAttributionInput {
   gitConfig?: Record<string, string>
   /** An explicit trusted host instruction: the only thing that can name an author for this commit. */
   hostInstruction?: { name?: string; email?: string }
+  /** User/host explicitly authorized the exact commit scope, including unknown or mixed ownership. */
+  explicitChoice?: boolean
   environment?: Record<string, string | undefined>
   /** Whether the host proved this session made a change inside this scope. */
   agentWork: boolean
@@ -274,7 +276,7 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
     return { state: "refused", refusal: { code: "git_identity_missing_email", executed: false, summary: "Commit refused: Moriarty Git email is missing", output: `Set git.identity.email in .twinny/config.json or configure ${MORIARTY_EMAIL_ENVIRONMENT_VARIABLE}.` } }
 
   const mixed = input.scope.filter((entry) => entry.ownership === "mixed" || entry.confidence === "uncertain")
-  const explicit = input.hostInstruction !== undefined && resolution.human !== undefined
+  const explicit = input.explicitChoice === true || (input.hostInstruction !== undefined && resolution.human !== undefined)
   if (mixed.length > 0 && !explicit)
     return {
       state: "refused",
@@ -321,7 +323,7 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
       author,
       committer: moriarty,
       // No co-author is added just because Moriarty executed the commit.
-      coAuthors: explicit ? [author] : [],
+      coAuthors: [],
       basis: `tagging on, existing work not this session's: author ${author.name} from ${explicit ? "host instruction" : resolution.sources.human}, committer Moriarty from ${resolution.sources.moriartyEmail}`
     }
   }

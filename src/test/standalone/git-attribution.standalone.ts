@@ -200,3 +200,72 @@ test("committing only existing work names the human as author and Moriarty as co
   assert.equal(git(repo, ["log", "-1", "--format=%B"]).trim(), "committing work this session did not make", "no co-author is added just because this stage ran the commit")
   fs.rmSync(base, { recursive: true, force: true })
 })
+
+test("explicit existing-work scope survives interruption and cross-conversation commit for unknown untracked files", async () => {
+  const base = scratch("git-attribution-recovery-")
+  const home = path.join(base, "home")
+  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+    git: {
+      workflow: { mode: "local-commits", plainCommit: "commit-only" },
+      identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } }
+    }
+  }))
+  const repo = path.join(base, "repo")
+  fs.mkdirSync(repo)
+  git(repo, ["init", "-q"])
+  git(repo, ["config", "user.name", "T"])
+  git(repo, ["config", "user.email", "t@example.com"])
+  fs.writeFileSync(path.join(repo, "tracked.ts"), "first\n")
+  git(repo, ["add", "."])
+  git(repo, ["commit", "-qm", "first"])
+
+  fs.writeFileSync(path.join(repo, "existing.ts"), "created by the crashed conversation\n")
+  const source = createGitConfigSource(home)
+  const baselines = createGitBaselineStore(source, { hostKey: HOST })
+  const captured = await baselines.capture("conversation-crashed", repo)
+  assert.ok(!("code" in captured), JSON.stringify(captured))
+  const ownership = createGitOwnershipStore(baselines)
+  const transactions = createGitTransactionStore("project-attribution-recovery")
+  const crashed = createGitExecutionService({
+    view: new WorkspaceView(repo),
+    configSource: source,
+    baselines,
+    ownership,
+    transactions,
+    conversationId: "conversation-crashed",
+    hostKey: HOST,
+    policy: { approved: true }
+  })
+  const call: GitStagingCall = {
+    paths: ["existing.ts"],
+    message: "publish existing implementation work",
+    explicitChoice: true
+  }
+  const prepared = await crashed.prepareCommit(
+    call,
+    OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths: ["existing.ts"] }]),
+    { invocationId: "inv-crashed" }
+  )
+  assert.ok(!("code" in prepared), JSON.stringify(prepared))
+  assert.equal((prepared.entries ?? [])[0]?.explicit, true)
+
+  const recovery = createGitExecutionService({
+    view: new WorkspaceView(repo),
+    configSource: source,
+    baselines,
+    ownership,
+    transactions,
+    conversationId: "conversation-recovery",
+    hostKey: HOST,
+    policy: { approved: true }
+  })
+  const committed = await recovery.commit(
+    prepared.operationId,
+    OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]),
+    { invocationId: "inv-recovery" }
+  )
+  assert.ok(!("code" in committed), JSON.stringify(committed))
+  assert.equal(git(repo, ["show", "-1", "--no-patch", "--format=%s"]).trim(), "publish existing implementation work")
+  fs.rmSync(base, { recursive: true, force: true })
+})

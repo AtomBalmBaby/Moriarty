@@ -174,6 +174,12 @@ export interface GitStagingCall {
   hunks?: readonly { path: string; patch: string }[]
   message?: string
   operationId?: string
+  /** User/host authorization to include this exact path scope regardless of conversation or ownership attribution. */
+  explicitChoice?: boolean
+  /** User-facing alias for explicitly adopting existing working-tree changes. */
+  includeExisting?: boolean
+  /** User-facing alias for explicitly adopting existing working-tree changes. */
+  adoptExisting?: boolean
   /** Which way this commit names its author, as §9 reads it. A model cannot name one. */
   attributionMode?: "automatic" | "preserve-human" | "explicit"
   /** An empty commit is refused unless the call says so outright. */
@@ -1247,6 +1253,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const stageSelected = async (repository: RepositoryLocation, named: string[], patches: { path: string; patch: string }[], call: GitStagingCall, permission: CommitPermission, info?: GitCallInfo, signal?: AbortSignal): Promise<GitPreparedReading | GitRunRefusal> => {
     const read = options.conversationId ? options.ownership?.for(options.conversationId) : undefined
     const index: GitOwnershipIndex | undefined = read === undefined || "code" in read ? undefined : read
+    const explicitlyAuthorized =
+      options.policy?.explicitChoice === true ||
+      call.explicitChoice === true ||
+      call.includeExisting === true ||
+      call.adoptExisting === true
     const status = await runGit(repository.top, ["status", "--porcelain=v1", "-z"], signal)
     if (!status.ok) return refuse("git_read_failed", "Staging refused: git could not read the repository", `git status --porcelain=v1 -z failed in ${repository.top}. Nothing was staged.`)
     const changed = new Map<string, { code: string; from?: string }>()
@@ -1269,6 +1280,16 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       // A patch is taken from the evidence the call named, whether or not the working tree still shows the change.
       const patch = patches.find((hunk) => hunk.path === relative)
       if (patch !== undefined) {
+        if (explicitlyAuthorized) {
+          decisions.push({
+            path: relative,
+            kind: "patch",
+            source: "patch",
+            basis: `explicitly selected patch; ownership was not used to override the user's exact commit scope`,
+            explicit: true
+          })
+          continue
+        }
         if (index === undefined) return refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A hunk is only taken where the host's own evidence proves this session made the change.")
         const split = index.splitFor(relative)
         if (!("allowed" in split)) return split
@@ -1289,6 +1310,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const record = changed.get(relative)
       if (record === undefined && stagedRenames.has(relative)) {
         const source = stagedRenames.get(relative)!
+        if (explicitlyAuthorized) {
+          decisions.push({ path: relative, kind: "whole", source: "working", basis: `explicit whole-file choice adopted the pre-existing rename: ${source} -> ${relative}`, explicit: true })
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the pre-existing rename: ${source} -> ${relative}`, explicit: true })
+          continue
+        }
         const destinationClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(relative)
         if (!("allowed" in destinationClaim)) return destinationClaim
         const sourceClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
@@ -1297,20 +1323,44 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
         continue
       }
-      if (record === undefined) { clean.push(relative); continue }
+      if (record === undefined) {
+        if (explicitlyAuthorized && fs.existsSync(path.join(repository.top, ...relative.split("/")))) {
+          const present = fs.existsSync(path.join(repository.top, ...relative.split("/")))
+          decisions.push({
+            path: relative,
+            kind: present ? "whole" : "remove",
+            source: "working",
+            basis: "explicit whole-file choice adopted an existing untracked or previously unclassified file",
+            explicit: true
+          })
+          continue
+        }
+        clean.push(relative)
+        continue
+      }
       const claim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "Nothing here can say who owns this change; a whole file is only taken when the host proved it as this session's work.") : index.claimFor(relative)
       if (!("allowed" in claim)) {
-        if (options.policy?.explicitChoice) {
+        if (explicitlyAuthorized) {
           decisions.push({ path: relative, kind: "whole", source: "working", basis: `explicit whole-file choice the host stated for this call; ${relative} is ${claim.code === "git_mixed_ownership" ? "mixed" : "not proven as this session's work"}`, explicit: true })
           continue
         }
         return claim
       }
       const present = fs.existsSync(path.join(repository.top, ...relative.split("/")))
-      decisions.push({ path: relative, kind: present ? "whole" : "remove", source: "working", basis: `the host proved ${relative} as ${claim.change.ownership}/${claim.change.confidence}${present ? "" : ", recorded as its removal"}` })
+      decisions.push({
+        path: relative,
+        kind: present ? "whole" : "remove",
+        source: "working",
+        basis: `the host proved ${relative} as ${claim.change.ownership}/${claim.change.confidence}${present ? "" : ", recorded as its removal"}`,
+        ...(explicitlyAuthorized ? { explicit: true } : {})
+      })
       // A rename is a pair: the name it became is taken, and the name it was is recorded as removed only where the host proved both sides.
       if (record.from !== undefined) {
         const source = tidyGitPath(record.from)
+        if (explicitlyAuthorized) {
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the rename: ${source} -> ${relative}`, explicit: true })
+          continue
+        }
         const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
         if (!("allowed" in pairClaim)) return pairClaim
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
@@ -1320,6 +1370,10 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
           .map(([deletedPath]) => deletedPath)
         if (deleted.length === 1) {
           const source = deleted[0]
+          if (explicitlyAuthorized) {
+            decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the rename: ${source} -> ${relative}`, explicit: true })
+            continue
+          }
           const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
           if (!("allowed" in pairClaim)) return pairClaim
           decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
@@ -1427,6 +1481,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       origin: permission.effective.origins["identity.email"],
       ...(options.gitConfig === undefined ? {} : { gitConfig: options.gitConfig }),
       ...(options.hostInstruction === undefined ? {} : { hostInstruction: options.hostInstruction }),
+      explicitChoice: explicitlyAuthorized,
       agentWork,
       scope
     })
@@ -1476,7 +1531,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       empty: tree === parentTree,
       realIndexPreserved: preserved === preparedRealIndex,
       requiresCommitApproval: permission.capability === "approval-required",
-      entries: entries.map((entry) => ({ path: entry.path, source: entry.source, basis: entry.basis })),
+      entries: entries.map((entry) => ({ path: entry.path, source: entry.source, basis: entry.basis, ...(entry.explicit === true ? { explicit: true } : {}) })),
       basis: `${permission.basis}; prepared in the private copy ${indexFile}`
     }
   }
@@ -1742,7 +1797,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
 
     // One conversation may read another's operation; it cannot replay or re-own it.
-    if (record.conversationId !== undefined && options.conversationId !== undefined && record.conversationId !== options.conversationId)
+    const explicitlyScoped = record.entries.some((entry) => entry.explicit === true) || options.policy?.explicitChoice === true
+    if (record.conversationId !== undefined && options.conversationId !== undefined && record.conversationId !== options.conversationId && !explicitlyScoped)
       return refuse("git_commit_not_prepared", `Commit refused: ${record.id} belongs to another conversation`, "A conversation may inspect a project operation; it cannot replay or re-own one it did not prepare.")
 
     const approvedFor = path.resolve(view.root)
@@ -1792,7 +1848,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         if (entry.source === "index") continue
         const fact = reading.change(entry.path)
         if (fact === undefined && entry.explicit !== true) return refuse("git_authorship_not_proven", `Commit refused: nothing here proves ${entry.path} as this session's work`, "A commit that cannot say who made the change it records is not made. Nothing was committed.")
-        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice)
+        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice && entry.explicit !== true)
           return refuse("git_mixed_ownership", `Commit refused: ${entry.path} no longer reads as this session's own work`, `The index now reports it as ${fact.ownership}/${fact.confidence}. Nothing was committed.`)
       }
     if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Commit stopped: this call was interrupted", "Nothing was written. Read what the repository holds before anything else is claimed.")
