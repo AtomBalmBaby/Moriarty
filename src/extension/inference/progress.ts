@@ -248,6 +248,9 @@ export class InferenceProgressTracker {
   fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): boolean {
     const now = this.clock()
     this.lastProviderCommunicationMs = now
+    // Prefill throughput belongs only to the prefill phase. It must not be
+    // carried into reasoning or generation status.
+    this.processingRate = undefined
     if (activity === "reasoning") {
       this.phase = "thinking"
     } else if (activity === "tool-call") {

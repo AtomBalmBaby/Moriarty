@@ -398,14 +398,17 @@ test("prefill to generation is a phase transition with progress", () => {
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "transition" }, () => now)
   now = 1000
-  tracker.applyPromptProgress({ processed: 100, total: 100, cached: 0, timeMs: 1000 })
+  tracker.applyPromptProgress({ processed: 100, total: 100, cached: 0, timeMs: 1000, processingRate: 348.5 })
   assert.equal(tracker.snapshot().phase, "prefilling")
+  assert.equal(tracker.snapshot().processingRate, 348.5)
   now = 2000
   tracker.fallbackActivity("reasoning")
   assert.equal(tracker.snapshot().phase, "thinking")
+  assert.equal(tracker.snapshot().processingRate, undefined)
   now = 3000
   tracker.fallbackActivity("response")
   assert.equal(tracker.snapshot().phase, "generating-response")
+  assert.equal(tracker.snapshot().processingRate, undefined)
 })
 
 test("cached prompt accounting subtracts the provider-reported reuse prefix", () => {
