@@ -142,6 +142,14 @@ test("one live operation status renders prefill and all fallback operations", ()
   assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
   assert.match(styles, /\.prefillIcon/)
   assert.match(styles, /\.thinkingIcon/)
+
+  const chat = source("src/webview/chat.tsx")
+  assert.doesNotMatch(chat, /agentGlyph/)
+  assert.doesNotMatch(chat, /AGENT_GLYPHS/)
+  assert.doesNotMatch(chat, /glyphState/)
+
+  const chatStyles = source("src/webview/styles/chat.module.css")
+  assert.doesNotMatch(chatStyles, /\.agentGlyph/)
 })
 
 test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {

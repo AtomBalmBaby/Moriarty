@@ -306,8 +306,7 @@ test("agent glyph table gives every state one distinct glyph and a label", () =>
 
 test("agent glyph animations are disabled for reduced motion", () => {
   const styles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/chat.module.css"), "utf8")
-  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{\s*\.agentGlyph \{\s*animation: none !important;/)
-  assert.match(styles, /\.agentGlyph\[data-state="complete"\]/)
+  assert.doesNotMatch(styles, /agentGlyph/)
 })
 
 test("agents settings schema defaults new profiles to Off and provides registration fields", () => {
