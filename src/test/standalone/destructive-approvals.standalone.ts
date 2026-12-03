@@ -20,18 +20,47 @@ test("first deletion is allowed once by policy and is not represented by persist
   assert.equal(store.projectApprovals().length, 0)
 })
 
-test("successful recreation and later deletion retain project-relative deletion history", async () => {
+test("successful recreation and later deletion retain conversation-relative deletion history", async () => {
   const mem = memento()
-  const first = new DestructiveApprovalStore(mem, () => "/project")
+  const first = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   assert.equal(first.allows("remove", "/project/a.ts"), true)
-  await first.recordSuccessfulDeletion("/project/a.ts")
+  await first.recordSuccessfulAutomaticDeletion("/project/a.ts")
 
-  const recreated = new DestructiveApprovalStore(mem, () => "/project")
+  const recreated = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   assert.equal(recreated.allows("remove", "/project/a.ts"), false)
 
-  await recreated.recordSuccessfulDeletion("/project/a.ts")
-  const reloaded = new DestructiveApprovalStore(mem, () => "/project")
+  await recreated.recordSuccessfulAutomaticDeletion("/project/a.ts")
+  const reloaded = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   assert.equal(reloaded.allows("remove", "/project/a.ts"), false)
+})
+
+test("same file starts fresh in a new conversation and equivalent paths share identity", async () => {
+  const mem = memento()
+  const first = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+  await first.recordSuccessfulAutomaticDeletion("/project/a.ts")
+
+  const next = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-b")
+  assert.equal(next.allows("remove", path.join("/project", ".", "a.ts")), true)
+
+  const reloaded = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+  assert.equal(reloaded.allows("remove", "/project/a.ts"), false)
+})
+
+test("switching A to B and back to A preserves A history without sharing B history", async () => {
+  const mem = memento()
+  const a = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+  await a.recordSuccessfulAutomaticDeletion("/project/a.ts")
+
+  const b = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-b")
+  assert.equal(b.allows("remove", "/project/a.ts"), true)
+  await b.recordSuccessfulAutomaticDeletion("/project/b.ts")
+
+  const backA = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+  assert.equal(backA.allows("remove", "/project/a.ts"), false)
+  assert.equal(backA.allows("remove", "/project/b.ts"), true)
+
+  const bAgain = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-b")
+  assert.equal(bAgain.allows("remove", "/project/b.ts"), false)
 })
 
 test("failed or skipped deletion does not consume first deletion allowance", async () => {
@@ -93,4 +122,79 @@ test("denial adds no approval and no unrelated operation is authorized", async (
   assert.equal(store.allows("move", "/project/untracked.ts"), false)
   assert.equal(store.allows("rename", "/project/untracked.ts"), false)
   assert.equal(store.projectApprovals().length, 0)
+})
+
+test("authoritative deletion decisions distinguish first, subsequent, and independent approval reasons", async () => {
+  const mem = memento()
+  const store = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+
+  const first = store.authorizeDeletion("/project/a.ts", { gitRecoverable: true, gitStatus: "recoverable" })
+  assert.equal(first.authorized, true)
+  assert.equal(first.normalizedIdentity, "a.ts")
+  assert.equal(first.previousAutomaticDeletionCount, 0)
+  assert.match(first.exactReason, /first deletion/)
+
+  await store.recordSuccessfulAutomaticDeletion("/project/a.ts")
+  const subsequent = store.authorizeDeletion("/project/a.ts", { gitRecoverable: true, gitStatus: "recoverable" })
+  assert.equal(subsequent.authorized, false)
+  assert.equal(subsequent.previousAutomaticDeletionCount, 1)
+  assert.equal(
+    subsequent.approvalReason,
+    "a.ts has already been deleted once automatically. Approval is required for subsequent deletion operations in this session."
+  )
+
+  const gitGuard = store.authorizeDeletion("/project/a.ts", {
+    gitRecoverable: false,
+    gitStatus: "unrecoverable",
+    independentReason: "Git cannot currently recover this file"
+  })
+  assert.equal(gitGuard.authorized, false)
+  assert.equal(gitGuard.approvalReason, "a.ts has already been deleted once automatically. Approval is required for subsequent deletion operations in this session.\n(git has no copy of it as it is now)")
+
+  const different = store.authorizeDeletion("/project/b.ts", { gitRecoverable: true, gitStatus: "recoverable" })
+  assert.equal(different.authorized, true)
+  assert.equal(different.previousAutomaticDeletionCount, 0)
+})
+
+test("Git unrecoverability and first-deletion auto-allow produce independent reasons", async () => {
+  const mem = memento()
+  const store = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+
+  const untracked = store.authorizeDeletion("/project/untracked.ts", {
+    gitRecoverable: false,
+    gitStatus: "unrecoverable",
+    independentReason: "Git cannot currently recover this file"
+  })
+  assert.equal(untracked.authorized, false)
+  assert.equal(untracked.automaticDeletion, false)
+  assert.equal(untracked.previousAutomaticDeletionCount, 0)
+  assert.equal(untracked.approvalReason, "Git cannot currently recover this file")
+
+  await store.recordSuccessfulAutomaticDeletion("/project/untracked.ts")
+  const deletedAgain = store.authorizeDeletion("/project/untracked.ts", {
+    gitRecoverable: false,
+    gitStatus: "unrecoverable",
+    independentReason: "Git cannot currently recover this file"
+  })
+  assert.equal(deletedAgain.authorized, false)
+  assert.equal(deletedAgain.automaticDeletion, false)
+  assert.equal(deletedAgain.previousAutomaticDeletionCount, 1)
+  assert.equal(
+    deletedAgain.approvalReason,
+    "untracked.ts has already been deleted once automatically. Approval is required for subsequent deletion operations in this session.\n(git has no copy of it as it is now)"
+  )
+})
+
+test("explicit approval does not become an automatic successful deletion", async () => {
+  const mem = memento()
+  const store = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
+  await store.add("remove", "/project/approved.ts", "session")
+
+  const granted = store.authorizeDeletion("/project/approved.ts", {
+    gitRecoverable: true,
+    gitStatus: "recoverable"
+  })
+  assert.equal(granted.authorized, true)
+  assert.equal(granted.automaticDeletion, false)
+  assert.match(granted.exactReason, /session authorization/)
 })

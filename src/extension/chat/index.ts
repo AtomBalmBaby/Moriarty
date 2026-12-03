@@ -124,7 +124,7 @@ import { getLanguage } from "../utils"
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
 import { ChatContextBuilder } from "./context"
 import { ContextEntry, formatContextEntries } from "./context-files"
-import { DestructiveApprovalStore } from "./destructive-approvals"
+import { DestructiveApprovalStore, type DeletionAuthorizationContext } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
 import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
@@ -552,7 +552,8 @@ export class Chat extends Base {
           return ""
         }
       },
-      () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true)
+      () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true),
+      () => this._activeConversationId ?? "extension-session"
     )
     this._gitApprovals = new GitApprovalStore(
       extensionContext.globalState,
@@ -3504,15 +3505,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       runEditCommand: this._editCommands,
       recordEditOperation: this.editOperationLedger(this.activeTodoScope()),
       markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest),
-      recordSuccessfulDeletion: (file: string) => this._destructiveApprovals.recordSuccessfulDeletion(file),
-      firstDeletionAutoAllow: () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true)
+      recordSuccessfulAutomaticDeletion: (file: string) => this._destructiveApprovals.recordSuccessfulAutomaticDeletion(file),
+      firstDeletionAutoAllow: () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true),
+      authorizeDeletion: (file: string, context: DeletionAuthorizationContext) => this._destructiveApprovals.authorizeDeletion(file, context)
     }
     hooks.onChanges(changes)
     const approveChange = (
       detail: string,
       approval: "command" | "change",
-      options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string }
-    ) => options?.operation && options.resource && this._destructiveApprovals.allows(options.operation, options.resource)
+      options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string; forceApproval?: boolean }
+    ) => options?.operation && options.resource && !options.forceApproval && this._destructiveApprovals.hasExplicitApproval(options.operation, options.resource)
       ? Promise.resolve(true)
       : this._steps.approve(detail, approval, options)
     const search = this._search

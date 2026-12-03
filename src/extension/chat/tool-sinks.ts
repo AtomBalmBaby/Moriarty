@@ -122,7 +122,20 @@ export interface EditSafetyOptions {
   runEditCommand?: EditCommandRunner
   recordEditOperation?: EditOperationLedger
   recordSuccessfulDeletion?(file: string): Promise<void> | void
+  recordSuccessfulAutomaticDeletion?(file: string): Promise<void> | void
   firstDeletionAutoAllow?(): boolean
+  authorizeDeletion?(
+    file: string,
+    context: {
+      gitRecoverable: boolean
+      gitStatus: "recoverable" | "unrecoverable" | "not-checked"
+      independentReason?: string
+    }
+  ): {
+    authorized: boolean
+    automaticDeletion?: boolean
+    approvalReason?: string
+  }
   /** Records what this call wrote to a path, so the save the editor reports afterwards is read as the agent's own contribution. Approval permitted the change; it did not make it. */
   markAgentWrite?(file: string, digest: string): void
   checkpoints?: SafeEditCheckpoints
@@ -242,7 +255,7 @@ const SEARCH_CHARS = 8000
 export type ApproveChange = (
   detail: string,
   approval: "command" | "change",
-  options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string }
+  options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string; forceApproval?: boolean }
 ) => Promise<boolean>
 
 /** A file as the editor has it when it is open there, unsaved changes included. */
@@ -827,9 +840,34 @@ export const editorEdits = (
       const conflict = safety.goal ? forbiddenDeleteReason(safety.goal, relative) : undefined
       if (conflict) return { ok: false, message: `Not deleted: ${conflict}` }
       const lost = mode === "apply" && !isProtected(file) && !(await recoverableFromGit(file))
-      const needsApproval = mode === "review" || isProtected(file) || lost || safety.firstDeletionAutoAllow?.() === true
-      if (needsApproval && !(await approve(`delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`, "change", { operation: "remove", resource: file }))) {
+      const independentReason = mode === "review"
+        ? "review mode requires approval"
+        : isProtected(file)
+          ? "the file is in a protected workspace path"
+          : lost
+            ? "Git cannot currently recover this file"
+            : undefined
+      const decision = safety.authorizeDeletion
+        ? safety.authorizeDeletion(file, {
+            gitRecoverable: !lost,
+            gitStatus: lost ? "unrecoverable" : "recoverable",
+            independentReason
+          })
+        : {
+            authorized: !(
+              mode === "review"
+              || isProtected(file)
+              || lost
+            ),
+            approvalReason: undefined
+          }
+      if (!decision.authorized) {
+        const detail = decision.approvalReason
+          ? `delete ${relative}\n${decision.approvalReason}`
+          : `delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`
+        if (!(await approve(detail, "change", { operation: "remove", resource: file, forceApproval: !!independentReason }))) {
         return { ok: false, message: "The user chose not to delete it." }
+        }
       }
       return held(async () => {
         const claimed = outsideRefusal(removal, write, true)
@@ -842,7 +880,11 @@ export const editorEdits = (
         if (applied) await safety.checkpoints?.markChanged([file])
         if (!applied) return { ok: false, message: `The editor refused to delete ${relative}.` }
         const checked = await refreshed(view, safety, [{ path: file, kind: "delete" }], { ok: true, message: `Deleted ${relative}.` })
-        if (checked.ok) await safety.recordSuccessfulDeletion?.(file)
+        if (checked.ok) {
+          if (decision.authorized && decision.automaticDeletion) {
+            await safety.recordSuccessfulAutomaticDeletion?.(file)
+          }
+        }
         return checked
       })
     },
