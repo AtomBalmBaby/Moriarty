@@ -939,6 +939,42 @@ test("native managed status wait read cancel session and batch operations use th
   }
 })
 
+test("run_command busy recovery includes IDs, operations and an independent execution example", async () => {
+  const tools = workspaceTools(makeWorkspace(), [], {
+    commands: {
+      mode: "allow",
+      run: async () => ({
+        ran: true,
+        busy: {
+          sessionId: "session-123",
+          executionId: "execution-456"
+        },
+        output: ""
+      })
+    }
+  })
+  const names = tools.tools
+    .map((tool) => tool.name)
+    .filter((name) => name.startsWith("run_command"))
+  assert.deepStrictEqual(names, [
+    "run_command",
+    "run_command_status",
+    "run_command_wait",
+    "run_command_read_output",
+    "run_command_cancel",
+    "run_command_session",
+    "run_command_batch"
+  ])
+  const result = await tools.run({ name: "run_command", args: { command: "npm test" } })
+  assert.equal(result.failed, true)
+  const recovery = JSON.parse(result.output)
+  assert.equal(recovery.session_id, "session-123")
+  assert.equal(recovery.active_execution_id, "execution-456")
+  assert.deepStrictEqual(recovery.operations.wait.arguments, { execution_ids: ["execution-456"], condition: "one" })
+  assert.deepStrictEqual(recovery.operations.cancel_session.arguments, { action: "cancel", session_id: "session-123" })
+  assert.deepStrictEqual(recovery.operations.independent_execution.arguments, { command: "npm test", mode: "background", temporary: true })
+})
+
 test("run_command reports the exit code and output, or that the user skipped it", async () => {
   const outcomes = [
     { ran: true, output: "3 passing\n", exitCode: 0 },

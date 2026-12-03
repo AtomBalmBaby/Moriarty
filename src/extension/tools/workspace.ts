@@ -1243,6 +1243,10 @@ export interface CommandOutcome {
     suggestedTool?: string
     suggestedArgs?: Record<string, unknown>
   }
+  busy?: {
+    sessionId: string
+    executionId: string
+  }
   executionId?: string
   sessionId?: string
   cwd?: string
@@ -1311,6 +1315,27 @@ const runCommand = (sink: CommandSink): Tool => ({
       return {
         output: "The user chose not to run this command. Carry on without it, or ask the user.",
         summary: `\`${line}\` skipped`
+      }
+    }
+    if (outcome.busy) {
+      const recovery = {
+        ok: false,
+        recovery: "session_busy",
+        session_id: outcome.busy.sessionId,
+        active_execution_id: outcome.busy.executionId,
+        operations: {
+          wait: { name: "run_command_wait", arguments: { execution_ids: [outcome.busy.executionId], condition: "one" } },
+          status: { name: "run_command_status", arguments: { execution_id: outcome.busy.executionId } },
+          read_output: { name: "run_command_read_output", arguments: { execution_id: outcome.busy.executionId } },
+          cancel_execution: { name: "run_command_cancel", arguments: { execution_id: outcome.busy.executionId } },
+          cancel_session: { name: "run_command_session", arguments: { action: "cancel", session_id: outcome.busy.sessionId } },
+          independent_execution: { name: "run_command", arguments: { command: line, mode: "background", temporary: true } }
+        }
+      }
+      return {
+        failed: true,
+        output: JSON.stringify(recovery),
+        summary: `session ${outcome.busy.sessionId} is busy`
       }
     }
     if (outcome.rejected) {
