@@ -288,8 +288,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
     },
     {
       name: "run_command_read_output",
-      description: "Read retained stdout/stderr for an execution without rerunning it.",
-      guidance: "Use byte cursors and limits to retrieve only the range needed.",
+      description: "Read retained stdout/stderr as readable text for an execution without rerunning it.",
+      guidance: "Use byte cursors and limits to retrieve a bounded range; next_cursor identifies continuation and captured_complete/captured stream metadata distinguish completeness.",
       parameters: [
         { name: "execution_id", description: "Execution ID." },
         { name: "cursor", description: "Optional stdout/stderr byte cursors.", optional: true, type: "object", schema: { type: "object", properties: { stdout: { type: "integer", minimum: 0 }, stderr: { type: "integer", minimum: 0 }, terminal: { type: "integer", minimum: 0 } }, additionalProperties: false } },
@@ -301,7 +301,19 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         if (!executionId) throw new ToolInputError("run_command_read_output needs execution_id.")
         const cursor = args.cursor && typeof args.cursor === "object" ? args.cursor as { stdout?: number; stderr?: number; terminal?: number } : undefined
         const limit = typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : undefined
-        return jsonResult("managed output page", await engine.readOutput(executionId as ExecutionId, cursor, limit))
+        const page = await engine.readOutput(executionId as ExecutionId, cursor, limit)
+        return jsonResult("managed output page", {
+          execution_id: page.executionId,
+          state: page.state,
+          next_cursor: page.nextCursor,
+          captured_complete: page.capturedComplete,
+          chunks: page.chunks.map((chunk) => ({
+            stream: chunk.stream,
+            byteOffset: chunk.byteOffset,
+            byteLength: chunk.byteLength,
+            text: chunk.text ?? Buffer.from(chunk.bytes).toString("utf8")
+          }))
+        })
       }
     },
     {
@@ -1217,6 +1229,11 @@ export interface CommandSink {
 export interface CommandOutcome {
   /** False when the user skipped it. */
   ran: boolean
+  rejected?: {
+    reason: string
+    suggestedTool?: string
+    suggestedArgs?: Record<string, unknown>
+  }
   executionId?: string
   sessionId?: string
   cwd?: string
@@ -1235,6 +1252,8 @@ export interface CommandOutcome {
    */
   streams?: { stdout?: string; stderr?: string; terminal?: string }
   captureMode?: CaptureMode
+  normalization?: "native" | "normalized"
+  normalizationDetails?: readonly string[]
 }
 
 /** A hit from the embeddings index. Lines are 0-based, inclusive. */
@@ -1260,7 +1279,7 @@ const runCommand = (sink: CommandSink): Tool => ({
     "Run a managed shell command with independent stdout/stderr, persistent session state and actual exit status: tests, builds, type checks." +
     (sink.mode === "ask" ? " The user is asked before it runs and may skip it." : " It runs straight away."),
   guidance:
-    "Use run_command for tests, type checks and builds. Give one independent command per call. Set cwd only when the shell should start in a different workspace directory. Reuse a session_id for subsequent commands in that shell; use temporary=true for an isolated command. Set mode=background for work that should continue, then use run_command_wait or receive the host completion. A tool-call wait never means the command stopped.",
+    "Use run_command for tests, type checks and builds. Give direct commands: set cwd instead of `cd`, mode=background instead of `&`/`nohup`, temporary=true for an isolated shell and session_id for persistent state. Do not merge stderr or capture disposable output into a log. Use run_command_status for authoritative state, run_command_wait for managed completion, and run_command_read_output for retained stdout/stderr text. A tool-call wait is not process completion.",
   parameters: [
     { name: "command", description: "One command line for the user's shell." },
     { name: "mode", description: "foreground (wait up to the tool-call wait) or background (return immediately).", optional: true },
@@ -1283,6 +1302,16 @@ const runCommand = (sink: CommandSink): Tool => ({
       return {
         output: "The user chose not to run this command. Carry on without it, or ask the user.",
         summary: `\`${line}\` skipped`
+      }
+    }
+    if (outcome.rejected) {
+      const guidance = outcome.rejected.suggestedTool
+        ? `suggested_native=${outcome.rejected.suggestedTool} ${JSON.stringify(outcome.rejected.suggestedArgs ?? {})}`
+        : "restructure the invocation"
+      return {
+        failed: true,
+        output: `command_rejected=true\nreason=${outcome.rejected.reason}\n${guidance}`,
+        summary: "command rejected; nothing ran"
       }
     }
     if (outcome.stoppedByUser) {
@@ -1309,6 +1338,9 @@ const runCommand = (sink: CommandSink): Tool => ({
           outcome.streams.stderr === undefined ? undefined : `stderr:\n${outcome.streams.stderr}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
+    const normalizationNotice = outcome.normalization === "normalized"
+      ? `\nnormalization=normalized\nnormalization_details=${outcome.normalizationDetails?.join("; ") ?? ""}`
+      : ""
     return {
       failed: outcome.timedOut === "running"
         ? undefined
@@ -1322,14 +1354,16 @@ const runCommand = (sink: CommandSink): Tool => ({
         ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
         ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
         ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
-        ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode })
+        ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }),
+        ...(outcome.normalization === undefined ? {} : { normalization: outcome.normalization }),
+        ...(outcome.normalizationDetails === undefined ? {} : { normalizationDetails: outcome.normalizationDetails })
       },
       rawStreams: outcome.streams ? {
         ...(outcome.streams.stdout === undefined ? {} : { stdout: Buffer.from(outcome.streams.stdout) }),
         ...(outcome.streams.stderr === undefined ? {} : { stderr: Buffer.from(outcome.streams.stderr) }),
         ...(outcome.streams.terminal === undefined ? {} : { terminal: Buffer.from(outcome.streams.terminal) })
       } : undefined,
-      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
+      output: `$ ${line}\n(${status})${normalizationNotice}${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }

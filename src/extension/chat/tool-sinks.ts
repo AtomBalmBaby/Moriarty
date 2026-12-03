@@ -55,7 +55,7 @@ import { claimWrites, coversWrites, type OperationAuthorization, type WriteOpera
 import { linesOf, WorkspaceView } from "../tools/view"
 import { CodeSearch, CommandOutcome, CommandSink, EditOutcome, EditSink, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
 import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
-import { ManagedExecutionEngine } from "../command/managed-execution"
+import { ManagedExecutionEngine, ManagedCommandPolicyRejection } from "../command/managed-execution"
 import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import type { CompletedDelivery } from "../command/completion-delivery"
 
@@ -1569,18 +1569,34 @@ export const managedTerminalCommands = (
       })
     }
 
-    const execution = await managedEngine.start({
-      invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
-      scope: currentScope,
-      ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
-      ...(runOptions?.cwd ? { cwd: runOptions.cwd } : {}),
-      ...(runOptions?.temporary ? { temporary: true } : {}),
-      command,
-      mode: runOptions?.mode === "background" ? "background" : "foreground",
-      toolCallWaitMs: managedConfig.toolCallWaitMs,
-      executionTimeoutMs: managedConfig.executionTimeoutMs,
-      authorization: ticket
-    })
+    let execution: EngineExecutionRecord
+    try {
+      execution = await managedEngine.start({
+        invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
+        scope: currentScope,
+        ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
+        ...(runOptions?.cwd ? { cwd: runOptions.cwd } : {}),
+        ...(runOptions?.temporary ? { temporary: true } : {}),
+        command,
+        mode: runOptions?.mode === "background" ? "background" : "foreground",
+        toolCallWaitMs: managedConfig.toolCallWaitMs,
+        executionTimeoutMs: managedConfig.executionTimeoutMs,
+        authorization: ticket
+      })
+    } catch (error) {
+      if (error instanceof ManagedCommandPolicyRejection) {
+        return {
+          ran: true,
+          output: "",
+          rejected: {
+            reason: error.outcome.reason ?? "The command was rejected and nothing ran.",
+            ...(error.outcome.suggestedTool ? { suggestedTool: error.outcome.suggestedTool } : {}),
+            ...(error.outcome.suggestedArgs ? { suggestedArgs: error.outcome.suggestedArgs } : {})
+          }
+        }
+      }
+      throw error
+    }
     executionIdentity.id = execution.executionId
     if (evidence) {
       await evidence.recordStarted(execution)
@@ -1631,7 +1647,11 @@ export const managedTerminalCommands = (
       timedOut,
       stoppedByUser,
       streams: stdout || stderr ? { stdout: stdout || undefined, stderr: stderr || undefined } : undefined,
-      captureMode: settled.captureMode
+      captureMode: settled.captureMode,
+      ...(settled.normalization === "normalized" ? {
+        normalization: "normalized",
+        normalizationDetails: settled.normalizationDetails ?? []
+      } : {})
     }
   }
 })

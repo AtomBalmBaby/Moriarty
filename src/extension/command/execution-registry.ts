@@ -97,7 +97,8 @@ export class ExecutionRegistry {
         ...chunk,
         byteOffset: slicedOffset,
         byteLength: slicedBytes.length,
-        bytes: slicedBytes
+        bytes: slicedBytes,
+        text: Buffer.from(slicedBytes).toString("utf8")
       })
       nextCursor[stream] = Math.max(nextCursor[stream], slicedOffset + slicedBytes.length)
     }

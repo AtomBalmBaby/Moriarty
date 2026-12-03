@@ -35,6 +35,9 @@ export type NativeToolPreference =
   | "off"
   | "recommend"
   | "enforce"
+  | "disabled"
+  | "advisory"
+  | "strict"
 
 export type MutationConcurrency =
   | "serialize_mutating"
@@ -152,6 +155,10 @@ export interface EngineExecutionRecord {
   scope: ManagedCommandScope
   command: string
   cwd: string
+  originalCommand?: string
+  effectiveCommand?: string
+  normalization?: "native" | "normalized" | "rejected"
+  normalizationDetails?: readonly string[]
   state: import("./types").ExecutionState
   startedAt?: string
   finishedAt?: string
@@ -187,6 +194,7 @@ export interface OutputChunk {
   byteOffset: number
   byteLength: number
   bytes: Uint8Array
+  text?: string
   receivedAt: string
 }
 

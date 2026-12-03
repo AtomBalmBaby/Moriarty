@@ -19,6 +19,14 @@ import type { TransportCompletion } from "./transport-protocol"
 
 import { ExecutionRegistry } from "./execution-registry"
 import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manager"
+import { CommandPolicy } from "./command-policy"
+
+export class ManagedCommandPolicyRejection extends Error {
+  constructor(public readonly outcome: import("./command-policy").PolicyOutcome) {
+    super(outcome.reason ?? "The managed command policy rejected this invocation.")
+    this.name = "ManagedCommandPolicyRejection"
+  }
+}
 
 export interface ManagedExecutionOptions {
   config: ManagedCommandConfig
@@ -45,6 +53,20 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   }
 
   async start(request: ExecutionRequest): Promise<EngineExecutionRecord> {
+    const policy = new CommandPolicy({
+      config: this.config,
+      enabledTools: new Set(["read_file", "grep"]),
+      roots: [...request.scope.workspaceRoots]
+    })
+    const policyOutcome = await policy.evaluate(request)
+    if (policyOutcome.disposition === "soft_refuse") throw new ManagedCommandPolicyRejection(policyOutcome)
+    const effectiveRequest: ExecutionRequest = {
+      ...request,
+      command: policyOutcome.effectiveCommand,
+      cwd: policyOutcome.effectiveCwd ?? request.cwd,
+      mode: policyOutcome.effectiveMode
+    }
+    request = effectiveRequest
     const acceptedAt = new Date()
     const session = await this.resolveSession(request)
     if (session.scope.projectId !== request.scope.projectId ||
@@ -71,6 +93,10 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       scope: request.scope,
       command: request.command,
       cwd,
+      originalCommand: policyOutcome.command,
+      effectiveCommand: policyOutcome.effectiveCommand,
+      normalization: policyOutcome.normalization,
+      normalizationDetails: policyOutcome.normalizationDetails,
       state: "accepted",
       captureMode: "pipes",
       capturedComplete: "not_captured",

@@ -26,6 +26,11 @@ export interface PolicyPattern {
 export interface PolicyOutcome extends CommandPolicyDecision {
   scope: ManagedCommandScope
   command: string
+  effectiveCommand: string
+  effectiveCwd?: string
+  effectiveMode: "foreground" | "background"
+  normalization: "native" | "normalized" | "rejected"
+  normalizationDetails: string[]
   /** How sure the policy is about the equivalence it claims. No claim is made at `none`. */
   confidence: "high" | "medium" | "none"
   patterns: PolicyPattern[]
@@ -62,6 +67,13 @@ const READ_PROGRAMS = new Set(["cat", "sed", "head", "tail"])
 const SEARCH_PROGRAMS = new Set(["grep", "rg"])
 const UNMANAGED_BACKGROUND = new Set(["nohup", "disown"])
 const FILTER_PROGRAMS = new Set(["awk", "perl", "jq", "tr", "sort", "uniq", "cut", "xargs"])
+
+const effectivePolicyMode = (mode: NativeToolPreference): "off" | "recommend" | "enforce" => {
+  if (mode === "disabled") return "off"
+  if (mode === "advisory") return "recommend"
+  if (mode === "strict") return "enforce"
+  return mode
+}
 
 /** Splits on shell operators without pretending to be a full shell grammar. */
 const tokenize = (command: string): { tokens: string[]; structure: string[] } => {
@@ -134,6 +146,124 @@ export const parseSimpleCommands = (command: string): ShellParse => {
   return { commands, pipeline: structure.includes("pipeline"), chained: commands.length > 1, shellStructure: structure }
 }
 
+export interface StructuralNormalization {
+  kind: "native" | "normalized" | "rejected"
+  command: string
+  cwd?: string
+  mode: "foreground" | "background"
+  details: string[]
+  reason?: string
+  suggestedArgs?: Record<string, unknown>
+  suggestedTool?: string
+}
+
+const unquote = (value: string): string =>
+  value.length >= 2 && ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'")))
+    ? value.slice(1, -1)
+    : value
+
+const disposableRedirection = (target: string): boolean => {
+  const clean = unquote(target)
+  return clean === "/dev/null" ||
+    clean.startsWith("/tmp/moriarty-") ||
+    clean.startsWith("/tmp/twinny-") ||
+    (clean.startsWith("/tmp/") && /\.(?:log|out|txt)$/.test(clean))
+}
+
+/** Structural, conservative rewrites only. It does not delete, rename or retain arbitrary files. */
+export const normalizeShellInvocation = (
+  command: string,
+  currentCwd: string | undefined,
+  mode: "foreground" | "background"
+): StructuralNormalization => {
+  const original = command.trim()
+  const parsed = parseSimpleCommands(original)
+  let effective = original
+  let effectiveCwd = currentCwd
+  let effectiveMode = mode
+  const details: string[] = []
+
+  if (parsed.shellStructure.some((value) => ["command_substitution", "process_substitution", "subshell_or_grouping"].includes(value))) {
+    return {
+      kind: "rejected",
+      command: original,
+      cwd: effectiveCwd,
+      mode,
+      details: [],
+      reason: "The compound shell structure is ambiguous; restructure it into direct run_command calls or explicit cwd/session parameters.",
+      suggestedTool: "run_command"
+    }
+  }
+
+  const cd = /^cd(?:\s+)+((?:['"][^'"]*['"])|(?:[^&;\s]+))(?:\s*&&\s*)?/m.exec(original)
+  if (cd) {
+    const target = unquote(cd[1])
+    effectiveCwd = target.startsWith("/") ? pathPosix.normalize(target) : target
+    effective = original.slice(cd[0].length).trim()
+    details.push(`changed cd ${target} to the cwd parameter`)
+  }
+
+  const mergePatterns = [
+    /\s+2>&1(?=\s|$)/g,
+    /\s+1>&2(?=\s|$)/g,
+    /\s*&>\s*[^;\s]+/g
+  ]
+  for (const pattern of mergePatterns) {
+    if (pattern.test(effective)) {
+      effective = effective.replace(pattern, "")
+      details.push("removed unnecessary stream merging; stdout and stderr are retained independently")
+    }
+  }
+
+  const redirectionTargets = [...effective.matchAll(/(?:^|\s)(?:[0-9]*>{1,2}|<{1,2})\s*(['"]?[^;\s]+['"]?)/g)]
+    .map((match) => unquote(match[1]))
+  const disposableTargets = redirectionTargets.filter(disposableRedirection)
+  for (const target of disposableTargets) {
+    const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const disposable = new RegExp(`(?:^|\\s)(?:[0-9]*>{1,2}|<{1,2})\\s*['"]?${escaped}['"]?(?=\\s|$)`, "g")
+    if (disposable.test(effective)) {
+      effective = effective.replace(disposable, "")
+      details.push(`removed disposable redirection to ${target}; output is retained by run_command`)
+    }
+  }
+
+  const dependentTargets = redirectionTargets.filter((target) =>
+    parsed.chained &&
+    effective.includes(pathPosix.basename(unquote(target))))
+  if (dependentTargets.length > 0) {
+    return {
+      kind: "rejected",
+      command: original,
+      cwd: effectiveCwd,
+      mode,
+      details,
+      reason: "A compound command depends on an output file. Preserve the shell command and file, or split it into explicit sequential managed executions.",
+      suggestedTool: "run_command"
+    }
+  }
+
+  if (/^\s*(?:nohup|disown)\b/.test(effective) || /\s&\s*$/.test(original)) {
+    if (/^\s*(?:nohup|disown)\b/.test(effective)) {
+      return {
+        kind: "rejected",
+        command: original,
+        cwd: effectiveCwd,
+        mode,
+        details,
+        reason: "nohup/disown is an unmanaged detachment workaround. Use run_command mode=background.",
+        suggestedTool: "run_command",
+        suggestedArgs: { command: effective.replace(/^\s*(?:nohup|disown)\s+/, ""), mode: "background" }
+      }
+    }
+    effective = effective.replace(/\s*&\s*$/, "")
+    effectiveMode = "background"
+    details.push("translated trailing & to managed background mode")
+  }
+
+  if (details.length === 0) return { kind: "native", command: original, cwd: effectiveCwd, mode: effectiveMode, details }
+  return { kind: "normalized", command: effective || ":", cwd: effectiveCwd, mode: effectiveMode, details }
+}
+
 
 const resolvePath = (path: string, roots: string[]): string => {
   const clean = path.replace(/^['"]|['"]$/g, "")
@@ -174,13 +304,16 @@ export class CommandPolicy {
 
   /** The decision for one call. It never changes what will run; it only says whether to run it here. */
   async evaluate(request: ExecutionRequest): Promise<PolicyOutcome> {
-    const mode = this.ports.config.nativeToolPreference
+    const mode = effectivePolicyMode(this.ports.config.nativeToolPreference)
     const parsed = parseSimpleCommands(request.command)
     const patterns: PolicyPattern[] = []
     const advisories: string[] = []
+    const structural = normalizeShellInvocation(request.command, request.cwd, request.mode)
 
     for (const command of parsed.commands) {
-      if (command.background || UNMANAGED_BACKGROUND.has(command.program)) {
+      const normalizedBackground = structural.kind === "normalized" &&
+        structural.details.some((detail) => detail.includes("managed background mode"))
+      if (!normalizedBackground && (command.background || UNMANAGED_BACKGROUND.has(command.program))) {
         patterns.push({ id: "unmanaged_background", action: "refuse", detail: `${command.background ? "a trailing &" : command.program} detaches work from the managed session` })
         advisories.push("Use the managed background mode so the host can return an execution ID for poll, read and cancel.")
       }
@@ -207,20 +340,49 @@ export class CommandPolicy {
       }
     }
 
-    if (mode === "off") return { scope: request.scope, command: request.command, disposition: "allow", executed: false, confidence: "none", patterns: [], advisories }
+    if (structural.kind === "rejected") {
+      patterns.push({ id: "requires_restructuring", action: "refuse", detail: structural.reason ?? "the shell construct requires restructuring" })
+      advisories.push(structural.reason ?? "Use direct run_command arguments and explicit sequential calls.")
+      if (mode !== "off" && mode === "enforce") {
+        return {
+          scope: request.scope, command: request.command, effectiveCommand: request.command, effectiveMode: request.mode,
+          normalization: "rejected", normalizationDetails: structural.details,
+          disposition: "soft_refuse", executed: false, confidence: "high",
+          reason: `${structural.reason} Nothing ran and nothing changed.`,
+          ...(structural.suggestedTool ? { suggestedTool: structural.suggestedTool } : {}),
+          ...(structural.suggestedArgs ? { suggestedArgs: structural.suggestedArgs } : {}),
+          patterns, advisories
+        }
+      }
+    }
+
+    if (structural.kind === "normalized") {
+      patterns.push({ id: "structural_normalization", action: "advise", detail: structural.details.join("; ") })
+      advisories.push(...structural.details)
+    }
+
+    if (mode === "off") return {
+      scope: request.scope, command: request.command, effectiveCommand: request.command, effectiveMode: request.mode,
+      normalization: "native", normalizationDetails: [],
+      disposition: "allow", executed: false, confidence: "none", patterns: [], advisories: []
+    }
 
     const equivalence = this.nativeEquivalence(parsed)
     if (equivalence) {
       patterns.push({ id: equivalence.id, action: "refuse", detail: equivalence.detail })
       if (mode === "enforce") {
         return {
-          scope: request.scope, command: request.command, disposition: "soft_refuse", executed: false,
+          scope: request.scope, command: request.command, effectiveCommand: request.command, effectiveMode: request.mode,
+          normalization: "rejected", normalizationDetails: structural.details,
+          disposition: "soft_refuse", executed: false,
           confidence: "high", reason: `A native tool answers this equivalently: ${equivalence.tool} with ${JSON.stringify(equivalence.args)}. The command was not run and nothing was changed.`,
           suggestedTool: equivalence.tool, suggestedArgs: equivalence.args, patterns, advisories
         }
       }
       return {
-        scope: request.scope, command: request.command, disposition: "allow", executed: false,
+        scope: request.scope, command: request.command, effectiveCommand: structural.command, effectiveCwd: structural.cwd, effectiveMode: structural.mode,
+        normalization: structural.kind, normalizationDetails: structural.details,
+        disposition: "allow", executed: false,
         confidence: "high", patterns, advisories: [...advisories, `Native tool ${equivalence.tool} with ${JSON.stringify(equivalence.args)} would answer this without a shell.`]
       }
     }
@@ -230,7 +392,9 @@ export class CommandPolicy {
       if (refusing.length > 0) {
         const background = refusing.find((pattern) => pattern.id === "unmanaged_background")
         return {
-          scope: request.scope, command: request.command, disposition: "soft_refuse", executed: false, confidence: "medium",
+          scope: request.scope, command: request.command, effectiveCommand: request.command, effectiveCwd: structural.cwd, effectiveMode: structural.mode,
+          normalization: "rejected", normalizationDetails: structural.details,
+          disposition: "soft_refuse", executed: false, confidence: "medium",
           reason: `${refusing.map((pattern) => `${pattern.id}: ${pattern.detail}`).join("; ")}. Nothing ran and nothing changed.${background ? " Use the managed background mode, which returns an execution ID that can be polled, read and cancelled." : ""}`,
           ...(background ? { suggestedTool: "run_command", suggestedArgs: { command: request.command, mode: "background" } } : {}),
           patterns, advisories
@@ -243,7 +407,11 @@ export class CommandPolicy {
       if (prior) advisories.push(`This command already ran as execution ${prior}; its output is retained and can be read from evidence.`)
     }
 
-    return { scope: request.scope, command: request.command, disposition: "allow", executed: false, confidence: parsed.shellStructure.length > 0 ? "medium" : "none", patterns, advisories }
+    return {
+      scope: request.scope, command: request.command, effectiveCommand: structural.command, effectiveCwd: structural.cwd, effectiveMode: structural.mode,
+      normalization: structural.kind, normalizationDetails: structural.details,
+      disposition: "allow", executed: false, confidence: parsed.shellStructure.length > 0 ? "medium" : "none", patterns, advisories
+    }
   }
 
   /** High-confidence equivalence only: one read-only program, plain arguments, inside the caller's roots. */

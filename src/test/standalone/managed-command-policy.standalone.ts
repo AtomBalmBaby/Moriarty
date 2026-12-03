@@ -87,11 +87,11 @@ test("shell programming is allowed, and its wasteful parts are reported as guida
   assert.ok(exitCodeOnly.patterns.some((pattern) => pattern.id === "printed_exit_code"))
 })
 
-test("unmanaged background work is refused at enforce with the managed replacement named", async () => {
+test("simple trailing background work normalizes while nohup/disown remain unmanaged", async () => {
   const decision = await policyFor("enforce").evaluate(request("npm test &"))
-  assert.equal(decision.disposition, "soft_refuse")
-  assert.equal(decision.executed, false)
-  assert.match(decision.reason ?? "", /execution ID/)
+  assert.equal(decision.disposition, "allow")
+  assert.equal(decision.normalization, "normalized")
+  assert.equal(decision.effectiveMode, "background")
   const recommended = await policyFor("recommend").evaluate(request("nohup npm test &"))
   assert.equal(recommended.disposition, "allow", "at recommend the same pattern stays guidance")
   assert.ok(recommended.patterns.some((pattern) => pattern.id === "unmanaged_background"))
@@ -127,4 +127,43 @@ test("a repeated call is answered from retained evidence rather than by running 
   const decision = await new CommandPolicy(ports).evaluate(request("npm test"))
   assert.equal(decision.disposition, "allow")
   assert.ok(decision.advisories.some((advisory) => advisory.includes("exec-1")))
+})
+
+test("safe structural workarounds normalize to direct managed parameters", async () => {
+  const policy = policyFor("strict")
+  const merged = await policy.evaluate(request("npm test 2>&1"))
+  assert.equal(merged.normalization, "normalized")
+  assert.equal(merged.effectiveCommand, "npm test")
+  const cwd = await policy.evaluate(request("cd /workspace/project && npm test"))
+  assert.equal(cwd.normalization, "normalized")
+  assert.equal(cwd.effectiveCommand, "npm test")
+  assert.equal(cwd.effectiveCwd, "/workspace/project")
+  const background = await policy.evaluate(request("npm test &"))
+  assert.equal(background.normalization, "normalized")
+  assert.equal(background.effectiveCommand, "npm test")
+  assert.equal(background.effectiveMode, "background")
+})
+
+test("disposable temp redirection is normalized without creating a project artifact dependency", async () => {
+  const policy = policyFor("enforce")
+  const decision = await policy.evaluate(request("npm test >/tmp/moriarty-test.log"))
+  assert.equal(decision.normalization, "normalized")
+  assert.equal(decision.effectiveCommand, "npm test")
+})
+
+test("legitimate redirection and dependent compounds remain native or are rejected in strict mode", async () => {
+  const strict = policyFor("strict")
+  const artifact = await strict.evaluate(request("npm test > test-output.txt"))
+  assert.equal(artifact.normalization, "native")
+  assert.equal(artifact.disposition, "allow")
+  const dependent = await strict.evaluate(request("npm test >/tmp/a.log && cat /tmp/a.log"))
+  assert.equal(dependent.disposition, "soft_refuse")
+})
+
+test("quoted shell syntax is preserved and shell substitutions are not normalized", async () => {
+  const decision = await policyFor("strict").evaluate(request(`printf "%s\n" "a b" && echo done`))
+  assert.equal(decision.normalization, "native")
+  const substitution = await policyFor("strict").evaluate(request("npm test $(cat args.txt)"))
+  assert.equal(substitution.disposition, "soft_refuse")
+  assert.equal(substitution.executed, false)
 })
