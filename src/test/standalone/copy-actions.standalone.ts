@@ -131,6 +131,7 @@ test("one live operation status renders prefill and all fallback operations", ()
 
   const status = source("src/webview/live-operation-status.tsx")
   assert.match(status, /LiveOperationStatusData/)
+  assert.match(status, /brainFallback/)
   assert.match(status, /role="progressbar"/)
   assert.match(status, /backgroundColor: config\.fillColor/)
   assert.match(status, /opacity: config\.fillOpacity/)
@@ -142,6 +143,7 @@ test("one live operation status renders prefill and all fallback operations", ()
   assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
   assert.match(styles, /\.prefillIcon/)
   assert.match(styles, /\.thinkingIcon/)
+  assert.match(styles, /\.brainFallback/)
 
   const chat = source("src/webview/chat.tsx")
   assert.doesNotMatch(chat, /agentGlyph/)
@@ -150,6 +152,17 @@ test("one live operation status renders prefill and all fallback operations", ()
 
   const chatStyles = source("src/webview/styles/chat.module.css")
   assert.doesNotMatch(chatStyles, /\.agentGlyph/)
+
+  const reasoning = source("src/webview/reasoning-block.tsx")
+  assert.match(reasoning, /\{!active &&/)
+  assert.match(reasoning, /reasoningActiveBody/)
+
+  const startup = source("src/index.ts")
+  assert.match(startup, /__TWINNY_BUILD_REVISION__/)
+  assert.match(startup, /build=/)
+  const build = source("scripts/build.mjs")
+  assert.match(build, /gitRevision/)
+  assert.match(build, /__TWINNY_BUILD_REVISION__/)
 })
 
 test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {

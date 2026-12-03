@@ -4,6 +4,15 @@ import esbuild from "esbuild"
 import { copy } from "esbuild-plugin-copy";
 import fs from "node:fs"
 import path from "node:path"
+import { execFileSync } from "node:child_process"
+
+const gitRevision = (() => {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+  } catch {
+    return "unknown"
+  }
+})()
 
 const lanceGlibcCheck = {
   name: "lancedb-glibc-check",
@@ -30,6 +39,9 @@ const lanceGlibcCheck = {
   const extensionConfig = {
     bundle: true,
     entryPoints: ["src/index.ts", "src/extension/embeddings/rerank-worker.ts"],
+    define: {
+      __TWINNY_BUILD_REVISION__: JSON.stringify(gitRevision)
+    },
     external: ["vscode", "esbuild", "./xhr-sync-worker.js", "sodium-native", "udx-native", "b4a", "better-sqlite3"],
     format: "cjs",
     outdir: "out",

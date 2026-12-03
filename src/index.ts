@@ -205,12 +205,14 @@ const describeProvider = (provider: TwinnyProvider | undefined) =>
     : "none"
 
 /** What a bug report needs first: version, editor, and which models are wired up. */
+declare const __TWINNY_BUILD_REVISION__: string | undefined
+
 const logStartup = (context: ExtensionContext, startedAt: number) => {
   const version = context.extension.packageJSON.version
   const read = (key: string) => context.globalState.get<TwinnyProvider>(key)
   logger.info(
     `Twinny ${version} ready in ${formatMs(Date.now() - startedAt)} · ` +
-      `VS Code ${vscode.version} · ${os.platform()} ${os.release()}`
+      `VS Code ${vscode.version} · ${os.platform()} ${os.release()} · build=${typeof __TWINNY_BUILD_REVISION__ === "string" ? __TWINNY_BUILD_REVISION__.slice(0, 12) : "unknown"}`
   )
   logger.info(`  extension:   ${context.extensionPath} · mode=${context.extensionMode} · entry=${context.extension.packageJSON.main}`)
   logger.info(`  completions: ${describeProvider(read(ACTIVE_FIM_PROVIDER_STORAGE_KEY))}`)

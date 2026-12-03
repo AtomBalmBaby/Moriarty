@@ -140,21 +140,23 @@ const ThinkingSection = React.memo(
 
     return (
       <div className={styles.thinkingSection} data-action-row="reasoning">
-        <div ref={headerRef} className={styles.thinkingHeader} onClick={handleToggle}>
-          <span>{t("thinking")}</span>
-          <div className={styles.thinkingActions}>
-            <CopyButton
-              text={thinking}
-              title={t("copy-code")}
-              copiedTitle={t("copied-to-clipboard")}
-              className={styles.reasoningCopy}
-            />
-            <span
-              className={`codicon ${isCollapsed ? "codicon-chevron-right" : "codicon-chevron-down"} ${styles.reasoningChevron}`}
-              aria-hidden="true"
-            />
+        {isCollapsed && (
+          <div ref={headerRef} className={styles.thinkingHeader} onClick={handleToggle}>
+            <span>{t("thinking")}</span>
+            <div className={styles.thinkingActions}>
+              <CopyButton
+                text={thinking}
+                title={t("copy-code")}
+                copiedTitle={t("copied-to-clipboard")}
+                className={styles.reasoningCopy}
+              />
+              <span
+                className={`codicon ${isCollapsed ? "codicon-chevron-right" : "codicon-chevron-down"} ${styles.reasoningChevron}`}
+                aria-hidden="true"
+              />
+            </div>
           </div>
-        </div>
+        )}
         <div
           ref={reasoningScroll.ref}
           className={`${styles.thinkingContent} ${styles.reasoningScroll} ${isCollapsed ? styles.collapsed : ""

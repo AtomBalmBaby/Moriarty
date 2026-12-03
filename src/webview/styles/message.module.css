@@ -305,6 +305,10 @@
   scrollbar-color: var(--vscode-scrollbarSlider-background) var(--vscode-editorWidget-background, var(--tw-surface));
 }
 
+.reasoningActiveBody {
+  margin-top: 0;
+}
+
 .reasoningScroll::-webkit-scrollbar {
   width: 12px;
   height: 12px;

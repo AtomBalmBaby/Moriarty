@@ -191,35 +191,37 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
       data-action-row="reasoning"
       data-reasoning-state={active ? "active" : round.complete ? "complete" : interrupted ?? "stopped"}
     >
-      <div
-        ref={headerRef}
-        className={styles.thinkingHeader}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onClick={toggle}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault()
-            toggle()
-          }
-        }}
-      >
-        <span>{label}</span>
-        <div className={styles.thinkingActions}>
-          <CopyButton
-            text={round.text}
-            title={t("copy-code")}
-            copiedTitle={t("copied-to-clipboard")}
-            className={styles.reasoningCopy}
-          />
-          <span className={`codicon ${open ? "codicon-chevron-down" : "codicon-chevron-right"} ${styles.reasoningChevron}`} aria-hidden="true" />
+      {!active && (
+        <div
+          ref={headerRef}
+          className={styles.thinkingHeader}
+          role="button"
+          tabIndex={0}
+          aria-expanded={open}
+          onClick={toggle}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault()
+              toggle()
+            }
+          }}
+        >
+          <span>{label}</span>
+          <div className={styles.thinkingActions}>
+            <CopyButton
+              text={round.text}
+              title={t("copy-code")}
+              copiedTitle={t("copied-to-clipboard")}
+              className={styles.reasoningCopy}
+            />
+            <span className={`codicon ${open ? "codicon-chevron-down" : "codicon-chevron-right"} ${styles.reasoningChevron}`} aria-hidden="true" />
+          </div>
         </div>
-      </div>
+      )}
       {open && (
         <div
           ref={reasoningScroll.ref}
-          className={`${styles.thinkingContent} ${styles.reasoningText} ${styles.reasoningScroll}`}
+          className={`${styles.thinkingContent} ${styles.reasoningText} ${styles.reasoningScroll} ${active ? styles.reasoningActiveBody : ""}`}
           style={{ maxHeight: `${reasoningScroll.maxHeight}px` }}
           onScroll={reasoningScroll.onScroll}
         >

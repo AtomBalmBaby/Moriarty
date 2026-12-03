@@ -65,7 +65,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     setFollowing(next.following)
   }, [])
 
-  const checkLiveContainment = useCallback(() => {
+  const checkLiveContainment = useCallback((origin = "frame-loop") => {
     if (!stateRef.current.following) return
     const scrollerElement = scrollerRef.current
     if (!scrollerElement) return
@@ -77,6 +77,8 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     const liveRect = liveStatus?.getBoundingClientRect()
     const liveRow = liveStatus?.closest<HTMLElement>("[data-index]")
     const liveRowRect = liveRow?.getBoundingClientRect()
+    const reasoningPanel = scrollerElement.querySelector<HTMLElement>("[data-reasoning-state='active']")
+    const reasoningRect = reasoningPanel?.getBoundingClientRect()
     const anchorRow = scrollerElement.querySelector<HTMLElement>(
       `[data-index="${anchorRowRef.current}"]`
     )
@@ -111,12 +113,15 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     )
 
     console.log("[live-conversation-containment-frame]", {
+      origin,
       automaticFollowing: stateRef.current.following,
       viewportTop: scrollerRect.top,
       viewportBottom: scrollerRect.bottom,
       liveStatusTop: liveRect?.top,
       liveStatusBottom: liveRect?.bottom,
       liveRowTop: liveRowRect?.top,
+      reasoningPanelTop: reasoningRect?.top,
+      reasoningPanelBottom: reasoningRect?.bottom,
       activeLeadingTop: activeRect?.top,
       scrollPosition: scrollTopBefore,
       requestedViewportAdvancement: requestedAdvancement,
@@ -128,7 +133,25 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       scrollerElement.scrollTop = targetScrollTop
       const actualViewportAdvancement =
         scrollerElement.scrollTop - scrollTopBefore
+      const adjustedStatus = liveStatus?.getBoundingClientRect()
+      if (
+        adjustedStatus &&
+        (
+          adjustedStatus.bottom > scrollerRect.bottom - CONTAINMENT_TOLERANCE ||
+          adjustedStatus.top < scrollerRect.top - CONTAINMENT_TOLERANCE
+        )
+      ) {
+        const liveIndex = liveStatusRowIndex(scrollerElement)
+        if (liveIndex !== undefined) {
+          virtuosoRef.current?.scrollToIndex({
+            index: liveIndex,
+            align: "end",
+            behavior: "auto"
+          })
+        }
+      }
       console.log("[live-conversation-containment-advanced]", {
+        origin,
         automaticFollowing: stateRef.current.following,
         viewportTop: scrollerRect.top,
         viewportBottom: scrollerRect.bottom,
@@ -141,7 +164,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
         actualViewportAdvancement
       })
     }
-  }, [markProgrammatic])
+  }, [markProgrammatic, virtuosoRef])
 
   const startContainmentFrameLoop = useCallback(() => {
     if (!stateRef.current.following) return
@@ -223,7 +246,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
 
     const observer = new ResizeObserver(() => {
       contentHeightRef.current = scroller.scrollHeight
-      if (stateRef.current.following) scrollToLiveStatus()
+      if (stateRef.current.following) checkLiveContainment("resize-observer")
     })
     observerRef.current = observer
     observer.observe(scroller)
@@ -235,7 +258,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
     if (liveRow) observer.observe(liveRow)
 
     const mutation = new MutationObserver(() => {
-      if (stateRef.current.following) scrollToLiveStatus()
+      if (stateRef.current.following) checkLiveContainment("dom-mutation")
     })
     mutationRef.current = mutation
     mutation.observe(scroller, {
@@ -268,7 +291,7 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       programmaticFrameRef.current = null
       programmaticRef.current = false
     }
-  }, [scroller, commit, scrollToLiveStatus, stopContainmentFrameLoop])
+  }, [scroller, commit, scrollToLiveStatus, stopContainmentFrameLoop, checkLiveContainment])
 
   const observeLiveLayout = useCallback(() => {
     const scrollerElement = scrollerRef.current
@@ -296,9 +319,9 @@ export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) 
       void rowCount
       anchorRowRef.current = anchorRow
       observeLiveLayout()
-      requestAnimationFrame(() => scrollToLiveStatus())
+      requestAnimationFrame(() => checkLiveContainment("virtuoso-layout"))
     },
-    [observeLiveLayout, scrollToLiveStatus]
+    [observeLiveLayout, scrollToLiveStatus, checkLiveContainment]
   )
 
   const anchorOperation = useCallback(

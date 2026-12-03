@@ -1002,7 +1002,6 @@ test("streamed reasoning opens while thinking and collapses when the answer begi
 
     assert.ok(hasText(chat.document, "Weighing options carefully"), "the active reasoning is visible while streaming")
     assert.equal(reasoningSections(chat.document)[0]?.getAttribute("data-reasoning-state"), "active")
-    assert.ok(reasoningHeader(chat.document, "Thinking"), "the active block is labelled Thinking")
 
     await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "The answer" })
     assert.equal(hasText(chat.document, "Weighing options carefully"), false, "completed reasoning collapses")

@@ -99,6 +99,7 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
   const iconClass = operation.icon.startsWith("codicon-")
     ? `codicon ${operation.icon}`
     : `codicon codicon-${operation.icon}`
+  const fallbackThinkingIcon = operation.kind === "thinking"
 
   return (
     <div
@@ -110,14 +111,17 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
     >
       <div className={styles.status}>
         <span className={styles.icon} aria-hidden="true">
-          <span
-            className={[
-              iconClass,
-              operation.icon.includes("loading") ? "codicon-modifier-spin" : "",
-              operation.kind === "prefill" ? styles.prefillIcon : "",
-              operation.kind === "thinking" ? styles.thinkingIcon : ""
-            ].filter(Boolean).join(" ")}
-          />
+          {fallbackThinkingIcon ? (
+            <span className={[styles.brainFallback, styles.thinkingIcon].join(" ")} aria-hidden="true">🧠</span>
+          ) : (
+            <span
+              className={[
+                iconClass,
+                operation.icon.includes("loading") ? "codicon-modifier-spin" : "",
+                operation.kind === "prefill" ? styles.prefillIcon : ""
+              ].filter(Boolean).join(" ")}
+            />
+          )}
         </span>
         {percentage !== undefined ? (
         <div
