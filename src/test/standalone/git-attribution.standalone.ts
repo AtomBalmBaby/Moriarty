@@ -18,6 +18,7 @@ import { coAuthorTrailers, CommitScopeReading, resolveCommitAttribution } from "
 import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
 import { createGitExecutionService, GitStagingCall } from "../../extension/git/service"
 import { createGitTransactionStore } from "../../extension/git/transaction"
+import { TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { OperationAuthorization } from "../../extension/tools/operation-authorization"
 import { WorkspaceView } from "../../extension/tools/view"
 
@@ -220,6 +221,69 @@ test("explicit commit scope commits unproven changes with the repository's confi
   )
   assert.ok(!("code" in committed), JSON.stringify(committed))
   assert.equal(git(repo, ["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(), "Zoe Config <zoe@example.com>|Moriarty <moriarty@example.org>")
+  fs.rmSync(base, { recursive: true, force: true })
+})
+
+test("prepare_commit does not reference an observation that has not been recorded yet", async () => {
+  const base = scratch("git-observation-lifecycle-")
+  const home = path.join(base, "home")
+  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+    git: {
+      workflow: { mode: "local-commits", plainCommit: "commit-only" },
+      identity: { email: MORIARTY.email }
+    }
+  }))
+  const repo = path.join(base, "repo")
+  fs.mkdirSync(repo)
+  git(repo, ["init", "-q"])
+  git(repo, ["config", "user.name", "Zoe Config"])
+  git(repo, ["config", "user.email", "zoe@example.com"])
+  fs.writeFileSync(path.join(repo, "base.ts"), "baseline\n")
+  git(repo, ["add", "."])
+  git(repo, ["commit", "-qm", "baseline"])
+
+  const paths = Array.from({ length: 14 }, (_, index) => `file-${index}.ts`)
+  for (const relative of paths) fs.writeFileSync(path.join(repo, relative), `change ${relative}\n`)
+
+  const source = createGitConfigSource(home)
+  const baselines = createGitBaselineStore(source, { hostKey: HOST })
+  const capture = await baselines.capture(CONVERSATION, repo)
+  assert.ok(!("code" in capture), JSON.stringify(capture))
+  const ownership = createGitOwnershipStore(baselines)
+  const transactions = createGitTransactionStore("project-observation-lifecycle")
+  const todoDb = path.join(base, ".twinny", "project.sqlite")
+  fs.mkdirSync(path.dirname(todoDb), { recursive: true })
+  const todoRepository = new TodoRepository(todoDb)
+  const todoScope = {
+    projectFingerprint: workspaceProjectFingerprint([repo]),
+    conversationId: CONVERSATION,
+    writer: CONVERSATION
+  }
+  await todoRepository.initialize()
+  await todoRepository.getList(todoScope)
+  const durable = todoRepository.gitStore(todoScope)
+  const service = createGitExecutionService({
+    view: new WorkspaceView(repo),
+    configSource: source,
+    baselines,
+    ownership,
+    transactions,
+    durable,
+    conversationId: CONVERSATION,
+    hostKey: HOST,
+    observations: () => "2f02129e-4db1-45d6-a19e-46c800298f6d",
+    policy: { approved: true, explicitChoice: true }
+  })
+
+  const prepared = await service.prepareCommit(
+    { paths, message: "commit 14 explicitly authorized files", explicitChoice: true },
+    OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths }]),
+    { invocationId: "inv-observation-lifecycle" }
+  )
+  assert.ok(!("code" in prepared), JSON.stringify(prepared))
+  assert.equal(prepared.entries?.length, 14)
+  todoRepository.close()
   fs.rmSync(base, { recursive: true, force: true })
 })
 
