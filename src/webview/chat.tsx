@@ -194,7 +194,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
   completionRef.current = completion
   const replyText = () => getThinkingMessage(String(completionRef.current?.content ?? "")).message
   const { steps: toolSteps, clear: clearToolSteps, take: takeToolSteps } = useToolSteps(replyText)
-  const viewport = useViewportAnchor<ChatRow>(virtuosoRef)
+  const viewport = useViewportAnchor()
   const [agentProfiles, setAgentProfiles] = useState<AgentProfileSummary[]>([])
   const { conversation, conversationLoaded, saveLastConversation, setActiveConversation } = useConversationHistory()
   // The extension's live usage for this conversation, polled from memory. A restored
@@ -1835,11 +1835,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
               ref={virtuosoRef}
               data={rows}
               computeItemKey={(_index, row) => row.key}
-              initialTopMostItemIndex={Math.max(0, rows.length - 1)}
               defaultItemHeight={120}
               itemContent={itemContent}
-              components={viewport.components}
               scrollerRef={viewport.scrollerRef}
+              totalListHeightChanged={viewport.onTotalListHeightChanged}
+              rangeChanged={viewport.onRangeChanged}
             />
           )}
         </div>
