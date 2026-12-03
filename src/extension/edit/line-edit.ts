@@ -1,7 +1,7 @@
 import { EndOfLine, Range, TextDocument, TextEditor, Uri, window, workspace } from "vscode"
 
 import { sourceLineCount } from "../../common/source-lines"
-import { contentHash, ContentSource, LineEditError, lineEditFailure, LineEditFailureCode, LineEditRequest, LinePatch, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit } from "../tools/line-edit"
+import { contentHash, ContentSource, LineEditError, lineEditFailure, LineEditFailureCode, LineEditRequest, LinePatch, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit, verifyLineEdits } from "../tools/line-edit"
 
 import type { ChatEditOutcome } from "./service"
 
@@ -200,6 +200,7 @@ const saveAndVerify = async (
     }
   }
   const reconciliation = reconcileLineEdits(original, expected, text, patches)
+  const mutations = verifyLineEdits(original, expected, text, patches)
   const finalHash = await contentHash(text)
   const intendedHash = await contentHash(expected)
   const previousHash = await contentHash(original)
@@ -221,6 +222,7 @@ const saveAndVerify = async (
       sourceVersion: "changed",
       previousSourceVersion: "superseded",
       refreshedRanges: ranges,
+      mutations,
       transformationNotice: "Save-time processing produced a conflicting final state.",
       totalLines,
       finalText: text
@@ -242,6 +244,7 @@ const saveAndVerify = async (
       sourceVersion: "changed",
       previousSourceVersion: "superseded",
       refreshedRanges: ranges,
+      mutations,
       transformationNotice: "Only a portion of the requested mutations survived save-time processing.",
       totalLines,
       finalText: text
@@ -263,6 +266,7 @@ const saveAndVerify = async (
       sourceVersion: "changed",
       previousSourceVersion: "superseded",
       refreshedRanges: ranges,
+      mutations,
       totalLines,
       finalText: text
     }

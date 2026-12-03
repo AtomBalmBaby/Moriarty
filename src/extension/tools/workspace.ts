@@ -27,7 +27,7 @@ import { evidenceTools } from "./evidence"
 import { getContentHashAlgorithm } from "./fingerprint"
 import { indexChangeNote } from "./helpers"
 import { FolderInstructions, folderInstructionsNote, InstructionFile, readRootInstructions } from "./instructions"
-import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, RefreshedRange, RequestedEditVerification } from "./line-edit"
+import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, MutationVerification, RefreshedRange, RequestedEditVerification } from "./line-edit"
 import { coerceArguments, JsonSchema, McpToolSpec } from "./mcp"
 import {
   deleteFile,
@@ -166,6 +166,7 @@ export interface EditOutcome {
   sourceVersion?: "changed" | "unchanged"
   previousSourceVersion?: "superseded"
   refreshedRanges?: RefreshedRange[]
+  mutations?: MutationVerification[]
   transformationNotice?: string
   totalLines?: number
   finalText?: string
@@ -972,6 +973,7 @@ const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outco
       : {}),
     current_text: undefined,
     ...(refreshed.length ? { refreshed_ranges: refreshed } : {}),
+    ...(outcome.mutations?.length ? { affected_mutations: outcome.mutations } : {}),
     ...(mutationOccurred === undefined ? { mutation_occurred: undefined } : { mutation_occurred: mutationOccurred }),
     source_version: sourceVersion
   }

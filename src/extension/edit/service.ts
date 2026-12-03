@@ -11,7 +11,7 @@ import { Base } from "../providers/base"
 import { describeProviderErrorPlain, isAbortError } from "../providers/errors"
 import { currentAccessHostKey } from "../tools/access-host"
 import { authorizedRootOf, normalizeAuthorizedRoots } from "../tools/authorized-paths"
-import { contentHash, ContentSource, EditReconciliation, LineEditFailure, lineEditFailure, LineEditRequest, RefreshedRange, RequestedEditVerification } from "../tools/line-edit"
+import { contentHash, ContentSource, EditReconciliation, LineEditFailure, lineEditFailure, LineEditRequest, MutationVerification, RefreshedRange, RequestedEditVerification } from "../tools/line-edit"
 import { claimWrites, WriteOperation } from "../tools/operation-authorization"
 import { linesOf } from "../tools/view"
 
@@ -73,6 +73,7 @@ export interface ChatEditOutcome {
   sourceVersion?: "changed" | "unchanged"
   previousSourceVersion?: "superseded"
   refreshedRanges?: RefreshedRange[]
+  mutations?: MutationVerification[]
   transformationNotice?: string
   totalLines?: number
   finalText?: string

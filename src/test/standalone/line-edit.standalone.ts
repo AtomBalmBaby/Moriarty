@@ -9,7 +9,7 @@ import { sourceLineCount, sourceLines } from "../../common/source-lines"
 import { parseReadFile } from "../../common/tool-output"
 import { resolveAgentToolSelection } from "../../extension/agents/tool-selection"
 import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
-import { contentHash, LINE_EDIT_OPERATIONS, lineEditFailure, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit } from "../../extension/tools/line-edit"
+import { contentHash, LINE_EDIT_OPERATIONS, lineEditFailure, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit, verifyLineEdits } from "../../extension/tools/line-edit"
 import { findToolCall, toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 
@@ -762,14 +762,34 @@ test("a large whole-file replacement survives save-time formatting and reports t
   assert.ok(formatted.includes("replacement-509"), "the authoritative transformed final snapshot remains complete")
 })
 
-test("genuinely contradicted whole-file mutations remain conflicted", async () => {
+test("whole-file transformed line replacement yields per-mutation verification", async () => {
   const original = "one\ntwo\nthree\n"
   const patches = await planLineEdits(original, {
     expected_hash: await contentHash(original),
     edits: [{ operation: "replace", start_line: 1, end_line: 3, content: ["ONE", "TWO", "THREE"] }]
   })
   const intended = patchedText(original, patches)
-  const contradicted = "one\n// unrelated\nTWO\nthree\n"
+  const formatted = "// save participant\nONE\n  TWO\nTHREE\n"
+  assert.deepEqual(reconcileLineEdits(original, intended, formatted, patches), {
+    reconciliation: "applied_and_transformed",
+    requestedEdits: "verified"
+  })
+  const mutations = verifyLineEdits(original, intended, formatted, patches)
+  assert.equal(mutations.length, 1)
+  assert.equal(mutations[0].edit, 1)
+  assert.equal(mutations[0].operation, "replace")
+  assert.equal(mutations[0].status, "verified")
+  assert.ok(mutations[0].range)
+})
+
+test("genuinely contradicted whole-file mutations distinguish partial survival from full conflict", async () => {
+  const original = "one\ntwo\nthree\n"
+  const patches = await planLineEdits(original, {
+    expected_hash: await contentHash(original),
+    edits: [{ operation: "replace", start_line: 1, end_line: 3, content: ["ONE", "TWO", "THREE"] }]
+  })
+  const intended = patchedText(original, patches)
+  const contradicted = "one\n// unrelated\nWRONG\nthree\n"
   assert.deepEqual(reconcileLineEdits(original, intended, contradicted, patches), {
     reconciliation: "conflicted",
     requestedEdits: "conflicted"
