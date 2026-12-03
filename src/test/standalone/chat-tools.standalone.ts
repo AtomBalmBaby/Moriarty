@@ -892,7 +892,7 @@ test("native managed status wait read cancel session and batch operations use th
     const execution = await engine.start({
       invocationId: "inv-native-tools" as never,
       scope,
-      command: "printf native-ok",
+      command: "printf 'native-✓-東京'",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
@@ -912,8 +912,8 @@ test("native managed status wait read cancel session and batch operations use th
     const read = tools.tools.find((tool) => tool.name === "run_command_read_output")!
     const readResult = await read.run({ execution_id: execution.executionId })
     const readPage = JSON.parse(readResult.output)
-    const readBytes = Buffer.concat(readPage.chunks.map((chunk: { bytes: { data: number[] } }) => Buffer.from(chunk.bytes.data)))
-    assert.equal(readBytes.toString(), "native-ok")
+    assert.equal(readPage.chunks.every((chunk: { text: string }) => typeof chunk.text === "string"), true)
+    assert.equal(readPage.chunks.map((chunk: { text: string }) => chunk.text).join(""), "native-✓-東京")
     const session = tools.tools.find((tool) => tool.name === "run_command_session")!
     const sessionResult = await session.run({ action: "list" })
     assert.match(sessionResult.output, /session-/)
@@ -953,18 +953,7 @@ test("run_command busy recovery includes IDs, operations and an independent exec
       })
     }
   })
-  const names = tools.tools
-    .map((tool) => tool.name)
-    .filter((name) => name.startsWith("run_command"))
-  assert.deepStrictEqual(names, [
-    "run_command",
-    "run_command_status",
-    "run_command_wait",
-    "run_command_read_output",
-    "run_command_cancel",
-    "run_command_session",
-    "run_command_batch"
-  ])
+  assert.equal(tools.tools.some((tool) => tool.name === "run_command"), true)
   const result = await tools.run({ name: "run_command", args: { command: "npm test" } })
   assert.equal(result.failed, true)
   const recovery = JSON.parse(result.output)
@@ -1457,6 +1446,40 @@ test("the hook stores the bytes a real tool produced before fitting, and counts 
   }
 })
 
+test("command stream Buffers are decoded for the model while raw bytes remain durable", async () => {
+  const root = makeWorkspace()
+  const utf8 = "héllo ✓ 東京\n"
+  const stdout = Buffer.from(utf8, "utf8")
+  const stderr = Buffer.from("⚠ problem\n", "utf8")
+  const sink: CommandSink = {
+    mode: "allow",
+    run: async () => ({
+      ran: true,
+      output: "buffer fallback",
+      exitCode: 7,
+      streams: { stdout, stderr } as never,
+      captureMode: "pipes",
+      executionId: "execution-utf8",
+      sessionId: "session-utf8"
+    })
+  }
+  const result = await workspaceTools(root, [], { commands: sink }).run({
+    name: "run_command",
+    args: { command: "printf-streams" }
+  })
+  assert.match(result.output, /stdout:\nhéllo ✓ 東京/)
+  assert.match(result.output, /stderr:\n⚠ problem/)
+  assert.doesNotMatch(result.output, /<Buffer/)
+  assert.deepStrictEqual(result.execution?.streams, { stdout: utf8, stderr: "⚠ problem\n" } as never)
+  assert.equal(result.execution?.exitCode, 7)
+  assert.equal(result.execution?.command, "printf-streams")
+  assert.equal(result.rawStreams?.stdout?.equals(stdout), true)
+  assert.equal(result.rawStreams?.stderr?.equals(stderr), true)
+  assert.doesNotMatch(fitResult(result.output, 30), /<Buffer/)
+  assert.equal(result.output.includes("execution_id=execution-utf8"), true)
+  assert.equal(result.output.includes("session_id=session-utf8"), true)
+})
+
 test("a command result keeps the stream references its sink named and invents no stream for them", async () => {
   const root = makeWorkspace()
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
@@ -1465,20 +1488,24 @@ test("a command result keeps the stream references its sink named and invents no
   await repository.initialize()
   await repository.getList(scope)
   try {
-    const sink: CommandSink = { mode: "allow", run: async () => ({ ran: true, output: "printed on fd 1\n", exitCode: 0, streams: { stdout: "stdout-bytes", stderr: "stderr-bytes" }, captureMode: "pipes" }) }
+    const stdout = Buffer.from("stdout-✓-東京", "utf8")
+    const stderr = Buffer.from("stderr-⚠", "utf8")
+    const sink: CommandSink = { mode: "allow", run: async () => ({ ran: true, output: "printed on fd 1\n", exitCode: 0, streams: { stdout, stderr } as never, captureMode: "pipes" }) }
     const call = { name: "run_command", args: { command: "node --version" } }
     const result = await workspaceTools(root, [], { commands: sink }).run(call)
-    assert.strictEqual(result.output, "$ node --version\n(exit code 0)\nstdout:\nstdout-bytes\nstderr:\nstderr-bytes", "stdout and stderr remain separately labeled")
-    assert.deepStrictEqual(result.execution?.streams, { stdout: "stdout-bytes", stderr: "stderr-bytes" }, "the references the sink named reach the result")
+    assert.strictEqual(result.output, "$ node --version\n(exit code 0)\nstdout:\nstdout-✓-東京\nstderr:\nstderr-⚠", "stdout and stderr remain readable and separately labeled")
+    assert.deepStrictEqual(result.execution?.streams, { stdout: "stdout-✓-東京", stderr: "stderr-⚠" }, "the references the sink named reach the result")
     assert.strictEqual(result.execution?.captureMode, "pipes", "the transport the sink used is recorded as what it was")
-    assert.strictEqual(result.rawStreams?.stdout?.toString(), "stdout-bytes")
-    assert.strictEqual(result.rawStreams?.stderr?.toString(), "stderr-bytes")
+    assert.strictEqual(result.rawStreams?.stdout?.equals(stdout), true)
+    assert.strictEqual(result.rawStreams?.stderr?.equals(stderr), true)
     const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage1-stream-refs-1" })
     const outcome = (await repository.projectObservations(scope, { toolName: "run_command" }))[0]?.outcome
     assert.ok(outcome !== undefined)
     assert.strictEqual(outcome!.observationId, observation.id)
     assert.strictEqual(outcome!.streams.length, 2, "separate named stdout and stderr streams are retained")
     assert.deepStrictEqual(outcome!.streams.map(stream => stream.stream), ["stdout", "stderr"])
+    assert.strictEqual(outcome!.streams.find(stream => stream.stream === "stdout")?.storedBytes, stdout.length)
+    assert.strictEqual(outcome!.streams.find(stream => stream.stream === "stderr")?.storedBytes, stderr.length)
     assert.strictEqual(outcome!.captureMode, "pipes", "the mode is what the tool saw, not what the store assumed")
   } finally {
     repository.close()

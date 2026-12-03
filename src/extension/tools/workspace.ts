@@ -312,7 +312,9 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
             stream: chunk.stream,
             byteOffset: chunk.byteOffset,
             byteLength: chunk.byteLength,
-            text: chunk.text ?? Buffer.from(chunk.bytes).toString("utf8")
+            text: typeof chunk.text === "string"
+              ? chunk.text
+              : Buffer.from(chunk.text ?? chunk.bytes).toString("utf8")
           }))
         })
       }
@@ -1263,7 +1265,7 @@ export interface CommandOutcome {
   /** Per-stream byte references, when separate pipes were attached at launch. Never invented after the fact.
    * A merged PTY transcript is one `terminal` stream, not a stdout and a stderr.
    */
-  streams?: { stdout?: string; stderr?: string; terminal?: string }
+  streams?: { stdout?: string | Uint8Array; stderr?: string | Uint8Array; terminal?: string | Uint8Array }
   captureMode?: CaptureMode
 }
 
@@ -1283,6 +1285,20 @@ export interface CodeSearch {
 
 const MAX_COMMAND_CHARS = 65536 /*1000 chars, WTF kind of shell command is this? 64 KiB, a reasonable upper limit */
 const MAX_SEARCH_OUTPUT_CHARS = 6000
+
+const readableStreamText = (value: string | Uint8Array | undefined): string | undefined =>
+  value === undefined
+    ? undefined
+    : typeof value === "string"
+      ? value
+      : Buffer.from(value).toString("utf8")
+
+const readableStreamBytes = (value: string | Uint8Array | undefined): Buffer | undefined =>
+  value === undefined
+    ? undefined
+    : typeof value === "string"
+      ? Buffer.from(value, "utf8")
+      : Buffer.from(value)
 
 const runCommand = (sink: CommandSink): Tool => ({
   name: "run_command",
@@ -1364,10 +1380,17 @@ const runCommand = (sink: CommandSink): Tool => ({
     const outcomeWord = outcome.timedOut
       ? outcome.timedOut === "running" ? "still running" : "timed out"
       : outcome.exitCode === undefined ? "done" : `exit ${outcome.exitCode}`
+    const stdoutText = readableStreamText(outcome.streams?.stdout)
+    const stderrText = readableStreamText(outcome.streams?.stderr)
+    const terminalText = readableStreamText(outcome.streams?.terminal)
+    const stdoutBytes = readableStreamBytes(outcome.streams?.stdout)
+    const stderrBytes = readableStreamBytes(outcome.streams?.stderr)
+    const terminalBytes = readableStreamBytes(outcome.streams?.terminal)
     const visibleOutput = outcome.streams
       ? [
-          outcome.streams.stdout === undefined ? undefined : `stdout:\n${outcome.streams.stdout}`,
-          outcome.streams.stderr === undefined ? undefined : `stderr:\n${outcome.streams.stderr}`
+          stdoutText === undefined ? undefined : `stdout:\n${stdoutText}`,
+          stderrText === undefined ? undefined : `stderr:\n${stderrText}`,
+          terminalText === undefined ? undefined : `terminal:\n${terminalText}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
     return {
@@ -1382,13 +1405,19 @@ const runCommand = (sink: CommandSink): Tool => ({
         exitCode: outcome.exitCode,
         ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
         ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
-        ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
+        ...(outcome.streams === undefined ? {} : {
+          streams: {
+            ...(stdoutText === undefined ? {} : { stdout: stdoutText }),
+            ...(stderrText === undefined ? {} : { stderr: stderrText }),
+            ...(terminalText === undefined ? {} : { terminal: terminalText })
+          }
+        }),
         ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }),
       },
       rawStreams: outcome.streams ? {
-        ...(outcome.streams.stdout === undefined ? {} : { stdout: Buffer.from(outcome.streams.stdout) }),
-        ...(outcome.streams.stderr === undefined ? {} : { stderr: Buffer.from(outcome.streams.stderr) }),
-        ...(outcome.streams.terminal === undefined ? {} : { terminal: Buffer.from(outcome.streams.terminal) })
+        ...(stdoutBytes === undefined ? {} : { stdout: stdoutBytes }),
+        ...(stderrBytes === undefined ? {} : { stderr: stderrBytes }),
+        ...(terminalBytes === undefined ? {} : { terminal: terminalBytes })
       } : undefined,
       output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
