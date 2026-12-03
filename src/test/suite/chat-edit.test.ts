@@ -303,7 +303,7 @@ suite("Chat edit_file", () => {
     }
   })
 
-    test("create_file save-time formatting is reconciled and duplicate invocation is idempotent", async () => {
+    test("create_file save-time formatting is reconciled and replacement is idempotent", async () => {
       const target = path.join(path.dirname(file), "formatted-create.ts")
       const documentUri = vscode.Uri.file(target)
       let applied = false
@@ -324,21 +324,38 @@ suite("Chat edit_file", () => {
         assert.strictEqual(duplicate.ok, true)
         assert.strictEqual(duplicate.createStatus, "created_and_transformed")
         assert.strictEqual(duplicate.finalText, first.finalText)
-        const fresh = await service.chatCreate(target, "different\n", "apply", undefined, "create-fresh-id")
-        assert.strictEqual(fresh.ok, false)
-        assert.strictEqual(fresh.createStatus, "already_exists")
+        const replacement = await service.chatCreate(target, "different\n", "apply", undefined, "create-fresh-id")
+        assert.strictEqual(replacement.ok, true)
+        assert.strictEqual(replacement.createStatus, "replaced")
+        assert.strictEqual(replacement.message, "File was not created. Existing file contents have been replaced instead.")
       } finally {
         listener.dispose()
       }
     })
 
-  test("create_file in apply mode makes the folders and the file, and refuses an existing one", async () => {
+  test("create_file in apply mode makes the folders and replaces existing files", async () => {
     const target = path.join(path.dirname(file), "deep", "er", "b.ts")
     const made = await service.chatCreate(target, "export const b = 1\n", "apply")
     assert.deepStrictEqual([made.ok, made.pending], [true, undefined])
     assert.strictEqual(fs.readFileSync(target, "utf8"), "export const b = 1\n")
     const again = await service.chatCreate(target, "x", "apply")
-    assert.match(again.message, /already exists/)
+    assert.strictEqual(again.ok, true)
+    assert.strictEqual(again.createStatus, "replaced")
+    assert.strictEqual(fs.readFileSync(target, "utf8"), "x")
+  })
+
+  test("create_file is a no-op for identical content and rejects directories", async () => {
+    const target = path.join(path.dirname(file), "same-create.ts")
+    fs.writeFileSync(target, "export const same = true\n")
+    const noOp = await service.chatCreate(target, "export const same = true\n", "apply")
+    assert.strictEqual(noOp.ok, true)
+    assert.strictEqual(noOp.createStatus, "replaced_noop")
+    assert.strictEqual(noOp.message, "File was not created. Existing file contents have been replaced instead.")
+    assert.strictEqual(noOp.contentHash, await contentHash("export const same = true\n"))
+
+    const directory = await service.chatCreate(path.dirname(file), "x", "apply")
+    assert.strictEqual(directory.ok, false)
+    assert.match(directory.message, /directory/)
   })
 
   test("create_file in review mode opens the file unsaved until accepted", async () => {

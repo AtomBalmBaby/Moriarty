@@ -787,7 +787,7 @@ test("the reply's notes keep each call and what it returned for the next turn", 
   assert.deepStrictEqual(plain, [undefined], "a reply that used no tool has nothing to carry over")
 })
 
-test("create_file writes new files only, inside the workspace and outside .gitignore", async () => {
+test("create_file creates new files and replaces existing files inside the workspace", async () => {
   const root = makeWorkspace()
   const created: Array<[string, string]> = []
   const tools = workspaceTools(root, [], {
@@ -795,6 +795,10 @@ test("create_file writes new files only, inside the workspace and outside .gitig
       mode: "apply",
       edit: async () => ({ ok: true, message: "" }),
       create: async (file, content) => {
+        if (fs.existsSync(file)) {
+          fs.writeFileSync(file, content)
+          return { ok: true, message: "File was not created. Existing file contents have been replaced instead.", createStatus: "replaced" as const }
+        }
         created.push([file, content])
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, content)
@@ -809,7 +813,6 @@ test("create_file writes new files only, inside the workspace and outside .gitig
   assert.strictEqual(found.output, "src/new/util.ts\n1- export const a = 1\n2: export const b = 2", "searches see the new file")
 
   for (const [bad, why] of [
-    ["src/warmer.ts", /already exists; read it, then use edit_lines/],
     ["../escape.ts", /outside the workspace/],
     ["link/sneaky.ts", /outside the workspace/],
     ["build/gen.js", /ignored by \.gitignore/],
@@ -819,6 +822,9 @@ test("create_file writes new files only, inside the workspace and outside .gitig
     assert.match(refused.output, why, bad)
   }
   assert.strictEqual(created.length, 1)
+  const replaced = await tools.run({ name: "create_file", args: { path: "src/warmer.ts", content: "export const warm = true\n" } })
+  assert.match(replaced.output, /^File was not created\. Existing file contents have been replaced instead\./)
+  assert.strictEqual(fs.readFileSync(path.join(root, "src", "warmer.ts"), "utf8"), "export const warm = true\n")
 })
 
 test("create_file prints the hash of the file it made only when the sink gives one", async () => {

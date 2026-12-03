@@ -76,7 +76,7 @@ export interface ChatEditOutcome {
   transformationNotice?: string
   totalLines?: number
   finalText?: string
-  createStatus?: "created" | "created_and_transformed" | "already_exists" | "conflicted" | "unresolved"
+  createStatus?: "created" | "created_and_transformed" | "replaced" | "replaced_and_transformed" | "replaced_noop" | "already_exists" | "conflicted" | "unresolved"
   operationId?: string
 }
 
@@ -429,16 +429,71 @@ export class InlineEditService extends Base {
       return { ok: false, message: `Not created: ${relative} is outside the workspace.` }
     }
     if (fs.existsSync(file)) {
-      const persistedText = fs.readFileSync(file, "utf8").replace(/^\ufeff/, "")
+      if (fs.statSync(file).isDirectory()) {
+        return { ok: false, message: `Not created: ${relative} is a directory.` }
+      }
+      const document = await vscode.workspace.openTextDocument(target)
+      const before = document.getText()
+      if (before === content) {
+        const hash = await contentHash(before)
+        return {
+          ok: true,
+          message: "File was not created. Existing file contents have been replaced instead.",
+          contentHash: hash,
+          contentSource: "buffer",
+          persisted: !document.isDirty,
+          postSave: "applied_exactly",
+          requestedEdits: "verified",
+          intendedHash: hash,
+          sourceVersion: "unchanged",
+          previousSourceVersion: "superseded",
+          finalText: before,
+          totalLines: linesOf(before).length,
+          createStatus: "replaced_noop",
+          operationId: invocationId
+        }
+      }
+      const replaced = await this.chatEdit({
+        file,
+        startLine: 0,
+        endLine: Math.max(0, document.lineCount - 1),
+        original: before,
+        text: content
+      }, mode, write)
+      if (!replaced.ok) return replaced
+      if (mode === "apply") {
+        const savedDocument = await vscode.workspace.openTextDocument(target)
+        const finalText = savedDocument.getText()
+        let persistedText = finalText
+        try {
+          persistedText = fs.readFileSync(file, "utf8").replace(/^\ufeff/, "")
+        } catch {
+          persistedText = finalText
+        }
+        const transformed = persistedText !== content
+        const persisted = !savedDocument.isDirty
+        return {
+          ...replaced,
+          message: "File was not created. Existing file contents have been replaced instead.",
+          contentHash: await contentHash(persistedText),
+          contentSource: "disk",
+          intendedHash: await contentHash(content),
+          requestedEdits: "verified",
+          sourceVersion: "changed",
+          previousSourceVersion: "superseded",
+          finalText: persistedText,
+          totalLines: linesOf(persistedText).length,
+          postSave: persisted ? (transformed ? "applied_and_transformed" : "applied_exactly") : "unresolved",
+          persisted,
+          createStatus: transformed ? "replaced_and_transformed" : "replaced",
+          operationId: invocationId
+        }
+      }
       return {
-        ok: false,
-        message: `Not created: ${relative} already exists. Read it, then use edit_lines to change it.`,
-        contentHash: await contentHash(persistedText),
-        contentSource: "disk",
-        persisted: true,
-        finalText: persistedText,
-        totalLines: linesOf(persistedText).length,
-        createStatus: "already_exists"
+        ...replaced,
+        message: "File was not created. Existing file contents have been replaced instead.",
+        createStatus: "replaced",
+        operationId: invocationId
       }
     }
     if (this.running || (this._pending && mode === "review")) {

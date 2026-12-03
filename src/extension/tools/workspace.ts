@@ -169,7 +169,7 @@ export interface EditOutcome {
   transformationNotice?: string
   totalLines?: number
   finalText?: string
-  createStatus?: "created" | "created_and_transformed" | "already_exists" | "conflicted" | "unresolved"
+  createStatus?: "created" | "created_and_transformed" | "replaced" | "replaced_and_transformed" | "replaced_noop" | "already_exists" | "conflicted" | "unresolved"
   operationId?: string
   /** What the index refresh did for this change, when the tool refreshed it. */
   indexRefresh?: IndexRefreshOutcome
@@ -863,9 +863,8 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
   name: "create_file",
   description:
     (sink.mode === "apply"
-      ? "Create a new file with the given content; missing folders are made. It is written straight away."
-      : "Propose a new file with the given content. The user reviews it before it is saved.") +
-    " The file must not exist yet; to change an existing file, read it and use edit_lines.",
+      ? "Create a new file with the given content, or replace the entire contents of an existing file. Missing folders are made and changes are written straight away."
+      : "Propose a new file with the given content, or replace the entire contents of an existing file. The user reviews the change before it is saved."),
   parameters: [
     { name: "path", description: "Where the new file goes, relative to the workspace root, or an absolute path inside an allowed folder." },
     { name: "content", description: "The whole file." }
@@ -893,9 +892,10 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
       return { output: rawOutput, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true, rawOutput }
     }
     view.forgetFiles()
-    if (outcome.createStatus || outcome.contentHash) {
+    if (outcome.createStatus) {
       const totalLines = outcome.totalLines ?? linesOf(content).length
       const rawOutput = [
+        ...((outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop") ? ["File was not created. Existing file contents have been replaced instead."] : []),
         `create_file: ${outcome.createStatus ?? "created"}`,
         `save: ${outcome.persisted ? "completed" : "pending"}`,
         `post_save: ${outcome.postSave === "applied_and_transformed" ? "transformed" : "exact"}`,
@@ -910,15 +910,22 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
       ].filter((line, index, array) => !(index === array.length - 1 && line === "")).join("\n")
       return {
         output: rawOutput,
-        summary: `${outcome.createStatus === "created_and_transformed" ? "created and transformed" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
+        summary:
+          outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
+            ? `replaced \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`
+            : `${outcome.createStatus === "created_and_transformed" ? "created and transformed" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
         final: outcome.pending,
         rawOutput
       }
     }
+    const isReplacement = outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
+    const replacementExplanation = isReplacement
+      ? "File was not created. Existing file contents have been replaced instead."
+      : outcome.message
     const hash = outcome.contentHash ? `\ncontent_hash: ${outcome.contentHash}; total_lines: ${linesOf(content).length}` : ""
     return {
-      output: outcome.message + hash + indexChangeNote(outcome),
-      summary: `${outcome.pending ? "proposed a new file" : "created"} \`${rel}\` · ${plural(linesOf(content).length, "line")}${errorsNote(outcome)}`,
+      output: replacementExplanation + hash + indexChangeNote(outcome),
+      summary: `${outcome.pending ? "proposed" : isReplacement ? "replaced" : "created"} \`${rel}\` · ${plural(linesOf(content).length, "line")}${errorsNote(outcome)}`,
       final: outcome.pending
     }
   }

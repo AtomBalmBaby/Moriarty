@@ -325,10 +325,8 @@ export class WorkspaceView {
     if (!external && (!rel || rel.startsWith("..") || path.isAbsolute(rel))) {
       throw new ToolInputError(`${cleaned} is outside the workspace.`)
     }
-    // Anything at the path counts, a link that leads nowhere included:
-    // writing the new file would follow it, wherever it points.
-    if (present(absolute)) {
-      throw new ToolInputError(`${cleaned} already exists; read it, then use edit_lines to change it.`)
+    if (present(absolute) && fs.statSync(absolute).isDirectory()) {
+      throw new ToolInputError(`${cleaned} is a directory, not a file.`)
     }
     let parent = path.dirname(absolute)
     while (!present(parent)) parent = path.dirname(parent)

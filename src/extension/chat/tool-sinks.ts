@@ -13,7 +13,7 @@
  */
 import { ChildProcess, execFile, spawn } from "child_process"
 import { randomUUID } from "crypto"
-import { existsSync, readFileSync } from "fs"
+import { existsSync, readFileSync, statSync } from "fs"
 import path from "path"
 import {
   commands,
@@ -744,13 +744,69 @@ export const editorEdits = (
       if (denied) return denied
       const refused = outsideRefusal(outsideWrites("create", [file]), write)
       if (refused) return { ok: false, message: `Not created: ${refused}` }
-      if (modeFor(file) === "apply" && existsSync(file)) {
-        const saved = savedFileText(file)
+      if (existsSync(file)) {
+        if (statSync(file).isDirectory()) {
+          return { ok: false, message: `Not created: ${view.relative(file)} is a directory.` }
+        }
+        const document = await workspace.openTextDocument(Uri.file(file))
+        const before = document.getText()
+        if (before === content) {
+          const hash = await contentHash(before)
+          return {
+            ok: true,
+            message: "File was not created. Existing file contents have been replaced instead.",
+            contentHash: hash,
+            contentSource: "buffer",
+            persisted: !document.isDirty,
+            postSave: "applied_exactly",
+            requestedEdits: "verified",
+            intendedHash: hash,
+            sourceVersion: "unchanged",
+            previousSourceVersion: "superseded",
+            finalText: before,
+            totalLines: linesOf(before).length,
+            createStatus: "replaced_noop",
+            operationId: invocationId
+          }
+        }
+        if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
+        let pending: PendingEdit | undefined
+        if (modeFor(file) === "apply") {
+          const begun = await beginEdit(file, before, content)
+          if ("refused" in begun) return { ok: false, message: begun.refused }
+          pending = begun
+        }
+        const outcome = await withNewErrors(view, file, modeFor(file), { start: 0, end: document.lineCount - 1 }, () =>
+          held(async () => {
+            if (modeFor(file) === "apply") await changes?.touch(file)
+            return (await runCommand<ChatEditOutcome>(
+              TWINNY_COMMAND_NAME.chatFileEdit,
+              {
+                file,
+                startLine: 0,
+                endLine: Math.max(0, document.lineCount - 1),
+                original: before,
+                text: content
+              },
+              modeFor(file),
+              write
+            )) ?? { ok: false, message: "Not changed: the editor did not answer." }
+          }),
+          async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
+        )
+        let checked = await checkedOutcome(file, outcome)
+        if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
+          checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
+        }
+        await settleEdit(pending, outcome, checked)
+        if (!checked.ok) return checked
         return {
-          ok: false,
-          message: "Not created: " + view.relative(file) + " already exists.",
-          createStatus: "already_exists",
-          ...(saved !== undefined ? { contentHash: await contentHash(saved), contentSource: "disk" as const, persisted: true, finalText: saved, totalLines: linesOf(saved).length } : {})
+          ...checked,
+          message: "File was not created. Existing file contents have been replaced instead.",
+          createStatus: checked.postSave === "applied_and_transformed"
+            ? "replaced_and_transformed"
+            : "replaced",
+          operationId: invocationId
         }
       }
       if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
