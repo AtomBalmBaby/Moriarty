@@ -20,7 +20,7 @@
 
 ## Progress Log (the only cross-conversation memory; update at the end of every stage)
 
-Status values: `todo` · `in-progress` · `in_review` · `done` · `blocked`. A stage is `done` only when every acceptance criterion in its section is met **and** its verification numbers are recorded here with actual exit statuses and pass/fail/pending counts.
+Status values: `todo` · `in-progress` · `done` · `blocked`. A stage is `done` only when every acceptance criterion in its section is met **and** its verification numbers are recorded here with actual exit statuses and pass/fail/pending counts.
 
 | Stage | Title | Status | Date | Verification (command → actual counts) | Notes / deviations |
 |---|---|---|---|---|---|
@@ -85,18 +85,11 @@ The VS Code suite has four distinct scopes; keep them separate. Stage 0 measured
 3. **Focused integration tests** — `npx vscode-test --grep "<test title>"` filters inside the configured five only (`--grep` reaches Mocha through `mochaOpts = {...args, ...test.mocha}` in `cli/platform/desktop.mjs`, which `runner.cjs` spreads into `new Mocha`). A test in one of the other 80 files must be named as well: `npx vscode-test --run out/test/suite/<name>.test.js --grep "<test title>"`. A single standalone file still runs with `node --test out/test/standalone/<name>.standalone.js`; `npm run build-tests` comes before running any compiled test.
 4. **Full-suite regression testing** — covering all 85 discovered files needs either a config whose `files` entry is a glob (globbed relative to the config file's directory by `cli/gatherFiles.mjs`) or `--run` with the pattern expanded by the shell, because `--run` entries are resolved as paths, not globs. Adding a labelled full-suite entry to `.vscode-test.js` is a configuration change, so a stage may do it only when its own section says so.
 
-**Running the full suite outside this plan's command tool.** A stage conversation cannot observe it: the command tool kills a call at about 120 s and cannot see a detached process. A run that cannot be finished is recorded as `NOT RUN` with the exact reason, never as a pass or a failure. `.github/workflows/ci.yml` budgets the suite 30 minutes (`timeout-minutes: 30`, `xvfb-run -a npm test`) — that is the reference budget; Stage 0's attempt was killed at 118 s and stays incomplete. Run it in a maintainer terminal, with no other Code instance open:
+**Managed command execution and retained evidence.** Execute actual commands directly through `run_command`; use `cwd` by creating a persistent managed session with `run_command_session(action="create", cwd="/...")`, or pass the existing persistent `session_id` to `run_command`. Use `mode="background"` for a long-running operation and `run_command_wait(execution_ids=[...], condition="all")` for managed completion; do not detach through shell workarounds or poll with `sleep` loops. Obtain the authoritative exit status and running/completed state from `run_command_status` or the completed `run_command_wait` result. Preserve stdout and stderr as independent streams; retrieve retained output with `run_command_read_output(execution_id="...", cursor={...}, limit=...)` and continue with the returned cursor when retrieval is bounded.
 
-```
-cd /home/stark/source/twinny
-npm run build-tests                                                    # compile only; `pretest` also cleans, bundles and lints
-xvfb-run -a npx vscode-test --run $(ls out/test/suite/*.test.js) > /tmp/vscode-suite-full.log 2>&1
-echo "exit=$?"                                                         # the real process exit status; capture it before anything else overwrites $?
-tail -n 15 /tmp/vscode-suite-full.log                                  # Mocha's epilogue: `N passing`, plus `N pending` and `N failing` only when nonzero
-grep -c "✔" /tmp/vscode-suite-full.log                                 # per-test pass lines, as a cross-check on the summary
-```
+Use `query_evidence` for retained evidence searches, supplying the command's observation UUID in `observation_id`, `operation="search"`, `stream="stdout"` or `"stderr"` as appropriate, `mode="regex"` or `"literal"`, `query="..."`, `context_lines=...`, `limit=...`, and `cursor="..."` for a continuation. For example, search an observed Mocha stdout for the summary with `query_evidence(observation_id="<uuid>", operation="search", stream="stdout", mode="regex", query="([0-9]+ passing|[0-9]+ pending|[0-9]+ failing)", context_lines=1, limit=20)`. The search result supplies match bounds and continuation where needed; it does not rerun the command.
 
-The log is the record: write its exit status and its passing/pending/failing counts into the Progress Log row from it, and keep the log until those numbers are written. A run that cannot start because another Code instance holds the single-instance socket reports `Running extension tests from the command line is currently only supported if no other instance of Code is running.` (the check lives in the downloaded build's startup code); that is an environment condition, not a test result.
+Run a full suite with `run_command(command="npm run build-tests")`, then `run_command(command="xvfb-run -a npm test", mode="background")`; use the execution ID to wait and inspect the retained result. A run that is still running is not completed verification. A timeout, interrupted execution, missing final Mocha summary or missing pass/fail/pending counts is `NOT RUN: <exact reason>`, never a pass or failure. An environment start failure such as another Code instance holding the single-instance socket is also `NOT RUN`, not a test result.
 
 Rules that keep their force:
 - A stage that changes code which only runs inside VS Code (`chat/*`, `edit/*`, `workspace-index/*`, `src/index.ts`, webview) must run the suite and record real counts. Place new VS Code tests in a file `.vscode-test.js` already lists, otherwise this gate does not discover them; if a stage must add a suite file, it says so explicitly.
@@ -106,6 +99,8 @@ Rules that keep their force:
 ### 0.4 How a fresh agent establishes the existing repository state
 
 Before writing code, in this order:
+
+Execute actual repository and verification commands directly through `run_command` (using `run_command_session` with `cwd` or an existing session when the command needs persistent shell state). Use managed background/wait and retained evidence tools for long-running work; do not replace command execution with temporary logs or shell polling.
 
 1. `git status --short`, `git rev-parse --abbrev-ref HEAD`, `git branch --list` — record them; if the branch is not `context-management`, stop and report.
 2. Read the Progress Log rows for this stage's prerequisites. Cite their recorded numbers instead of re-deriving them.
@@ -129,7 +124,7 @@ Stage N report
 - Progress Log: updated
 ```
 
-Do not mark ordinary implementation TODOs complete by hand. A completion claim goes through the normal Feedback path; `in_review` means the claim was received, not accepted. Distinguish an actual approval requirement (an outside-workspace write, a protected file) from a TODO review status, and say which one blocks you.
+Moriarty creates, maintains and completes its own TODOs. Mark an individual TODO complete when its associated work and applicable verification are complete; accurately leave incomplete or blocked TODOs incomplete or blocked. Do not wait for Feedback or another retired mechanism to approve ordinary TODO completion. Completing an individual TODO does not establish stage completion: preserve the stage acceptance criteria, verification gates, dependency ordering and Progress Log update requirements. An actual authorization requirement for a protected or outside-workspace write remains a separate access decision, not a TODO-review status.
 
 ### 0.6 Handoff prompt template
 
@@ -1767,7 +1762,7 @@ Every row names the stage that owns it and where it is tested. "Additional tests
 
 - Use the gates in §0.3; confirm they still exist before prescribing them for a stage. `npm run test:sqlite`, `npm run build-tests`, `npm run build`, `npx tsc -p . --noEmit`, `npx eslint src --quiet`, `git --no-pager diff --check` are present at planning time; the VS Code gate is `xvfb-run -a npm test`.
 - Focused gates where relevant: SQLite/evidence, context-budget, authorization, tool-protocol and VS Code integration tests.
-- A long-running integration test may be executed detached, but a timeout or missing final Mocha summary is not a pass; report `NOT RUN` with the exact error.
+- A long-running integration test must use managed `mode="background"` execution and `run_command_wait`; it must not be detached through a shell workaround or reported as complete while it is still running. A timeout or missing final Mocha summary is not a pass; report `NOT RUN` with the exact error.
 - Every stage reports actual exit statuses and pass/fail/pending counts for every command it ran.
 - Never weaken assertions, introduce hidden skips, or declare a stage green on compilation alone. A bug fixed here must have a test that fails without the fix.
 - Formatting-only changes are not an approval gate; do not reformat lines outside a stage's own changes.
@@ -1806,7 +1801,7 @@ Every row names the stage that owns it and where it is tested. "Additional tests
 
 1. Open the plan at §0, §1, §2, §3, §4, the Progress Log and the stage you are given. Do not read other stages except where this stage cites them.
 2. Establish repository state per §0.4 (branch, status, gates, evidence lookup before rereading).
-3. Create the stage's own TODOs through the native TODO tools with a parent under the plan task; do not hand-mark completion — submit claims and let Feedback decide. Distinguish an approval requirement (protected file, outside-workspace access) from a review status.
+3. Create and maintain the stage's own TODOs through the native TODO tools with a parent under the plan task. Mark each TODO complete only when its associated work and applicable verification are complete; accurately leave incomplete or blocked work incomplete or blocked. Do not wait for Feedback or retain TODO items in a review status.
 4. Implement only this stage's files. If the plan names a file that does not match what you read, stop and report the contradiction.
 5. Run every verification command in the stage's own section, plus the §0.3 gates, recording real counts.
 6. Write the §0.5 report and update the Progress Log row; keep unrelated working-tree changes untouched; delete scratch files.
