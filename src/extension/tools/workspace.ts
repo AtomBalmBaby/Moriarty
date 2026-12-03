@@ -1265,8 +1265,6 @@ export interface CommandOutcome {
    */
   streams?: { stdout?: string; stderr?: string; terminal?: string }
   captureMode?: CaptureMode
-  normalization?: "native" | "normalized"
-  normalizationDetails?: readonly string[]
 }
 
 /** A hit from the embeddings index. Lines are 0-based, inclusive. */
@@ -1372,9 +1370,6 @@ const runCommand = (sink: CommandSink): Tool => ({
           outcome.streams.stderr === undefined ? undefined : `stderr:\n${outcome.streams.stderr}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
-    const normalizationNotice = outcome.normalization === "normalized"
-      ? `\nnormalization=normalized\nnormalization_details=${outcome.normalizationDetails?.join("; ") ?? ""}`
-      : ""
     return {
       failed: outcome.timedOut === "running"
         ? undefined
@@ -1389,15 +1384,13 @@ const runCommand = (sink: CommandSink): Tool => ({
         ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
         ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
         ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }),
-        ...(outcome.normalization === undefined ? {} : { normalization: outcome.normalization }),
-        ...(outcome.normalizationDetails === undefined ? {} : { normalizationDetails: outcome.normalizationDetails })
       },
       rawStreams: outcome.streams ? {
         ...(outcome.streams.stdout === undefined ? {} : { stdout: Buffer.from(outcome.streams.stdout) }),
         ...(outcome.streams.stderr === undefined ? {} : { stderr: Buffer.from(outcome.streams.stderr) }),
         ...(outcome.streams.terminal === undefined ? {} : { terminal: Buffer.from(outcome.streams.terminal) })
       } : undefined,
-      output: `$ ${line}\n(${status})${normalizationNotice}${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
+      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }

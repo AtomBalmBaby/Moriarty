@@ -70,13 +70,6 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     })
     const policyOutcome = await policy.evaluate(request)
     if (policyOutcome.disposition === "soft_refuse") throw new ManagedCommandPolicyRejection(policyOutcome)
-    const effectiveRequest: ExecutionRequest = {
-      ...request,
-      command: policyOutcome.effectiveCommand,
-      cwd: policyOutcome.effectiveCwd ?? request.cwd,
-      mode: policyOutcome.effectiveMode
-    }
-    request = effectiveRequest
     const acceptedAt = new Date()
     const session = await this.resolveSession(request)
     if (session.scope.projectId !== request.scope.projectId ||
@@ -103,10 +96,6 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       scope: request.scope,
       command: request.command,
       cwd,
-      originalCommand: policyOutcome.command,
-      effectiveCommand: policyOutcome.effectiveCommand,
-      normalization: policyOutcome.normalization,
-      normalizationDetails: policyOutcome.normalizationDetails,
       state: "accepted",
       captureMode: "pipes",
       capturedComplete: "not_captured",

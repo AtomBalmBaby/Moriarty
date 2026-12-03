@@ -155,10 +155,6 @@ export interface EngineExecutionRecord {
   scope: ManagedCommandScope
   command: string
   cwd: string
-  originalCommand?: string
-  effectiveCommand?: string
-  normalization?: "native" | "normalized" | "rejected"
-  normalizationDetails?: readonly string[]
   state: import("./types").ExecutionState
   startedAt?: string
   finishedAt?: string

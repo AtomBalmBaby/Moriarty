@@ -1755,11 +1755,7 @@ export const managedTerminalCommands = (
       timedOut,
       stoppedByUser,
       streams: stdout || stderr ? { stdout: stdout || undefined, stderr: stderr || undefined } : undefined,
-      captureMode: settled.captureMode,
-      ...(settled.normalization === "normalized" ? {
-        normalization: "normalized",
-        normalizationDetails: settled.normalizationDetails ?? []
-      } : {})
+      captureMode: settled.captureMode
     }
   }
 })
