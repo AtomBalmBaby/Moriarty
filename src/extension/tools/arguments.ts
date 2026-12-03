@@ -682,6 +682,22 @@ export const recoverEncodedArgument = (
  * parsed or rewritten. Array/object contents are then checked against the
  * provider-bound JSON schema.
  */
+const normalizeEditLinesRanges = (tool: string, value: unknown): unknown => {
+  if (tool !== "edit_lines" || !Array.isArray(value)) return value
+  return value.map((edit) => {
+    if (!edit || typeof edit !== "object" || Array.isArray(edit)) return edit
+    const range = edit as Record<string, unknown>
+    if (
+      (range.operation === "replace" || range.operation === "delete") &&
+      Object.prototype.hasOwnProperty.call(range, "start_line") &&
+      !Object.prototype.hasOwnProperty.call(range, "end_line")
+    ) {
+      return { ...range, end_line: range.start_line }
+    }
+    return edit
+  })
+}
+
 export const normalizeDeclaredArguments = (
   tool: string,
   parameters: readonly { name: string; type?: string; optional?: boolean; schema?: ArgumentJsonSchema }[],
@@ -746,6 +762,7 @@ export const normalizeDeclaredArguments = (
           if (typeof direct !== "string") break
           direct = JSON.parse(direct)
         }
+        direct = normalizeEditLinesRanges(tool, direct)
         validateArgumentSchema(tool, parameter.name, direct, declared)
         result[parameter.name] = direct
         continue
@@ -777,7 +794,9 @@ export const normalizeDeclaredArguments = (
         )
     }
 
-    validateArgumentSchema(tool, parameter.name, value, declared)
+    const normalizedValue = normalizeEditLinesRanges(tool, value)
+    result[parameter.name] = normalizedValue
+    validateArgumentSchema(tool, parameter.name, normalizedValue, declared)
   }
   if (recoveries.length) argumentRecoveryNotes.set(result, recoveries)
   return result

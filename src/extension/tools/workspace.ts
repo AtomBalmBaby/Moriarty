@@ -1004,7 +1004,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. " +
     "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
     "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
-    "Whole-line/line-block operations: replace needs start_line/end_line or line plus content; delete needs start_line/end_line or line and forbids content. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
+    "Whole-line/line-block operations: replace needs start_line/end_line or start_line alone or line plus content; delete needs start_line/end_line or start_line alone or line and forbids content. When start_line is supplied and end_line is omitted for replace/delete, end_line defaults to start_line. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
     "Surgical replace_text needs line, old_text and content, or match_scope=\"unique\" with old_text/content without line. content is a string. An empty replacement removes old_text. " +
     "Ranges are inclusive. replace_text content is a replacement string, including \"\" to remove the match; line-based replace/insert content is an array of newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is allowed only when the task explicitly requests unsaved changes and the existing visible-editor requirements are satisfied; it leaves disk unchanged. background editing avoids taking focus. " +
@@ -1015,7 +1015,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "expected_hash is mandatory and both the target identifier and source-version precondition. " +
     "If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. " +
     "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
-    "For replace/delete, use line alone for a one-line range or use start_line/end_line together; never combine line with either range field. " +
+    "For replace/delete, use line alone for a one-line range, use start_line/end_line together, or use start_line alone to default end_line to start_line; never combine line with either range field. " +
     "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"content\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"content\":\"timeout = 2000\"}. " +
     "Empty content removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. old_text and replacement strings cannot contain newline/CR. " +
     "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
@@ -1047,7 +1047,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
           properties: {
             operation: { type: "string", enum: LINE_EDIT_OPERATIONS, description: "The change to make; this key is required." },
             start_line: { type: "integer", minimum: 1, description: "replace or delete: first line, 1-based." },
-            end_line: { type: "integer", minimum: 1, description: "replace or delete: last line, 1-based, inclusive." },
+            end_line: { type: "integer", minimum: 1, description: "replace or delete: optional last line, 1-based, inclusive. Omit with start_line to edit that one line." },
             line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). Line-specific replace_text: the original-snapshot line to search, 1-based. Omit line for match_scope=\"unique\"." },
             old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace. Line-specific mode requires exactly one occurrence on the named line; unique mode requires exactly one occurrence across the document." },
             content: { oneOf: [{ type: "string", pattern: "^[^\\r\\n]*$" }, { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } }], description: "Preferred replacement text for replace_text (string), or complete lines for replace/insert (array)." },
@@ -1085,7 +1085,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
               } : insertion ? {} : {
                 anyOf: [
                   { required: ["line"] },
-                  { required: ["start_line", "end_line"] }
+                  { required: ["start_line", "end_line"] },
+                  { required: ["start_line"] }
                 ],
                 not: {
                   anyOf: [

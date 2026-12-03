@@ -255,6 +255,42 @@ test("JSON written loosely is mended before it is refused", () => {
   assert.match(findToolCall("```tool\n{\"name\": \"grep\", \"arguments\": {\"pattern\": 'x'}}\n```")?.error ?? "", /not valid JSON/)
 })
 
+test("mixed edit_lines ranges default implicit end_line before validation", async () => {
+  const normalized = normalizeDeclaredArguments(
+    "edit_lines",
+    [{ name: "edits", type: "array", schema: { type: "array", items: { type: "object" } } }],
+    {
+      edits: [
+        { operation: "replace", start_line: 1, end_line: 2, content: ["ONE"] },
+        { operation: "replace", start_line: 4, content: ["FOUR", "FIVE"] },
+        { operation: "delete", start_line: 3 }
+      ]
+    }
+  )
+  assert.deepStrictEqual(normalized.edits, [
+    { operation: "replace", start_line: 1, end_line: 2, content: ["ONE"] },
+    { operation: "replace", start_line: 4, end_line: 4, content: ["FOUR", "FIVE"] },
+    { operation: "delete", start_line: 3, end_line: 3 }
+  ])
+
+  const encoded = normalizeDeclaredArguments(
+    "edit_lines",
+    [{ name: "edits", type: "array", schema: { type: "array", items: { type: "object" } } }],
+    {
+      edits: JSON.stringify([
+      { operation: "replace", start_line: 1, end_line: 1, content: ["ONE"] },
+      { operation: "replace", start_line: 3, content: ["THREE", "extra"] },
+      { operation: "delete", start_line: 2 }
+    ])
+    }
+  )
+  assert.deepStrictEqual(encoded.edits, [
+    { operation: "replace", start_line: 1, end_line: 1, content: ["ONE"] },
+    { operation: "replace", start_line: 3, end_line: 3, content: ["THREE", "extra"] },
+    { operation: "delete", start_line: 2, end_line: 2 }
+  ])
+})
+
 test("schema-aware native dispatch and planning rewrites only edit_lines path quotes", async () => {
   const normalized = normalizeToolArgumentsForName("edit_lines", { "path\"": "src/a.ts", edits: [] })
   assert.deepStrictEqual(normalized, { args: { path: "src/a.ts", edits: [] } })
