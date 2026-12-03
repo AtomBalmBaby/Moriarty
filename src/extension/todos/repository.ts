@@ -1811,6 +1811,17 @@ export class TodoRepository {
     })
   }
 
+  /** Successful editor mutations across every conversation in this project. This is read-only evidence for host reconciliation. */
+  listProjectSuccessfulEditOperations(request: TodoListRequest): Promise<EditOperationRecord[]> {
+    return this.sqlite.read((database) => {
+      const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
+      if (!project) return []
+      return rows<EditOperationRow>(database,
+        "SELECT e.id AS id, e.item_id AS itemId, e.owner_id AS ownerId, e.target AS target, e.mode AS mode, e.pre_digest AS preDigest, e.post_digest AS postDigest, e.status AS status, e.detail AS detail, e.created_at AS createdAt, e.updated_at AS updatedAt FROM todo_edit_operations e JOIN todo_lists l ON l.id = e.list_id WHERE l.project_id = ? AND e.status IN ('succeeded','reconciled_applied') ORDER BY e.created_at, e.id",
+        [project.id]).map(toEditOperationRecord)
+    })
+  }
+
   /**
    * Reports unresolved edit evidence on the target in any conversation of this project. This lookup is audit-only;
    * it does not authorize or prohibit a future edit.

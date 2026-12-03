@@ -2613,6 +2613,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private gitOptionsFor(): Omit<GitServiceOptions, "view"> {
     const durable = this.gitDurableStore()
     const conversationId = this._activeConversationId
+    const repository = this._todoRepository
+    const evidenceScope = repository && conversationId ? this.activeTodoScope() : undefined
     return {
       configSource: this._gitConfigSource,
       baselines: this._gitBaselines,
@@ -2621,6 +2623,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       hostKey: currentAccessHostKey(),
       projectKey: PROJECT_FINGERPRINT,
       ...(durable === undefined ? {} : { durable }),
+      ...(repository === undefined || evidenceScope === undefined ? {} : {
+        persistentEvidence: {
+          observationsForPath: (path: string) => repository.projectObservations(evidenceScope, { path, limit: 200 }),
+          successfulEdits: () => repository.listProjectSuccessfulEditOperations(evidenceScope),
+          recordedLinks: (path: string) => repository.dependencyIndex().recordedLinks(path)
+        }
+      }),
       decision: () => this.gitCallDecision(),
       observations: (call) => this._recordedObservations.get(`${call.name}:${JSON.stringify(call.args)}`),
       policy: {

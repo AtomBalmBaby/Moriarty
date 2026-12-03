@@ -34,13 +34,14 @@ import { looksLikeCredentialValue, SecretShield } from "../../common/secret-shie
 import { GitAnswer, MAX_COMMAND_CHANGES, RepositoryLocation, repositoryOf } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
 import type { SourceEvent } from "../todos/dependency-index"
-import type { GitDurableBackend, GitTaskRestrictions, StoredGitOperation } from "../todos/types"
+import type { EditOperationRecord, GitDurableBackend, GitTaskRestrictions, RetainedObservationEvidence, StoredGitOperation } from "../todos/types"
 import { isWithin } from "../tools/access-grants"
 import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
 import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
+import { fingerprintContent } from "../tools/fingerprint"
 
 import { resolveGitCredentials } from "./auth"
 import { ABSENT_INDEX_DIGEST, contentDigest, GitBaselineStore, GitChangeStatus, GitRefusal, parsePorcelain, refuse, STATUS_OF_CODE } from "./baseline"
@@ -50,6 +51,12 @@ import type { GitOwnershipIndex, GitOwnershipStore, OwnershipClass, OwnershipCon
 import { GIT_CAPABILITIES_OF_MODE, type GitCapability } from "./policy"
 import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, gitSourceEventFor, GitTransactionState, GitTransactionStore, operationIdOf, operationKeyOf, pathsOfGitOperation, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
 
+/** Read-only project-wide mutation evidence used by Git preparation. It never replays or re-runs mutations. */
+export interface PersistentGitEvidence {
+  observationsForPath(path: string): Promise<readonly RetainedObservationEvidence[]>
+  successfulEdits(): Promise<readonly EditOperationRecord[]>
+  recordedLinks(path: string): readonly { from: string; to: string }[]
+}
 
 /** A read stays capped the way the read-only tool always capped it. */
 export const MAX_GIT_OUTPUT = 10_000
@@ -323,6 +330,8 @@ export interface GitServiceOptions {
   /** Stage 2's stores, when the host has them for this project. */
   baselines?: GitBaselineStore
   ownership?: GitOwnershipStore
+  /** Project-wide successful mutation evidence, supplied by the host from TodoRepository. */
+  persistentEvidence?: PersistentGitEvidence
   /** Stage 4's transaction store. Stage 6 makes it durable; nothing here opens a database. */
   transactions?: GitTransactionStore
   /** The conversation the call belongs to, as the host knows it. Never read from a prompt or from a model argument. */
@@ -1260,6 +1269,50 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       call.adoptExisting === true
     const status = await runGit(repository.top, ["status", "--porcelain=v1", "-z"], signal)
     if (!status.ok) return refuse("git_read_failed", "Staging refused: git could not read the repository", `git status --porcelain=v1 -z failed in ${repository.top}. Nothing was staged.`)
+    if (index !== undefined && options.persistentEvidence !== undefined) {
+      const mutationTools = new Set(["create_file", "edit_lines", "edit_file", "replace_text", "move_file", "rename_symbol"])
+      for (const relative of named) {
+        const absolute = path.join(repository.top, ...relative.split("/"))
+        if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) continue
+        const text = fs.readFileSync(absolute, "utf8")
+        const authoritativeFingerprint = await fingerprintContent(text)
+        const authoritativeEditDigest = contentDigest(text)
+        const edits = await options.persistentEvidence.successfulEdits()
+        const editMatch = edits.find((edit) => tidyGitPath(edit.target) === relative && edit.postDigest === authoritativeEditDigest)
+        let observationMatch: RetainedObservationEvidence | undefined
+        const observations = await options.persistentEvidence.observationsForPath(relative)
+        for (const observation of observations) {
+          if (observation.failed || !mutationTools.has(observation.toolName)) continue
+          const args = observation.arguments
+          const exactIdentity =
+            args.path === relative ||
+            args.to === relative ||
+            (observation.toolName === "move_file" && args.from === relative)
+          if (!exactIdentity) continue
+          const sourceIdentity =
+            args.path === relative ||
+            args.to === relative ||
+            options.persistentEvidence.recordedLinks(relative).some((link) => link.to === relative && args.from === link.from)
+          if (!sourceIdentity) continue
+          if (observation.sources.some((source) =>
+            source.contentHash === authoritativeFingerprint ||
+            source.contentHash === authoritativeEditDigest
+          )) {
+            observationMatch = observation
+            break
+          }
+        }
+        if (editMatch !== undefined || observationMatch !== undefined) {
+          index.note({
+            conversationId: options.conversationId ?? "project-persistent",
+            path: relative,
+            provenance: "native_edit",
+            postDigest: authoritativeEditDigest,
+            ...(observationMatch === undefined ? {} : { sourceObservationId: observationMatch.observationId })
+          })
+        }
+      }
+    }
     const changed = new Map<string, { code: string; from?: string }>()
     for (const record of parsePorcelain(status.stdout)) changed.set(tidyGitPath(record.path), record)
 

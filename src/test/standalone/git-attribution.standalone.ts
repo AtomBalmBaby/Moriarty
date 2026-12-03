@@ -269,3 +269,98 @@ test("explicit existing-work scope survives interruption and cross-conversation 
   assert.equal(git(repo, ["show", "-1", "--no-patch", "--format=%s"]).trim(), "publish existing implementation work")
   fs.rmSync(base, { recursive: true, force: true })
 })
+
+test("persistent evidence reconciles previous-conversation edits and moves without matching unrelated identical content", async () => {
+  const base = scratch("git-persistent-evidence-")
+  const home = path.join(base, "home")
+  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+    git: {
+      workflow: { mode: "local-commits", plainCommit: "commit-only" },
+      identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } }
+    }
+  }))
+  const repo = path.join(base, "repo")
+  fs.mkdirSync(repo)
+  git(repo, ["init", "-q"])
+  git(repo, ["config", "user.name", "T"])
+  git(repo, ["config", "user.email", "t@example.com"])
+  fs.writeFileSync(path.join(repo, "base.ts"), "base\n")
+  git(repo, ["add", "."])
+  git(repo, ["commit", "-qm", "first"])
+
+  fs.writeFileSync(path.join(repo, "previous.ts"), "made in another conversation\n")
+  fs.writeFileSync(path.join(repo, "moved.ts"), "moved implementation\n")
+  fs.writeFileSync(path.join(repo, "unrelated.ts"), "moved implementation\n")
+
+  const source = createGitConfigSource(home)
+  const baselines = createGitBaselineStore(source, { hostKey: HOST })
+  const captured = await baselines.capture("conversation-new", repo)
+  assert.ok(!("code" in captured), JSON.stringify(captured))
+  const ownership = createGitOwnershipStore(baselines)
+  const transactions = createGitTransactionStore("project-persistent-evidence")
+  const persistentEvidence = {
+    successfulEdits: async () => [
+      {
+        id: "edit-previous",
+        target: "previous.ts",
+        mode: "apply" as const,
+        preDigest: "old",
+        postDigest: contentDigest("made in another conversation\n"),
+        status: "succeeded" as const,
+        detail: "",
+        createdAt: 1,
+        updatedAt: 1
+      }
+    ],
+    observationsForPath: async (relative: string) => relative === "moved.ts"
+      ? [{
+          observationId: "move-observation",
+          toolName: "move_file",
+          arguments: { from: "old-name.ts", to: "moved.ts" },
+          failed: false,
+          observedAt: "2026-12-02T00:00:00.000Z",
+          retained: true,
+          complete: true,
+          originalChars: 20,
+          preservedChars: 20,
+          sources: [{ path: "moved.ts", contentHash: contentDigest("moved implementation\n") }],
+          hits: []
+        }]
+      : [],
+    recordedLinks: (relative: string) => relative === "moved.ts"
+      ? [{ from: "old-name.ts", to: "moved.ts" }]
+      : []
+  }
+  const service = createGitExecutionService({
+    view: new WorkspaceView(repo),
+    configSource: source,
+    baselines,
+    ownership,
+    transactions,
+    conversationId: "conversation-new",
+    hostKey: HOST,
+    persistentEvidence,
+    policy: { approved: true }
+  })
+
+  for (const relative of ["previous.ts", "moved.ts"]) {
+    const prepared = await service.prepareCommit(
+      { paths: [relative], message: `persisted ${relative}` },
+      OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths: [relative] }]),
+      { invocationId: `inv-${relative}` }
+    )
+    assert.ok(!("code" in prepared), JSON.stringify(prepared))
+  }
+
+  fs.writeFileSync(path.join(repo, "external.ts"), "identical external content\n")
+  fs.writeFileSync(path.join(repo, "unrelated.ts"), "identical external content\n")
+  const external = await service.prepareCommit(
+    { paths: ["external.ts"], message: "external modification", explicitChoice: true },
+    OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths: ["external.ts"] }]),
+    { invocationId: "inv-external" }
+  )
+  assert.ok(!("code" in external), JSON.stringify(external))
+
+  fs.rmSync(base, { recursive: true, force: true })
+})
