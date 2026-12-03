@@ -16,6 +16,7 @@ import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"
+import type { FavouriteService } from "../todos/favourites"
 import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
@@ -1481,8 +1482,8 @@ export interface ToolExtras {
   fingerprintIndex?: FingerprintCandidates
   /** Files open in the editor, whose buffer may not be what the index recorded. */
   openFiles?: () => string[]
-  /** Stage 2's read-only access service for this project, when the host holds one: it registers `query_evidence`. Without it the tool is not offered, so no message may recommend it. */
-  evidence?: { access: EvidenceAccess }
+  /** Stage 2's read-only access service for this project, when the host holds one: it registers `query_evidence`. Without it the tool is not offered, so no message may recommend it. Stage 6's single-item preference write is registered only when the host also holds the project scope (design §7). */
+  evidence?: { access: EvidenceAccess; favourites?: FavouriteService }
   /** Stage 3's Git service options, when the host has the stores and the conversation this call belongs to. */
   gitOptions?: Omit<GitServiceOptions, "view">
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
@@ -1566,7 +1567,7 @@ export const workspaceTools = (
   if (commands) tools.push(runCommand(commands))
   if (extras.managedCommands) tools.push(...managedCommandTools(extras.managedCommands))
   if (extras.todos) tools.push(...todoTools(extras.todos.repository, extras.todos.scope, extras.todos.onChanged, extras.todos.options))
-  if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access))
+  if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access, undefined, extras.evidence.favourites))
   for (const spec of extras.mcp?.tools ?? []) tools.push(mcpTool(spec, extras.mcp!))
   const top = view.entries(view.root).map((e) => (e.dir ? `${e.name}/` : e.name))
   const reading = extras.instructions !== false

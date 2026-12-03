@@ -8085,3 +8085,37 @@ test("the invalidation projection carries only the hash as it was observed, whil
     removeAll(root, state.directory)
   }
 })
+
+test("Stage 6: a preference changes no freshness, and an unverifiable fact is never reported as current", async () => {
+  const workspace = sourceWorkspace()
+  const reads = { count: 0 }
+  const state = await fixture(overlappingPlan, false, EVIDENCE_REQUEST)
+  try {
+    const { observation } = await establishFact(state, workspace, reads)
+    const unreadable: CurrentSourceReader = async () => undefined
+    const [status] = await assessAcceptedFacts(await state.repository.listAcceptedEvidence(state.scope), unreadable)
+    assert.equal(status.fact.observationId, observation.id, "the preference is recorded against the record that established the fact")
+    assert.equal(status.freshness, "unverifiable", "a record alone never establishes freshness")
+
+    const favourites = await state.repository.favourites(state.scope)
+    assert.equal((await favourites.apply({ observationId: status.fact.observationId, favourite: true, requestId: "stage6-freshness" })).state, "changed")
+    const [still] = await assessAcceptedFacts(await state.repository.listAcceptedEvidence(state.scope), unreadable)
+    assert.equal(still.freshness, "unverifiable", "the preference is stored apart from freshness and changes no state")
+    assert.ok(!JSON.stringify(still).includes("favourite"), "a fact that holds no preference sends no value for it")
+
+    // The default is a default: nothing is reported for a record with no preference.
+    const unpreferred = await state.repository.recordToolObservation(state.scope, { toolName: "read_file", arguments: { path: READ_FILE_SOURCE }, output: "a second read", failed: false, requestId: "stage6-freshness-unpreferred" })
+    assert.equal(await favourites.membership(unpreferred.id), false)
+
+    // The protection record stands apart from the fact and from the preference.
+    const intent = await state.repository.protectedIntent(state.scope)
+    const segment = await intent.record({ kind: "user_instruction", observationId: status.fact.observationId, ageOrder: 1, approxTokens: 40 })
+    assert.equal(segment.state, "recorded")
+    if (segment.state === "recorded") {
+      const protection = await intent.protectionOf(segment.segment.id)
+      assert.ok(protection !== undefined && protection.segment.protected === true && protection.prunable === false, "no ordinary pruning rule may drop what the user asked for")
+    }
+  } finally {
+    removeAll(state.directory, workspace)
+  }
+})

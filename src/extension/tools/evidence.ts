@@ -18,7 +18,8 @@
 import type { ResultStream } from "../../common/types"
 import type { CurrentEvidenceResolver, ResolveCurrentRequest, ResolvedLookup } from "../todos/current-resolution"
 import { MAX_AMBIGUOUS_CANDIDATES } from "../todos/current-resolution"
-import type { ByteRange, EvidenceAccess, EvidenceFilter, RetrievalState, RetrievedSpan, SearchPage, SpanCoverage } from "../todos/types"
+import type { FavouriteService } from "../todos/favourites"
+import type { ByteRange, EvidenceAccess, EvidenceFilter, FavouriteOutcome, RetrievalState, RetrievedSpan, SearchPage, SpanCoverage } from "../todos/types"
 
 import { argumentFailure, type ArgumentReader, argumentReader, describeValue, ToolArgumentError } from "./arguments"
 import type { ToolCall } from "./protocol"
@@ -262,6 +263,8 @@ const queryEvidence = (access: EvidenceAccess): Tool => ({
         completeness: record.completeness,
         streams: record.streams === undefined ? undefined : record.streams.map((state) => ({ stream: state.stream, coverage: rangesOf(state.coverage) })),
         line_index: record.lineIndex === undefined ? undefined : sparse({ lines: record.lineIndex.lines, bounded: record.lineIndex.bounded }),
+        /** Stage 6's preference, written only when it is held: absence is the default and is never sent as false (Rule 4). */
+        favourite: record.favourite,
         historical: record.historical,
         reason: record.reason
       })
@@ -419,16 +422,93 @@ const resolveCurrentEvidence = (resolve: CurrentEvidenceResolver): Tool => ({
   }
 })
 
-/** Stage 3's retrieval tool, plus Stage 5's lookup when a resolver is registered with it. */
-export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver): Tool[] =>
-  current === undefined ? [queryEvidence(access)] : [queryEvidence(access), resolveCurrentEvidence(current)]
+/** Stage 6's single-item preference: one record, one decision (design §7). */
+export const SET_EVIDENCE_FAVOURITE_TOOL = "set_evidence_favourite"
+
+/** One UUID as it was sent. A list, a pair of ids or a path is not one item. */
+const ONE_ITEM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * The answer for one record, written as §4.5 states it: the state, and the id only when this call may name
+ * that record. A refusal names nothing it cannot reach, and nothing here echoes `favourite: false`, an empty
+ * array or a null placeholder (Rule 4). The evidence itself is never repeated.
+ */
+const favouriteResult = (outcome: FavouriteOutcome): ToolResult => {
+  const value = sparse({
+    state: outcome.state,
+    observation_id: outcome.observationId,
+    reason: outcome.reason,
+    replay: outcome.replay
+  })
+  const refused = outcome.state === "unknown" || outcome.state === "denied"
+  return {
+    output: JSON.stringify(value),
+    summary: `${SET_EVIDENCE_FAVOURITE_TOOL} · ${outcome.state}`,
+    observationId: outcome.observationId,
+    ...(refused ? { failed: true } : {})
+  }
+}
+
+const setEvidenceFavourite = (favourites: FavouriteService): Tool => ({
+  name: SET_EVIDENCE_FAVOURITE_TOOL,
+  description: "Records a retention preference for exactly one observation. It changes nothing else: no validity, no permission, no storage decision, and no record of what the tool observed.",
+  guidance: "Send one observation UUID, the boolean, and a request id you generate once and reuse only to retry this same call. A list of ids or a second id is refused: two preferences are two calls. The answer is the state for that record - changed, already, unknown or denied - never the evidence itself, and a replayed request answers with what was recorded for it.",
+  parameters: [
+    { name: "observation_id", description: "One observation UUID.", type: "string" },
+    { name: "favourite", description: "true to hold this record in retention, false to release it.", type: "boolean" },
+    { name: "request_id", description: "A non-empty unique id for this call; reuse only when retrying the same one.", type: "string" }
+  ],
+  readOnly: false,
+  async run(raw) {
+    const a = argumentReader(SET_EVIDENCE_FAVOURITE_TOOL, raw)
+    if (Array.isArray(a.raw("observation_id"))) {
+      throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${SET_EVIDENCE_FAVOURITE_TOOL}: observation_id must be one observation UUID, not a list. Nothing was written.`, {
+        required_argument: "observation_id",
+        recovery: "Send one observation UUID; another preference is another call."
+      }))
+    }
+    const id = a.text("observation_id")?.trim()
+    if (!id) {
+      throw new ToolArgumentError(argumentFailure("missing_argument", `${SET_EVIDENCE_FAVOURITE_TOOL} needs observation_id: the one record this preference is for.`, {
+        required_argument: "observation_id",
+        recovery: `Send one observation UUID, or look it up with ${QUERY_EVIDENCE_TOOL}.`
+      }))
+    }
+    if (!ONE_ITEM.test(id)) {
+      throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${SET_EVIDENCE_FAVOURITE_TOOL}: observation_id must be exactly one observation UUID, got "${describeValue(id)}". Nothing was written.`, {
+        required_argument: "observation_id",
+        recovery: "Send one UUID as it was recorded; a second preference needs its own call."
+      }))
+    }
+    if (!a.sent("favourite")) {
+      throw new ToolArgumentError(argumentFailure("missing_argument", `${SET_EVIDENCE_FAVOURITE_TOOL} needs favourite: true to hold this record, false to release it.`, {
+        required_argument: "favourite",
+        recovery: "Send favourite as a JSON boolean."
+      }))
+    }
+    if (!a.sent("request_id")) {
+      throw new ToolArgumentError(argumentFailure("missing_argument", `${SET_EVIDENCE_FAVOURITE_TOOL} needs request_id, so this call can be recognised as the same request when it is retried.`, {
+        required_argument: "request_id",
+        recovery: "Generate a non-empty unique id and reuse it only for an exact retry of this call."
+      }))
+    }
+    return favouriteResult(await favourites.apply({ observationId: id, favourite: a.flag("favourite"), requestId: (a.text("request_id") ?? "").trim() }))
+  }
+})
+
+/** Stage 3's retrieval tool, plus Stage 5's lookup and Stage 6's single-item preference when they are registered with it. */
+export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService): Tool[] => [
+  queryEvidence(access),
+  ...(current === undefined ? [] : [resolveCurrentEvidence(current)]),
+  ...(favourites === undefined ? [] : [setEvidenceFavourite(favourites)])
+]
 
 /**
  * Adds the tool to a set that is assembled elsewhere, without changing how its existing tools dispatch. A
  * call that is not one of these goes to the set's own run, so nothing about an existing tool changes.
  */
-export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess, current?: CurrentEvidenceResolver): WorkspaceTools => {
-  const added = evidenceTools(access, current).filter((tool) => !tools.tools.some((candidate) => candidate.name === tool.name))
+export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService): WorkspaceTools => {
+  const added = evidenceTools(access, current, favourites).filter((tool) => !tools.tools.some((candidate) => candidate.name === tool.name))
   if (added.length === 0) return tools
   const run = tools.run
   return {

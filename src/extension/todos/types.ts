@@ -455,6 +455,8 @@ export interface EvidenceObservation {
   lineIndex?: { lines: number; bounded: boolean }
   /** Set when the recorded source no longer matches: historical evidence, not current source. */
   historical?: boolean
+  /** Stage 6's retention preference for this record, reported only when it is held. Absence is the default, so it is never written as false (Rule 4). */
+  favourite?: boolean
   /** Reported only when something is claimed it cannot, or a scope refused the lookup. */
   reason?: string
 }
@@ -562,6 +564,57 @@ export interface EvidenceMatch {
   historical?: boolean
   /** The page position, so a bounded lookup can be continued without dumping the whole list. */
   cursor?: string
+}
+
+/**
+ * §4.5's single-item contract, as Stage 6 applies it: one observation, one preference, and the request id
+ * that makes a retry recognisable as the same call. The answer is the state, not the evidence body.
+ */
+export type FavouriteState = "changed" | "already" | "unknown" | "denied"
+
+export interface FavouriteOperation {
+  observationId: string
+  /** false releases the preference. An input may say so; an answer never echoes `favourite: false`. */
+  favourite: boolean
+  requestId: string
+}
+
+export interface FavouriteOutcome {
+  /** Omitted when naming it would confirm an identity this call cannot reach. */
+  observationId?: string
+  state: FavouriteState
+  /** Additive, as the earlier stages did: what a refusal or a replay says, without naming anything restricted. */
+  reason?: string
+  /** Additive: set only when this answer came from the request already recorded for this id. */
+  replay?: boolean
+}
+
+/**
+ * Stage 6's protection record (design §7): one row per segment of what the model is shown, with the
+ * preference and the protection a caller cannot change. The text itself stays in the transcript; this row
+ * names where the segment came from, so the record is not a copy of the conversation.
+ */
+export type SegmentKind = "user_instruction" | "system_policy" | "task_state" | "assistant_reply" | "evidence_projection"
+
+export interface StoredContextSegment {
+  id: string
+  projectId: string
+  conversationId: string
+  executionId?: string
+  kind: SegmentKind
+  /** The record this segment came from, when an operation produced one. Never invented here. */
+  observationId?: string
+  protected: boolean
+  favourite: boolean
+  ageOrder: number
+  approxTokens: number
+  createdAt: string
+}
+
+/** Whether a retention rule may drop this segment. User input never can, whatever the setting says (Rule 0). */
+export interface SegmentProtection {
+  segment: StoredContextSegment
+  prunable: boolean
 }
 
 /**

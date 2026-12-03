@@ -20,8 +20,10 @@ import {
 import { ProjectEvidenceAccess } from "./evidence-access"
 import { createPolicySource, type PolicySource } from "./evidence-config"
 import { ProjectEvidenceStore, storedOutcomeForObservation, textCapture } from "./evidence-store"
+import { FavouriteOptions, FavouriteScope, FavouriteService } from "./favourites"
 import { validateIntentTaskPlan } from "./intent-plan"
 import { rootLabelOf } from "./project-home"
+import { ProtectedIntent } from "./protected-intent"
 import { SourceLocation, SourceRoots, toPosixPath } from "./source-roots"
 import { type RecordedSourceReference, type SourceBoundaryOptions, SourceValidityBoundary } from "./source-validity"
 import { type Database, SqliteFile, type SqliteLocation } from "./sqlite"
@@ -1190,6 +1192,31 @@ export class TodoRepository {
       roots: this.sourceRoots!,
       authorized: (root) => root.kind === "home" || namedRoots.includes(root.locator)
     }
+  }
+
+  /**
+   * Stage 6's single-item favourite write (design §7). The scope decides project and conversation before
+   * anything is written. A preference orders retention only: it decides no validity, no permission and no
+   * storage outcome, and it never rewrites the record it points at.
+   */
+  favourites(request: TodoWriteRequest, options: FavouriteOptions = {}): Promise<FavouriteService> {
+    assertWriter(request)
+    return this.writeScope(request).then((scope) => new FavouriteService(this.sqlite, scope, options))
+  }
+
+  /** Stage 6's protection record for user requests and task intent (Rule 0). It records what a segment is; it decides no state.
+   */
+  protectedIntent(request: TodoWriteRequest): Promise<ProtectedIntent> {
+    assertWriter(request)
+    return this.writeScope(request).then((scope) => new ProtectedIntent(this.sqlite, scope, this.recordedIndex))
+  }
+
+  /** The project and conversation this call acts for. Identity is decided before anything is written; it grants nothing.
+   */
+  private async writeScope(request: TodoWriteRequest): Promise<FavouriteScope> {
+    const project = await this.sqlite.read((database) => rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0])
+    if (!project) throw new Error("the project database holds no project for this fingerprint, so nothing can be recorded here")
+    return { projectId: project.id, conversationId: request.conversationId, writer: request.writer }
   }
 
   /**

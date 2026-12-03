@@ -94,6 +94,7 @@ import type { CurrentEvidenceResolver } from "../todos/current-resolution"
 import { checkDelivery } from "../todos/delivery"
 import { type SourceEvent } from "../todos/dependency-index"
 import { EVIDENCE_BUDGET, fitForSection, projectEvidence, renderRecentObservations, renderRequiredEvidence, unresolvedFailures } from "../todos/evidence-context"
+import type { FavouriteService } from "../todos/favourites"
 import { type AcceptedFactStatus, assessProvenTodo, type CurrentSource, dependenciesComplete, evaluateTodoReview, EVIDENCE_CHECK_TOOL, type EvidenceAssessment, evidenceCheckRecord, evidencePreflight, feedbackContext, hostDecidesReview, isEvidenceFirstRequest, renderEvidencePreflight, reviewCandidates, taskHasVerifiedMutation, taskRequiresWorkspaceChanges, TodoEvaluationProviderError, todoObservationSystemPrompt, todoReviewInput, todoReviewSystemPrompt } from "../todos/feedback"
 import { authoritativeExecutionReport, renderPlanContext } from "../todos/plan-context"
 import { createDocumentSource, DocumentSource } from "../todos/project-config"
@@ -3331,7 +3332,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     const reader = await this.evidenceAccessFor(scope)
     const current = reader === undefined ? undefined : await this.currentResolverFor(scope)
-    const offered = reader ? withEvidenceTools(combined, reader, current) : combined
+    const writer = reader === undefined ? undefined : await this.favouritesFor(scope)
+    const offered = reader ? withEvidenceTools(combined, reader, current, writer) : combined
     // TODO tools are always offered: agent profile tool restrictions must not hide task tracking.
     logger.debug(`[ToolTrace] outgoing=${offered.tools.length} native TODO tools: ${offered.tools.map((tool) => tool.name).join(", ")}`)
     hooks.onTools(offered)
@@ -3423,6 +3425,21 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       return undefined
     }
   }
+  /**
+   * Stage 6's single-item preference write for this project, as the repository scopes it: it writes only the
+   * preference and its request record, decides no state, and is offered only when the host holds this chat's
+   * project scope. Without it the tool is not registered, so no message can recommend a tool that is not there.
+   */
+  private async favouritesFor(scope: TodoWriteRequest | undefined): Promise<FavouriteService | undefined> {
+    if (!this._todoRepository || !scope) return undefined
+    try {
+      return await this._todoRepository.favourites(scope)
+    } catch (error) {
+      logger.debug(`[Evidence] no preference writer for this chat: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
 
   private async toolsClient(
     provider: TwinnyProvider,
@@ -3497,6 +3514,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       writer: this._activeConversationId
     } : undefined
     const reader = await this.evidenceAccessFor(todoScope)
+    const writer = reader === undefined ? undefined : await this.favouritesFor(todoScope)
     const managedConfig = await this._managedCommandConfig()
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
@@ -3507,7 +3525,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         .filter((document) => document.uri.scheme === "file")
         .map((document) => document.uri.fsPath),
       access: createAccessPreflight({ store: this._accessStore, view, approve: chatAccessApprover }),
-      evidence: reader ? { access: reader } : undefined,
+      evidence: reader ? { access: reader, favourites: writer } : undefined,
       edits: editorEdits(view, editMode, approveChange, changes, safety, this.config.get<EditorVisibility>("chatToolsEditorVisibility", "background")),
       editor: editorKnowledge(view, editMode, approveChange, changes, safety),
       ...readFileSettings((key, fallback) => this.config.get(key, fallback)),

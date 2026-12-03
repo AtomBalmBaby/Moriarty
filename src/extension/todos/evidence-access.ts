@@ -271,6 +271,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     result.streams = [...snapshot.streams.values()].map((view) => ({ stream: view.stream, coverage: view.state.coverage }))
     result.lineIndex = { lines: snapshot.outcome.lineIndex.lines, bounded: snapshot.outcome.lineIndex.bounded }
     if (await this.labelled(snapshot)) result.historical = true
+    /** Stage 6's preference for this record, reported only when it is held. Absence is the default, so nothing is written as false (Rule 4). */
+    if (await this.favoured(observation.id)) result.favourite = true
     return result
   }
 
@@ -604,6 +606,11 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
       if (checked.validity === "stale") return true
     }
     return false
+  }
+
+  /** Whether this record carries a stored preference. This reports what is stored; it decides no state and grants nothing. */
+  private async favoured(observationId: string): Promise<boolean> {
+    return this.sqlite.read((database) => (rows<{ n: number }>(database, "SELECT COUNT(*) AS n FROM evidence_favourites WHERE project_id = ? AND observation_id = ?", [this.scope.projectId, observationId])[0]?.n ?? 0) === 1)
   }
 
   /** The retrieval itself is an event: arguments and outcome, no copy of the bytes it read. */
