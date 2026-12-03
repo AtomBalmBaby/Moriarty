@@ -477,6 +477,23 @@ export const GIT_TERMINAL_STATES: readonly GitTransactionState[] = ["succeeded",
 export const createGitExecutionService = (options: GitServiceOptions): GitExecutionService => {
   const view = options.view
   const prefixes = new Map<string, Promise<string>>()
+  const configuredGitConfig = new Map<string, Promise<Record<string, string>>>()
+
+  const gitConfigFor = (top: string): Promise<Record<string, string>> => {
+    const existing = configuredGitConfig.get(top)
+    if (existing) return existing
+    const reading = (async () => {
+      if (options.gitConfig !== undefined) return options.gitConfig
+      const name = await runGit(top, ["config", "--get", "user.name"])
+      const email = await runGit(top, ["config", "--get", "user.email"])
+      return {
+        ...(name.ok ? { "user.name": name.stdout.toString("utf8").trim() } : {}),
+        ...(email.ok ? { "user.email": email.stdout.toString("utf8").trim() } : {})
+      }
+    })()
+    configuredGitConfig.set(top, reading)
+    return reading
+  }
 
   const runGit = async (top: string, args: string[], signal?: AbortSignal, childEnv?: Record<string, string>, timeoutMs?: number): Promise<GitRunAnswer> =>
     new Promise<GitRunAnswer>((resolveAnswer) => {
@@ -1529,10 +1546,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return { path: entry.path, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }
     })
     const agentWork = decisions.some((decision) => decision.source === "patch" || !decision.explicit)
+    const gitConfig = await gitConfigFor(repository.top)
     const answer = resolveCommitAttribution({
       config: permission.effective.config,
       origin: permission.effective.origins["identity.email"],
-      ...(options.gitConfig === undefined ? {} : { gitConfig: options.gitConfig }),
+      gitConfig,
       ...(options.hostInstruction === undefined ? {} : { hostInstruction: options.hostInstruction }),
       explicitChoice: explicitlyAuthorized,
       agentWork,

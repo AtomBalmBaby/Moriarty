@@ -305,7 +305,7 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
 
   // §9.3: committing work this session did not make preserves the person the host can name, and never labels
   // Moriarty as author merely because it executed the commit.
-  const author = explicit ? resolution.human : (resolution.human ?? normal)
+  const author = resolution.human ?? normal
   if (author === undefined)
     return {
       state: "refused",
