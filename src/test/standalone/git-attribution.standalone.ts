@@ -18,6 +18,7 @@ import { coAuthorTrailers, CommitScopeReading, resolveCommitAttribution } from "
 import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
 import { createGitExecutionService, GitStagingCall } from "../../extension/git/service"
 import { createGitTransactionStore } from "../../extension/git/transaction"
+import { TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { OperationAuthorization } from "../../extension/tools/operation-authorization"
 import { WorkspaceView } from "../../extension/tools/view"
 
@@ -34,7 +35,7 @@ const git = (cwd: string, args: string[]): string => execFileSync("git", args, {
 const rowOf = (
   scope: CommitScopeReading[],
   agentWork: boolean,
-  options: { tagging?: boolean; email?: string; human?: { name: string; email: string }; gitConfig?: Record<string, string>; hostInstruction?: { name?: string; email?: string }; environment?: Record<string, string | undefined> } = {}
+  options: { tagging?: boolean; email?: string; human?: { name: string; email: string }; gitConfig?: Record<string, string>; hostInstruction?: { name?: string; email?: string }; explicitChoice?: boolean; environment?: Record<string, string | undefined> } = {}
 ): { state: string; attribution?: { author: unknown; committer: unknown; coAuthors: unknown[] }; refusal?: { code: string } } => {
   const config: GitProjectConfig = {
     ...DEFAULT_GIT_PROJECT_CONFIG,
@@ -51,6 +52,7 @@ const rowOf = (
     environment: options.environment ?? {},
     agentWork,
     scope,
+    explicitChoice: options.explicitChoice,
     ...(options.gitConfig === undefined ? {} : { gitConfig: options.gitConfig }),
     ...(options.hostInstruction === undefined ? {} : { hostInstruction: options.hostInstruction })
   })
@@ -85,6 +87,22 @@ test("a commit is refused when the author of existing work cannot be proven", ()
   const answer = rowOf([{ path: "src/a.ts", ownership: "unknown", confidence: "known" }], false, { email: MORIARTY.email })
   assert.equal(answer.state, "refused")
   assert.equal(answer.refusal?.code, "git_authorship_not_proven")
+})
+
+test("explicit commit scope uses the configured Git identity for unproven work", () => {
+  const answer = rowOf(
+    [{ path: "src/a.ts", ownership: "unknown", confidence: "known" }],
+    false,
+    {
+      email: MORIARTY.email,
+      explicitChoice: true,
+      gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" }
+    }
+  )
+  assert.equal(answer.state, "resolved", JSON.stringify(answer.refusal))
+  assert.deepEqual(answer.attribution?.author, { name: "Zoe Config", email: "zoe@example.com" })
+  assert.deepEqual(answer.attribution?.committer, MORIARTY)
+  assert.deepEqual(answer.attribution?.coAuthors, [])
 })
 
 test("tagging off names Moriarty nowhere and signs the commit with the normal configured identity", () => {
@@ -152,6 +170,120 @@ test("a commit in a scratch repository carries the identities the matrix decided
   assert.ok(!("code" in committed), JSON.stringify(committed))
   assert.equal(git(repo, ["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(), "Moriarty <moriarty@example.org>|Moriarty <moriarty@example.org>")
   assert.equal(git(repo, ["log", "-1", "--format=%B"]).trim(), "the agent's own change\n\nCo-authored-by: Ada Human <ada@example.com>")
+  fs.rmSync(base, { recursive: true, force: true })
+})
+
+test("explicit commit scope commits unproven changes with the repository's configured identity", async () => {
+  const base = scratch("git-explicit-configured-identity-")
+  const home = path.join(base, "home")
+  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+    git: {
+      workflow: { mode: "local-commits", plainCommit: "commit-only" },
+      identity: { email: MORIARTY.email }
+    }
+  }))
+  const repo = path.join(base, "repo")
+  fs.mkdirSync(repo)
+  git(repo, ["init", "-q"])
+  git(repo, ["config", "user.name", "Zoe Config"])
+  git(repo, ["config", "user.email", "zoe@example.com"])
+  fs.writeFileSync(path.join(repo, "base.ts"), "clean\n")
+  git(repo, ["add", "."])
+  git(repo, ["commit", "-qm", "clean baseline"])
+
+  const source = createGitConfigSource(home)
+  const baselines = createGitBaselineStore(source, { hostKey: HOST })
+  const capture = await baselines.capture(CONVERSATION, repo)
+  assert.ok(!("code" in capture), JSON.stringify(capture))
+  const ownership = createGitOwnershipStore(baselines)
+  fs.writeFileSync(path.join(repo, "a.ts"), "change from an explicitly authorized command\n")
+
+  const service = createGitExecutionService({
+    view: new WorkspaceView(repo),
+    configSource: source,
+    baselines,
+    ownership,
+    transactions: createGitTransactionStore("project-explicit-configured"),
+    conversationId: CONVERSATION,
+    hostKey: HOST
+  })
+  const prepared = await service.prepareCommit(
+    { paths: ["a.ts"], message: "commit explicitly authorized scope", explicitChoice: true },
+    OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths: ["a.ts"] }]),
+    { invocationId: "inv-explicit-configured" }
+  )
+  assert.ok(!("code" in prepared), JSON.stringify(prepared))
+  const committed = await service.commit(
+    prepared.operationId,
+    OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]),
+    { invocationId: "inv-explicit-configured-commit" }
+  )
+  assert.ok(!("code" in committed), JSON.stringify(committed))
+  assert.equal(git(repo, ["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(), "Zoe Config <zoe@example.com>|Moriarty <moriarty@example.org>")
+  fs.rmSync(base, { recursive: true, force: true })
+})
+
+test("prepare_commit does not reference an observation that has not been recorded yet", async () => {
+  const base = scratch("git-observation-lifecycle-")
+  const home = path.join(base, "home")
+  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+    git: {
+      workflow: { mode: "local-commits", plainCommit: "commit-only" },
+      identity: { email: MORIARTY.email }
+    }
+  }))
+  const repo = path.join(base, "repo")
+  fs.mkdirSync(repo)
+  git(repo, ["init", "-q"])
+  git(repo, ["config", "user.name", "Zoe Config"])
+  git(repo, ["config", "user.email", "zoe@example.com"])
+  fs.writeFileSync(path.join(repo, "base.ts"), "baseline\n")
+  git(repo, ["add", "."])
+  git(repo, ["commit", "-qm", "baseline"])
+
+  const paths = Array.from({ length: 14 }, (_, index) => `file-${index}.ts`)
+  for (const relative of paths) fs.writeFileSync(path.join(repo, relative), `change ${relative}\n`)
+
+  const source = createGitConfigSource(home)
+  const baselines = createGitBaselineStore(source, { hostKey: HOST })
+  const capture = await baselines.capture(CONVERSATION, repo)
+  assert.ok(!("code" in capture), JSON.stringify(capture))
+  const ownership = createGitOwnershipStore(baselines)
+  const transactions = createGitTransactionStore("project-observation-lifecycle")
+  const todoDb = path.join(base, ".twinny", "project.sqlite")
+  fs.mkdirSync(path.dirname(todoDb), { recursive: true })
+  const todoRepository = new TodoRepository(todoDb)
+  const todoScope = {
+    projectFingerprint: workspaceProjectFingerprint([repo]),
+    conversationId: CONVERSATION,
+    writer: CONVERSATION
+  }
+  await todoRepository.initialize()
+  await todoRepository.getList(todoScope)
+  const durable = todoRepository.gitStore(todoScope)
+  const service = createGitExecutionService({
+    view: new WorkspaceView(repo),
+    configSource: source,
+    baselines,
+    ownership,
+    transactions,
+    durable,
+    conversationId: CONVERSATION,
+    hostKey: HOST,
+    observations: () => "2f02129e-4db1-45d6-a19e-46c800298f6d",
+    policy: { approved: true, explicitChoice: true }
+  })
+
+  const prepared = await service.prepareCommit(
+    { paths, message: "commit 14 explicitly authorized files", explicitChoice: true },
+    OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths }]),
+    { invocationId: "inv-observation-lifecycle" }
+  )
+  assert.ok(!("code" in prepared), JSON.stringify(prepared))
+  assert.equal(prepared.entries?.length, 14)
+  todoRepository.close()
   fs.rmSync(base, { recursive: true, force: true })
 })
 

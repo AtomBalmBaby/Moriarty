@@ -38,10 +38,10 @@ import type { EditOperationRecord, GitDurableBackend, GitTaskRestrictions, Retai
 import { isWithin } from "../tools/access-grants"
 import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
+import { fingerprintContent } from "../tools/fingerprint"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
 import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
-import { fingerprintContent } from "../tools/fingerprint"
 
 import { resolveGitCredentials } from "./auth"
 import { ABSENT_INDEX_DIGEST, contentDigest, GitBaselineStore, GitChangeStatus, GitRefusal, parsePorcelain, refuse, STATUS_OF_CODE } from "./baseline"
@@ -477,6 +477,23 @@ export const GIT_TERMINAL_STATES: readonly GitTransactionState[] = ["succeeded",
 export const createGitExecutionService = (options: GitServiceOptions): GitExecutionService => {
   const view = options.view
   const prefixes = new Map<string, Promise<string>>()
+  const configuredGitConfig = new Map<string, Promise<Record<string, string>>>()
+
+  const gitConfigFor = (top: string): Promise<Record<string, string>> => {
+    const existing = configuredGitConfig.get(top)
+    if (existing) return existing
+    const reading = (async () => {
+      if (options.gitConfig !== undefined) return options.gitConfig
+      const name = await runGit(top, ["config", "--get", "user.name"])
+      const email = await runGit(top, ["config", "--get", "user.email"])
+      return {
+        ...(name.ok ? { "user.name": name.stdout.toString("utf8").trim() } : {}),
+        ...(email.ok ? { "user.email": email.stdout.toString("utf8").trim() } : {})
+      }
+    })()
+    configuredGitConfig.set(top, reading)
+    return reading
+  }
 
   const runGit = async (top: string, args: string[], signal?: AbortSignal, childEnv?: Record<string, string>, timeoutMs?: number): Promise<GitRunAnswer> =>
     new Promise<GitRunAnswer>((resolveAnswer) => {
@@ -798,10 +815,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     ? { commitSha: record.commitSha ?? null, parents: record.headBefore === null ? [] : [record.headBefore], tree: record.alternateTree, files: record.entries.map((entry) => ({ path: entry.path, ...(entry.digest === undefined ? {} : { digest: entry.digest }) })), message: record.message }
     : { commitSha: record.commitSha, destination: `${record.remote}/${record.branch}`, setUpstream: record.setUpstream, force: record.force, expectedRemoteSha: record.expectedRemoteSha, actualRemoteSha: record.actualRemoteSha ?? null }
 
-  /** The observation the host recorded for this call, when it has one. Nothing here invents an id. */
-  const recordedObservationId = (record: GitOperationRecord): string | undefined =>
-    options.observations === undefined || options.conversationId === undefined ? undefined : options.observations({ name: "git", args: { operation: record.kind, operationId: record.id } })
-
   /** Stage 6 keeps this conversation's session row: what the baseline read, recorded once and kept as it was. */
   const persistSession = async (): Promise<string | undefined> => {
     const durable = options.durable
@@ -829,7 +842,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (durable === undefined) return undefined
     const sessionId = await persistSession()
     if (sessionId === undefined) return undefined
-    const observationId = recordedObservationId(record)
     return durable.recordOperation({
       id: record.id,
       sessionId,
@@ -843,8 +855,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       state: record.state,
       repositoryTop: record.repositoryTop,
       request: { ...request, ...(record.invocationId === "" ? {} : { callInvocationId: record.invocationId }) },
-      result: resultOfRecord(record),
-      ...(observationId === undefined ? {} : { observationId })
+      result: resultOfRecord(record)
     })
   }
 
@@ -865,6 +876,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const persistOwnership = async (record: GitOperationRecord): Promise<void> => {
     const durable = options.durable
     if (durable === undefined || record.kind !== "commit") return
+    const sessionId = await persistSession()
+    if (sessionId === undefined) return
     const reading = options.conversationId === undefined ? undefined : options.ownership?.for(options.conversationId)
     if (reading === undefined || "code" in reading) return
     for (const entry of record.entries) {
@@ -872,7 +885,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       if (fact === undefined) continue
       await durable.recordOwnership({
         id: `${record.id}:${entry.path}`,
-        sessionId: reading.sessionId,
+        sessionId,
         operationId: record.id,
         path: entry.path,
         ownership: fact.ownership,
@@ -1338,7 +1351,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
             path: relative,
             kind: "patch",
             source: "patch",
-            basis: `explicitly selected patch; ownership was not used to override the user's exact commit scope`,
+            basis: "explicitly selected patch; ownership was not used to override the user's exact commit scope",
             explicit: true
           })
           continue
@@ -1529,10 +1542,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return { path: entry.path, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }
     })
     const agentWork = decisions.some((decision) => decision.source === "patch" || !decision.explicit)
+    const gitConfig = await gitConfigFor(repository.top)
     const answer = resolveCommitAttribution({
       config: permission.effective.config,
       origin: permission.effective.origins["identity.email"],
-      ...(options.gitConfig === undefined ? {} : { gitConfig: options.gitConfig }),
+      gitConfig,
       ...(options.hostInstruction === undefined ? {} : { hostInstruction: options.hostInstruction }),
       explicitChoice: explicitlyAuthorized,
       agentWork,

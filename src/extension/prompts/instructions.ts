@@ -10,6 +10,8 @@ import {
 import { logger } from "../../common/logger"
 import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
 
+export { AGENT_RUNTIME_IDENTITY, composeChatBaseInstructions } from "../../common/prompt-instructions"
+
 export type InstructionRoute = "chat" | "intent"
 export type InstructionMode = "default" | "custom" | "none"
 
@@ -33,9 +35,6 @@ const warnedFallbacks = new Set<string>()
 
 const isMode = (value: unknown): value is InstructionMode =>
   value === "default" || value === "custom" || value === "none"
-
-export const composeChatBaseInstructions = (team: string | undefined, base: string): string =>
-  [team?.trim(), base.trim()].filter(Boolean).join("\n\n")
 
 export class PromptInstructionResolver {
   constructor(private readonly _context: ExtensionContext) {}

@@ -84,10 +84,6 @@ export interface CommandEvidenceRecord extends EvidenceExecutionRecord {
   failures: EvidenceFailure[]
   persistenceMode: "per_event" | "settle_at_finalize"
   reason?: string
-  originalCommand?: string
-  effectiveCommand?: string
-  normalization?: "native" | "normalized" | "rejected"
-  normalizationDetails?: readonly string[]
 }
 
 /** What the adapter knows about one execution before the store measures anything. */
@@ -99,10 +95,6 @@ export interface CommandEvidenceInput {
   commandSequence?: number
   scope: ManagedCommandScope
   command: string
-  originalCommand?: string
-  effectiveCommand?: string
-  normalization?: "native" | "normalized" | "rejected"
-  normalizationDetails?: readonly string[]
   cwd: string
   captureMode: CaptureMode
   startedAt?: string
@@ -124,10 +116,6 @@ interface Tracking {
   commandSequence?: number
   scope: ManagedCommandScope
   command: string
-  originalCommand?: string
-  effectiveCommand?: string
-  normalization?: "native" | "normalized" | "rejected"
-  normalizationDetails?: readonly string[]
   cwd: string
   captureMode: CaptureMode
   /** The state this execution is in as far as the adapter has been told; nothing here guesses a terminal state. */
@@ -363,10 +351,6 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
       ...(input.batchId === undefined ? {} : { batchId: input.batchId }),
       ...(input.commandSequence === undefined ? {} : { commandSequence: input.commandSequence }),
       scope: input.scope, command: input.command,
-      ...(input.originalCommand === undefined ? {} : { originalCommand: input.originalCommand }),
-      ...(input.effectiveCommand === undefined ? {} : { effectiveCommand: input.effectiveCommand }),
-      ...(input.normalization === undefined ? {} : { normalization: input.normalization }),
-      ...(input.normalizationDetails === undefined ? {} : { normalizationDetails: input.normalizationDetails }),
       cwd: input.cwd, captureMode: input.captureMode,
       state: "accepted", launched: false, startedAt: input.startedAt ?? this.now(), events: [], seenKeys: new Set(), streams: new Map(),
       inputEvents: [], failures: [], ownershipObservationIds: [], finalized: false
@@ -444,10 +428,6 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
       outcomeId: outcome?.outcomeId ?? "",
       executed: outcome?.executed ?? false,
       status: outcome?.status ?? "refused",
-      ...(tracked.originalCommand === undefined ? {} : { originalCommand: tracked.originalCommand }),
-      ...(tracked.effectiveCommand === undefined ? {} : { effectiveCommand: tracked.effectiveCommand }),
-      ...(tracked.normalization === undefined ? {} : { normalization: tracked.normalization }),
-      ...(tracked.normalizationDetails === undefined ? {} : { normalizationDetails: tracked.normalizationDetails }),
       ...(tracked.exitCode === undefined ? {} : { exitCode: tracked.exitCode }),
       ...(tracked.signal === undefined ? {} : { signal: tracked.signal }),
       ...(tracked.terminationReason === undefined ? {} : { terminationReason: tracked.terminationReason }),

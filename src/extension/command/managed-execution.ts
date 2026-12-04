@@ -15,16 +15,26 @@ import type {
   OutputChunk,
   SessionId} from "../../common/managed-command-contract"
 import type { ExecutionState, TerminationReason } from "../../common/types"
-import type { TransportCompletion } from "./transport-protocol"
 
+import { CommandPolicy } from "./command-policy"
 import { ExecutionRegistry } from "./execution-registry"
 import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manager"
-import { CommandPolicy } from "./command-policy"
+import type { TransportCompletion } from "./transport-protocol"
 
 export class ManagedCommandPolicyRejection extends Error {
   constructor(public readonly outcome: import("./command-policy").PolicyOutcome) {
     super(outcome.reason ?? "The managed command policy rejected this invocation.")
     this.name = "ManagedCommandPolicyRejection"
+  }
+}
+
+export class ManagedSessionBusyError extends Error {
+  constructor(
+    readonly sessionId: SessionId,
+    readonly executionId: ExecutionId
+  ) {
+    super(`Session ${sessionId} already has active execution ${executionId}`)
+    this.name = "ManagedSessionBusyError"
   }
 }
 
@@ -60,13 +70,6 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     })
     const policyOutcome = await policy.evaluate(request)
     if (policyOutcome.disposition === "soft_refuse") throw new ManagedCommandPolicyRejection(policyOutcome)
-    const effectiveRequest: ExecutionRequest = {
-      ...request,
-      command: policyOutcome.effectiveCommand,
-      cwd: policyOutcome.effectiveCwd ?? request.cwd,
-      mode: policyOutcome.effectiveMode
-    }
-    request = effectiveRequest
     const acceptedAt = new Date()
     const session = await this.resolveSession(request)
     if (session.scope.projectId !== request.scope.projectId ||
@@ -93,17 +96,15 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       scope: request.scope,
       command: request.command,
       cwd,
-      originalCommand: policyOutcome.command,
-      effectiveCommand: policyOutcome.effectiveCommand,
-      normalization: policyOutcome.normalization,
-      normalizationDetails: policyOutcome.normalizationDetails,
       state: "accepted",
       captureMode: "pipes",
       capturedComplete: "not_captured",
       capturedBytes: { stdout: 0, stderr: 0, terminal: 0 }
     }
     const sessionBefore = await this.sessions.get(session.sessionId)
-    if (sessionBefore?.activeExecutionId) throw new Error(`Session ${session.sessionId} already has an active execution`)
+    if (sessionBefore?.activeExecutionId) {
+      throw new ManagedSessionBusyError(session.sessionId, sessionBefore.activeExecutionId)
+    }
     this.registry.accept(record)
     this.sessions.update(session.sessionId, { activeExecutionId: executionId, state: "running" })
     this.emitLifecycle(record, "accepted")
@@ -281,6 +282,32 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         throw new Error(`Session ${request.sessionId} is unavailable`)
       }
       return record
+    }
+    if (!request.temporary) {
+      const matching = await this.sessions.list(request.scope)
+      const idle = matching.find(record =>
+        record.state === "idle" &&
+        record.temporary !== true &&
+        record.scope.projectId === request.scope.projectId &&
+        record.scope.conversationId === request.scope.conversationId &&
+        record.scope.ownerId === request.scope.ownerId &&
+        record.scope.securityContextId === request.scope.securityContextId)
+      if (idle) {
+        return idle
+      }
+      const occupied = matching.find(record =>
+        record.state === "running" &&
+        record.temporary !== true &&
+        record.activeExecutionId)
+      if (occupied) {
+        return this.sessions.create({
+          scope: request.scope,
+          cwd: request.cwd,
+          env: request.env,
+          temporary: true,
+          allowExperimentalConcurrency: true
+        })
+      }
     }
     const record = await this.sessions.create({
       scope: request.scope,

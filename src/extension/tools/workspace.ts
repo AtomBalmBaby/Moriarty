@@ -312,7 +312,9 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
             stream: chunk.stream,
             byteOffset: chunk.byteOffset,
             byteLength: chunk.byteLength,
-            text: chunk.text ?? Buffer.from(chunk.bytes).toString("utf8")
+            text: typeof chunk.text === "string"
+              ? chunk.text
+              : Buffer.from(chunk.text ?? chunk.bytes).toString("utf8")
           }))
         })
       }
@@ -1002,7 +1004,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. " +
     "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
     "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
-    "Whole-line/line-block operations: replace needs start_line/end_line or line plus content; delete needs start_line/end_line or line and forbids content. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
+    "Whole-line/line-block operations: replace needs start_line/end_line or start_line alone or line plus content; delete needs start_line/end_line or start_line alone or line and forbids content. When start_line is supplied and end_line is omitted for replace/delete, end_line defaults to start_line. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
     "Surgical replace_text needs line, old_text and content, or match_scope=\"unique\" with old_text/content without line. content is a string. An empty replacement removes old_text. " +
     "Ranges are inclusive. replace_text content is a replacement string, including \"\" to remove the match; line-based replace/insert content is an array of newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
     "A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is allowed only when the task explicitly requests unsaved changes and the existing visible-editor requirements are satisfied; it leaves disk unchanged. background editing avoids taking focus. " +
@@ -1013,7 +1015,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "expected_hash is mandatory and both the target identifier and source-version precondition. " +
     "If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. " +
     "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
-    "For replace/delete, use line alone for a one-line range or use start_line/end_line together; never combine line with either range field. " +
+    "For replace/delete, use line alone for a one-line range, use start_line/end_line together, or use start_line alone to default end_line to start_line; never combine line with either range field. " +
     "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"content\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"content\":\"timeout = 2000\"}. " +
     "Empty content removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. old_text and replacement strings cannot contain newline/CR. " +
     "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
@@ -1045,7 +1047,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
           properties: {
             operation: { type: "string", enum: LINE_EDIT_OPERATIONS, description: "The change to make; this key is required." },
             start_line: { type: "integer", minimum: 1, description: "replace or delete: first line, 1-based." },
-            end_line: { type: "integer", minimum: 1, description: "replace or delete: last line, 1-based, inclusive." },
+            end_line: { type: "integer", minimum: 1, description: "replace or delete: optional last line, 1-based, inclusive. Omit with start_line to edit that one line." },
             line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). Line-specific replace_text: the original-snapshot line to search, 1-based. Omit line for match_scope=\"unique\"." },
             old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace. Line-specific mode requires exactly one occurrence on the named line; unique mode requires exactly one occurrence across the document." },
             content: { oneOf: [{ type: "string", pattern: "^[^\\r\\n]*$" }, { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } }], description: "Preferred replacement text for replace_text (string), or complete lines for replace/insert (array)." },
@@ -1083,7 +1085,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
               } : insertion ? {} : {
                 anyOf: [
                   { required: ["line"] },
-                  { required: ["start_line", "end_line"] }
+                  { required: ["start_line", "end_line"] },
+                  { required: ["start_line"] }
                 ],
                 not: {
                   anyOf: [
@@ -1243,6 +1246,10 @@ export interface CommandOutcome {
     suggestedTool?: string
     suggestedArgs?: Record<string, unknown>
   }
+  busy?: {
+    sessionId: string
+    executionId: string
+  }
   executionId?: string
   sessionId?: string
   cwd?: string
@@ -1259,10 +1266,8 @@ export interface CommandOutcome {
   /** Per-stream byte references, when separate pipes were attached at launch. Never invented after the fact.
    * A merged PTY transcript is one `terminal` stream, not a stdout and a stderr.
    */
-  streams?: { stdout?: string; stderr?: string; terminal?: string }
+  streams?: { stdout?: string | Uint8Array; stderr?: string | Uint8Array; terminal?: string | Uint8Array }
   captureMode?: CaptureMode
-  normalization?: "native" | "normalized"
-  normalizationDetails?: readonly string[]
 }
 
 /** A hit from the embeddings index. Lines are 0-based, inclusive. */
@@ -1281,6 +1286,20 @@ export interface CodeSearch {
 
 const MAX_COMMAND_CHARS = 65536 /*1000 chars, WTF kind of shell command is this? 64 KiB, a reasonable upper limit */
 const MAX_SEARCH_OUTPUT_CHARS = 6000
+
+const readableStreamText = (value: string | Uint8Array | undefined): string | undefined =>
+  value === undefined
+    ? undefined
+    : typeof value === "string"
+      ? value
+      : Buffer.from(value).toString("utf8")
+
+const readableStreamBytes = (value: string | Uint8Array | undefined): Buffer | undefined =>
+  value === undefined
+    ? undefined
+    : typeof value === "string"
+      ? Buffer.from(value, "utf8")
+      : Buffer.from(value)
 
 const runCommand = (sink: CommandSink): Tool => ({
   name: "run_command",
@@ -1313,6 +1332,27 @@ const runCommand = (sink: CommandSink): Tool => ({
         summary: `\`${line}\` skipped`
       }
     }
+    if (outcome.busy) {
+      const recovery = {
+        ok: false,
+        recovery: "session_busy",
+        session_id: outcome.busy.sessionId,
+        active_execution_id: outcome.busy.executionId,
+        operations: {
+          wait: { name: "run_command_wait", arguments: { execution_ids: [outcome.busy.executionId], condition: "one" } },
+          status: { name: "run_command_status", arguments: { execution_id: outcome.busy.executionId } },
+          read_output: { name: "run_command_read_output", arguments: { execution_id: outcome.busy.executionId } },
+          cancel_execution: { name: "run_command_cancel", arguments: { execution_id: outcome.busy.executionId } },
+          cancel_session: { name: "run_command_session", arguments: { action: "cancel", session_id: outcome.busy.sessionId } },
+          independent_execution: { name: "run_command", arguments: { command: line, mode: "background", temporary: true } }
+        }
+      }
+      return {
+        failed: true,
+        output: JSON.stringify(recovery),
+        summary: `session ${outcome.busy.sessionId} is busy`
+      }
+    }
     if (outcome.rejected) {
       const guidance = outcome.rejected.suggestedTool
         ? `suggested_native=${outcome.rejected.suggestedTool} ${JSON.stringify(outcome.rejected.suggestedArgs ?? {})}`
@@ -1341,15 +1381,19 @@ const runCommand = (sink: CommandSink): Tool => ({
     const outcomeWord = outcome.timedOut
       ? outcome.timedOut === "running" ? "still running" : "timed out"
       : outcome.exitCode === undefined ? "done" : `exit ${outcome.exitCode}`
+    const stdoutText = readableStreamText(outcome.streams?.stdout)
+    const stderrText = readableStreamText(outcome.streams?.stderr)
+    const terminalText = readableStreamText(outcome.streams?.terminal)
+    const stdoutBytes = readableStreamBytes(outcome.streams?.stdout)
+    const stderrBytes = readableStreamBytes(outcome.streams?.stderr)
+    const terminalBytes = readableStreamBytes(outcome.streams?.terminal)
     const visibleOutput = outcome.streams
       ? [
-          outcome.streams.stdout === undefined ? undefined : `stdout:\n${outcome.streams.stdout}`,
-          outcome.streams.stderr === undefined ? undefined : `stderr:\n${outcome.streams.stderr}`
+          stdoutText === undefined ? undefined : `stdout:\n${stdoutText}`,
+          stderrText === undefined ? undefined : `stderr:\n${stderrText}`,
+          terminalText === undefined ? undefined : `terminal:\n${terminalText}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
-    const normalizationNotice = outcome.normalization === "normalized"
-      ? `\nnormalization=normalized\nnormalization_details=${outcome.normalizationDetails?.join("; ") ?? ""}`
-      : ""
     return {
       failed: outcome.timedOut === "running"
         ? undefined
@@ -1362,17 +1406,21 @@ const runCommand = (sink: CommandSink): Tool => ({
         exitCode: outcome.exitCode,
         ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
         ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
-        ...(outcome.streams === undefined ? {} : { streams: outcome.streams }),
+        ...(outcome.streams === undefined ? {} : {
+          streams: {
+            ...(stdoutText === undefined ? {} : { stdout: stdoutText }),
+            ...(stderrText === undefined ? {} : { stderr: stderrText }),
+            ...(terminalText === undefined ? {} : { terminal: terminalText })
+          }
+        }),
         ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }),
-        ...(outcome.normalization === undefined ? {} : { normalization: outcome.normalization }),
-        ...(outcome.normalizationDetails === undefined ? {} : { normalizationDetails: outcome.normalizationDetails })
       },
       rawStreams: outcome.streams ? {
-        ...(outcome.streams.stdout === undefined ? {} : { stdout: Buffer.from(outcome.streams.stdout) }),
-        ...(outcome.streams.stderr === undefined ? {} : { stderr: Buffer.from(outcome.streams.stderr) }),
-        ...(outcome.streams.terminal === undefined ? {} : { terminal: Buffer.from(outcome.streams.terminal) })
+        ...(stdoutBytes === undefined ? {} : { stdout: stdoutBytes }),
+        ...(stderrBytes === undefined ? {} : { stderr: stderrBytes }),
+        ...(terminalBytes === undefined ? {} : { terminal: terminalBytes })
       } : undefined,
-      output: `$ ${line}\n(${status})${normalizationNotice}${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
+      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }

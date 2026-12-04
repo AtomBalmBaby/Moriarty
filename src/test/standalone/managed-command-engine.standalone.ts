@@ -11,8 +11,8 @@ import type {
   ManagedCommandConfig,
   ManagedCommandScope
 } from "../../common/managed-command-contract"
-import { LinuxPersistentShellTransport, type ChildProcessTransport } from "../../extension/command/child-process-transport"
-import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+import { type ChildProcessTransport,LinuxPersistentShellTransport } from "../../extension/command/child-process-transport"
+import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension/command/managed-execution"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
@@ -223,7 +223,7 @@ test("practical Unicode pipeline multiline no-output and stderr workload reuses 
     const first = await engine.start({
       invocationId: "inv-practical-1" as ExecutionRequest["invocationId"],
       scope,
-      command: `printf 'α界\\n'; printf '1\\n2\\n' | tr '1' 'A'; printf 'tail-no-newline' >&2`,
+      command: "printf 'α界\\n'; printf '1\\n2\\n' | tr '1' 'A'; printf 'tail-no-newline' >&2",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
@@ -434,7 +434,7 @@ test("explicit foreground cancellation reaches READY boundary and reuses shell s
     const reused = await transport.dispatch({
       executionId: "execution-foreground-reused" as never,
       sessionId: "session-foreground-cancel" as never,
-      command: `printf '%s|%s|%s' "$PWD" "$MI_FOREGROUND_KEEP" reused`,
+      command: "printf '%s|%s|%s' \"$PWD\" \"$MI_FOREGROUND_KEEP\" reused",
       cwd,
       stdoutFile: path.join(cwd, "foreground-reuse.out"),
       stderrFile: path.join(cwd, "foreground-reuse.err"),
@@ -462,7 +462,7 @@ test("foreground descendant ignoring SIGTERM is identity-verified terminated", a
     const original = transport.dispatch({
       executionId: "execution-ignore-term-foreground" as never,
       sessionId: "session-ignore-term-foreground" as never,
-      command: `python3 -c 'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print("ignore-start "+str(os.getpid()),flush=True); time.sleep(30)'`,
+      command: "python3 -c 'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(\"ignore-start \"+str(os.getpid()),flush=True); time.sleep(30)'",
       cwd,
       stdoutFile: path.join(cwd, "ignore.out"),
       stderrFile: path.join(cwd, "ignore.err"),
@@ -513,7 +513,7 @@ test("background descendant ignoring SIGTERM is identity-verified by close", asy
     void transport.dispatch({
       executionId: "execution-ignore-term-background" as never,
       sessionId: "session-ignore-term-background" as never,
-      command: `python3 -c 'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print("background-ignore-start "+str(os.getpid()),flush=True); time.sleep(30)' &`,
+      command: "python3 -c 'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(\"background-ignore-start \"+str(os.getpid()),flush=True); time.sleep(30)' &",
       cwd,
       stdoutFile: path.join(cwd, "background-ignore.out"),
       stderrFile: path.join(cwd, "background-ignore.err"),
@@ -641,7 +641,7 @@ test("foreground timeout reaches READY boundary and reuses shell cwd export stat
       invocationId: "inv-foreground-timeout-reuse" as ExecutionRequest["invocationId"],
       scope,
       sessionId: timed.sessionId,
-      command: `printf '%s|%s|%s' "$PWD" "$MI_TIMEOUT_KEEP" reused`,
+      command: "printf '%s|%s|%s' \"$PWD\" \"$MI_TIMEOUT_KEEP\" reused",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
@@ -1387,6 +1387,57 @@ test("cancelSession cannot overwrite failed session state", async () => {
     assert.equal(session?.state, "failed")
     assert.equal(session?.activeExecutionId, undefined)
   } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("an occupied implicit session yields an independent temporary session instead of refusing", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-default-recovery-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const busy = await engine.start({
+      invocationId: "inv-occupied" as ExecutionRequest["invocationId"], scope,
+      command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
+      executionTimeoutMs: 3000, authorization
+    })
+    const independent = await engine.start({
+      invocationId: "inv-independent" as ExecutionRequest["invocationId"], scope,
+      command: "printf independent", mode: "foreground", toolCallWaitMs: 1000,
+      executionTimeoutMs: 3000, authorization
+    })
+    assert.notEqual(independent.sessionId, busy.sessionId)
+    assert.equal((await engine.status(independent.executionId)).state, "exited")
+    await engine.cancel(busy.executionId)
+  } finally {
+    for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("an explicit occupied session reports structured identity through ManagedSessionBusyError", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-explicit-busy-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const busy = await engine.start({
+      invocationId: "inv-explicit-busy" as ExecutionRequest["invocationId"], scope,
+      command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
+      executionTimeoutMs: 3000, authorization
+    })
+    await assert.rejects(
+      () => engine.start({
+        invocationId: "inv-explicit-retry" as ExecutionRequest["invocationId"], scope,
+        sessionId: busy.sessionId, command: "printf duplicate",
+        mode: "foreground", toolCallWaitMs: 1000, executionTimeoutMs: 3000, authorization
+      }),
+      (error: unknown) => error instanceof ManagedSessionBusyError &&
+        error.sessionId === busy.sessionId &&
+        error.executionId === busy.executionId
+    )
+    await engine.cancel(busy.executionId)
+  } finally {
+    for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

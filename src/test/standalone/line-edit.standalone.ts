@@ -186,6 +186,18 @@ for (const [name, before, edits, after] of cases) test(name, async () => {
   assert.deepEqual(JSON.parse(result.output), { ok: true, path: "panel.tsx", content_hash: await contentHash(after), hash_algorithm: "xxh64", persisted: true, message: "applied" })
 })
 
+test("mixed explicit and implicit single-line ranges apply in one transaction", async () => {
+  const f = fixture("one\ntwo\nthree\nfour\n")
+  const result = await f.edit([
+    { operation: "replace", start_line: 1, end_line: 2, content: ["ONE"] },
+    { operation: "replace", start_line: 4, content: ["FOUR", "FIVE"] },
+    { operation: "delete", start_line: 3 }
+  ])
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "ONE\nFOUR\nFIVE\n")
+  assert.equal(f.transactions(), 1)
+})
+
 const rejected: [string, unknown, string][] = [
   ["overlapping ranges", [{ operation: "replace", start_line: 1, end_line: 2, content: ["x"] }, { operation: "delete", start_line: 2, end_line: 3 }], "overlapping_edits"],
   ["duplicate insertion boundary", [{ operation: "insert_after", line: 1, content: ["x"] }, { operation: "insert_before", line: 2, content: ["y"] }], "overlapping_edits"],
