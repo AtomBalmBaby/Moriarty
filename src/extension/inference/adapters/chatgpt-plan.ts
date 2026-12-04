@@ -2,7 +2,7 @@ import { logger } from "../../../common/logger"
 import { TwinnyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
-import { createInferenceTrace, startInferenceAttempt } from "../trace"
+import { createInferenceTrace, inferenceEvent, startInferenceAttempt } from "../trace"
 import {
   ChatChunk,
   ChatFinishReason,
@@ -49,6 +49,24 @@ export const setChatGPTPlanAccessFactory = (
 export interface ChatGPTPlanEndpoints {
   models?: string
   responses?: string
+}
+
+const SENSITIVE_MODEL_METADATA_KEY =
+  /^(authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|account|account[-_]?id|account[-_]?identifier|organization|organization[-_]?id|organization[-_]?identifier|user|user[-_]?id|user[-_]?identifier|subject|email|email[-_]?address)$/i
+
+export const redactChatGPTPlanModelMetadata = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map((entry) => redactChatGPTPlanModelMetadata(entry))
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+        key,
+        SENSITIVE_MODEL_METADATA_KEY.test(key)
+          ? "[REDACTED]"
+          : redactChatGPTPlanModelMetadata(entry)
+      ])
+    )
+  }
+  return value
 }
 
 const defaultAccess = (): ChatGPTPlanAccess => {
@@ -155,13 +173,42 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
       signal: options?.signal
     })
     if (!response.ok) throw await responseError(response)
-    const payload = (await response.json()) as {
+    const raw = await response.text()
+    let payload: {
       models?: Array<{
         slug?: string
         display_name?: string
         visibility?: string
+        [key: string]: unknown
       }>
     }
+    try {
+      payload = JSON.parse(raw) as typeof payload
+    } catch (error) {
+      logger.trace(
+        `[Inference] ${JSON.stringify({
+          timestamp: new Date().toISOString(),
+          event: "chatgpt_plan.models.response",
+          status: response.status,
+          payloadType: "invalid-json",
+          payload: "[REDACTED]"
+        })}`
+      )
+      throw error
+    }
+    const safePayload = redactChatGPTPlanModelMetadata(payload)
+    inferenceEvent("chatgpt_plan.models.response", {
+      provider: this._config.provider,
+      status: response.status,
+      payload: safePayload
+    })
+    diagnosticEvent("transport", "chatgpt_plan.models.response", {
+      provider: this._config.provider,
+      model: this._config.modelName
+    }, {
+      status: response.status,
+      payload: safePayload
+    })
     return (payload.models || [])
       .filter((model) => model.visibility === "list" && !!model.slug)
       .map((model) => ({

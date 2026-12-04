@@ -11,7 +11,8 @@ import {
   readText
 } from "../../extension/inference"
 import {
-  ChatGPTPlanInferenceProvider
+  ChatGPTPlanInferenceProvider,
+  redactChatGPTPlanModelMetadata
 } from "../../extension/inference/adapters/chatgpt-plan"
 
 interface Received {
@@ -181,6 +182,43 @@ test("ChatGPT Plan lists visible models and streams a structured completion", as
   } finally {
     fake.close()
   }
+})
+
+test("ChatGPT Plan model diagnostics retain metadata and redact credentials and account identifiers", () => {
+  const response = {
+    models: [{
+      slug: "gpt-6-luna",
+      display_name: "GPT-6 Luna",
+      visibility: "list",
+      context_window: 1050000,
+      max_output_tokens: 128000,
+      nested: {
+        account_id: "acct-secret",
+        access_token: "secret",
+        refresh_token: "secret",
+        cookie: "session=secret",
+        metadata: { retained: true }
+      }
+    }],
+    request_id: "req-safe"
+  }
+  assert.deepStrictEqual(redactChatGPTPlanModelMetadata(response), {
+    models: [{
+      slug: "gpt-6-luna",
+      display_name: "GPT-6 Luna",
+      visibility: "list",
+      context_window: 1050000,
+      max_output_tokens: 128000,
+      nested: {
+        account_id: "[REDACTED]",
+        access_token: "[REDACTED]",
+        refresh_token: "[REDACTED]",
+        cookie: "[REDACTED]",
+        metadata: { retained: true }
+      }
+    }],
+    request_id: "req-safe"
+  })
 })
 
 test("ChatGPT Plan streams chat through the account Responses route", async () => {
