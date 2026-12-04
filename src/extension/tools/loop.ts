@@ -244,6 +244,8 @@ export interface ToolStep {
   observationId?: string
   /** The tool refused or the call went wrong (a bad path, a failing command). */
   failed?: boolean
+  /** Reusable presentation severity for completed results. */
+  severity?: ToolResult["severity"]
   /** Characters of conversation sent for the request that asked for this call. */
   promptChars: number
 }
@@ -1597,6 +1599,7 @@ class ToolLoop {
           integrity: result.integrity,
           observationId: result.observationId,
           failed: result.failed,
+          severity: result.severity,
           promptChars
         })
         if (this._options.stepLines !== false) {

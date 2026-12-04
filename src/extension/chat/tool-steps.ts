@@ -159,6 +159,7 @@ export class ToolSteps {
       output,
       integrity: step.integrity,
       observationId: step.observationId,
+      severity: step.severity,
       outputOmitted: outputOmitted || undefined,
       status,
       endedAtMs: Date.now(),

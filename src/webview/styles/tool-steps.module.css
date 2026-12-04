@@ -152,6 +152,14 @@
   color: var(--vscode-errorForeground);
 }
 
+.error .glyph {
+  color: var(--vscode-errorForeground);
+}
+
+.warning .glyph {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
 .stopped .glyph {
   color: var(--tw-fg-faint);
 }

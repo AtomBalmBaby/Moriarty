@@ -272,6 +272,7 @@ test("an external run-command-style modification is preserved by stale-hash reje
   f.change("external modification\nunrelated\n")
   const result = await f.edit([{ operation: "replace", line: 1, content: ["native replacement"] }], stale)
   assert.equal(result.failed, true)
+  assert.equal(result.severity, "error")
   assert.equal(JSON.parse(result.output).error.code, "stale_hash")
   assert.equal(f.text(), "external modification\nunrelated\n")
   assert.equal(f.transactions(), 0)
@@ -561,6 +562,45 @@ test("the logged type-keyed request is rejected through native dispatch, naming 
   assert.match(error.message, /type/)
   assert.equal(f.text(), "a\nb\n")
   assert.equal(f.transactions(), 0)
+})
+
+test("saved partial edit verification is a warning without becoming failed or losing details", async () => {
+  const f = fixture("top\nold-a\nold-b\nbottom\n")
+  f.sink.editLines = async (_file, _request) => {
+    const finalText = "top\nnew-a\nexternal\nbottom\n"
+    return {
+      ok: true,
+      message: "Saved, but only some requested changes were verified.",
+      contentHash: await contentHash(finalText),
+      contentSource: "disk",
+      persisted: true,
+      postSave: "partially_applied",
+      requestedEdits: "partial",
+      previousHash: await contentHash(f.text()),
+      intendedHash: await contentHash("top\nnew-a\nnew-b\nbottom\n"),
+      sourceVersion: "changed",
+      previousSourceVersion: "superseded",
+      refreshedRanges: [{ startLine: 2, endLine: 3 }],
+      totalLines: 4,
+      finalText
+    }
+  }
+  const result = await f.edit([
+    { operation: "replace", start_line: 2, end_line: 3, content: ["new-a", "new-b"] }
+  ])
+  assert.equal(result.failed, undefined)
+  assert.equal(result.severity, "warning")
+  assert.match(result.summary, /^edit_lines warning/)
+  const output = JSON.parse(result.output)
+  assert.equal(output.ok, true)
+  assert.equal(output.save, "completed")
+  assert.equal(output.post_save, "partially_applied")
+  assert.equal(output.requested_edits, "partial")
+  assert.equal(output.persisted, true)
+  assert.ok(output.content_hash)
+  assert.ok(output.next_expected_hash)
+  assert.deepEqual(output.refreshed_ranges, [{ path: "panel.tsx", start_line: 2, end_line: 3 }])
+  assert.match(output.message, /only some requested changes were verified/)
 })
 
 test("native success carries a final hash and refreshed final-source ranges after transformation", async () => {

@@ -10,7 +10,7 @@
  * model's context fills after a couple of whole files.
  */
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
-import type { CaptureMode, ToolResultIntegrity } from "../../common/types"
+import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
 import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
@@ -62,6 +62,8 @@ export interface ToolResult {
   rawIntegrity?: ToolResultIntegrity
   /** The tool refused or went wrong; the output says why. */
   failed?: boolean
+  /** Presentation severity, separate from failed and execution lifecycle. */
+  severity?: ToolResultSeverity
   /**
    * The model should answer now without another tool: an edit is waiting
    * for review, and the open file shows both sides of it until then.
@@ -950,7 +952,8 @@ const lineEditErrorResult = (error: LineEditFailure): ToolResult => ({
     ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {})
   }),
   summary: `edit_lines failed · ${error.message}`,
-  failed: true
+  failed: true,
+  severity: "error"
 })
 
 const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outcome: EditOutcome): ToolResult => {
@@ -992,7 +995,7 @@ const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outco
     ...(outcome.previousSourceVersion ? { previous_source_version: outcome.previousSourceVersion } : {})
   }
   const rawOutput = JSON.stringify(output)
-  return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, rawOutput }
+  return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, severity: "error", rawOutput }
 }
 
 const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]>, resolve: (args: ToolArguments, context?: ToolContext) => Promise<ResolvedTarget>): Tool => ({
@@ -1135,6 +1138,16 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         outcome.postSave === "unresolved"
         ? outcome.refreshedRanges ?? []
         : []
+      const verificationIncomplete =
+        outcome.persisted === true &&
+        (
+          outcome.requestedEdits === "partial" ||
+          outcome.requestedEdits === "conflicted" ||
+          outcome.requestedEdits === "unresolved" ||
+          outcome.postSave === "partially_applied" ||
+          outcome.postSave === "conflicted" ||
+          outcome.postSave === "unresolved"
+        )
       const output: Record<string, unknown> = {
         ok: true,
         path: rel,
@@ -1168,13 +1181,17 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       const rawOutput = JSON.stringify(output)
       return {
         output: rawOutput,
-        summary: `edited \`${rel}\` by lines${errorsNote(outcome)}`,
+        summary: verificationIncomplete
+          ? `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`
+          : `edited \`${rel}\` by lines${errorsNote(outcome)}`,
+        severity: verificationIncomplete ? "warning" : "success",
         rawOutput
       }
     }
     return {
       output: JSON.stringify({ ok: true, path: view.relative(absolute), content_hash: outcome.contentHash, hash_algorithm: outcome.contentHash.split(":")[0], content_source: outcome.contentSource, persisted: outcome.persisted ?? false, index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined, message: outcome.message + indexRefreshNote(outcome) }),
-      summary: `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`
+      summary: `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
+      severity: "success"
     }
   }
 })

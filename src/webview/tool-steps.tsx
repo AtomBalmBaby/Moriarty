@@ -76,7 +76,7 @@ const Step = ({ step }: { step: ToolStepView }) => {
       : ""
   return (
     <li
-      className={cx(styles.step, styles[step.status])}
+      className={cx(styles.step, styles[step.status], step.severity ? styles[step.severity] : undefined)}
       data-action-row="tool"
       data-tool-id={step.id}
       data-tool-status={step.status}
@@ -91,7 +91,16 @@ const Step = ({ step }: { step: ToolStepView }) => {
         >
           <span className={styles.glyph} aria-hidden="true">
             <span
-              className={cx("codicon", waiting && step.approval === "change" ? "codicon-question" : STATUS_ICON[step.status])}
+              className={cx(
+                "codicon",
+                step.severity === "warning"
+                  ? "codicon-warning"
+                  : step.severity === "error"
+                    ? "codicon-error"
+                    : waiting && step.approval === "change"
+                      ? "codicon-question"
+                      : STATUS_ICON[step.status]
+              )}
             />
           </span>
           <span className={styles.summary} title={step.summary}>

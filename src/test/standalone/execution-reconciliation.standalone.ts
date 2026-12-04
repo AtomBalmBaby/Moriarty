@@ -1,6 +1,7 @@
 import assert from "assert"
 import test from "node:test"
 
+import { ToolStepView } from "../../common/types"
 import {
   allIntentTasksComplete,
   classifyUnresolvedPlan,
@@ -11,6 +12,26 @@ import {
 } from "../../extension/chat/execution-reconciliation"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { taskRequiresWorkspaceChanges } from "../../extension/todos/feedback"
+
+test("completed mutation warnings stay done and retain warning presentation severity", () => {
+  let latest: ToolStepView[] = []
+  const steps = new ToolSteps((list) => { latest = list })
+  steps.start({ id: "edit-1", name: "edit_lines", args: { path: "panel.tsx" } })
+  steps.finish({
+    id: "edit-1",
+    index: 0,
+    mode: "native",
+    name: "edit_lines",
+    summary: "edit_lines warning · save completed; requested edits are not fully verified",
+    output: "{\"ok\":true,\"save\":\"completed\",\"requested_edits\":\"partial\"}",
+    severity: "warning",
+    failed: undefined,
+    promptChars: 100
+  })
+  assert.equal(latest[0].status, "done")
+  assert.equal(latest[0].severity, "warning")
+  assert.match(latest[0].summary, /^edit_lines warning/)
+})
 
 test("tool steps are emitted when each call starts, before it finishes, and a review updates in place", () => {
   const sent: string[] = []
