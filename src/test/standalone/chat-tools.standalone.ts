@@ -1278,7 +1278,7 @@ test("the loop reports each call before and after it runs, and can leave step li
   ])
 })
 
-test("hosted providers use native tools when supported; ChatGPT Plan, Perplexity and QVAC use text", () => {
+test("hosted providers use native tools when supported; Perplexity and QVAC use text", () => {
   const modes = Object.fromEntries(
     ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
   )
@@ -1289,7 +1289,7 @@ test("hosted providers use native tools when supported; ChatGPT Plan, Perplexity
     groq: "native",
     openrouter: "native",
     openai: "native",
-    "openai-chatgpt-plan": "text",
+    "openai-chatgpt-plan": "native",
     ollama: "native",
     lmstudio: "native",
     perplexity: "text",

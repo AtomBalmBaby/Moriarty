@@ -208,6 +208,7 @@ const NATIVE_TOOL_KINDS = new Set<string>([
       kind !== OPEN_AI_COMPATIBLE_PROVIDERS.Oobabooga
   ),
   API_PROVIDERS.OpenAI,
+  API_PROVIDERS.ChatGPTPlan,
   // A gateway passes tools on to its backend; one from before it could
   // refuses the field by name, and the loop carries on in text.
   API_PROVIDERS.TwinnyRemote

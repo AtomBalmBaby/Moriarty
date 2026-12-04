@@ -70,7 +70,8 @@ export async function* responsesChat(
             type: "function",
             name: tool.name,
             description: tool.description,
-            parameters: tool.parameters
+            parameters: tool.parameters,
+            strict: false
           }))
         }
       : {}),
@@ -159,6 +160,8 @@ export async function* responsesChat(
             const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
             if (event.item.name) existing.name = event.item.name
             preparing.set(id, existing)
+            if (item.id) preparing.set(item.id, existing)
+            if (item.call_id) preparing.set(item.call_id, existing)
             if (existing.name) yield {
               content: "",
               toolCallPreparations: [{ ...existing, arguments: existing.arguments }]
@@ -182,6 +185,7 @@ export async function* responsesChat(
           break
         case "response.output_item.done":
           if (event.item?.type === "function_call" && event.item.name) {
+            const rawArguments = event.item.arguments ?? ""
             diagnosticEvent("transport", "provider.tool_call.delta", {
               operationId: trace.operationId,
               requestId: trace.requestId,
@@ -189,14 +193,14 @@ export async function* responsesChat(
             }, {
               callId: event.item.call_id,
               name: event.item.name,
-              rawArguments: event.item.arguments ?? ""
+              rawArguments
             })
             const item = event.item as typeof event.item & { id?: string }
             const id = item.call_id || item.id || `call_${calls.length}`
             const call = {
               id,
               name: event.item.name,
-              arguments: event.item.arguments ?? ""
+              arguments: rawArguments
             }
             preparing.set(id, call)
             calls.push(call)
