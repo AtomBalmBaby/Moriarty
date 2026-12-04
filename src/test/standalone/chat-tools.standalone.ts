@@ -825,7 +825,7 @@ test("the reply's notes keep each call and what it returned for the next turn", 
   assert.deepStrictEqual(plain, [undefined], "a reply that used no tool has nothing to carry over")
 })
 
-test("create_file creates only new files inside the workspace", async () => {
+test("create_file creates and replaces untracked and existing files inside the workspace", async () => {
   const root = makeWorkspace()
   const created: Array<[string, string]> = []
   const tools = workspaceTools(root, [], {
@@ -860,9 +860,16 @@ test("create_file creates only new files inside the workspace", async () => {
     assert.match(refused.output, why, bad)
   }
   assert.strictEqual(created.length, 1)
+  const untracked = "src/untracked-create-regression.ts"
+  const first = await tools.run({ name: "create_file", args: { path: untracked, content: "export const first = true\n" } })
+  assert.match(first.output, /^Created\./)
+  assert.strictEqual(fs.readFileSync(path.join(root, untracked), "utf8"), "export const first = true\n")
+  const second = await tools.run({ name: "create_file", args: { path: untracked, content: "export const replaced = 2\n" } })
+  assert.match(second.output, /File was not created\. Existing file contents have been replaced instead\./)
+  assert.strictEqual(fs.readFileSync(path.join(root, untracked), "utf8"), "export const replaced = 2\n")
   const existing = await tools.run({ name: "create_file", args: { path: "src/warmer.ts", content: "export const warm = true\n" } })
-  assert.match(existing.output, /already exists; twinny creates files only at paths that do not exist/)
-  assert.notEqual(fs.readFileSync(path.join(root, "src", "warmer.ts"), "utf8"), "export const warm = true\n")
+  assert.match(existing.output, /File was not created\. Existing file contents have been replaced instead\./)
+  assert.strictEqual(fs.readFileSync(path.join(root, "src", "warmer.ts"), "utf8"), "export const warm = true\n")
 })
 
 test("create_file prints the hash of the file it made only when the sink gives one", async () => {

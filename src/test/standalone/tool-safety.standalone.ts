@@ -428,6 +428,22 @@ test("git cannot be talked into reading outside the workspace or around .gitigno
   assert.doesNotMatch((await run("blame --ignore-rev HEAD src/a.ts")).output, /not allowed in git here/)
 })
 
+test("create_file path resolution allows existing tracked and untracked regular files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-create-existing-"))
+  execFileSync("git", ["init", "-q"], { cwd: root })
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root })
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: root })
+  write(root, "tracked.txt", "tracked\n")
+  execFileSync("git", ["add", "tracked.txt"], { cwd: root })
+  execFileSync("git", ["commit", "-qm", "tracked"], { cwd: root })
+  write(root, "untracked.txt", "untracked\n")
+
+  const view = new WorkspaceView(root)
+  assert.equal(view.resolveNew("tracked.txt"), path.join(root, "tracked.txt"))
+  assert.equal(view.resolveNew("untracked.txt"), path.join(root, "untracked.txt"))
+  assert.throws(() => view.resolveNew(""), /A file path is needed/)
+})
+
 test("a link is judged by where it leads, and protected files in any case", () => {
   const root = monorepo()
   fs.symlinkSync(path.join(root, "packages/api/.env"), path.join(root, "envlink"))
