@@ -17,6 +17,7 @@ import { ChatCompletionMessage, ToolStepView } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
+import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceError, InferenceErrorKind, InferenceOptions, isCancelled, isInferenceError } from "../../extension/inference"
 import { abortable } from "../../extension/inference/stream"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -1990,4 +1991,94 @@ test("a projection decision never runs a tool: a write is not answered from a pr
   assert.deepStrictEqual(ran, ["wait", "wait"], `a call that is not read-only runs both times: ${ran.join(", ")}`)
   const toolMessages = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
   assert.ok(!toolMessages.some((content) => content.includes("not run again")), "nothing was answered from a previous side-effecting call")
+})
+test("fit() trims exactly as it did before when no projector is supplied", async () => {
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body })
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { calls: [read("2", "b.ts")] },
+    { calls: [read("3", "c.ts")] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat(ask("Read all three.")))
+  const results = requests[requests.length - 1].messages.filter((message) => message.role === "tool").map((message) => String(message.content))
+  assert.strictEqual(results.length, 3, "every call keeps its own result message")
+  assert.ok(results.some((content) => content.includes("[The rest was trimmed to save context")), `the oldest result is trimmed as before:\n${results[0]}`)
+  assert.ok(!results.some((content) => content.includes("observation_id")), "and nothing was replaced by a reference the projector did not decide")
+})
+
+test("a projector hook replaces a compacted body inside its own message and keeps every call paired", async () => {
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body })
+  const observations = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333"
+  ]
+  const plan = planContext(4096)
+  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+  const decisions: string[] = []
+  const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => {
+    const bodies = segments.filter((segment) => segment.kind === "evidence_projection")
+    const result = project(segments.map((segment) => {
+      if (segment.kind !== "evidence_projection") return segment
+      const index = bodies.indexOf(segment)
+      return {
+        ...segment,
+        validity: "stale",
+        retrievable: true,
+        observationId: observations[index],
+        observedHash: `xxh64:${index + 1}11111111111111`,
+        toolName: "read_file"
+      }
+    }), settings, { plan, estimator: new TokenEstimator(), overheadChars: 0 })
+    decisions.push(...result.segments.map((segment) => `${segment.id}:${String(segment.decision)}`))
+    return result
+  }
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { calls: [read("2", "b.ts")] },
+    { calls: [read("3", "c.ts")] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings,
+    project: projectWithFacts
+  }).chat(ask("Read all three.")))
+  const request = requests[requests.length - 1]
+  const results = request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))
+  assert.strictEqual(results.length, 3, "the pairing is intact: every call still has its result message")
+  const compacted = results.filter((content) => content.includes("observation_id"))
+  assert.ok(compacted.length >= 1, `the projection compacted at least one body of a multi-call reply: ${decisions.join(", ")}`)
+  assert.ok(compacted.every((content) => content.includes("query_evidence")), "and every reference names only the read-only retrieval call")
+  assert.ok(!compacted.some((content) => content.includes("Run the tool again")), "a compacted body is never answered by running the tool again (Rule 2)")
+  const calls = request.messages.flatMap((message) => (message as { tool_calls?: Array<{ id: string }> }).tool_calls ?? []).map((call) => call.id)
+  assert.deepStrictEqual(calls, ["1", "2", "3"], "the calls themselves are still carried")
+  assert.ok(decisions.some((entry) => entry.endsWith(":reference")), `the hook was consulted: ${decisions.join(", ")}`)
+})
+
+test("no projection decision runs a side-effecting tool again", async () => {
+  const root = workspace({ "a.ts": "const value = 1\n" })
+  const base = workspaceTools(root)
+  const ran: string[] = []
+  const tools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } } as WorkspaceTools
+  const plan = planContext(4096)
+  const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => project(segments.map((segment) => ({
+    ...segment,
+    validity: "stale",
+    retrievable: true,
+    observationId: "44444444-4444-4444-8444-444444444444",
+    toolName: segment.kind === "evidence_projection" ? "read_file" : undefined
+  })), settings, { plan, estimator: new TokenEstimator(), overheadChars: 0 })
+  const scriptedClient = scripted([{ calls: [read("1", "a.ts")] }, "Done."]).client
+  await collect(withTools(scriptedClient, tools, {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings: { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 },
+    project: projectWithFacts
+  }).chat(ask("Read a.ts.")))
+  assert.deepStrictEqual(ran, ["read_file"], "the projection consulted the record it already had and executed nothing extra")
 })

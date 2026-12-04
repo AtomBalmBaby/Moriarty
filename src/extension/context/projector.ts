@@ -1,0 +1,308 @@
+/**
+ * Stage 8 (§4.6): what one provider request carries.
+ *
+ * Pure and deterministic. The projector reads segments, reports decisions and writes nothing: no evidence row,
+ * no rewritten transcript, no change to a stored record (Rule 2). The same segments, settings and token
+ * estimates give the same projection - no clock, no random value, no filesystem, and the caller's array and rows
+ * are not modified.
+ *
+ * Being pruned means a body is replaced by a bounded reference inside its own message, never dropped: a call and
+ * the result it produced stay paired, so a provider that expects one tool message per call still gets it, and no
+ * decision can make a side-effecting tool run again. A reference carries the observation id, the hash as this
+ * record observed it (never a replacement - Rule 3), why the body is not carried, and only retrieval the store
+ * can actually answer (Rule 6). Facts the caller did not give stay unknown and are never read as current,
+ * retained or retrievable (Rule 4).
+ */
+import { prunableOf } from "../todos/protected-intent"
+import type { StaleReason, ValidityClass } from "../todos/source-validity"
+import type { SegmentKind } from "../todos/types"
+import type { ContextPlan, TokenEstimator } from "../tools/budget"
+
+import { validateProjectorSettings } from "./settings"
+
+/** What the projection decided for one segment. `removed` is only for a body not carried in this request. */
+export type SegmentDecision = "kept" | "reference" | "compact_reference" | "removed"
+
+/** Why a segment ended as it did, in the words the projection reports. */
+export type SegmentReason =
+  | "kept_in_order"
+  | "protected_by_rule_0"
+  | "oldest_stale_pruned"
+  | "current_body_pruned"
+  | "favourite_compacted_to_reference"
+  | "not_carried_in_this_request"
+  | "pruning_not_allowed"
+
+/** §4.6's settings as written. `two-tier` is the default; `stale-first` prunes stale bodies regardless of the threshold. */
+export interface ProjectorSettings {
+  enabled: boolean
+  /** Design §8's range, a whole percent in steps of 5. */
+  thresholdPercent: number
+  strategy: "two-tier" | "stale-first"
+  /** How far below the threshold the projection stops, so it is not needed again a step later. */
+  hysteresisPoints: number
+}
+
+/** §4.6's segment as written, plus what the boundary has to hand the projector to decide anything. */
+export interface ProjectedSegment {
+  id: string
+  kind: SegmentKind
+  observationId?: string
+  protected: boolean
+  favourite: boolean
+  ageOrder: number
+  chars: number
+  tokens: number
+  /** A tie-breaker only; it never outranks what a user asked for (Rule 0). */
+  relevance: number
+  // Additive. An absent fact stays unknown, never assumed (Rule 4). `decision` and `reason` are the projection's own report.
+  /** What Stage 4's boundary decided for this record. A user instruction is never stale (Rule 0). */
+  validity?: ValidityClass
+  /** Recorded reason for a source that is no longer current, only when an event gave one. */
+  staleReason?: StaleReason
+  /** The fingerprint as this record observed it: the only hash a reference may carry (Rule 3). */
+  observedHash?: string
+  /** The call this result answers, so a compacted body stays paired with its call. */
+  callId?: string
+  toolName?: string
+  /** Whether the byte store can still answer content for it. Unknown is not read as yes (Rule 6). */
+  retrievable?: boolean
+  storedRange?: { fromLine: number; toLine: number }
+  /** Whether the active plan depends on this fact, so a notice is worth what it costs. */
+  planDependsOnIt?: boolean
+  /** Whether this segment's body is in the request at all; a body not carried can be left out entirely. */
+  carriedInRequest?: boolean
+  decision?: SegmentDecision
+  reason?: SegmentReason
+}
+
+type RetrievedCall = { tool: "query_evidence"; startLine?: number; endLine?: number }
+
+/** The bounded reference a pruned body becomes, sparse as §4.7 requires: no empty field, no placeholder. */
+export interface ProjectionReference {
+  segmentId: string
+  observationId?: string
+  toolName?: string
+  /** Never a replacement hash; the one this record observed (Rule 3). */
+  originalHash?: string
+  reason: SegmentReason
+  staleReason?: StaleReason
+  /** Only what the store can answer. An evicted record advertises nothing. */
+  retrieve?: RetrievedCall
+  /** The text that stands in its own message, bounded so a reference cannot eat the room it freed. */
+  text: string
+}
+
+export interface ProjectorOptions {
+  /** Stage 7's budget: utilization is compared against `plan.limit`, never raw capacity. */
+  plan: ContextPlan
+  /** Reused from `budget.ts` and asked read-only, so the numbers stay estimates. */
+  estimator: TokenEstimator
+  /** Tool definitions and the closing prompt: what the request carries besides segment bodies. */
+  overheadChars: number
+}
+
+/** §4.6 as written; the additions say where each reference came from and what the projection refused to do. */
+export interface ProjectionResult {
+  segments: ProjectedSegment[]
+  removedStale: number
+  removedValid: number
+  compactedFavourites: number
+  tokensBefore: number
+  tokensAfter: number
+  utilizationBefore: number
+  utilizationAfter: number
+  /** The threshold in tokens, inside the planning budget. */
+  threshold: number
+  reason: string
+  pairsPreserved: boolean
+  duplicateExecutionPrevented: boolean
+  /** Where the projection stops, so it is not needed again a step later. */
+  targetTokens: number
+  references: ProjectionReference[]
+  /** What was refused or could not be planned, stated as an actionable error rather than a silent default. */
+  problems: string[]
+}
+
+/** A reference is held to this, so pruning cannot be replaced by a notice larger than the body it freed. */
+export const MAX_REFERENCE_CHARS = 480
+
+const percentOf = (tokens: number, budget: number): number => (budget > 0 ? Math.round((tokens / budget) * 1000) / 10 : 0)
+
+/** A kind that is protected by what it is, or protection the record already holds, keeps a segment out of every tier. */
+const prunableBy = (segment: ProjectedSegment): boolean => prunableOf(segment.kind) && !segment.protected
+
+/** Oldest first within a tier, with the caller's relevance as the tie-breaker (§4.6). */
+const rankInTier = (left: ProjectedSegment, right: ProjectedSegment): number =>
+  left.relevance !== right.relevance ? right.relevance - left.relevance : left.ageOrder - right.ageOrder
+
+const bounded = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value)
+
+/** Only a call the store can answer: the tool is named when content is retrievable, a bounded range only when one was recorded. */
+const retrieveFor = (segment: ProjectedSegment): RetrievedCall | undefined =>
+  segment.retrievable === true
+    ? { tool: "query_evidence", ...(segment.storedRange === undefined ? {} : { startLine: segment.storedRange.fromLine, endLine: segment.storedRange.toLine }) }
+    : undefined
+
+const referenceText = (reference: Omit<ProjectionReference, "text">): string => {
+  const envelope: Record<string, unknown> = {}
+  if (reference.observationId !== undefined) envelope.observation_id = reference.observationId
+  if (reference.toolName !== undefined && reference.toolName !== "") envelope.tool = bounded(reference.toolName, 60)
+  if (reference.originalHash !== undefined) envelope.original_hash = bounded(reference.originalHash, 70)
+  envelope.delivery = "reference"
+  envelope.reason = reference.reason
+  if (reference.staleReason !== undefined) envelope.stale_reason = reference.staleReason
+  if (reference.retrieve !== undefined) {
+    envelope.retrieve = { tool: reference.retrieve.tool, start_line: reference.retrieve.startLine, end_line: reference.retrieve.endLine }
+  }
+  const full = JSON.stringify(envelope)
+  if (full.length <= MAX_REFERENCE_CHARS) return full
+  // Bounded, and honest about being bounded: the id and what happened, with nothing the message cannot carry.
+  return JSON.stringify({
+    ...(reference.observationId === undefined ? {} : { observation_id: reference.observationId }),
+    delivery: "reference",
+    reason: reference.reason,
+    bounded_to: MAX_REFERENCE_CHARS
+  })
+}
+
+/**
+ * The projection for one request.
+ */
+export const project = (
+  segments: ProjectedSegment[],
+  settings: ProjectorSettings,
+  options: ProjectorOptions
+): ProjectionResult => {
+  const problems = validateProjectorSettings(settings)
+  const budget = options.plan.limit
+  const work = segments.map((segment) => ({ ...segment }))
+  const tokensOf = (chars: number): number => options.estimator.tokens(chars)
+  const bodyTokens = (segment: ProjectedSegment): number => segment.tokens > 0 ? segment.tokens : tokensOf(segment.chars)
+  const carriedTokens = (segment: ProjectedSegment): number => segment.carriedInRequest === false ? 0 : bodyTokens(segment)
+
+  const thresholdTokens = problems.length === 0 && budget > 0 ? Math.floor((budget * settings.thresholdPercent) / 100) : 0
+  const targetTokens = problems.length === 0 && budget > 0
+    ? Math.max(0, Math.floor((budget * (settings.thresholdPercent - settings.hysteresisPoints)) / 100))
+    : 0
+
+  const tokensBefore = work.reduce((sum, segment) => sum + carriedTokens(segment), 0) + tokensOf(options.overheadChars)
+  let used = tokensBefore
+  const references: ProjectionReference[] = []
+  let removedStale = 0
+  let removedValid = 0
+  let compactedFavourites = 0
+
+  const decide = (segment: ProjectedSegment, decision: SegmentDecision, reason: SegmentReason): void => {
+    segment.decision = decision
+    segment.reason = reason
+  }
+
+  const prune = (segment: ProjectedSegment, reason: SegmentReason): void => {
+    if (segment.carriedInRequest === false) {
+      decide(segment, "removed", reason)
+      used -= bodyTokens(segment)
+      segment.tokens = 0
+      return
+    }
+    const base: Omit<ProjectionReference, "text"> = {
+      segmentId: segment.id,
+      ...(segment.observationId === undefined ? {} : { observationId: segment.observationId }),
+      ...(segment.toolName === undefined || segment.toolName === "" ? {} : { toolName: bounded(segment.toolName, 60) }),
+      ...(segment.observedHash === undefined ? {} : { originalHash: bounded(segment.observedHash, 70) }),
+      reason,
+      ...(segment.staleReason === undefined ? {} : { staleReason: segment.staleReason }),
+      ...(retrieveFor(segment) === undefined ? {} : { retrieve: retrieveFor(segment) })
+    }
+    const reference: ProjectionReference = { ...base, text: referenceText(base) }
+    references.push(reference)
+    // The body is replaced inside its own message, never dropped, so the call it answers stays paired.
+    decide(segment, segment.retrievable === true ? "reference" : "compact_reference", reason)
+    const cost = tokensOf(reference.text.length)
+    used -= bodyTokens(segment) - cost
+    // What this segment now costs the request is the reference, not the body it was.
+    segment.tokens = cost
+  }
+
+  const crossing = problems.length === 0 && budget > 0 && tokensBefore >= thresholdTokens
+
+  if (problems.length > 0 || !settings.enabled) {
+    for (const segment of work) decide(segment, "kept", prunableBy(segment) ? "pruning_not_allowed" : "protected_by_rule_0")
+  } else {
+    // 0. What the projection can never prune: user instructions, system/tool policy and the pending task state.
+    for (const segment of work) {
+      if (!prunableBy(segment)) decide(segment, "kept", "protected_by_rule_0")
+    }
+    const prunable = work.filter((segment) => prunableBy(segment) && segment.decision === undefined)
+    if (!crossing && settings.strategy !== "stale-first") {
+      // 1. At or under the threshold every body stays in chronological order, each with the class the boundary
+      // gave it, so a stale body is never rendered as current.
+      for (const segment of prunable) decide(segment, "kept", "kept_in_order")
+    } else {
+      // 2. The oldest non-favourite stale bodies first, then the rest of what can be pruned.
+      const staleTier = prunable.filter((segment) => !segment.favourite && segment.validity === "stale").sort(rankInTier)
+      const validTier = prunable.filter((segment) => !segment.favourite && segment.validity !== "stale").sort(rankInTier)
+      for (const segment of staleTier) {
+        if (settings.strategy !== "stale-first" && used <= targetTokens) break
+        prune(segment, "oldest_stale_pruned")
+        removedStale++
+      }
+      for (const segment of validTier) {
+        if (!crossing || used <= targetTokens) break
+        prune(segment, "current_body_pruned")
+        removedValid++
+      }
+      // 3. A preference is retention priority, not immunity: it is compacted only while the hard limit requires it.
+      for (const segment of prunable.filter((segment) => segment.favourite).sort(rankInTier)) {
+        if (!crossing || used <= thresholdTokens) break
+        prune(segment, "favourite_compacted_to_reference")
+        compactedFavourites++
+      }
+      for (const segment of work) if (segment.decision === undefined) decide(segment, "kept", "kept_in_order")
+    }
+    if (used > budget) {
+      problems.push(
+        `what cannot be pruned comes to ${used} tokens against a ${budget}-token planning budget: the request cannot be carried inside it, and no user text was altered to make it fit`
+      )
+    }
+  }
+
+  const tokensAfter = work.reduce((sum, segment) => sum + carriedTokens(segment), 0) + tokensOf(options.overheadChars)
+  const pairsPreserved = work.every(
+    (segment) => segment.callId === undefined || segment.decision === undefined || segment.decision !== "removed"
+  )
+  const duplicateExecutionPrevented = references.every((reference) => reference.retrieve === undefined || reference.retrieve.tool === "query_evidence")
+
+  const counted = removedStale + removedValid + compactedFavourites
+  const reason = problems.length > 0
+    ? problems.join("; ")
+    : !settings.enabled
+      ? `pruning is off; the request comes to ${used} tokens against a ${budget}-token planning budget and nothing was pruned`
+      : counted === 0
+        ? `at or under the ${settings.thresholdPercent}% threshold (${used} tokens against a ${budget}-token planning budget); every body kept in chronological order, each with the class the boundary gave it, so a stale one is never rendered as current`
+        : [
+            `crossed the ${settings.thresholdPercent}% threshold${settings.strategy === "stale-first" ? " with the stale-first strategy, so stale bodies go regardless of the threshold" : ""}`,
+            `${removedStale} oldest non-favourite stale body(-ies) pruned first`,
+            removedValid > 0 ? `then ${removedValid} body(ies) that are not stale` : undefined,
+            compactedFavourites > 0 ? `then ${compactedFavourites} favourite body(ies) compacted to references because the hard limit required it` : undefined,
+            `stopped at the hysteresis target of ${targetTokens} tokens (${percentOf(targetTokens, budget)}% of the planning budget)`
+          ].filter((part) => part !== undefined).join(", ")
+
+  return {
+    segments: work,
+    removedStale,
+    removedValid,
+    compactedFavourites,
+    tokensBefore,
+    tokensAfter,
+    utilizationBefore: percentOf(tokensBefore, budget),
+    utilizationAfter: percentOf(tokensAfter, budget),
+    threshold: thresholdTokens,
+    reason,
+    pairsPreserved,
+    duplicateExecutionPrevented,
+    targetTokens,
+    references,
+    problems
+  }
+}

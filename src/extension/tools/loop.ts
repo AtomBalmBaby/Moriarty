@@ -27,6 +27,7 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "../chat/reasoning-interruption"
+import type { ProjectedSegment, ProjectionResult, ProjectorSettings } from "../context/projector"
 import { diagnosticEvent } from "../diagnostics"
 import {
   ChatChunk,
@@ -45,6 +46,8 @@ import {
 import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
+import { prunableOf } from "../todos/protected-intent"
+import type { SegmentKind } from "../todos/types"
 
 import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
@@ -334,6 +337,14 @@ export interface ToolLoopOptions {
   onBudget?(entry: ResultBudget): void
   /** What one inference request was budgeted with, as counts and tokens; no content. */
   onContext?(entry: ContextDiagnostics): void
+  /**
+   * Stage 8: what one request carries, decided by the pure projector. Without it `fit()` trims exactly as
+   * before; with it a body the projector decided against is replaced by its bounded reference inside its own
+   * message, so every call keeps the result it produced and no decision runs a tool again.
+   */
+  project?(segments: ProjectedSegment[], settings: ProjectorSettings): ProjectionResult
+  /** The settings `project` is called with. The host reads them; nothing here decides them. */
+  projectorSettings?: ProjectorSettings
   /** Wait before re-sending a provider request that failed; tests shorten it. */
   providerRetryDelayMs?: number
   /**
@@ -617,7 +628,7 @@ export interface ResultBudget {
   serialized?: number
   /** What the conversation holds for it once the context was budgeted. */
   budgeted: number
-  reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room"
+  reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room" | "replaced by an evidence reference"
   /** Tokens left under the window's limit when the request was budgeted; negative when over. */
   remainingTokens?: number
   /** Whether the result's text is in the next request, rather than a notice in its place. */
@@ -1623,7 +1634,14 @@ class ToolLoop {
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
-    if (!plan.refused && estimate() > plan.threshold) {
+    const projection = this._options.project && this._options.projectorSettings
+      ? this._options.project(this.projectSegments(), this._options.projectorSettings)
+      : undefined
+    if (projection !== undefined) {
+      const replaced = this.applyProjection(projection, changed)
+      if (replaced) this._options.onTrim?.(replaced, estimate())
+    }
+    if (projection === undefined && !plan.refused && estimate() > plan.threshold) {
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
       let trimmed = 0
       for (const eligible of passes) {
@@ -1713,6 +1731,62 @@ class ToolLoop {
       effectiveOutputTokens: plan.effectiveOutputTokens,
       outputCapped: plan.outputCapped
     })
+  }
+
+  /** The request as §4.6's segments. What the loop cannot know - what the boundary decided for a record and whether the store can still answer content for it - is filled in by the caller that supplies the projector. */
+  private projectSegments(): ProjectedSegment[] {
+    return this._messages.map((message, index) => {
+      const slot = this._results.find((result) => result.message === index)
+      const kind: SegmentKind = slot !== undefined
+        ? "evidence_projection"
+        : message.role === SYSTEM ? "system_policy" : message.role === ASSISTANT ? "assistant_reply" : "user_instruction"
+      const chars = textOf(message.content).length
+      const callId = (message as { tool_call_id?: string }).tool_call_id
+      return {
+        id: slot?.id ?? `turn${index}`,
+        kind,
+        ...(slot?.observationId === undefined ? {} : { observationId: slot.observationId }),
+        protected: !prunableOf(kind),
+        favourite: false,
+        ageOrder: index + 1,
+        chars,
+        tokens: this._estimator.tokens(chars),
+        relevance: 0,
+        ...(callId === undefined ? {} : { callId })
+      }
+    })
+  }
+
+  /** A body the projector decided against is replaced by its bounded reference inside the same message, never dropped, so each call keeps the result it produced. */
+  private applyProjection(projection: ProjectionResult, changed: Map<ResultSlot, ResultBudget["reason"]>): number {
+    const slotOf = new Map<string, ResultSlot>()
+    for (const slot of this._results) slotOf.set(slot.id, slot)
+    let replaced = 0
+    for (const segment of projection.segments) {
+      if (segment.decision === undefined || segment.decision === "kept" || segment.decision === "removed") continue
+      const reference = projection.references.find((entry) => entry.segmentId === segment.id)
+      if (reference === undefined) continue
+      const slot = slotOf.get(segment.id)
+      if (slot === undefined) {
+        const index = Number(segment.id.slice(4)) - 1
+        const message = this._messages[index]
+        if (message === undefined) continue
+        this.replace(index, { ...message, content: reference.text } as ChatMessage)
+        replaced++
+        continue
+      }
+      const parts = this.split(slot)
+      if (parts === undefined) continue
+      slot.integrity = {
+        ...(slot.integrity ?? { status: "complete" }),
+        status: "partial",
+        truncation: { stage: "context_compaction", reason: "replaced by an evidence reference", omittedChars: parts.output.length }
+      }
+      this.rewrite(slot, reference.text)
+      changed.set(slot, "replaced by an evidence reference")
+      replaced++
+    }
+    return replaced
   }
 
   /** A result's output as the conversation holds it, apart from the folder's instructions and any text after it. */
