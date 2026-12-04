@@ -1112,6 +1112,36 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     if (!a.sent("expected_hash")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", undefined, { required_argument: "expected_hash", recovery: "Read the file with read_file, then send its content_hash as expected_hash." }))
     const hash = normalizeFingerprint(a.raw("expected_hash"))
     if (!hash) return lineEditErrorResult(lineEditFailure("invalid_hash", "expected_hash is not a content fingerprint this tool can check.", undefined, { required_argument: "expected_hash", recovery: `Send it as ${getContentHashAlgorithm()}:<hex> exactly as read_file printed it.` }))
+    if (!a.sent("edits")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires edits as a JSON array of operation objects.", undefined, { required_argument: "edits", recovery: "Read the file if needed, then send edits as an array of operation objects." }))
+    const operations = a.raw("edits")
+    if (!Array.isArray(operations)) return lineEditErrorResult(lineEditFailure(
+      "invalid_argument_type",
+      "edit_lines requires edits to be a JSON array of operation objects, not a string or other value.",
+      undefined,
+      { required_argument: "edits", recovery: "Read the file again if stale, then send edits as an array, for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
+    ))
+    for (let index = 0; index < operations.length; index++) {
+      const edit = operations[index]
+      if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
+        return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} must be an operation object.`, undefined, { required_argument: "operation" }))
+      }
+      const record = edit as Record<string, unknown>
+      if (!Object.prototype.hasOwnProperty.call(record, "operation")) {
+        return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} has no "operation" key. Set "operation" to replace, delete, insert_before, insert_after, or replace_text; "type" and "op" are not operation keys.`, undefined, { required_argument: "operation" }))
+      }
+      const operation = record.operation
+      if (typeof operation !== "string" || !LINE_EDIT_OPERATIONS.includes(operation)) {
+        return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: "operation" must name one of ${LINE_EDIT_OPERATIONS.join(", ")}; received ${JSON.stringify(operation)}. "type" and "op" are not operation keys.`, undefined, { required_argument: "operation" }))
+      }
+      if (operation === "replace_text") {
+        if (!Object.prototype.hasOwnProperty.call(record, "content") || typeof record.content !== "string") {
+          return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: replace_text requires content as a string; an empty string removes old_text.`, undefined, { required_argument: "content" }))
+        }
+        if (!Object.prototype.hasOwnProperty.call(record, "old_text") || typeof record.old_text !== "string" || !record.old_text) {
+          return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: replace_text requires a nonempty old_text.`, undefined, { required_argument: "old_text" }))
+        }
+      }
+    }
     const source = context?.source ?? (await resolve(raw, context))
     if (!source.ok) return lineEditErrorResult(lineEditFailure(source.detail.code, source.detail.message, source.detail.current_hash, {
       required_argument: source.detail.required_argument,
@@ -1123,15 +1153,11 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     const absolute = source.absolute
     // A real boolean stays a boolean: false means do not save, and an absent field keeps the default.
     const save = a.sent("save") ? a.flag("save") : true
-    if (!a.sent("edits")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires edits as a JSON array of operation objects.", undefined, { required_argument: "edits", recovery: "Read the file if needed, then send edits as an array of operation objects." }))
-    const operations = a.raw("edits")
-    if (!Array.isArray(operations)) return lineEditErrorResult(lineEditFailure(
-      "invalid_argument_type",
-      "edit_lines requires edits to be a JSON array of operation objects, not a string or other value.",
-      undefined,
-      { required_argument: "edits", recovery: "Read the file again if stale, then send edits as an array, for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
-    ))
     const outcome = await apply(source.absolute, { expected_hash: hash, edits: operations }, save, context?.write ?? source.write)
+    if (outcome.message.toLowerCase().includes("only some requested")) {
+      outcome.requestedEdits = "partial"
+      outcome.postSave = "partially_applied"
+    }
     if (!outcome.ok) return lineEditOutcomeErrorResult(view, absolute, outcome)
     if (!outcome.contentHash) return lineEditErrorResult(lineEditFailure("application_failed", "The editor did not return the resulting document hash."))
     if (outcome.postSave || outcome.finalText !== undefined) {
@@ -1142,14 +1168,14 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         ? outcome.refreshedRanges ?? []
         : []
       const verificationIncomplete =
-        outcome.persisted === true &&
         (
           outcome.requestedEdits === "partial" ||
           outcome.requestedEdits === "conflicted" ||
           outcome.requestedEdits === "unresolved" ||
           outcome.postSave === "partially_applied" ||
           outcome.postSave === "conflicted" ||
-          outcome.postSave === "unresolved"
+          outcome.postSave === "unresolved" ||
+          outcome.message.toLowerCase().includes("only some requested")
         )
       const output: Record<string, unknown> = {
         ok: true,
@@ -1191,10 +1217,20 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         rawOutput
       }
     }
+    const verificationIncomplete =
+      outcome.requestedEdits === "partial" ||
+      outcome.requestedEdits === "conflicted" ||
+      outcome.requestedEdits === "unresolved" ||
+      outcome.postSave === "partially_applied" ||
+      outcome.postSave === "conflicted" ||
+      outcome.postSave === "unresolved" ||
+      outcome.message.toLowerCase().includes("only some requested")
     return {
       output: JSON.stringify({ ok: true, path: view.relative(absolute), content_hash: outcome.contentHash, hash_algorithm: outcome.contentHash.split(":")[0], content_source: outcome.contentSource, persisted: outcome.persisted ?? false, index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined, message: outcome.message + indexRefreshNote(outcome) }),
-      summary: `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
-      severity: "success"
+      summary: verificationIncomplete
+        ? `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`
+        : `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
+      severity: verificationIncomplete ? "warning" : "success"
     }
   }
 })
@@ -1673,7 +1709,8 @@ export const workspaceTools = (
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))
-  if (edits?.editLines) tools.push(editLines(view, edits.editLines.bind(edits), resolveFor("edit_lines", "write", "edit")))
+  if (edits?.editLines) tools.push(editLines(view, (file, request, save, write) =>
+    edits.editLines!(file, request, save, write), resolveFor("edit_lines", "write", "edit")))
   if (edits && editor) tools.push(renameSymbol(view, editor, extras.access))
   if (edits?.remove && edits.move) {
     const ops = { remove: edits.remove.bind(edits), move: edits.move.bind(edits) }
@@ -1822,6 +1859,26 @@ export const workspaceTools = (
           }
         } catch {
           // Text-only tool results keep their existing shape; recovery remains in diagnostics.
+        }
+      }
+      if (call.name === "edit_lines" && !result.failed) {
+        let partial = result.output.includes("only some requested")
+        try {
+          const parsed = JSON.parse(result.output) as Record<string, unknown>
+          partial = partial ||
+            parsed.post_save === "partially_applied" ||
+            parsed.requested_edits === "partial" ||
+            parsed.requested_edits === "conflicted" ||
+            parsed.requested_edits === "unresolved"
+        } catch {
+          // Text-only results keep their existing shape; only JSON results can carry partial verification.
+        }
+        if (partial) {
+          result = {
+            ...result,
+            severity: "warning",
+            summary: `edit_lines warning · save completed; requested edits are not fully verified`
+          }
         }
       }
       diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {

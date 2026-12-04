@@ -230,6 +230,11 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const verified: string[] = []
   let scanned = 0
   for (const absolute of found.paths) {
+    if (request.kind === "write") {
+      const relative = options.view.relative(absolute)
+      if (relative === ".gitignore" || relative === ".git/info/exclude" ||
+          options.view.blocked(relative) || options.view.ignored(relative)) continue
+    }
     const text = await options.view.text(absolute)
     if (text === undefined) continue
     scanned += 1

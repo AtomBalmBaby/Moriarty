@@ -145,7 +145,9 @@ export const coerceArguments = (schema: JsonSchema | undefined, args: ToolArgume
         try {
           const parsed = JSON.parse(value)
           if (type === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)) result[name] = parsed
-        } catch {}
+        } catch {
+          // Invalid text is deliberately left unchanged for schema-aware callers to diagnose.
+        }
       }
     }
   }

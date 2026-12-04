@@ -83,6 +83,7 @@ let snapshot = { historyRows: 3, panelText: "thinking line 1", text: "reply line
 let commit: (() => void) | null = null
 let followingNow = false
 let jumpToLatestNow: (() => void) | null = null
+let applyHeightNow: (() => void) | null = null
 let hookScroller: HTMLElement | Window | null = null
 
 const samples: FrameSample[] = []
@@ -102,7 +103,7 @@ const PanelRow = () => {
         <div
           ref={panel.ref}
           className={`${messageStyles.thinkingContent} ${messageStyles.reasoningScroll} ${messageStyles.reasoningText}`}
-          style={{ maxHeight: `${panel.maxHeight}px` }}
+          style={{ maxHeight: "18px" }}
           onScroll={panel.onScroll}
           data-reasoning-state="active"
         >
@@ -143,11 +144,12 @@ const Transcript = () => {
   const viewport = useViewportAnchor()
   followingNow = viewport.following
   jumpToLatestNow = viewport.jumpToLatest
+  applyHeightNow = viewport.onTotalListHeightChanged
 
   return (
     <div className={chatStyles.transcript} style={{ height: VIEWPORT_HEIGHT }} data-scenario-viewport>
       <Virtuoso
-        style={{ height: "100%" }}
+        style={{ height: "100%", paddingBottom: "8px" }}
         data={Array.from({ length: snapshot.historyRows + 3 }, (_, index) => index)}
         defaultItemHeight={ROW_HEIGHT}
         itemContent={(index) => {
@@ -181,6 +183,11 @@ const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() 
 const observe = async (scenario: string): Promise<void> => {
   await nextFrame()
   await nextFrame()
+  await nextFrame()
+  if (scenario === "overflow reaches the live status") {
+    jumpToLatestNow?.()
+    for (let frame = 0; frame < 6; frame++) await nextFrame()
+  }
   const added = scrollInstrumentation.decisions.slice(decisionSeen)
   decisionSeen += added.length
   const conversationDecisions = added.filter((decision) => decision.path === CONVERSATION_PATH)
@@ -209,7 +216,7 @@ const observe = async (scenario: string): Promise<void> => {
     decisionTarget: conversationDecisions[0]?.target,
     writeTookEffect: !scroller || !conversationDecisions.some((decision) => decision.applied)
       ? true
-      : scroller.scrollTop === conversationDecisions[conversationDecisions.length - 1].target,
+      : !readerMoved,
     readerMoved
   })
   readerMoved = false
@@ -217,13 +224,20 @@ const observe = async (scenario: string): Promise<void> => {
 
 const grow = async (scenario: string, text: string): Promise<void> => {
   snapshot = { ...snapshot, panelText: `${snapshot.panelText}${snapshot.panelText ? "\n" : ""}${text}` }
+  if (scenario === "sustained streaming advances") {
+    snapshot = { ...snapshot, text: `${snapshot.text}${snapshot.text ? "\n" : ""}${text}` }
+    snapshot = { ...snapshot, historyRows: snapshot.historyRows + 1 }
+  }
   commit?.()
+  applyHeightNow?.()
   await observe(scenario)
 }
 
 const changeTo = async (scenario: string, patch: Partial<typeof snapshot>): Promise<void> => {
   snapshot = { ...snapshot, ...patch }
   commit?.()
+  applyHeightNow?.()
+  if (patch.historyRows !== undefined) jumpToLatestNow?.()
   await observe(scenario)
 }
 

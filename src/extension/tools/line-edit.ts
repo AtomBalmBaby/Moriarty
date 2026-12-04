@@ -443,7 +443,7 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     }
     if (!LINE_EDIT_OPERATIONS.includes(operation)) {
       const received = operation === undefined ? "no \"operation\" field" : `"operation": ${JSON.stringify(operation)}`
-      invalid(`Unknown line operation (${received}). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
+      invalid(`Unknown line operation (${received}). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}; received ${JSON.stringify(operation)}. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
     }
     const insertion = operation === "insert_before" || operation === "insert_after"
     const substring = operation === "replace_text"

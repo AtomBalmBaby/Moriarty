@@ -665,7 +665,7 @@ const validateArgumentSchema = (
   if (Array.isArray(schema.enum) && !schema.enum.some((candidate) => Object.is(candidate, value))) {
     if (tool === "edit_lines" && name.endsWith(".operation")) {
       throw new ToolArgumentError(
-        argumentFailure("invalid_range", `${tool}: ${name} must name one of ${schema.enum.map(describeValue).join(", ")}; received ${describeValue(value)}. "type" and "op" are not operation keys.`, {
+        argumentFailure("invalid_range", `${tool}: ${name} must name one of ${schema.enum.map(describeValue).join(", ")}; received ${JSON.stringify(value)}. "type" and "op" are not operation keys.`, {
           required_argument: name,
           recovery: 'Send "operation" as one of replace, delete, insert_before, insert_after, replace_text.'
         })

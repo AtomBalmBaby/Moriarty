@@ -1831,7 +1831,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
             <EmptyChat />
           ) : (
             <Virtuoso
-              style={{ height: "100%" }}
+              style={{ height: "100%", paddingBottom: "8px" }}
               ref={virtuosoRef}
               data={rows}
               computeItemKey={(_index, row) => row.key}

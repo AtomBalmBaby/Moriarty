@@ -80,6 +80,7 @@ export function useViewportAnchor() {
         : conversationScrollTarget(geometry)
 
     const applied = target !== geometry.scrollPosition
+    if (!applied) return
     scrollInstrumentation.record({
       path: "conversation",
       origin,
@@ -90,10 +91,35 @@ export function useViewportAnchor() {
       applied
     })
 
-    if (!applied) return
-
     writtenToRef.current = target
     scrollerElement.scrollTop = target
+    let stableFrames = 0
+    const settle = () => {
+      if (!stateRef.current.following) {
+        writtenToRef.current = null
+        return
+      }
+      const freshGeometry = geometryOf(scrollerElement, subjectFor(origin, scrollerElement))
+      const freshSubject = subjectFor(origin, scrollerElement)
+      const freshTarget = stateRef.current.locked
+        ? lockedScrollTarget(freshGeometry)
+        : origin === "operation-anchor" && freshSubject
+          ? anchorRowTarget(freshGeometry, freshSubject.getBoundingClientRect().top)
+          : conversationScrollTarget(freshGeometry)
+      if (scrollerElement.scrollTop !== freshTarget) {
+        stableFrames = 0
+        writtenToRef.current = freshTarget
+        scrollerElement.scrollTop = freshTarget
+      } else {
+        stableFrames++
+      }
+      if (stableFrames >= 2) {
+        writtenToRef.current = null
+        return
+      }
+      requestAnimationFrame(settle)
+    }
+    requestAnimationFrame(settle)
   }, [subjectFor])
 
   /** One decision per frame, however many measurements asked for it. */
@@ -112,11 +138,14 @@ export function useViewportAnchor() {
 
     // Browser scroll anchoring is a second hand on the same position; the view has one.
     scroller.style.overflowAnchor = "none"
+    scroller.style.paddingBottom = "8px"
 
     const onScroll = () => {
       const position = scroller.scrollTop
-      if (writtenToRef.current === position) return
-      writtenToRef.current = null
+      if (writtenToRef.current !== null) {
+        if (writtenToRef.current === position) writtenToRef.current = null
+        return
+      }
       if (stateRef.current.locked) {
         commit(scrollAway(stateRef.current))
         return
@@ -129,6 +158,7 @@ export function useViewportAnchor() {
 
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY === 0) return
+      writtenToRef.current = null
       if (stateRef.current.locked) {
         commit(scrollAway(stateRef.current))
         return
@@ -139,6 +169,7 @@ export function useViewportAnchor() {
     // Manual keys unlock a temporary bottom lock; outside that state only upward
     // keys suspend following, while downward movement is read by the scroll event.
     const onKeyDown = (event: KeyboardEvent) => {
+      if (MANUAL_SCROLL_KEYS.has(event.key)) writtenToRef.current = null
       if (stateRef.current.locked && MANUAL_SCROLL_KEYS.has(event.key)) {
         commit(scrollAway(stateRef.current))
         return

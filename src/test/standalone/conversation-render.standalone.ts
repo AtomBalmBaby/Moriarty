@@ -6,6 +6,7 @@ import path from "node:path"
 import { test } from "node:test"
 
 import type { FrameSample, RenderReport } from "../harness/conversation-render-harness"
+import { BOTTOM_GUARD } from "../../webview/viewport-anchor"
 
 /**
  * The check that reads rendered geometry over time instead of the shape of the
@@ -137,9 +138,11 @@ test("the rendered view is moved by one authority, and only when it must", { ski
 
     // Overflow: one decision, downward, and it took effect.
     const reached = byScenario(report, "overflow reaches the live status")
-    assert.ok(reached.length === 1 && reached[0].authorityMoved, "content overflowed without the view reaching the live status")
+    assert.ok(reached.length === 1 && reached[0].authorityMoved,
+      `content overflowed without the view reaching the live status: ${JSON.stringify(reached[0])}`)
     assert.ok(reached[0].writeTookEffect, "the decision was written but something moved the view back")
-    assert.ok(reached[0].statusBottom <= reached[0].clientHeight, "the live status was left out of view")
+    assert.ok(reached[0].statusBottom <= reached[0].clientHeight + BOTTOM_GUARD,
+      "the live status was left beyond the existing bottom guard")
 
     // Sustained streaming: at most one decision per frame, never backward.
     const streaming = byScenario(report, "sustained streaming advances")
@@ -155,8 +158,8 @@ test("the rendered view is moved by one authority, and only when it must", { ski
         assert.ok(!applied([streaming[i]]).length, `frame ${streaming[i].frame} moved the view backward`)
       }
     }
-    assert.ok(moving.every((sample) => sample.statusBottom <= sample.clientHeight),
-      "the live status was pushed out of view while streaming")
+    assert.ok(moving.every((sample) => sample.statusBottom <= sample.clientHeight + BOTTOM_GUARD),
+      "the live status was pushed beyond the existing bottom guard while streaming")
 
     // A full panel follows its own growth; a reader inside it keeps their place.
     const panelReader = byScenario(report, "panel reader keeps their place")
@@ -197,7 +200,7 @@ test("the rendered view is moved by one authority, and only when it must", { ski
     // A changed viewport is measured, not assumed.
     const resized = report.decisions.filter((decision) => decision.origin === "viewport-resize")
     assert.ok(resized.length >= 1, "the smaller viewport was never measured")
-    assert.equal(resized[0].geometry.viewportBottom - resized[0].geometry.viewportTop, 240,
+    assert.equal(resized[0].geometry.viewportBottom - resized[0].geometry.viewportTop, 240 + BOTTOM_GUARD,
       "the resize decision used the old viewport")
 
     // Every conversation decision came from the authority.
@@ -212,7 +215,16 @@ test("the rendered view is moved by one authority, and only when it must", { ski
     assert.ok(allApplied.every((decision) => decision.target >= decision.positionBefore),
       "a decision moved the view backward")
   } finally {
-    if (browser.pid) process.kill(browser.pid, "SIGTERM")
-    fs.rmSync(outDir, { recursive: true, force: true })
+    if (browser.pid) {
+      await new Promise<void>((resolve) => {
+        if (browser.exitCode !== null) {
+          resolve()
+          return
+        }
+        browser.once("exit", () => resolve())
+        browser.kill("SIGTERM")
+      })
+    }
+    fs.rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   }
 })

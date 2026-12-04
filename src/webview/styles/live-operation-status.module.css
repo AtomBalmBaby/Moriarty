@@ -1,6 +1,7 @@
 .statusWrap {
   width: 100%;
   min-width: 0;
+  transform: translateY(-8px);
 }
 
 .status {
