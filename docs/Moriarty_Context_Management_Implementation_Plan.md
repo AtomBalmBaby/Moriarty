@@ -1,7 +1,8 @@
 # Moriarty: Evidence Reuse, Validity-Aware Context Management and Automatic Context Pruning — Implementation Plan
 
 **Audience:** any coding agent (Moriarty or a successor model) working in fresh conversations, one stage at a time.
-**Repository:** `/home/stark/source/twinny` · **Work branch:** `context-management` (checked out at planning time; HEAD `3937f58`).
+**Working-tree rule:** Before each stage, establish the current repository root and branch; perform all development, Git, build and test operations within that working tree. Do not assume a checkout path or branch from this plan.
+**Repository:** the current working tree · **Work branch:** `context-management` (checked out at planning time; HEAD `3937f58`).
 **Status of this document:** implementation plan. Nothing here has been implemented. It is the execution translation of two designs, verified against the current tree.
 
 **Authoritative references**
@@ -133,7 +134,7 @@ Every stage has its own **copy/paste prompt at the end of its section**. Use tha
 Paste as the first message of a fresh conversation:
 
 ```
-You are implementing Stage N of docs/Moriarty_Context_Management_Implementation_Plan.md in /home/stark/source/twinny (branch context-management). Do not commit.
+You are implementing Stage N of docs/Moriarty_Context_Management_Implementation_Plan.md in the current working tree (branch context-management). Do not commit.
 Read first: §0, §1, §2, §3, §4, the Progress Log, Stage N, and the sections Stage N cites. Confirm the stages Stage N depends on are done with recorded numbers.
 Do only Stage N. Satisfy its acceptance criteria, run its gates (recording actual counts), update the Progress Log, and finish with the §0.5 report.
 ```
