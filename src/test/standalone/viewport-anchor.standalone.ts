@@ -11,8 +11,12 @@ import {
   followLatest,
   GROWTH_ROOM,
   isAtTail,
+  lockLatest,
+  lockedViewport,
+  lockedScrollTarget,
   scrollAway,
-  TAIL_THRESHOLD
+  TAIL_THRESHOLD,
+  unlockLatest
 } from "../../webview/viewport-anchor"
 
 test("a new response is anchored once, and only while the view follows it", () => {
@@ -133,4 +137,27 @@ test("a reader's scroll inside the panel is read as theirs, not as the panel's",
 
   const backToEnd = { ...element, scrollTop: 158 }
   assert.equal(backToEnd.scrollHeight - backToEnd.scrollTop - backToEnd.clientHeight <= 2, true)
+})
+
+test("temporary bottom locking has one locked state that manual and button scrolling can leave", () => {
+  assert.deepEqual(lockLatest(followingViewport), lockedViewport)
+  assert.equal(lockedScrollTarget({
+    viewportTop: 100,
+    viewportBottom: 600,
+    scrollPosition: 220,
+    maxScrollPosition: 900
+  }), 900, "a locked transcript jumps directly to its bottom")
+  assert.equal(unlockLatest(lockedViewport).locked, undefined)
+  assert.equal(unlockLatest(lockedViewport).following, true)
+
+  const manual = scrollAway(lockedViewport)
+  assert.deepEqual(manual, { following: false })
+  assert.equal(manual.locked, undefined)
+})
+
+test("locking preserves response anchoring while manual unlock removes the lock", () => {
+  const anchored = anchorResponse(lockedViewport, "op-1")
+  assert.deepEqual(anchored, { following: true, locked: true, anchoredKey: "op-1" })
+  assert.equal(anchorResponse(anchored, "op-1"), anchored)
+  assert.deepEqual(scrollAway(anchored), { following: false, anchoredKey: "op-1" })
 })

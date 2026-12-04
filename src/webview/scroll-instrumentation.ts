@@ -5,6 +5,7 @@ export type ScrollOrigin =
   | "conversation-measurement"
   | "operation-anchor"
   | "jump-to-latest"
+  | "scroll-lock"
   | "user-scroll"
   | "viewport-resize"
   | "reasoning-panel"

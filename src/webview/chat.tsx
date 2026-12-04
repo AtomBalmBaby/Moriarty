@@ -2150,6 +2150,17 @@ export const Chat = (props: ChatProps): JSX.Element => {
                 <VSCodeButton
                   appearance="icon"
                   role="button"
+                  onClick={() => viewport.locked ? viewport.unlockScroll() : viewport.lockScroll()}
+                  title={viewport.locked ? "Unlock scrolling" : "Lock scrolling"}
+                  aria-label={viewport.locked ? "Unlock scrolling" : "Lock scrolling"}
+                  aria-pressed={viewport.locked}
+                  data-scroll-lock-toggle
+                >
+                  <span className={`codicon ${viewport.locked ? "codicon-lock" : "codicon-unlock"}`} />
+                </VSCodeButton>
+                <VSCodeButton
+                  appearance="icon"
+                  role="button"
                   disabled={chatDisabled}
                   onClick={handleFileSelect}
                   title={t("upload-image")}
