@@ -10,6 +10,7 @@ import {
   ServerEventName,
   ServerPayloadOf
 } from "../../common/messaging/protocol"
+import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
 
 export type Handler<K extends ClientEventName> = (
   payload: PayloadOf<K>
@@ -41,12 +42,20 @@ type ErasedHandler = (payload: never) => unknown
 export class ExtensionBridge implements Disposable {
   private readonly _handlers = new Map<string, ErasedHandler>()
   private readonly _subscription: Disposable
+  private readonly _payloadDiagnostics = new WebviewPayloadDiagnostics()
+  private readonly _payloadTimer: ReturnType<typeof setInterval>
   private _disposed = false
 
   constructor(private readonly _webview: Webview) {
     this._subscription = _webview.onDidReceiveMessage((message: unknown) => {
       void this._dispatch(message)
     })
+    const interval = workspace
+      .getConfiguration("twinny")
+      .get<number>("debug.memoryPayloadIntervalMs", 30_000)
+    this._payloadTimer = setInterval(() => this.reportPayloadDiagnostics(), Math.max(1_000, interval))
+    const payloadTimer = this._payloadTimer as ReturnType<typeof setInterval> & { unref?: () => void }
+    payloadTimer.unref?.()
   }
 
   /**
@@ -78,10 +87,25 @@ export class ExtensionBridge implements Disposable {
     data?: ServerPayloadOf<K>
   ): void {
     if (this._disposed) return
-    if (workspace.getConfiguration("twinny").get<boolean>("debug.memoryPayloads", false)) {
+    const configuration = workspace.getConfiguration("twinny")
+    const webviewDebugEnabled = configuration.get<boolean>("debug.webview", false)
+    const aggregateEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloads", false)
+    const traceEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloadTrace", false)
+    if (aggregateEnabled) {
+      const bytes = this._payloadDiagnostics.record(type, data)
+      if (traceEnabled) {
+        logger.trace(`[Memory] webview.payload type=${type} bytes=${bytes}`)
+      }
+      if (bytes >= 64 * 1024) {
+        logger.debug(`[Memory] webview.payload.large type=${type} bytes=${bytes}`)
+      }
+    } else if (traceEnabled) {
       try {
-        const envelope = { type, data }
-        logger.debug(`[Memory] webview.payload type=${type} bytes=${Buffer.byteLength(JSON.stringify(envelope), "utf8")}`)
+        const bytes = Buffer.byteLength(JSON.stringify({ type, data }), "utf8")
+        logger.trace(`[Memory] webview.payload type=${type} bytes=${bytes}`)
+        if (bytes >= 64 * 1024) {
+          logger.debug(`[Memory] webview.payload.large type=${type} bytes=${bytes}`)
+        }
       } catch {
         // Diagnostics must never affect delivery.
       }
@@ -89,8 +113,33 @@ export class ExtensionBridge implements Disposable {
     void this._webview.postMessage({ type, data } satisfies Envelope)
   }
 
+  private reportPayloadDiagnostics(): void {
+    if (this._disposed) return
+    const configuration = workspace.getConfiguration("twinny")
+    if (!configuration.get<boolean>("debug.webview", false)) return
+    if (!configuration.get<boolean>("debug.memoryPayloads", false)) return
+    const snapshot = this._payloadDiagnostics.snapshot()
+    if (!Object.keys(snapshot).length) return
+    logger.debug(
+      `[Memory] webview.payload.stats types=${JSON.stringify(
+        Object.fromEntries(
+          Object.entries(snapshot).map(([type, stats]) => [
+            type,
+            {
+              count: stats.count,
+              bytes: stats.bytes,
+              maxBytes: stats.maxBytes
+            }
+          ])
+        )
+      )}`
+    )
+    this._payloadDiagnostics.reset()
+  }
+
   public dispose(): void {
     this._disposed = true
+    clearInterval(this._payloadTimer)
     this._handlers.clear()
     this._subscription.dispose()
   }

@@ -89,6 +89,25 @@ const dispatcher = (root: string, approve: AccessApprover, calls: Calls, editor?
 
 const noCalls = (): Calls => ({ create: [], remove: [], move: [] })
 
+test("empty create_file content is rejected before write approval or creation", () =>
+  sandbox(async ({ root, outsideDir }) => {
+    const target = path.join(outsideDir, "empty.txt")
+    const { prompts, approve } = scripted(ONCE)
+    const calls = noCalls()
+    const { store, tools } = dispatcher(root, approve, calls)
+
+    for (const content of ["", "   ", "\n\t", null, undefined]) {
+      const args: Record<string, unknown> = { path: target }
+      if (content !== undefined) args.content = content
+      const result = await tools.run({ name: "create_file", args })
+      assert.equal(result.failed, true)
+      assert.equal(result.output, "Operation requires non-empty content.")
+    }
+    assert.deepEqual(calls.create, [])
+    assert.equal(prompts.length, 0)
+    assert.equal(store.grants().length, 0)
+  }))
+
 test("creating a file outside the workspace asks for write and writes once when approved", () =>
   sandbox(async ({ root, outsideDir }) => {
     const target = path.join(outsideDir, "new.txt")

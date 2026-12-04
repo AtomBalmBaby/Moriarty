@@ -2156,7 +2156,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
                   aria-pressed={viewport.locked}
                   data-scroll-lock-toggle
                 >
-                  <span className={`codicon ${viewport.locked ? "codicon-lock" : "codicon-unlock"}`} />
+                  <span
+                    aria-hidden="true"
+                    className={`codicon ${viewport.locked ? "codicon-lock" : "codicon-unlock"}`}
+                  />
                 </VSCodeButton>
                 <VSCodeButton
                   appearance="icon"

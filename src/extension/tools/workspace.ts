@@ -1720,6 +1720,26 @@ export const workspaceTools = (
     })
     try {
       const rawArgs = argumentObject(call.args, call.name)
+      if (call.name === "create_file") {
+        const content = rawArgs.content
+        if (typeof content !== "string" || content.trim().length === 0) {
+          const message = "Operation requires non-empty content."
+          const result: ToolResult = {
+            output: message,
+            summary: "create_file rejected · empty content",
+            failed: true
+          }
+          diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
+            toolName: call.name,
+            implementationType: "native",
+            parsedArguments: call.args,
+            authorizationDecision: "rejected",
+            durationMs: Date.now() - startedAt,
+            result
+          })
+          return result
+        }
+      }
       const args = normalizeDeclaredArguments(
         call.name,
         tool.parameters,

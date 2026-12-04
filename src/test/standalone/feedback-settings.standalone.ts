@@ -107,6 +107,7 @@ test("Prompt Compiler settings are contributed and Feedback settings are removed
     "twinny.promptCompiler.trace": { type: "boolean", default: false },
     "twinny.toolTrace.fullRequests": { type: "boolean", default: false },
     "twinny.debug.agent": { type: "boolean", default: false },
+    "twinny.debug.webview": { type: "boolean", default: false },
     "twinny.debug.prompts": { type: "boolean", default: false },
     "twinny.debug.thinking": { type: "boolean", default: false },
     "twinny.debug.toolcalls": { type: "boolean", default: false },

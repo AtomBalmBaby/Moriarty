@@ -1,8 +1,7 @@
 import { ExtensionContext, StatusBarItem, workspace } from "vscode"
 
 import {
-  ACTIVE_FIM_PROVIDER_STORAGE_KEY,
-  TWINNY_COMMAND_NAME
+  ACTIVE_FIM_PROVIDER_STORAGE_KEY
 } from "../common/constants"
 import { TwinnyProvider } from "../common/types"
 
@@ -99,7 +98,7 @@ export class TwinnyStatusBar {
     return ""
   }
 
-  private render(text: string, tooltip: string, command: string) {
+  private render(text: string, tooltip: string, command?: string) {
     if (this._renderedText !== text) {
       this._item.text = text
       this._renderedText = text
@@ -121,8 +120,7 @@ export class TwinnyStatusBar {
   private showBusy() {
     this.render(
       `${ICON_BUSY}${this.indexIcon()}`,
-      ["Twinny is generating — click to stop", ...this.indexLines(this._workspaceIndex?.snapshot)].join("\n"),
-      TWINNY_COMMAND_NAME.stopGeneration
+      ["Twinny is generating — click to stop", ...this.indexLines(this._workspaceIndex?.snapshot)].join("\n")
     )
   }
 
@@ -157,8 +155,7 @@ export class TwinnyStatusBar {
 
     this.render(
       `${autoSuggest ? ICON_IDLE : `${ICON_IDLE} off`}${this.indexIcon()}`,
-      lines.join("\n"),
-      TWINNY_COMMAND_NAME.statusBarMenu
+      lines.join("\n")
     )
   }
 

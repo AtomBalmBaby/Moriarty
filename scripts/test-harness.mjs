@@ -5,6 +5,8 @@ import path from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 
+import { findOrphanTestArtifacts, findStaleCompiledArtifacts } from "./test-artifacts.mjs"
+
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repositoryRoot = path.resolve(scriptDir, "..")
 const args = process.argv.slice(2)
@@ -311,9 +313,19 @@ const orphanRecovery = () => {
 orphanRecovery()
 
 const buildIfNeeded = async () => {
-  if (standaloneFiles.length || suiteFiles.length) return
-  const result = await runProcess("compile-tests", "npm", ["run", "build-tests"], {})
-  if (result.exitCode !== 0) throw new Error(`Test compilation failed with exit code ${result.exitCode}`)
+  const stale = findStaleCompiledArtifacts(repositoryRoot)
+  const orphans = findOrphanTestArtifacts(repositoryRoot)
+  if (stale.length || orphans.length) {
+    if (orphans.length) {
+      for (const relative of orphans) {
+        const artifact = path.join(repositoryRoot, relative)
+        fs.rmSync(artifact, { force: true })
+        fs.rmSync(`${artifact}.map`, { force: true })
+      }
+    }
+    const result = await runProcess("compile-tests", "npm", ["run", "build-tests"], {})
+    if (result.exitCode !== 0) throw new Error(`Test compilation failed with exit code ${result.exitCode}`)
+  }
   const standaloneDir = path.join(repositoryRoot, "out/test/standalone")
   const suiteDir = path.join(repositoryRoot, "out/test/suite")
   standaloneFiles = fs.existsSync(standaloneDir)
@@ -322,6 +334,19 @@ const buildIfNeeded = async () => {
   suiteFiles = fs.existsSync(suiteDir)
     ? fs.readdirSync(suiteDir).filter((file) => file.endsWith(".test.js")).map((file) => path.join(suiteDir, file))
     : []
+
+  const remainingStale = findStaleCompiledArtifacts(repositoryRoot)
+  const remainingOrphans = findOrphanTestArtifacts(repositoryRoot)
+  if (remainingStale.length || remainingOrphans.length) {
+    const staleSummary = remainingStale.slice(0, 10).map((entry) => `${entry.source} -> ${entry.artifact}`).join(", ")
+    const orphanSummary = remainingOrphans.slice(0, 10).join(", ")
+    throw new Error(
+      "Test artifacts remain stale after automatic rebuild." +
+      (staleSummary ? ` Stale: ${staleSummary}.` : "") +
+      (orphanSummary ? ` Orphaned: ${orphanSummary}.` : "") +
+      " Run npm run build-tests and inspect TypeScript compilation errors."
+    )
+  }
 }
 
 const runStandalone = async () => {

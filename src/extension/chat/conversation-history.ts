@@ -76,6 +76,7 @@ export class ConversationHistory extends Base {
   }
 
   private payloadDiagnostics(label: string, conversations: Record<string, Conversation>) {
+    if (!workspace.getConfiguration("twinny").get<boolean>("debug.webview", false)) return
     if (!workspace.getConfiguration("twinny").get<boolean>("debug.memoryPayloads", false)) return
     let bytes = 0
     try {

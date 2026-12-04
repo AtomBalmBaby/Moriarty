@@ -552,6 +552,12 @@
           "default": true,
           "markdownDescription": "When `true`, Twinny will automatically suggest completions. You can still manually trigger completions using the default shortcut (`Alt+\\`)."
         },
+        "twinny.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
+        "twinny.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
+        "twinny.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
+        "twinny.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Operation lifecycle events that trigger notifications." },
+        "twinny.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
+        "twinny.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Lifecycle events selected for desktop notifications." },
         "twinny.contentHash.algorithm": {
           "type": "string",
           "enum": ["xxh64", "xxh3_128", "sha256"],
@@ -573,6 +579,11 @@
           "default": false,
           "markdownDescription": "Enable detailed debug diagnostics for WorkspaceIndex synchronization operations."
         },
+        "twinny.debug.webview": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Enable routine Twinny webview payload and message diagnostics. Errors and warnings remain visible."
+        },
         "twinny.debug.agent": {
           "type": "boolean",
           "default": false,
@@ -581,7 +592,19 @@
         "twinny.debug.memoryPayloads": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Emit lightweight byte counts for Moriarty conversation and webview payload diagnostics. Payload contents are never logged."
+          "markdownDescription": "Emit periodic grouped byte-count aggregates for Moriarty conversation and webview payload diagnostics. Payload contents are never logged."
+        },
+        "twinny.debug.memoryPayloadIntervalMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000,
+          "default": 30000,
+          "markdownDescription": "Reporting interval in milliseconds for grouped webview payload aggregate statistics."
+        },
+        "twinny.debug.memoryPayloadTrace": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Log one trace-level byte count for each webview payload. Payload contents are never logged."
         },
         "twinny.debug.prompts": {
           "type": "boolean",
@@ -1236,14 +1259,14 @@
           "default": 65536,
           "minimum": 1,
           "markdownDescription": "The context size, in tokens, to plan chat requests for when no server confirms the model's context (with `#twinny.chatContextWindow#` on Auto). It is an assumption, not a confirmed capacity, and the chat says so with a warning.",
-          "scope": "machine"
+          "scope": "window"
         },
         "twinny.chatContextWindow": {
           "order": 19,
           "type": ["string", "number"],
           "default": "Auto",
           "markdownDescription": "The context size, in tokens, for chat requests. `Auto` asks the provider's server for the model's context, and uses the smallest size it confirms. A number sets the size yourself and is used as given, which is useful for testing small windows. Agent work needs 65536 tokens; a smaller size is reported with a warning.",
-          "scope": "machine"
+          "scope": "window"
         },
         "twinny.chatToolsMaxSteps": {
           "order": 20,

@@ -281,6 +281,8 @@ export interface ToolStepView {
   command?: string
   /** What the user is asked to approve: a shell command, or a change with no diff to review (a rename, a delete). */
   approval?: "command" | "change"
+  /** Stable tool-step identity for deduplicating an approval notification. */
+  approvalRequestId?: string
   /** Destructive change authorization key, when approval is for a change rather than a shell command. */
   operation?: "remove" | "move" | "rename" | "delete-recreate"
   resource?: string
