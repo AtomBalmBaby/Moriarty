@@ -1,10 +1,12 @@
 import type { ScrollGeometry } from "./scroll-geometry"
+import { webviewDebugLog } from "./debug"
 
 /** Where a scroll decision came from, so a movement can be traced to one path. */
 export type ScrollOrigin =
   | "conversation-measurement"
   | "operation-anchor"
   | "jump-to-latest"
+  | "scroll-lock"
   | "user-scroll"
   | "viewport-resize"
   | "reasoning-panel"
@@ -40,7 +42,7 @@ export const scrollInstrumentation = {
     if (!this.enabled) return
     if (this.decisions.length >= LIMIT) this.decisions.shift()
     this.decisions.push(decision)
-    console.log(
+    webviewDebugLog(
       `[scroll-decision] ${decision.path} ${decision.origin}` +
         ` following=${decision.following}` +
         ` before=${decision.positionBefore}` +
