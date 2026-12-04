@@ -134,11 +134,9 @@ Multi-agent coordination across worktrees belongs to Overseer. Do not turn Dashb
 
 ## 6. Theming and SiC
 
-**Established:** Dashboard is themeable; LCARS-inspired appearance is not mandatory. Native IDE integration is the proposed default, with optional **Starfleet Inspired Console (SiC)** and future custom themes. Classic retains its established appearance and native theme integration.
+**Established:** Dashboard is themeable. Initial development themes are **Dark** and **Light**. LCARS-inspired appearance is not mandatory. Classic retains its established appearance and native theme integration.
 
-Use the previous LCARS Dashboard project as a base specification for SiC. Recover and review actual project material before writing its detailed design. This guide has not inspected that project's source/specification and does not assert specific inherited geometry or colour values. The name SiC is a working choice; verify branding/IP considerations before public distribution, since renaming alone does not establish trademark clearance.
-
-Explore Native and SiC in parallel to discover theming needs. Theme candidates include semantic colours, typography, icons, panel decorations, borders, corners, spacing/density, chart styles and motion. LCARS-inspired geometry requires more than a palette. Use original assets or appropriately licensed materials. Themes style functionality, widgets provide functionality, docking arranges widgets. Themes cannot redefine execution, authorization, navigation semantics or simulation boundaries.
+Keep appearance properties separate from functionality, layout and execution semantics. Future **Starfleet Inspired Console (SiC)** styling and custom themes may be explored without blocking initial acceptance. The previous LCARS Dashboard project is a fledgling design reference, not an implementation dependency; no detailed geometry or asset inheritance is required from it. Use appropriately licensed materials for later experiments. Themes style functionality, widgets provide functionality, and docking arranges widgets. Themes cannot redefine execution, authorization, navigation semantics or simulation boundaries.
 
 Semantic design tokens and declarative theme packages are candidates, not standards. Avoid executable theme code where ordinary appearance customization suffices; do not give themes tool or credential access. Theme changes should not interrupt sessions or lose drafts. Font, density, border and zoom changes affect geometry; preserve semantic reading position and test them through replay. Package format, theming depth and distribution model remain open.
 
@@ -146,9 +144,9 @@ Semantic design tokens and declarative theme packages are candidates, not standa
 
 ### 7.1 Native editor drafting
 
-Established direction: a button and configurable keyboard shortcut open the current prompt in a normal IDE editor pane, especially for 300+ line Markdown assignments. Use native editing features rather than recreate a full editor inside a webview. The user can edit, return to chat or explicitly send from the editor. A physical project file must not be necessary just to submit a prompt. Native untitled Markdown documents are a candidate implementation.
+**Optional exploration:** native IDE editor drafting may open the current prompt in a normal editor pane, especially for 300+ line Markdown assignments. Use native editing features rather than recreate a full editor inside a webview. The user could edit, return to chat or explicitly send from the editor; a physical project file should not be necessary.
 
-Maintain one authoritative draft; avoid stale copies and duplicate submission. Keep draft association with its intended conversation and preserve it across presentation/placement changes. Decide synchronization, close/discard/recovery, keyboard shortcuts and persistence through experiments. Preserve normal agent selection, controls and attachments. Opening an existing Markdown file, submitting selected text, multiple drafts and reusable prompt libraries are candidates rather than initial commitments.
+Maintain one authoritative draft across Classic, Dashboard and placement changes; avoid stale copies and duplicate submission. Resizable regions and maximized composer behavior are mandatory interface requirements. Native untitled-documents, editor synchronization, close/discard/recovery, keyboard shortcuts and persistence remain optional experiments rather than initial acceptance requirements. Preserve normal agent selection, controls and attachments.
 
 ### 7.2 Attachments: capture at Send
 
@@ -270,13 +268,15 @@ If actual rendering verification is unavailable, report it and leave visual acce
 This is a sequence of learning objectives, not a staged coding assignment or fixed schedule.
 
 1. **Baseline:** review current host/webview, conversation history, evidence, context, existing editor-tab commands and renderer; recover previous LCARS Dashboard materials; capture known visual defects.
-2. **UI Lab shell:** open independent experimental canvas without changing production behaviour. Begin with safe observational controls.
+2. **UI Lab shell:** immediately after the baseline, open an independent experimental canvas without changing production behaviour. Begin with safe observational controls.
 3. **Input experiments:** connect live events, then historical replay and deterministic synthetic fixtures as practical; prove isolation and restoration.
-4. **Presentation experiments:** build tree, inspector, telemetry, composer and a provider-specific widget; try docking alternatives and Native/SiC styling. Build or evaluate Classic renderer changes against its behavioural reference in parallel as appropriate.
-5. **Interaction experiments:** navigation, Escape, JSON views, search integration, native draft editor, evidence attachments; test realistic data and window placements.
-6. **Practical evaluation:** use the lab during real development, compare it with existing UI, reproduce faults, measure behaviour and discard unsuccessful approaches.
-7. **Consolidation:** decide framework, layout and event interfaces from evidence; document decisions and define acceptance budgets. Only now consider stable extension interfaces and theme/widget contracts.
-8. **Production integration:** plan staged replacement, preserve data and functionality, deliver restored Classic and Dashboard, then retire superseded renderer mechanisms. Public SDK/compatibility commitments follow maturation, not exploration.
+4. **Evidence gate:** compare framework and virtualization approaches against real rendering and geometry before consolidating production row/rendering architecture.
+5. **Presentation experiments:** build tree, inspector, telemetry, composer and a provider-specific widget; try docking alternatives and Dark/Light styling. Evaluate Classic and Dashboard independently.
+6. **Interaction experiments:** navigation, Escape, JSON views, search integration, optional native draft editor, evidence attachments; test realistic data and window placements.
+7. **Practical evaluation:** use the Lab during real development, compare it with existing UI, reproduce faults, measure behaviour and discard unsuccessful approaches.
+8. **Consolidation:** decide framework, layout and event interfaces from evidence; document decisions and define acceptance budgets. Only now consider stable extension interfaces and theme contracts.
+9. **Coexistence and independent acceptance:** deliver Classic and Dashboard with independent gates, preserving existing UI and all host/data functionality. Acceptance does not authorize retirement.
+10. **Retirement decision:** if and only if a separate maintainer decision and assignment is issued, plan and implement explicit removal; otherwise coexist indefinitely.
 
 The ordering may change with discoveries. Do not require a comprehensive docking or theme implementation before the first canvas opens. Do not delay Classic stabilization waiting for Dashboard maturity.
 
@@ -290,23 +290,42 @@ The ordering may change with discoveries. Do not require a comprehensive docking
 | Framework and virtualization | Compare real rendered workloads, not library popularity |
 | Docking and responsive layout | Prototype narrow/tall and wide/shallow arrangements |
 | Widget definition, linking, instance lifecycle | Extract common needs from several working widgets |
-| Theme format and SiC reference | Retrieve original dashboard spec; prototype Native and SiC |
+| Theme format and future SiC reference | Define Dark/Light first; prototype SiC only as an optional later experiment |
 | Classic advancement and tiny viewports | Geometry experiments, user acceptance |
 | Final response inspector behaviour | Live-use reading and selection tests |
-| Draft ownership and close recovery | Native editor experiments including switching/reload |
+| Draft ownership and close recovery | Prove one authoritative draft across presentation changes; native editor remains optional |
 | Attachment capture failures and selection identity | Test submission/evidence integration |
 | Pin residency policy and partial context indication | Resolve with context-management subsystem, not renderer |
 | Search coverage | Inspect existing index/evidence/history links |
 | Concurrent operation status prioritization | Observe real and synthetic overlapping operations |
-| Layout/profile persistence and missing widgets | Prototype restoration/fallback; avoid early format commitment |
+| Layout/profile persistence and missing widgets | Prototype resize/maximize/restore and restoration/fallback; avoid early format commitment |
 | Permissions for custom widgets | Investigate isolation and host-controlled access before third-party support |
 | Exact acceptance limits | Measure representative workloads |
 
-Deferred or separate: Overseer multi-agent orchestration and independent worktrees; functional tool picker restoration for 1.0; broader approval policy changes; deletion repair; context compaction/indexing redesign; incremental durable storage evolution; notification transport work; ALICE implementation and C++ port; Strata standalone chat integration; public widget SDK and stable theme standard. These should not be obstructed, but are not automatically deliverables of this exploration.
+Deferred or separate: Overseer multi-agent orchestration and independent worktrees; functional tool picker restoration for 1.0; broader approval policy changes; deletion repair; context compaction/indexing redesign; incremental durable storage evolution; notification transport work; ALICE implementation and C++ port; Strata standalone chat integration; public widget SDK, stable custom-theme standard and SiC implementation. These should not be obstructed, but are not automatically deliverables of this exploration. Interface retirement is also separate and requires explicit maintainer authorization.
 
 ## 16. Living decision record
 
 Record future experiments with date, question, candidate approach, observed behaviour, evidence/test results, decision (retain/revise/discard), consequences and remaining uncertainty. Distinguish user-approved behavioural direction from provisional implementation decisions. Update this guide rather than silently allowing an early prototype to become the permanent architecture.
+
+### 16.1 Maintainer decisions — 2026-12-04
+
+The following decisions were reviewed for the interface-overhaul implementation plan:
+
+1. **UI Lab first:** perform baseline investigation, then introduce an independent experimental canvas before replacement production integration. Existing production UI remains active. Live observation, history, replay and synthetic sources enter incrementally with enforced execution isolation.
+2. **Repository portability:** no implementation plan may hardcode a checkout path or machine-specific test location. Assignment start establishes the repository root and assigned branch. All repository-local operations remain in that assigned working tree.
+3. **Indefinite coexistence:** Classic, Dashboard and the existing interface may coexist indefinitely. Each replacement mode has independent acceptance gates. Passing a gate does not imply removal or default replacement.
+4. **Retirement boundary:** removal or retirement requires a later, explicit maintainer decision and a separate assignment. This implementation plan does not authorize merging, cross-branch synchronization or retirement.
+5. **Resizable regions:** provide resize and maximize/restore controls for interface regions. Evaluate maximized composer behavior for large prompts. Native IDE editor drafting is optional; one authoritative draft must survive presentation and placement changes.
+6. **Initial themes:** implement Dark and Light for Dashboard development. Theme appearance properties must remain separate from functionality, layout and execution semantics. Future SiC styling and public theme/widget SDK work remain deferred.
+7. **LCARS/SiC status:** the existing LCARS Dashboard project is only a fledgling design reference. It is not an implementation dependency.
+8. **Testing isolation:** repository-local builds and tests run in the assigned working tree. Tests are not switched to or executed in another checkout.
+9. **Visual acceptance:** missing mandatory real-browser or VS Code visual verification prevents visual acceptance.
+10. **Commit and branch authority:** completed stages may be committed and pushed to the assigned development branch only after review and authorization. No unsolicited merge or cross-branch synchronization is permitted.
+11. **Evidence gates:** React, Virtuoso and virtualization strategies require explicit comparative evidence gates based on real rendering and geometry.
+12. **Backend boundaries:** context management, evidence, durable conversation facts, authorization and operation lifecycle remain owned by backend/services and are consumed by the interface through contracts.
+
+These decisions establish the maintainer-reviewed implementation direction. Appendix A remains historical; its scroll, reasoning and renderer descriptions are baseline evidence and do not supersede the main Guide.
 
 **Current conclusion:** the overall ideals are sufficiently established to begin a controlled experimental canvas. The purpose of preliminary implementation is to discover the final architecture, not to demonstrate compliance with an invented standard.
 

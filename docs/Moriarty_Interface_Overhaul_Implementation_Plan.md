@@ -1,9 +1,9 @@
 # Moriarty: Interface Overhaul — Implementation Plan
 
 **Audience:** any coding agent or maintainer continuing this work in a fresh conversation.  
-**Repository:** `/home/stark/source/moriarty-three`  
-**Work branch:** `interface-overhaul`  
-**Planning baseline:** HEAD `97bd7df3` (`Add design doc`)  
+**Repository:** establish the current authorized Moriarty checkout from the active workspace at assignment start
+**Work branch:** establish and confirm the assigned development branch at assignment start
+**Planning baseline:** record the current HEAD when implementation begins
 **Status:** implementation plan. No interface implementation is assigned or started by this document.  
 **Authoritative design input:** `docs/Moriarty_Interface_Design_and_Exploration_Guide.md`  
 **Reference implementation discipline:** `docs/Moriarty_Context_Management_Implementation_Plan.md`  
@@ -19,13 +19,14 @@ One stage may be implemented and verified in one conversation. Do not start the 
 
 At the start of a stage:
 
-1. Confirm repository `/home/stark/source/moriarty-three`, branch `interface-overhaul`, and a clean worktree.
-2. Read this plan and the stage's referenced design sections.
-3. Record the start in the Progress Log.
-4. Inspect only the files named by the stage and their direct dependencies.
-5. Implement one coherent slice.
-6. Run the smallest relevant test command, then the stage's full verification gate.
-7. Update the Progress Log and leave the worktree in a resumable state.
+1. Establish the repository root, assigned branch and clean worktree from the active assignment. Record them in the Progress Log.
+2. Do not inspect or operate in another checkout.
+3. Read this plan and the stage's referenced design sections.
+4. Record the stage start in the Progress Log.
+5. Inspect only the files named by the stage and their direct dependencies.
+6. Implement one coherent slice.
+7. Run the smallest relevant test command, then the stage's full verification gate.
+8. Update the Progress Log and leave the worktree in a resumable state.
 
 ### 0.2 Hard rules
 
@@ -40,7 +41,15 @@ At the start of a stage:
 - One Classic viewport has one authoritative programmatic scroll mechanism. Inner reasoning scroll is independent.
 - Replay and synthetic execution are isolated from live command and storage paths.
 - Do not broadcast or serialize an entire large conversation for every streaming token.
-- The existing production interface remains the fallback until Stage 11 migration acceptance passes.
+- The UI Lab follows baseline investigation and preserves the existing production interface.
+- The existing interface, Classic and Dashboard may coexist indefinitely.
+- Independent Classic and Dashboard acceptance gates do not authorize retirement of any interface.
+- Retirement requires a separate explicit maintainer decision and assignment.
+- All tests and builds execute through repository-local scripts in the assigned working tree.
+- Never switch repositories or checkouts to run or modify tests.
+- At assignment start, establish the repository root and assigned branch from the current workspace; never encode those locations in this plan.
+- Completed stages may be committed and pushed to the assigned development branch only after review and authorization.
+- Unsolicited merges and cross-branch synchronization are forbidden.
 - No stage in this plan may alter provider JSON fixtures or live provider credentials.
 
 ### 0.3 Verification discipline
@@ -54,9 +63,9 @@ A stage is complete only when all of the following are true:
 - The Progress Log contains measurements or `not measured` with a concrete blocker.
 - Outstanding decisions are recorded rather than silently resolved.
 
-For standalone tests, use `/home/stark/source/moriarty-inference` as the test harness workspace and branch `test-harness-overhaul`. For ordinary standalone tests: `npm run test:sqlite`. For VS Code integration tests: `npm test` or `npm run test:vscode`. Repository scripts and harness targeting conventions are defined by the Moriarty test harness instructions.
+Use repository-local test/build scripts and the repository's configured test harness from the assigned working tree. Ordinary standalone tests use `npm run test:sqlite`; ordinary VS Code integration tests use `npm test` or `npm run test:vscode`. Use harness scratch/report locations only when the assigned repository configures them.
 
-Do not run or modify tests in any checkout other than `/home/stark/source/moriarty-three`, except the harness's explicitly isolated scratch and report locations.
+Do not execute tests in another development checkout. Do not modify provider JSON fixtures or inspect provider credentials.
 
 ### 0.4 Final report format
 
@@ -90,46 +99,56 @@ Classic is the first production restoration target. Dashboard and Lab mature wit
 
 | ID | Requirement | Source | Planned stage |
 |---|---|---|---|
-| R01 | Existing content remains stationary while viewport space permits incoming growth | Guide §§5, Appendix §5 | 1, 6 |
-| R02 | Live status follows in natural document flow, not as a floating docked footer | Guide §§5, 7 | 6 |
-| R03 | Page-like viewport advancement with bounded trigger policy and useful bottom growth space | Guide §§5, 13 | 1, 6 |
-| R04 | Live status fully visible during automatic following wherever physically possible | Guide §§5, 13 | 1, 6 |
-| R05 | Manual scrolling suspends following and displays Jump to latest | Guide §§5, 13 | 1, 6 |
-| R06 | Programmatic scrolling must not be confused with user scrolling | Guide §§5, 10, 12 | 1, 6 |
-| R07 | Conversation restore, reload and switching have predictable scroll and presentation state | Guide §§5, 10 | 7 |
-| R08 | Reasoning is inline and active reasoning is bounded by an independent inner viewport | Guide §6 | 2, 6 |
-| R09 | Active reasoning follows internally, and upward manual scrolling suspends inner following | Guide §6 | 2, 6 |
-| R10 | Completed reasoning collapses to concise timing summary without overriding user expansion | Guide §6 | 2, 6 |
-| R11 | Automatic collapse preserves upper anchor and preceding geometry | Guide §§6, 13 | 6 |
-| R12 | One unified live operation status covers all phases | Guide §7 | 3, 6 |
-| R13 | Operation phases derive from lifecycle events, not answer absence or presentation text | Guide §§7, 10 | 3 |
-| R14 | Prefill and reasoning present real measurements only and respect reduced motion | Guide §7 | 3 |
-| R15 | Tool activity is chronological and groups preparation, arguments, execution, outcome and recovery | Guide §8 | 4 |
-| R16 | Raw, decoded, effective and delivered tool data remain distinguishable | Guide §8 | 4, 8 |
-| R17 | Invalid/incomplete JSON remains inspectable and is never silently rewritten | Guide §8 | 4, 8 |
-| R18 | Large results are bounded and lazily accessible | Guide §§8, 10, 13 | 4, 8 |
-| R19 | Copy, undo, keep and keep-all reflect genuinely available host state | Guide §9 | 5 |
-| R20 | Pause, Continue and Stop are distinct and state persists across reload/switch | Guide §9 | 5 |
-| R21 | Managed invocation completion differs from underlying command completion | Guide §§8, 9 | 4, 5 |
-| R22 | Composer is resizable and independent of transcript scrolling | Guide §10 | 5 |
-| R23 | Shared context and attachment semantics are authoritative and not owned by the renderer | Guide §§7, 10, 11 | 5, 10 |
-| R24 | Context status is explicitly categorized as draft, retained, incorporated or stale/evicted | Guide §7.3 | 10 |
-| R25 | Dashboard tree and inspector provide stable live/history switching and keyboard navigation | Guide §§5, 13 | 8 |
-| R26 | Search uses existing conversation, index and evidence services rather than a competing store | Guide §9 | 9 |
-| R27 | Host events and durable facts feed shared state, presentation projection, rendering and layout boundaries | Guide §10 | 2, 3 |
-| R28 | Incremental/lazy loading avoids whole-conversation serialization per token | Guide §§10, 13 | 2, 7, 10 |
-| R29 | Persisted facts are distinct from transient presentation state | Guide §§10, 11 | 2, 7 |
-| R30 | Lab replay is based on real past sessions or explicit replay records | Guide §11.2 | 9 |
-| R31 | Replay/synthetic/live boundaries prohibit accidental live side effects | Guide §§11, 13 | 9 |
-| R32 | Lab mode identity is visible, text-labelled and independent of theme | Guide §11.1 | 9 |
-| R33 | Synthetic catalogue covers reasoning, tools, managed execution, resize, failures, compaction and stress | Guide §11.3 | 9 |
-| R34 | Telemetry comes from authoritative inference/context subsystems and never invents measurements | Guide §12 | 8, 10 |
-| R35 | Browser geometry is verified at intermediate frames, not only after settlement | Guide §13 | 6, 11 |
-| R36 | Keyboard access, focus, contrast, reduced motion and narrow/wide layouts are preserved | Guide §13 | 6, 8 |
-| R37 | Long sessions remain bounded in DOM count, memory, layout work and update frequency | Guide §13 | 6, 10 |
-| R38 | Existing interface remains production-fallback until replacement acceptance | Guide §14 | 11 |
-| R39 | Public SDK/theme/widget compatibility is deferred unless a stage proves a direct need | Guide §15 | 8, 10 |
+| R01 | Existing content remains stationary while viewport space permits incoming growth | Main Guide §5; Historical Appendix §5 | 8 |
+| R02 | Live status follows in natural document flow, not as a floating docked footer | Main Guide §§5, 7; Historical Appendix §§5, 7 | 8 |
+| R03 | Page-like viewport advancement with bounded trigger policy and useful bottom growth space | Main Guide §§5, 13; Historical Appendix §5 | 5, 8 |
+| R04 | Live status fully visible during automatic following wherever physically possible | Main Guide §§5, 13; Historical Appendix §5 | 5, 8 |
+| R05 | Manual scrolling suspends following and displays Jump to latest | Main Guide §§5, 13; Historical Appendix §5 | 5, 8 |
+| R06 | Programmatic scrolling must not be confused with user scrolling | Main Guide §§5, 10, 12; Historical Appendix §§5, 12 | 5, 8 |
+| R07 | Conversation restore, reload and switching have predictable scroll and presentation state | Main Guide §§5, 10 | 7 |
+| R08 | Reasoning is inline and active reasoning is bounded by an independent inner viewport | Main Guide §6; Historical Appendix §6 | 6, 8 |
+| R09 | Active reasoning follows internally, and upward manual scrolling suspends inner following | Main Guide §6; Historical Appendix §6 | 6, 8 |
+| R10 | Completed reasoning collapses to concise timing summary without overriding user expansion | Main Guide §6; Historical Appendix §6 | 6, 8 |
+| R11 | Automatic collapse preserves upper anchor and preceding geometry | Main Guide §§6, 13; Historical Appendix §§6, 14 | 8 |
+| R12 | One unified live operation status covers all phases | Main Guide §7; Historical Appendix §7 | 6, 8 |
+| R13 | Operation phases derive from lifecycle events, not answer absence or presentation text | Main Guide §§7, 10 | 6 |
+| R14 | Prefill and reasoning present real measurements only and respect reduced motion | Main Guide §7; Historical Appendix §7 | 6 |
+| R15 | Tool activity is chronological and groups preparation, arguments, execution, outcome and recovery | Main Guide §8; Historical Appendix §8 | 6 |
+| R16 | Raw, decoded, effective and delivered tool data remain distinguishable | Main Guide §8; Historical Appendix §8 | 6 |
+| R17 | Invalid/incomplete JSON remains inspectable and is never silently rewritten | Main Guide §8; Historical Appendix §8 | 6 |
+| R18 | Large results are bounded and lazily accessible | Main Guide §§8, 10, 13; Historical Appendix §§8, 13 | 5, 6 |
+| R19 | Copy, undo, keep and keep-all reflect genuinely available host state | Main Guide §9; Historical Appendix §9 | 7 |
+| R20 | Pause, Continue and Stop are distinct and state persists across reload/switch | Main Guide §9; Historical Appendix §9 | 7 |
+| R21 | Managed invocation completion differs from underlying command completion | Main Guide §§8, 9 | 6, 7 |
+| R22 | Composer is resizable and independent of transcript scrolling | Main Guide §10; Historical Appendix §10 | 7 |
+| R23 | Shared context and attachment semantics are authoritative and not owned by the renderer | Main Guide §§7, 10, 11 | 7, 10 |
+| R24 | Context status is explicitly categorized as draft, retained, incorporated or stale/evicted | Main Guide §7.3 | 10 |
+| R25 | Dashboard tree and inspector provide stable live/history switching and keyboard navigation | Main Guide §§5, 13 | 9 |
+| R26 | Search uses existing conversation, index and evidence services rather than a competing store | Main Guide §9 | 10 |
+| R27 | Host events and durable facts feed shared state, presentation projection, rendering and layout boundaries | Main Guide §10 | 2, 6 |
+| R28 | Incremental/lazy loading avoids whole-conversation serialization per token | Main Guide §§10, 13 | 2, 7, 10 |
+| R29 | Persisted facts are distinct from transient presentation state | Main Guide §§10, 11 | 2, 7 |
+| R30 | Lab replay is based on real past sessions or explicit replay records | Main Guide §11.2 | 3 |
+| R31 | Replay/synthetic/live boundaries prohibit accidental live side effects | Main Guide §§11, 13 | 2-4 |
+| R32 | Lab mode identity is visible, text-labelled and independent of theme | Main Guide §11.1 | 2-4 |
+| R33 | Synthetic catalogue covers reasoning, tools, managed execution, resize, failures, compaction and stress | Main Guide §11.3 | 4 |
+| R34 | Telemetry comes from authoritative inference/context subsystems and never invents measurements | Main Guide §12 | 9, 10 |
+| R35 | Browser geometry is verified at intermediate frames, not only after settlement | Main Guide §13 | 5, 8, 10 |
+| R36 | Keyboard access, focus, contrast, reduced motion and narrow/wide layouts are preserved | Main Guide §13 | 1-10 |
+| R37 | Long sessions remain bounded in DOM count, memory, layout work and update frequency | Main Guide §13 | 5, 8, 10 |
+| R38 | Existing interface, Classic and Dashboard may coexist indefinitely without an acceptance gate authorizing retirement | Reviewed maintainer decision | 10, 12 |
+| R39 | Public SDK/theme/widget compatibility is deferred unless a separate stage proves a direct need | Main Guide §15 | Deferred |
 | R40 | Deferred future work remains separate: context, Overseer, worktrees, notifications and ALICE | Guide §15 | 12 |
+| R41 | UI Lab opens immediately after baseline investigation and preserves the existing production interface | Main Guide §§11, 14; reviewed maintainer decision | 1 |
+| R42 | Interface regions are resizable with maximize and restore controls | Reviewed maintainer decision | 7-9 |
+| R43 | One authoritative draft is preserved across presentation and placement changes | Main Guide §7.1; reviewed maintainer decision | 7 |
+| R44 | Native IDE editor drafting remains optional, not mandatory | Main Guide §§7.1, 15 | Deferred |
+| R45 | Initial Dashboard themes are Dark and Light only | Reviewed maintainer decision; Main Guide §6 | 9 |
+| R46 | Themes separate semantic appearance from functionality, layout and execution semantics | Reviewed maintainer decision; Main Guide §6 | 9 |
+| R47 | SiC and previous LCARS work inform later experiments but are not initial dependencies | Main Guide §6 and §15 | Deferred |
+| R48 | Missing mandatory visual verification prevents visual acceptance | Main Guide §13; reviewed maintainer decision | 5, 8, 9 |
+| R49 | Repository portability and assigned-worktree isolation apply to all implementation and validation | Reviewed maintainer decision | All stages |
+| R50 | Completed stages require authorization before commit/push; merges and cross-checkout synchronization are prohibited | Reviewed maintainer decision | All stages |
 
 ### 1.3 Existing functionality to preserve
 
@@ -239,7 +258,7 @@ Constraints and gaps:
 |---|---|---|---|
 | React | Existing UI framework | Retain for at least first production stage | Split and extract, but do not widen framework churn until evidence |
 | Tiptap | Composer | Retain/adapt | Keep native draft ownership and decouple from transcript |
-| Virtuoso | Transcript virtualizer | Evaluate, not automatically retain | Stage 1 benchmark against Classic geometry; replace only with measured defect and fallback |
+| Virtuoso | Transcript virtualizer | Evaluate, not automatically retain | Stage 4 benchmark against Classic geometry; replace only with measured defect and fallback |
 | VS Code toolkit | Native controls | Retain | Continue where Native; test custom Dashboard controls |
 | `buildChatRows` | Chronological row projection | Retain concept | Adapt stable identity model and separate presentation projection |
 | `useViewportAnchor` | Outer scroll authority | Replace/adapt | Make one explicit viewport controller; remove competing mechanisms |
@@ -383,7 +402,7 @@ Projection must not receive enough ambient UI context to guess authorization, va
 
 ### 3.5 Rendering approach
 
-Initial implementation should retain React and evaluate React Virtuoso against a purpose-built benchmark. This minimizes unrelated churn and lets Stage 1 prove real behavior.
+Initial implementation should retain React provisionally and use Stage 4 to evaluate React Virtuoso against ordinary DOM or a purpose-built benchmark. This minimizes unrelated churn until real geometry evidence exists.
 
 The replacement is allowed to:
 
@@ -672,6 +691,49 @@ No migration may silently remove provider, agent, attachment or approval control
 
 ## 9. Incremental implementation stages
 
+### Revised authoritative stage progression
+
+The maintainer-reviewed progression is:
+
+| Stage | Goal | Independent gate | Dependencies |
+|---|---|---|---|
+| 0 | Baseline investigation, traceability and visual reproductions | Baseline | None |
+| 1 | Independent UI Lab shell and live observation | Lab isolation/live observation | 0 |
+| 2 | Lab history and real-session replay | Replay/history | 1 |
+| 3 | Lab synthetic scenarios and adversarial isolation | Synthetic isolation | 2 |
+| 4 | Framework and virtualization evidence gate | Retain React/Virtuoso or choose a replacement | 0-3 |
+| 5 | Canonical state, incremental application core and host contracts | State/transport | 4 |
+| 6 | Operation lifecycle, tool timeline and payload inspection | Operation/tool | 5 |
+| 7 | Composer, attachments, controls and resizable regions | Draft/control | 5 |
+| 8 | Classic replacement and independent Classic visual acceptance | Classic | 4-7 |
+| 9 | Dashboard replacement with Dark/Light themes | Dashboard | 4-7 |
+| 10 | Context/search/service integration and coexistence hardening | Coexistence | 6-9 |
+| 11 | Cross-interface adversarial, performance and integration acceptance | Production readiness without retirement | 8-10 |
+| 12 | Retirement consideration only; no implementation or removal | Maintainer decision/assignment | 11, separate authorization |
+
+Stages 1-12 may be committed and pushed only after review and authorization. Stages 8-10 pass independently and do not imply that the existing interface or either replacement is removed.
+
+### Detailed workstream mapping
+
+The detailed stage descriptions below are implementation workstreams remapped into the revised progression:
+
+| Existing detailed section | Revised stage(s) |
+|---|---|
+| Baseline | 0 |
+| UI Lab shell and live observation | 1 |
+| History/replay | 2 |
+| Synthetic and isolation | 3 |
+| Framework/virtualization evidence gate | 4 |
+| Canonical application/row models | 5 |
+| Incremental conversation/operation store | 5 |
+| Unified operation/timeline state | 6 |
+| Tool/payload inspector | 6 |
+| Composer/attachments/controls | 7 |
+| Classic replacement viewport | 8 |
+| Dashboard architecture and inspector | 9 |
+| Context/search/service integration | 10 |
+| Cross-interface coexistence and acceptance | 10-11 |
+
 ### Stage 0 — Audit, baselines and traceability
 
 **Purpose:** establish measurable defects and a complete execution baseline.
@@ -696,9 +758,101 @@ No migration may silently remove provider, agent, attachment or approval control
 
 **Exit evidence:** baseline report, test inventory, unresolved decision list.
 
+### Stage 1 — Independent UI Lab shell and live observation
+
+**Purpose:** introduce the replacement canvas immediately after baseline work while preserving the existing production interface.
+
+**Dependencies:** Stage 0.
+
+**Work:**
+
+1. Add an independent development webview/editor-panel command.
+2. Begin with read-only observation of the live host session.
+3. Use production message, reasoning, operation and tool contracts.
+4. Add an unmistakable Live mode label and ordinary styling.
+5. Implement host-independent Lab disposal and reconnect behavior.
+
+**Acceptance:**
+
+- Lab closure/reload cannot interrupt or restart production inference or execution.
+- Live observation makes no live command dispatch.
+- Existing interface remains unchanged and operational.
+- Lab and production views can coexist.
+
+**Exit evidence:** Lab shell integration, lifecycle tests and screenshot/geometry baseline.
+
+### Stage 2 — Lab history and replay
+
+**Purpose:** add historical inspection and replay of actual Moriarty sessions.
+
+**Dependencies:** Stage 1.
+
+**Work:**
+
+1. Reuse the Lab projection and renderer with a history adapter.
+2. Record or import sufficient real-session events.
+3. Provide original, accelerated and stepped replay controls.
+4. Mark unavailable timing, raw payload stages and reconstruction explicitly.
+5. Keep history/replay read-only unless live promotion is separately authorized.
+
+**Acceptance:**
+
+- Replay consumes production components, not a mock-only renderer.
+- Recorded events cannot dispatch live approvals, commands or file operations.
+- Missing fidelity is disclosed.
+- History switching and Escape behavior are stable.
+
+**Exit evidence:** replay fixture, isolation tests and visual recording.
+
+### Stage 3 — Lab synthetic scenarios and adversarial isolation
+
+**Purpose:** expose deterministic synthetic scenarios with an enforced execution boundary.
+
+**Dependencies:** Stage 2.
+
+**Work:**
+
+1. Implement isolated synthetic state and a deterministic scenario catalog.
+2. Cover reasoning, tools, invalid JSON/ABE, managed commands, pause/continue/stop and compaction.
+3. Cover resize, large history, 2 MB results and 10,000 activity stress.
+4. Use visible synthetic borders/labels independent of theme.
+5. Prevent synthetic store writes and live command dispatch.
+
+**Acceptance:**
+
+- Synthetic payloads cannot reach live Chat, tool or evidence handlers.
+- Synthetic selection and controls operate only on isolated state.
+- Mode identity is text-labelled and unmistakable.
+- Disposal/reload leaves live state unaffected.
+
+**Exit evidence:** scenario catalog, adversarial isolation tests and deterministic fixture report.
+
+### Stage 4 — Framework and virtualization evidence gate
+
+**Purpose:** decide React, Virtuoso and virtualization strategy using measurements, without coupling the decision to untested library preference.
+
+**Dependencies:** Stage 0, plus the UI Lab shell and source-isolation work from Stages 1-3.
+
+**Work:**
+
+1. Run identical replay and synthetic fixtures through React/Virtuoso and candidate ordinary-DOM or purpose-built alternatives.
+2. Measure frame-by-frame geometry, DOM growth, memory, streaming latency and history-load latency.
+3. Test nested reasoning, dynamic Markdown, large payloads, resize, theme and reduced-motion cases.
+4. Record retain/revise/discard evidence for React and Virtuoso independently.
+5. Update the architecture before production-row implementation if evidence requires a framework or virtualization change.
+
+**Acceptance:**
+
+- At least one real-browser fixture is run for each candidate.
+- Frame geometry and a comparison budget are recorded for streaming, collapse and manual history.
+- The decision names retained concepts and retirements explicitly.
+- Missing mandatory visual verification prevents a visual acceptance decision.
+
+**Exit evidence:** framework/virtualization decision record, measurement report and no implementation lock-in.
+
 ---
 
-### Stage 1 — Canonical application and row models
+### Detailed workstream A — Canonical application and row models
 
 **Purpose:** separate durable facts, operation facts and presentation projections.
 
@@ -724,7 +878,7 @@ No migration may silently remove provider, agent, attachment or approval control
 
 ---
 
-### Stage 2 — Incremental conversation and operation store
+### Detailed workstream B — Incremental conversation and operation store
 
 **Purpose:** remove whole-conversation rebroadcast assumptions and reconnect safely.
 
@@ -750,7 +904,7 @@ No migration may silently remove provider, agent, attachment or approval control
 
 ---
 
-### Stage 3 — Unified live operation and timeline state
+### Detailed workstream C — Unified live operation and timeline state
 
 **Purpose:** derive visible status and timeline from lifecycle facts.
 
@@ -777,7 +931,7 @@ No migration may silently remove provider, agent, attachment or approval control
 
 ---
 
-### Stage 4 — Tool and payload inspector
+### Detailed workstream D — Tool and payload inspector
 
 **Purpose:** provide truthful raw/decoded/effective/delivered inspection.
 
@@ -804,7 +958,7 @@ No migration may silently remove provider, agent, attachment or approval control
 
 ---
 
-### Stage 5 — Composer, attachments and interaction controls
+### Detailed workstream E — Composer, attachments and interaction controls
 
 **Purpose:** isolate draft/attachment/interaction state from transcript state.
 
@@ -818,6 +972,9 @@ No migration may silently remove provider, agent, attachment or approval control
 4. Integrate authoritative context/evidence status facts.
 5. Add Keep, Undo, Pause, Continue and Stop against host truth.
 6. Recover draft state according to an explicit policy.
+7. Add resizable transcript/composer/sidebar regions with maximize and restore controls.
+8. Evaluate maximized composer for large prompt drafting.
+9. Keep native IDE editor drafting optional and preserve one authoritative draft across all presentation changes.
 
 **Acceptance:**
 
@@ -826,12 +983,14 @@ No migration may silently remove provider, agent, attachment or approval control
 - Composer scrolling never overlaps bottom controls.
 - Pause/Continue/Stop and change controls survive reload/switch.
 - Queued/steered messages remain distinct from new turns.
+- Interface regions resize and restore without resetting the authoritative draft or operation.
+- Maximized composer preserves the same send, attachment and continuation semantics.
 
 **Exit evidence:** composer integration tests and context attachment fixture matrix.
 
 ---
 
-### Stage 6 — Classic replacement viewport
+### Detailed workstream F — Classic replacement viewport
 
 **Purpose:** deliver predictable real-browser Classic scrolling.
 
@@ -860,10 +1019,11 @@ No migration may silently remove provider, agent, attachment or approval control
 **Exit evidence:** browser geometry report and 10,000-activity/2 MB stress measurements.
 
 Stage 6 is a visual gate: settled-state helper tests alone are insufficient.
+Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Stage 7 — Conversation restoration and replay adapter
+### Detailed workstream G — Conversation restoration and replay adapter
 
 **Purpose:** establish deterministic reconnect, history switching and replay.
 
@@ -891,7 +1051,7 @@ Stage 6 is a visual gate: settled-state helper tests alone are insufficient.
 
 ---
 
-### Stage 8 — Dashboard architecture and inspector
+### Detailed workstream H — Dashboard architecture and inspector
 
 **Purpose:** deliver a resizable Dashboard without coupling it to host truth.
 
@@ -905,6 +1065,9 @@ Stage 6 is a visual gate: settled-state helper tests alone are insufficient.
 4. Add telemetry widgets from authoritative service data.
 5. Implement basic docking, resize, hide and restore.
 6. Defer public widget SDK and custom theme format.
+7. Implement initial Dark and Light semantic themes.
+8. Keep appearance properties separate from layout, functionality and execution semantics.
+9. Treat SiC and the fledgling LCARS Dashboard project as later reference only.
 
 **Acceptance:**
 
@@ -914,12 +1077,14 @@ Stage 6 is a visual gate: settled-state helper tests alone are insufficient.
 - Telemetry labels distinguish measured, configured and estimated values.
 - Narrow/wide layouts and resize preserve execution state.
 - Keyboard navigation and focus work.
+- Dark and Light themes do not alter layout, authorization or operation semantics.
+- No SiC implementation or public widget/theme SDK is required for acceptance.
 
 **Exit evidence:** Dashboard browser/integration report and layout stress fixtures.
 
 ---
 
-### Stage 9 — UI Lab shell and isolation
+### Detailed workstream I — UI Lab shell and isolation
 
 **Purpose:** open a safe experimental canvas in the actual application.
 
@@ -947,7 +1112,7 @@ Stage 6 is a visual gate: settled-state helper tests alone are insufficient.
 
 ---
 
-### Stage 10 — Context, search and service integration
+### Detailed workstream J — Context, search and service integration
 
 **Purpose:** complete integration with independent backend services.
 
@@ -974,58 +1139,58 @@ Stage 6 is a visual gate: settled-state helper tests alone are insufficient.
 
 ---
 
-### Stage 11 — Production migration and fallback
+### Stage 11 — Cross-interface coexistence and acceptance
 
-**Purpose:** migrate the existing interface without losing working behavior.
+**Purpose:** run the existing interface, UI Lab, Classic and Dashboard together without authorizing removal.
 
-**Dependencies:** Stages 6, 8 and 10 acceptance; Stage 9 for Lab parity only.
+**Dependencies:** Stages 6, 8 and 10 acceptance; independent Stage 9 Dashboard acceptance.
 
 **Work:**
 
-1. Introduce a mode/feature gate controlled from a development setting or explicit command.
-2. Run new Classic side-by-side with existing UI.
-3. Validate all retained functionality from §1.3.
-4. Fix migration defects before increasing default exposure.
-5. Switch the production entry point to the replacement.
-6. Retain fallback code until full migration acceptance.
+1. Introduce explicit development/placement gates controlled by the assigned interface.
+2. Run replacement surfaces side-by-side with existing UI.
+3. Validate retained functionality from §1.3.
+4. Fix coexistence defects, duplicate events and draft/operation divergence.
+5. Preserve independent fallback surfaces.
+6. Record independent Classic and Dashboard acceptance results.
 
 **Acceptance:**
 
 - Existing VS Code integration tests pass.
 - All retained behavior inventory items have a passing test or documented manual result.
-- Side-by-side Classic behavior meets Stage 6 acceptance.
-- Dashboard, if enabled, meets Stage 8 acceptance.
+- Side-by-side Classic behavior meets its independent Stage 8 acceptance.
+- Dashboard meets its independent Stage 9 acceptance.
 - No conversation/event duplication occurs during switching.
-- Fallback can be restored without data migration or cache loss.
+- Existing, Classic and Dashboard surfaces can remain available together.
+- Passing acceptance does not alter or remove an existing interface.
 
-**Exit evidence:** migration report and maintainer visual acceptance.
+**Exit evidence:** coexistence report, independent visual acceptance records and unresolved risks.
 
 ---
 
-### Stage 12 — Retirement, cleanup and adversarial handoff
+### Stage 12 — Retirement consideration; explicit maintainer decision only
 
-**Purpose:** remove superseded mechanisms after proof of replacement stability.
+**Purpose:** provide a separate retirement decision boundary. This stage performs no implementation or removal unless a later explicit assignment is issued.
 
-**Dependencies:** Stage 11.
+**Dependencies:** Stage 11 and a separate authorized maintainer decision.
 
 **Work:**
 
-1. Retire competing scroll controllers and old row/projection code.
-2. Remove unused dependencies and stale CSS/fixtures.
-3. Keep compatibility adapters only when explicitly needed.
-4. Run the complete standalone and VS Code suites.
-5. Run performance and adversarial matrices.
-6. Publish measured budgets and unresolved risks.
+1. Document which surfaces or mechanisms are candidates for retirement.
+2. Preserve current fallback, coexistence and draft behavior.
+3. Identify migration costs and reversibility.
+4. Await explicit approval for any commit or branch work.
+5. If retirement is separately assigned, create a new stage plan for actual removal.
+6. Do not merge or synchronize branches as part of this stage.
 
 **Acceptance:**
 
-- One authoritative outer scroll implementation remains.
-- No dead duplicate bridge or projection state remains.
-- Build, lint and relevant tests pass.
-- Browser geometry/performance/stress budgets pass or limitations are explicit.
-- Progress Log contains final status and outstanding questions.
+- No interface or mechanism is removed.
+- The maintainer decision explicitly names every retirement candidate.
+- A follow-on assignment has separate acceptance criteria and authorization.
+- Current interfaces and Lab remain available unless explicitly changed by a later assignment.
 
-**Exit evidence:** final retirement diff and release verification report.
+**Exit evidence:** retirement decision record or explicit deferral; no unsolicited code removal.
 
 ---
 
@@ -1149,20 +1314,19 @@ Expose replacement by:
 - Explicit setting or view mode.
 - A fallback switch for maintainer recovery.
 
-Do not delete fallback code before Stage 12.
+Existing interface, Classic and Dashboard may remain available indefinitely. Passing acceptance does not delete fallback code or change default exposure.
 
-### 12.2 Retirement order
+### 12.2 Retirement decision boundary
 
-Retire in this order:
+Retirement requires a separate explicit maintainer decision and assignment. If later authorized, a new stage plan must name:
 
-1. Competing scroll controllers and their diagnostics.
-2. Monolithic `chat.tsx` presentation state.
-3. Old `buildChatRows` implementation if its stable concepts are fully migrated.
-4. Old CSS and components no longer used.
-5. Compatibility protocol adapters not required by external integrations.
-6. Virtuoso dependencies only if measured replacement is chosen.
+1. The exact interface or mechanism to retire.
+2. Independent acceptance evidence for the replacement.
+3. Reversibility and fallback-preservation requirements.
+4. Protocol, CSS and dependency cleanup scope.
+5. Commit/push authorization and branch scope.
 
-Never retire host services in this project merely because the interface no longer calls them directly.
+Never retire host services merely because an interface no longer calls them directly.
 
 ---
 
@@ -1172,19 +1336,19 @@ Never retire host services in this project merely because the interface no longe
 
 | Stage | Status | Commit/branch | Measurable completion | Evidence | Notes |
 |---|---|---|---|---:|---|
-| 0 — Audit and baselines | planned | `interface-overhaul` | No stage exit yet | — | Design and code audit complete for planning |
-| 1 — Canonical application/row models | planned | — | 0/6 acceptance gates | — | |
-| 2 — Incremental conversation/operation store | planned | — | 0/4 acceptance gates | — | |
-| 3 — Unified operation/timeline state | planned | — | 0/5 acceptance gates | — | |
-| 4 — Tool/payload inspector | planned | — | 0/5 acceptance gates | — | |
-| 5 — Composer/attachments/controls | planned | — | 0/5 acceptance gates | — | |
-| 6 — Classic replacement viewport | planned | — | 0/7 acceptance gates | — | Visual acceptance pending |
-| 7 — Restore/replay adapter | planned | — | 0/5 acceptance gates | — | |
-| 8 — Dashboard | planned | — | 0/5 acceptance gates | — | |
-| 9 — UI Lab | planned | — | 0/6 acceptance gates | — | |
-| 10 — Context/search/service integration | planned | — | 0/5 acceptance gates | — | Depends on context-management contract |
-| 11 — Production migration | planned | — | 0/6 acceptance gates | — | |
-| 12 — Retirement/handoff | planned | — | 0/5 acceptance gates | — | |
+| 0 — Audit and baselines | planned | assigned at start | 0/4 acceptance gates | — | Design and code audit complete for planning |
+| 1 — UI Lab shell/live observation | planned | — | 0/4 acceptance gates | — | Existing interface preserved |
+| 2 — Lab history/replay | planned | — | 0/4 acceptance gates | — | |
+| 3 — Lab synthetic isolation | planned | — | 0/4 acceptance gates | — | |
+| 4 — Framework/virtualization gate | planned | — | 0/4 acceptance gates | — | Visual acceptance blocked unless real verification exists |
+| 5 — Canonical state/transport core | planned | — | 0/5 acceptance gates | — | |
+| 6 — Operation/tool/payload | planned | — | 0/5 acceptance gates | — | |
+| 7 — Composer/resizable draft controls | planned | — | 0/6 acceptance gates | — | Native editor remains optional |
+| 8 — Classic independent gate | planned | — | 0/7 acceptance gates | — | Visual acceptance pending |
+| 9 — Dashboard Dark/Light gate | planned | — | 0/6 acceptance gates | — | Independent from Classic |
+| 10 — Context/search/service/coexistence | planned | — | 0/5 acceptance gates | — | Depends on context-management contract |
+| 11 — Cross-interface acceptance | planned | — | 0/7 acceptance gates | — | No retirement implied |
+| 12 — Retirement decision boundary | planned | — | 0/4 acceptance gates | — | No implementation/removal in this stage |
 
 **Planning status:** architecture and implementation plan authored. No implementation stage started.
 
@@ -1195,17 +1359,17 @@ Never retire host services in this project merely because the interface no longe
 | Risk / decision | Impact | Recommended resolution |
 |---|---|---|
 | Virtualization approach remains undecided | Geometry defects may persist or replacement add risk | Stage 0 benchmark React Virtuoso and ordinary DOM/purpose-built candidates against real fixtures |
-| Host webview coupling may impede Lab/multi-view work | Second view can interrupt or couple operations | Stage 2 model host services independently; lab mode adapter without live dispatch |
+| Host webview coupling may impede Lab/multi-view work | Second view can interrupt or couple operations | Stages 1-2 isolate host observation and Lab mode adapters before live dispatch |
 | Context contract is on another branch | Interface could duplicate or infer context policy | Consume only read-only authoritative facts; make Stage 10 a contract gate |
 | Replay fidelity is incomplete | Replay could falsely claim exact timing/raw stages | Mark unavailable fields explicitly and separate reconstructed evidence |
-| Attachment capture differs among editor/terminal/explorer sources | Incorrect frozen identity or reinjection | Stage 5 host contract test; stage-by-stage source inventory |
+| Attachment capture differs among editor/terminal/explorer sources | Incorrect frozen identity or reinjection | Stage 7 host contract test; stage-by-stage source inventory |
 | `ChatCompletionMessage` mixes durable facts and presentation | State migration can misclassify UI data | Introduce explicit fact/presentation types; compatibility mapper only |
 | Existing protocol broadcasts whole data sets | Memory and update regressions | Snapshot/delta and lazy detail contracts before migration |
-| Scroll policy final thresholds unknown | Stage 6 could chase or lag | Measure baseline, define budgets from observed geometry and user acceptance |
+| Scroll policy final thresholds unknown | Stage 8 could chase or lag | Measure baseline, define budgets from observed geometry and user acceptance |
 | One live operation status vs. concurrent operations | Status may hide a relevant approval or execution | Research real overlap in Stage 0; prioritize terminal/approval states explicitly |
-| Draft recovery policy | Reload could lose or duplicate work | Native editor experiment in Stage 5; host-durable draft only if UX requires |
-| Dashboard layout and widget lifecycle | Complexity could block Classic | Stage 6 before Stage 8; simple stable layout before public widgets |
-| Custom themes/SiC format | Early format could become irreversible | Prototype first; no stable SDK contract until Stage 8 evidence |
+| Draft recovery policy | Reload could lose or duplicate work | Stage 7 keeps one draft across presentations; native editor remains optional |
+| Dashboard layout and widget lifecycle | Complexity could block Classic | Keep Stage 8 Classic independent; Stage 9 starts simple stable Dashboard layout |
+| Custom themes/SiC format | Early format could become irreversible | Stage 9 uses only Dark/Light; defer SiC and SDK work |
 | 2 MB tool response budget | Browser and memory risk | Lazy detail plus bounded renderer; record measured baseline |
 | Visual verification availability | Automated geometry may not cover host integration | Report limitation and retain maintainer acceptance gate |
 
@@ -1222,22 +1386,26 @@ Never retire host services in this project merely because the interface no longe
 7. **Host truth is never reconstructed from presentation text.** Stable IDs and lifecycle fields are mandatory.
 8. **Replay and Lab share production rendering/projection components.** This prevents mock-only correctness.
 9. **Incremental data is preferred.** Snapshots plus ordered deltas are introduced before large history migration.
-10. **Retirement is staged.** Existing production behavior remains the fallback until measured acceptance passes.
+10. **Coexistence is indefinite.** Existing, Classic and Dashboard surfaces may remain together until a separate retirement decision.
+11. **UI Lab is first.** Baseline precedes an independent Lab shell; replacement work begins there.
+12. **Dark and Light are initial themes.** SiC, LCARS reference material and public SDK work are deferred.
 
 ---
 
 ## 16. Outstanding questions for review
 
-1. Which virtualization approach is acceptable after Stage 0 geometry and stress benchmarks?
+1. Which virtualization approach is acceptable after Stage 4 evidence gates and real-browser geometry benchmarks?
 2. What exact trigger and advancement policy should be used for tiny and shallow viewports?
 3. Which scroll/follow presentation state, if any, should restore across reload?
 4. Which context-management contract types and revision semantics are available on `context-management`?
 5. How are exact attachment identities exposed for editor selection, terminal selection, Explorer and drag/drop?
 6. What raw, decoded, effective and delivered payload stages can actually be retained safely today?
 7. What replay event fidelity is available from existing durable history?
-8. Is Dashboard enabled as a concurrent first-class mode or introduced behind a development gate?
-9. What dashboard widget contract is required for the first provider/project telemetry widgets?
+8. Which placement and development gate should expose Dashboard while coexistence remains allowed?
+9. Which provider/project telemetry widgets are required for the initial Dashboard, and what data is genuinely available?
 10. What final numeric DOM, memory, update and geometry budgets are acceptable after baseline measurement?
-11. Which current fallback behaviors are officially part of 1.0 compatibility versus candidates to retire?
+11. If and when retirement is later authorized, which exact interfaces or mechanisms should enter the decision scope?
+12. Should maximized composer persistence restore per conversation, placement or only as transient presentation state?
+13. Which optional native-editor-drafting experiments are worth pursuing, and which interaction risks are unacceptable?
 
 No implementation stage should silently decide these questions. Reviewers should approve or supersede them in the Living Decision Record or in this plan before the relevant stage starts.
