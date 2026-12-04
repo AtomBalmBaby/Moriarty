@@ -9,12 +9,16 @@ import {
   followingViewport,
   followLatest,
   isAtTail,
+  lockLatest,
+  lockedScrollTarget,
   scrollAway,
+  unlockLatest,
   type ViewportAnchor
 } from "../viewport-anchor"
 
 const LIVE_STATUS_SELECTOR = "[data-live-operation-id]"
 const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"])
+const MANUAL_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
 
 /**
  * The one path that moves the conversation view.
@@ -33,6 +37,7 @@ const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"])
 export function useViewportAnchor() {
   const stateRef = useRef<ViewportAnchor>(followingViewport)
   const [following, setFollowing] = useState(true)
+  const [locked, setLocked] = useState(false)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
 
   const scrollerRef = useRef<HTMLElement | null>(null)
@@ -45,6 +50,7 @@ export function useViewportAnchor() {
   const commit = useCallback((next: ViewportAnchor) => {
     stateRef.current = next
     setFollowing(next.following)
+    setLocked(next.locked === true)
   }, [])
 
   /**
@@ -65,9 +71,11 @@ export function useViewportAnchor() {
 
     const subject = subjectFor(origin, scrollerElement)
     const geometry = geometryOf(scrollerElement, subject)
-    const target = origin === "operation-anchor" && subject
-      ? anchorRowTarget(geometry, subject.getBoundingClientRect().top)
-      : conversationScrollTarget(geometry)
+    const target = stateRef.current.locked
+      ? lockedScrollTarget(geometry)
+      : origin === "operation-anchor" && subject
+        ? anchorRowTarget(geometry, subject.getBoundingClientRect().top)
+        : conversationScrollTarget(geometry)
 
     const applied = target !== geometry.scrollPosition
     scrollInstrumentation.record({
@@ -107,6 +115,10 @@ export function useViewportAnchor() {
       const position = scroller.scrollTop
       if (writtenToRef.current === position) return
       writtenToRef.current = null
+      if (stateRef.current.locked) {
+        commit(scrollAway(stateRef.current))
+        return
+      }
       const geometry = geometryOf(scroller, subjectFor("user-scroll", scroller))
       commit(isAtTail(geometry.scrollPosition, geometry.maxScrollPosition)
         ? followLatest(stateRef.current)
@@ -115,11 +127,19 @@ export function useViewportAnchor() {
 
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY === 0) return
+      if (stateRef.current.locked) {
+        commit(scrollAway(stateRef.current))
+        return
+      }
       commit(event.deltaY < 0 ? scrollAway(stateRef.current) : followLatest(stateRef.current))
     }
 
     // Only a key that reads upward suspends following; a key that moves down is read by the scroll event.
     const onKeyDown = (event: KeyboardEvent) => {
+      if (stateRef.current.locked && MANUAL_SCROLL_KEYS.has(event.key)) {
+        commit(scrollAway(stateRef.current))
+        return
+      }
       if (!UP_KEYS.has(event.key)) return
       commit(scrollAway(stateRef.current))
     }
@@ -170,6 +190,13 @@ export function useViewportAnchor() {
     requestApply("jump-to-latest")
   }, [commit, requestApply])
 
+  const lockScroll = useCallback(() => {
+    commit(lockLatest(stateRef.current))
+    requestApply("scroll-lock")
+  }, [commit, requestApply])
+  const unlockScroll = useCallback(() => {
+    commit(unlockLatest(stateRef.current))
+  }, [commit])
   const resume = useCallback(() => commit(followLatest(stateRef.current)), [commit])
   const scrolledAway = useCallback(() => commit(scrollAway(stateRef.current)), [commit])
   const reset = useCallback(() => commit(followingViewport), [commit])
@@ -194,6 +221,9 @@ export function useViewportAnchor() {
     resume,
     jumpToLatest,
     reset,
+    locked,
+    lockScroll,
+    unlockScroll,
     onTotalListHeightChanged,
     onRangeChanged
   }

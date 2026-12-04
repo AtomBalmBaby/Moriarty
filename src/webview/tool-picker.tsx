@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 
 import { EVENT_NAME } from "../common/constants";
 
+import { webviewDebugLog } from "./debug";
 import { bridge } from "./messaging";
 import { ToolInfo, ToolInventoryDialog } from "./tool-inventory-dialog";
 
@@ -23,7 +24,7 @@ export const ToolPicker: React.FC = () => {
   }, []);
 
   const handleConfirm = (selected: ToolInfo[]) => {
-    console.log("Selected tools", selected);
+    webviewDebugLog("Selected tools", selected);
   };
 
   return (

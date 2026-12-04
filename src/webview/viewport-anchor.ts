@@ -8,11 +8,13 @@ import type { ScrollGeometry } from "./scroll-geometry"
  */
 export interface ViewportAnchor {
   following: boolean
+  locked?: boolean
   /** The response the view was anchored to at the start of an operation, once. */
   anchoredKey?: string
 }
 
 export const followingViewport: ViewportAnchor = { following: true }
+export const lockedViewport: ViewportAnchor = { following: true, locked: true }
 
 /** Room left below the live status when the view advances, so content still arriving has somewhere to go. */
 export const GROWTH_ROOM = 32
@@ -25,7 +27,9 @@ export const TAIL_THRESHOLD = 40
 
 export function anchorResponse(state: ViewportAnchor, key: string): ViewportAnchor {
   if (!state.following || state.anchoredKey === key) return state
-  return { following: true, anchoredKey: key }
+  const next: ViewportAnchor = { following: true, anchoredKey: key }
+  if (state.locked) next.locked = true
+  return next
 }
 
 export function scrollAway(state: ViewportAnchor): ViewportAnchor {
@@ -36,10 +40,20 @@ export function scrollAway(state: ViewportAnchor): ViewportAnchor {
 }
 
 export function followLatest(state: ViewportAnchor): ViewportAnchor {
-  if (state.following) return state
+  if (state.following && !state.locked) return state
   const next: ViewportAnchor = { following: true }
   if (state.anchoredKey !== undefined) next.anchoredKey = state.anchoredKey
   return next
+}
+
+export function lockLatest(state: ViewportAnchor): ViewportAnchor {
+  const next: ViewportAnchor = { following: true, locked: true }
+  if (state.anchoredKey !== undefined) next.anchoredKey = state.anchoredKey
+  return next
+}
+
+export function unlockLatest(state: ViewportAnchor): ViewportAnchor {
+  return followLatest(state)
 }
 
 /**
@@ -70,4 +84,8 @@ export function anchorRowTarget(geometry: ScrollGeometry, rowTop: number): numbe
 
 export function isAtTail(scrollPosition: number, maxScrollPosition: number): boolean {
   return maxScrollPosition - scrollPosition <= TAIL_THRESHOLD
+}
+
+export function lockedScrollTarget(geometry: ScrollGeometry): number {
+  return geometry.maxScrollPosition
 }

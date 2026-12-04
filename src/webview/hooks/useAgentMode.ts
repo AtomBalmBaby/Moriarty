@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { webviewDebugLog } from "../debug"
 
 import type { AgentSelection, AgentStartupSelection } from "../../common/agents"
 import {
@@ -56,7 +57,7 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
       return false
     }
     selectionRef.current = next
-    console.info(`[Twinny Agent] selection source=${source} from=${previous} to=${next}`)
+    webviewDebugLog(`[Twinny Agent] selection source=${source} from=${previous} to=${next}`)
     if (isRememberedAgentSource(source) && next !== "off") {
       lastSelectionRef.current = next
       setLastSelection(next)
@@ -112,7 +113,7 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
     const previous = selectionRef.current
     if (previous === selection) return
     selectionRef.current = selection
-    console.info(`[Twinny Agent] selection source=storage-sync from=${previous} to=${selection}`)
+    webviewDebugLog(`[Twinny Agent] selection source=storage-sync from=${previous} to=${selection}`)
   }, [selection])
 
   const resetForNewChat = useCallback(() => {
