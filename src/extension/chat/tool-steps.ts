@@ -39,6 +39,7 @@ export class ToolSteps {
   private readonly _stopped = new Set<string>()
   private _live: { id: string; output: string } | undefined
   private _liveTimer: ReturnType<typeof setTimeout> | undefined
+  private _lastSentSignature: string | undefined
   /** The reply was discarded: its late steps are not sent, until the next reply starts. */
   private _muted = false
 
@@ -56,6 +57,7 @@ export class ToolSteps {
     clearTimeout(this._liveTimer)
     this._liveTimer = undefined
     this._live = undefined
+    this._lastSentSignature = undefined
   }
 
   public get steps(): ToolStepView[] {
@@ -266,6 +268,7 @@ export class ToolSteps {
         status: "waiting",
         command: detail,
         approval,
+        approvalRequestId: step.id,
         ...(approval === "command" && options.always === false ? { noAlways: true } : {}),
         ...(options.mcpTool ? { mcpTool: options.mcpTool } : {}),
         ...(options.operation ? { operation: options.operation } : {}),
@@ -318,9 +321,14 @@ export class ToolSteps {
     this._muted = true
     this._steps = []
     this._preparations.clear()
+    this._lastSentSignature = undefined
   }
 
   private send() {
-    if (!this._muted) this._emit(this._steps)
+    if (this._muted) return
+    const signature = JSON.stringify(this._steps)
+    if (this._lastSentSignature === signature) return
+    this._lastSentSignature = signature
+    this._emit(this._steps)
   }
 }
