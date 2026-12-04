@@ -78,6 +78,8 @@ import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
 import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import {
+  CHAT_CONTEXT_FALLBACK_SETTING,
+  CHAT_CONTEXT_WINDOW_SETTING,
   contextCapacityOf,
   forgetContextWindows,
   knownContextCapacity,
@@ -124,13 +126,14 @@ import { getLanguage } from "../utils"
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
 import { ChatContextBuilder } from "./context"
 import { ContextEntry, formatContextEntries } from "./context-files"
-import { DestructiveApprovalStore, type DeletionAuthorizationContext } from "./destructive-approvals"
+import { type DeletionAuthorizationContext,DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
 import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
 import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
+import { notifyApprovalRequired, notifyOperationTerminal, OperationNotifier, operationNotificationConfig } from "./operation-notifications"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
 import {
   DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -140,7 +143,7 @@ import {
 } from "./reasoning-interruption"
 import { ChangeStore, hydrateConversationChanges, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
-import { type RoleReply, type RoleResolution,structuredReply } from "./role-inference"
+import { type RoleReply, type RoleResolution, structuredReply } from "./role-inference"
 import { DiagnosticRegressionMonitor, SafeEditCheckpoints } from "./safe-edit-recovery"
 import { isRecordableToolResult, recordToolResult, reportRecordFailure, type ToolResultRecorder } from "./tool-evidence"
 import {
@@ -159,7 +162,8 @@ import {
   managedTerminalCommands,
   normalCommand,
   openDocumentText,
-  openDocumentVersion} from "./tool-sinks"
+  openDocumentVersion
+} from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
 
@@ -377,6 +381,7 @@ export class Chat extends Base {
   private readonly _contextUsage = new ContextUsageStore()
   private readonly _steps: ToolSteps
   /** The files outside the workspace the user has allowed: once and session in memory, always in global storage. */
+  private readonly _stepLimitOperations = new Set<string>()
   private readonly _accessStore: AccessStore
   private readonly _destructiveApprovals: DestructiveApprovalStore
   private readonly _gitApprovals: GitApprovalStore
@@ -408,6 +413,18 @@ export class Chat extends Base {
   private _evidencePreflightCheck: string | undefined
   /** Open operations (planning, replies, reviews, continuations); Stop stays available while any is open. */
   private readonly _lifecycle: OperationLifecycle
+  private readonly _operationNotifier = new OperationNotifier(
+    () => {
+      const settings = workspace.getConfiguration("twinny")
+      return operationNotificationConfig(
+        workspace.isTrusted,
+        settings,
+        window.state.focused,
+        !!workspace.workspaceFolders?.some((folder) => folder.uri.scheme !== "file")
+      )
+    },
+    logger
+  )
   private _lastInferenceProgressSignature?: string
   /** The last operation the user paused; its reply carries that as a continuable task. */
   private _interrupted?: string
@@ -567,6 +584,11 @@ export class Chat extends Base {
       () => this._activeConversationId ?? "chat"
     )
     this._steps = new ToolSteps((steps) => {
+      for (const step of steps) {
+        if (step.status !== "waiting" || !step.approvalRequestId) continue
+        const operationId = this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId
+        if (operationId) notifyApprovalRequired(this._operationNotifier, operationId, step.approvalRequestId, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown")
+      }
       const last = steps[steps.length - 1]
       logger.debug(`[ToolSteps] emit count=${steps.length} last=${last ? `${last.id}:${last.status}` : "none"} at=${Date.now()}`)
       bridge.emit(EVENT_NAME.twinnyToolSteps, steps)
@@ -599,12 +621,18 @@ export class Chat extends Base {
         this._lastInferenceProgressSignature = undefined
         this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
       },
-      (operationId, outcome) => this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
-        operationId,
-        cancelled: outcome === "cancelled" || this._generation.cancelled,
-        ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
-        ...(operationId !== undefined && this._interrupted === operationId ? { paused: true } : {})
-      }),
+      (operationId, outcome) => {
+        const paused = this._interrupted === operationId
+        this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
+          operationId,
+          cancelled: outcome === "cancelled" || this._generation.cancelled,
+          ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
+          ...(paused ? { paused: true } : {})
+        })
+        const stepLimit = this._stepLimitOperations.has(operationId)
+        notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit })
+        this._stepLimitOperations.delete(operationId)
+      },
       (event, operationId, detail) => {
         logger.debug(`[Operation] ${event} operation=${operationId} conversation=${this._activeConversationId ?? "-"}${detail ? " " + detail : ""}`)
         diagnosticEvent("agent", event, {
@@ -1869,8 +1897,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   private contextOptions() {
     return {
-      setting: this.config.get("chatContextWindow", "Auto"),
-      fallback: this.config.get("chatContextFallback", FALLBACK_CONTEXT_TOKENS)
+      setting: this.config.get(CHAT_CONTEXT_WINDOW_SETTING, "Auto"),
+      fallback: this.config.get(CHAT_CONTEXT_FALLBACK_SETTING, FALLBACK_CONTEXT_TOKENS)
     }
   }
 
@@ -3015,7 +3043,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onUsage: (counted: ToolLoopUsage) => Object.assign(usage, counted),
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),
-      onOutOfSteps: () => (outOfSteps = true),
+      onOutOfSteps: () => {
+        outOfSteps = true
+        const id = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (id) this._stepLimitOperations.add(id)
+      },
       onToolResult: async (call: ToolCall, result: ToolResult) => {
         // A declined command ran nothing, todo tools record their own results, and a retrieval is recorded by the
         // service as one access event: its text is not stored again as model-visible evidence content (§4.3).

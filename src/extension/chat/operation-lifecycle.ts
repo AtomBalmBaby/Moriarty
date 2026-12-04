@@ -5,6 +5,7 @@ interface Operation {
   controller: AbortController
   depth: number
   ended: boolean
+  failed: boolean
 }
 
 /** The operation whose work is running: continuations inherit it, so a cancelled one can tell it is stale. */
@@ -24,7 +25,7 @@ export class OperationLifecycle {
 
   constructor(
     private readonly opened: () => void,
-    private readonly terminal: (operationId: string, outcome: "completed" | "cancelled") => void,
+    private readonly terminal: (operationId: string, outcome: "completed" | "failed" | "cancelled") => void,
     private readonly trace: (event: string, operationId: string, detail?: string) => void = () => undefined
   ) {}
 
@@ -63,10 +64,11 @@ export class OperationLifecycle {
       return await raceAbort(work, operation.controller.signal)
     } catch (error) {
       if (operation.controller.signal.aborted) return undefined
+      operation.failed = true
       throw error
     } finally {
       operation.depth -= 1
-      if (operation.depth === 0) this.finish(operation, "completed")
+      if (operation.depth === 0) this.finish(operation, operation.failed ? "failed" : "completed")
     }
   }
 
@@ -92,13 +94,13 @@ export class OperationLifecycle {
   private open(): Operation {
     operationCount += 1
     // The start time keeps ids unique across reloads, so a persisted task never matches a new operation.
-    const operation: Operation = { id: `op-${Date.now().toString(36)}-${operationCount}`, controller: new AbortController(), depth: 0, ended: false }
+    const operation: Operation = { id: `op-${Date.now().toString(36)}-${operationCount}`, controller: new AbortController(), depth: 0, ended: false, failed: false }
     this.current = operation
     this.trace("operation.opened", operation.id)
     return operation
   }
 
-  private finish(operation: Operation, outcome: "completed" | "cancelled") {
+  private finish(operation: Operation, outcome: "completed" | "failed" | "cancelled") {
     if (operation.ended) return
     operation.ended = true
     if (this.current === operation) this.current = undefined
