@@ -11,7 +11,7 @@ const bundled = (name: string) => path.join(process.cwd(), "resources", "prompts
 test("both bundled instruction profiles are available and preserve default guidance", async () => {
   const chat = await resolveMarkdownInstructionSource("chat", "default", undefined, bundled("chat-base.default.md"))
   const intent = await resolveMarkdownInstructionSource("intent", "default", undefined, bundled("intent-compiler-base.default.md"))
-  assert.match(chat.content, /You are Moriarty/)
+  assert.match(chat.content, /helpful, respectful and honest autonomous coding agent/)
   assert.match(chat.content, /Earlier conversation turns provide historical context/)
   assert.match(intent.content, /without changing its intent/)
   assert.match(intent.content, /constraints and exclusions/)

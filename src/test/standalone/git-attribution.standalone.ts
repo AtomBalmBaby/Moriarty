@@ -239,9 +239,6 @@ test("prepare_commit does not reference an observation that has not been recorde
   git(repo, ["init", "-q"])
   git(repo, ["config", "user.name", "Zoe Config"])
   git(repo, ["config", "user.email", "zoe@example.com"])
-  fs.writeFileSync(path.join(repo, "base.ts"), "baseline\n")
-  git(repo, ["add", "."])
-  git(repo, ["commit", "-qm", "baseline"])
 
   const paths = Array.from({ length: 14 }, (_, index) => `file-${index}.ts`)
   for (const relative of paths) fs.writeFileSync(path.join(repo, relative), `change ${relative}\n`)
@@ -282,7 +279,11 @@ test("prepare_commit does not reference an observation that has not been recorde
     { invocationId: "inv-observation-lifecycle" }
   )
   assert.ok(!("code" in prepared), JSON.stringify(prepared))
-  assert.equal(prepared.entries?.length, 14)
+  assert.deepEqual(
+    prepared.entries?.map((entry) => entry.path).sort(),
+    [...paths].sort(),
+    JSON.stringify(prepared.entries)
+  )
   todoRepository.close()
   fs.rmSync(base, { recursive: true, force: true })
 })
