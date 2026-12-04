@@ -277,6 +277,32 @@ test("an external run-command-style modification is preserved by stale-hash reje
   assert.equal(f.transactions(), 0)
 })
 
+test("create_file rejects empty content before its sink or approval-like side effects", async () => {
+  let creates = 0
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-empty-create-"))
+  roots.push(root)
+  fs.writeFileSync(path.join(root, "existing.txt"), "existing\n")
+  const sink: EditSink = {
+    mode: "apply",
+    read: async () => "",
+    edit: async () => ({ ok: true, message: "legacy" }),
+    create: async () => {
+      creates++
+      return { ok: true, message: "created", contentHash: await contentHash(""), persisted: true }
+    },
+    editLines: async () => ({ ok: true, message: "legacy", contentHash: await contentHash(""), persisted: true })
+  }
+  const tools = workspaceTools(root, [], { edits: sink, git: false, instructions: false })
+  for (const content of ["", "   ", "\n\t"]) {
+    const result = await tools.run({ name: "create_file", args: { path: "empty.txt", content } })
+    assert.equal(result.failed, true)
+    assert.equal(result.output, "Operation requires non-empty content.")
+  }
+  assert.equal(creates, 0)
+  assert.equal(fs.existsSync(path.join(root, "empty.txt")), false)
+  assert.equal(fs.readFileSync(path.join(root, "existing.txt"), "utf8"), "existing\n")
+})
+
 test("native create_file returns the complete transformed final file and fingerprint", async () => {
   const f = fixture("a\n")
   f.sink.create = async (_file, content) => {

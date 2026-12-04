@@ -11,8 +11,12 @@ import {
   followLatest,
   GROWTH_ROOM,
   isAtTail,
+  lockLatest,
+  lockedScrollTarget,
+  lockedViewport,
   scrollAway,
-  TAIL_THRESHOLD
+  TAIL_THRESHOLD,
+  unlockLatest
 } from "../../webview/viewport-anchor"
 
 test("a new response is anchored once, and only while the view follows it", () => {
@@ -133,4 +137,17 @@ test("a reader's scroll inside the panel is read as theirs, not as the panel's",
 
   const backToEnd = { ...element, scrollTop: 158 }
   assert.equal(backToEnd.scrollHeight - backToEnd.scrollTop - backToEnd.clientHeight <= 2, true)
+})
+
+test("temporary bottom locking is a distinct authority state", () => {
+  assert.deepEqual(lockLatest(followingViewport), lockedViewport)
+  assert.equal(lockedScrollTarget({
+    viewportTop: 100,
+    viewportBottom: 600,
+    scrollPosition: 220,
+    maxScrollPosition: 900
+  }), 900)
+  assert.equal(unlockLatest(lockedViewport).locked, undefined)
+  assert.equal(unlockLatest(lockedViewport).following, true)
+  assert.deepEqual(scrollAway(lockedViewport), { following: false })
 })

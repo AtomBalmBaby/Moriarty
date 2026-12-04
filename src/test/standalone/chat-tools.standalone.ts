@@ -10,6 +10,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import { SelectionDeduper, selectionSignature } from "../../common/messaging/selection"
 import { replyParts } from "../../common/reply-parts"
 import { toolActivityDescription } from "../../common/tool-activity"
 import { ToolStepView } from "../../common/types"
@@ -17,6 +18,7 @@ import { isRecordableToolResult, recordToolResult } from "../../extension/chat/t
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
+import { WebviewPayloadDiagnostics } from "../../extension/messaging/payload-diagnostics"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
 import { type AbePolicy,parseAbeDocument } from "../../extension/tools/abe"
@@ -1067,6 +1069,57 @@ test("search_code lists index hits within a budget, first among the tools", asyn
   assert.strictEqual(found.summary, "searched the index for `warm the model` · 2 hits")
   assert.match((await tools.run({ name: "search_code", args: { query: "nothing" } })).output, /Nothing in the index matched/)
   assert.ok(!workspaceTools(root).tools.some((t) => t.name === "search_code" || t.name === "run_command"))
+})
+
+test("unchanged text-selection state does not repeat webview traffic", () => {
+  const deduper = new SelectionDeduper()
+  const first = {
+    anchor: { line: 4, character: 2 },
+    active: { line: 4, character: 9 }
+  }
+  assert.equal(deduper.unchanged("file:///workspace/src/a.ts", [first], "const a"), false)
+  assert.equal(deduper.unchanged("file:///workspace/src/a.ts", [first], "const a"), true)
+  const moved = {
+    anchor: { line: 5, character: 2 },
+    active: { line: 5, character: 9 }
+  }
+  assert.equal(deduper.unchanged("file:///workspace/src/a.ts", [moved], "const a"), false)
+  assert.notEqual(
+    selectionSignature("file:///workspace/src/a.ts", [first], "const a"),
+    selectionSignature("file:///workspace/src/a.ts", [moved], "const a")
+  )
+})
+
+test("webview payload diagnostics aggregate repeated payload types", () => {
+  const diagnostics = new WebviewPayloadDiagnostics()
+  diagnostics.record("twinny-text-selection", "const a")
+  diagnostics.record("twinny-text-selection", "const a")
+  diagnostics.record("twinny-tool-steps", [{ id: "1", status: "done" }])
+  const snapshot = diagnostics.snapshot()
+  assert.equal(snapshot["twinny-text-selection"].count, 2)
+  assert.equal(snapshot["twinny-text-selection"].bytes, snapshot["twinny-text-selection"].maxBytes * 2)
+  assert.equal(snapshot["twinny-tool-steps"].count, 1)
+  assert.ok(snapshot["twinny-tool-steps"].bytes > 0)
+})
+
+test("ToolSteps suppresses duplicate unchanged snapshots", () => {
+  let emissions = 0
+  const steps = new ToolSteps(() => { emissions++ })
+  steps.start({ id: "0.0", name: "read_file", args: { path: "src/a.ts" } })
+  assert.equal(emissions, 1)
+  const finish = {
+    id: "0.0",
+    index: 0,
+    mode: "native" as const,
+    name: "read_file",
+    summary: "read `src/a.ts`",
+    output: "one",
+    promptChars: 100
+  }
+  steps.finish(finish)
+  assert.equal(emissions, 2)
+  steps.finish(finish)
+  assert.equal(emissions, 2)
 })
 
 test("ToolSteps shows each call as it starts and ends, and holds a command for Run or Skip", async () => {
