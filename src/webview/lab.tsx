@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client"
 import { useEffect, useState } from "react"
 
 import { EVENT_NAME, TODO_EVENT_NAME } from "../common/constants"
+import { redactSecrets } from "../common/secret-shield"
 import { bridge, useServerEvent } from "./messaging"
 
 import styles from "./styles/lab.module.css"
@@ -15,18 +16,18 @@ interface Observation {
 
 const summarize = (data: unknown): string => {
   if (data == null) return "event"
-  if (typeof data === "string") return data.slice(0, 500)
+  if (typeof data === "string") return redactSecrets(data).slice(0, 500)
   if (typeof data === "object") {
     const value = data as Record<string, unknown>
-    if (typeof value.text === "string") return value.text.slice(0, 500)
-    if (typeof value.content === "string") return value.content.slice(0, 500)
+    if (typeof value.text === "string") return redactSecrets(value.text).slice(0, 500)
+    if (typeof value.content === "string") return redactSecrets(value.content).slice(0, 500)
     if (typeof value.progress === "object" && value.progress) {
       const progress = value.progress as Record<string, unknown>
       return typeof progress.label === "string" ? progress.label : "inference progress"
     }
     if (Array.isArray(value)) return `${value.length} items`
   }
-  return JSON.stringify(data).slice(0, 500)
+  return redactSecrets(JSON.stringify(data)).slice(0, 500)
 }
 
 export const UiLab = () => {

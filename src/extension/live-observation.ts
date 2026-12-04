@@ -1,4 +1,5 @@
 import type { ServerEventName, ServerPayloadOf } from "../common/messaging/protocol"
+import { redactSecrets } from "../common/secret-shield"
 import type { ExtensionBridge } from "./messaging/bridge"
 
 export interface LiveObservationEntry {
@@ -6,6 +7,39 @@ export interface LiveObservationEntry {
   data: unknown
   observedAt: number
   sequence: number
+}
+
+const OBSERVABLE_TYPES = new Set<ServerEventName>([
+  "twinny-add-message",
+  "twinny-on-completion",
+  "twinny-on-loading",
+  "twinny-inference-progress",
+  "twinny-on-reasoning",
+  "twinny-stop-generation",
+  "twinny-tool-steps",
+  "twinny-reply-steps",
+  "twinny.todo.changed"
+])
+
+const CREDENTIAL_FIELD =
+  /^(?:api[_-]?key|apikey|authorization|auth[_-]?token|access[_-]?token|bearer|client[_-]?secret|credential(?:s)?|password|passwd|private[_-]?key|secret|token)$/i
+
+export const isUiLabObservableType = (type: ServerEventName): boolean =>
+  OBSERVABLE_TYPES.has(type)
+
+export const redactLiveObservationPayload = (value: unknown): unknown => {
+  if (typeof value === "string") return redactSecrets(value)
+  if (Array.isArray(value)) return value.map(redactLiveObservationPayload)
+  if (value && typeof value === "object") {
+    const result: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(value)) {
+      result[key] = CREDENTIAL_FIELD.test(key)
+        ? "[credential withheld]"
+        : redactLiveObservationPayload(child)
+    }
+    return result
+  }
+  return value
 }
 
 export class LiveObservationHub {
@@ -26,9 +60,11 @@ export class LiveObservationHub {
   }
 
   public publish<K extends ServerEventName>(type: K, data?: ServerPayloadOf<K>): void {
+    if (!isUiLabObservableType(type)) return
+    const presentationData = redactLiveObservationPayload(data)
     this._journal.push({
       type,
-      data,
+      data: presentationData,
       observedAt: Date.now(),
       sequence: ++this._sequence
     })
@@ -36,7 +72,7 @@ export class LiveObservationHub {
       this._journal.shift()
     }
     for (const observer of this._observers) {
-      observer.emitObserved(type, data)
+      observer.emitObserved(type, presentationData as never)
     }
   }
 

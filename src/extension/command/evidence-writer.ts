@@ -102,7 +102,7 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       stream.gapReason = "storage_limit"
       return
     }
-    if (policy.redactionMode === "exclude_raw_secrets" && redactEvidence(bytes.toString("utf8")) !== bytes.toString("utf8")) {
+    if (redactEvidence(bytes.toString("utf8")) !== bytes.toString("utf8")) {
       stream.gapReason = "redaction"
       stream.redaction = "excluded_by_policy"
       return

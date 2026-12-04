@@ -445,7 +445,7 @@ export class ProjectEvidenceStore implements EvidenceStore {
       this.recordGap(database, outcomeId, measurement.stream, "not_captured", 0, 0, measurement.chunks.length, { retained: 0, captured: 0, capturedComplete: "not_captured", storageComplete: "inaccessible" })
       return this.streamState(measurement, undefined, 0, "none", "not_captured", [], false)
     }
-    const secretExcluded = policy.redactionMode === "exclude_raw_secrets" && redactEvidence(received.toString("utf8")) !== received.toString("utf8")
+    const secretExcluded = redactEvidence(received.toString("utf8")) !== received.toString("utf8")
     const overBlobCap = policy.enabled && received.length > policy.maxBlobBytes
     if (!policy.enabled || secretExcluded || overBlobCap) {
       // Nothing is retained for this stream, so no blob row exists and no ID is reported for it.

@@ -48,6 +48,8 @@ const firstValue = (args: Record<string, unknown>, keys: string[]): string | und
 const firstString = (args: Record<string, unknown>, keys: string[]): string | undefined =>
   firstValue(args, keys)?.slice(0, DISPLAY_CHARS)
 
+import { redactSecrets } from "../../common/secret-shield"
+
 /**
  * Verification identity of a run_command invocation. It covers the whole trimmed command, so a bounded display
  * prefix can never stand in for a longer command. Commands always run at the workspace root, so the enclosing
@@ -74,7 +76,7 @@ const positiveInteger = (args: Record<string, unknown>, keys: string[]): number 
  * when it looks like one, so ordinary source such as `const token = getToken()`
  * or `tokenCount` is left as the file has it.
  */
-export const redactEvidence = (text: string): string => text
+export const redactEvidence = (text: string): string => redactSecrets(text)
   .replace(/(authorization\s*:\s*bearer\s+)[^\s]+/gi, "$1[REDACTED]")
   .replace(/\b(api[_-]?key|token|secret|password)\b(["']?\s*[:=]\s*)(["'])([^"'\n]{8,})\3/gi, "$1$2$3[REDACTED]$3")
   .replace(/\b(api[_-]?key|secret|password|token)\b(["']?\s*[:=]\s*)([^\s"',;()]+)/gi, (match, key: string, separator: string, value: string) => {

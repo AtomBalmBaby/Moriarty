@@ -1427,11 +1427,14 @@ Acceptance results:
 - 4/4 Stage 1 gates pass in the implemented/disposable isolation slice.
 - Lab closure/reload cannot call production completion, stop, tool or conversation handlers: the Lab bridge has no ClientEvent handlers except the read-only UiLabReady request.
 - Live observation makes no live command dispatch; standalone fanout tests prove unsubscribe and bounded replay behavior.
+- Provider credential payload channels are excluded from observation capture. Credential-shaped fields and exact registered provider credentials are removed before the UI Lab journal or webview receives them, independent of Secret Shield mode.
 - Existing interface and production bundle remain operational; the existing sidebar/full-screen bundles were rebuilt unchanged.
 - Lab and production panels coexist and the command opens/reopens independently.
 Test evidence:
 - Repository/build: npm run build passed.
 - Standalone targeted UI Lab: 2 passing.
+- Credential hardening UI Lab standalone: 5 passing, including off/always Secret Shield state coverage.
+- Evidence credential exclusion standalone: 21 passing, including presentation-only storage with a registered provider credential.
 - Full standalone SQLite suite: 1361 passing, 0 failing.
 - VS Code targeted UI Lab: 1 passing, 0 failing.
 - TypeScript diagnostics: no errors in changed Lab/protocol files.
