@@ -1974,3 +1974,20 @@ test("repeated identical read-only calls reuse the stored content while validity
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+test("a projection decision never runs a tool: a write is not answered from a previous call", async () => {
+  const ran: string[] = []
+  const tools = fakeTools(async (name) => {
+    ran.push(name)
+    return { output: "written", summary: "wrote" }
+  })
+  const { client, requests } = scripted([
+    { calls: [{ id: "1", name: "wait", arguments: "{}" }] },
+    { calls: [{ id: "2", name: "wait", arguments: "{}" }] },
+    "Done."
+  ])
+  await collect(withTools(client, tools, { mode: "native", maxSteps: 5 }).chat(ask("Do it twice.")))
+  assert.deepStrictEqual(ran, ["wait", "wait"], `a call that is not read-only runs both times: ${ran.join(", ")}`)
+  const toolMessages = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
+  assert.ok(!toolMessages.some((content) => content.includes("not run again")), "nothing was answered from a previous side-effecting call")
+})

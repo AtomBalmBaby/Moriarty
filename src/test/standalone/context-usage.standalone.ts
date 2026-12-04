@@ -544,6 +544,43 @@ test("a hosted API is not asked and is never assumed to hold 64K; an invalid set
     assert.match(invalid.warning ?? "", /planning for 8192 tokens/)
   }))
 
+test("a server that reports a window above the plausible maximum confirms nothing, and planning says it is an assumption", () =>
+  discovery(async () => {
+    const server = await fakeServer({
+      "/props": () => ({ default_generation_settings: { n_ctx: 20_000_000 }, total_slots: 1 })
+    })
+    try {
+      const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), auto)
+      assert.deepStrictEqual(
+        [capacity.tokens, capacity.source, capacity.confirmed, capacity.assumed, capacity.basis],
+        [65_536, "fallback", false, true, "assumed-default"]
+      )
+      assert.match(capacity.warning ?? "", /planning for 65536 tokens/)
+      assert.ok(!/memory|VRAM|physical/i.test(capacity.warning ?? ""), `the wording is an estimate of prompt planning, not a physical measurement: ${capacity.warning}`)
+    } finally {
+      server.close()
+    }
+  }))
+
+test("a user's figure is shown as the user's own assumption, and a confirmed size is never called assumed", () =>
+  discovery(async () => {
+    const server = await fakeServer({
+      "/props": () => ({ default_generation_settings: { n_ctx: 32768 }, total_slots: 4 })
+    })
+    try {
+      const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), { setting: "131072", fallback: 65_536 })
+      assert.deepStrictEqual([capacity.tokens, capacity.source, capacity.basis, capacity.assumed, capacity.slots], [131_072, "override", "user-setting", true, 4])
+      assert.ok(capacity.confirmed === false, "a setting is not a server confirmation")
+      assert.match(capacity.warning ?? "", /the server confirmed 32768/)
+      const shown = knownContextCapacity(provider("llamacpp", { ...at(server.port), modelName: "m" }), { setting: "131072", fallback: 65_536 })
+      assert.strictEqual(shown?.assumed, true, "the composer shows the figure as assumed, not as what the server holds")
+      const exact = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), auto)
+      assert.deepStrictEqual([exact.confirmed, exact.assumed, exact.basis], [true, false, "server-confirmed"])
+    } finally {
+      server.close()
+    }
+  }))
+
 test("answers are kept while fresh, asked again once stale, kept per model, and forgotten on a configuration change", () =>
   discovery(async () => {
     let loaded = false

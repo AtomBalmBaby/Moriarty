@@ -214,7 +214,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
     ? Math.min(100, Math.round((contextUsed / contextWindow.tokens) * 100))
     : 0
   const contextTitle = contextWindow
-    ? t("context-used", {
+    ? t(liveContext?.counted ? "context-used-counted" : "context-used", {
         used: compactCount(contextUsed),
         window: compactCount(contextWindow.tokens),
         percent: contextPercent

@@ -353,9 +353,10 @@ export const parseContextSetting = (value: unknown): ContextSetting => {
 export const resolveFallback = (value: unknown): number => positive(value) ?? FALLBACK_CONTEXT_TOKENS
 
 /**
- * The capacity a request is planned for. A user's figure wins. Otherwise the
- * smallest confirmed size, so the server's own limit is never exceeded. With
- * nothing confirmed, the fallback applies and says so.
+ * The capacity a request is planned for. A user's figure wins and stays named as the user's own assumption;
+ * otherwise the smallest size a server confirmed, so the server's own limit is never exceeded. With nothing
+ * confirmed, the fallback applies and says so. A user's figure is named as an assumption, never as a
+ * server confirmation, and no wording here calls an estimate physical memory or cache occupancy.
  */
 export const resolveCapacity = (
   probe: ServerProbe,
@@ -370,6 +371,7 @@ export const resolveCapacity = (
     ...(probe.slots === undefined ? {} : { slots: probe.slots })
   }
   if (setting.mode === "override") {
+    // A user's figure is planning on an assumption, not a server confirmation, so it is named as the user's own.
     const above = smallest && setting.tokens > smallest.tokens
       ? `twinny.chatContextWindow is ${setting.tokens}, but the server confirmed ${smallest.tokens}; the server may cut requests above that.`
       : undefined
@@ -380,7 +382,9 @@ export const resolveCapacity = (
       ...detail,
       tokens: setting.tokens,
       source: "override",
-      confirmed: true,
+      confirmed: false,
+      assumed: true,
+      basis: "user-setting",
       warning: above ?? below
     }
   }
@@ -390,6 +394,8 @@ export const resolveCapacity = (
       tokens: smallest.tokens,
       source: smallest.source,
       confirmed: true,
+      assumed: false,
+      basis: "server-confirmed",
       warning:
         smallest.tokens < SUPPORTED_CONTEXT_TOKENS
           ? `The server confirmed ${smallest.tokens} tokens, below the ${SUPPORTED_CONTEXT_TOKENS}-token minimum for agent work; results will be trimmed to fit.`
@@ -402,6 +408,8 @@ export const resolveCapacity = (
     tokens: fallback,
     source: "fallback",
     confirmed: false,
+    assumed: true,
+    basis: "assumed-default",
     warning: `No server confirmed this model's context; planning for ${fallback} tokens.${invalid} Set twinny.chatContextWindow to the model's context to be exact.`
   }
 }

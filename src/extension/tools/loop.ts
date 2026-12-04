@@ -48,7 +48,7 @@ import { createInferenceTrace, inferenceEvent } from "../inference/trace"
 
 import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
-import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
+import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, OUTPUT_TOKENS_SETTING, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
 import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "./context-breakdown"
 import type { StoredResultReader } from "./evidence"
 import { logToolFailure } from "./failure-log"
@@ -664,7 +664,7 @@ interface ResultSlot {
 
 const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity | undefined => {
   if (typeof raw === "number") {
-    return raw > 0 ? { tokens: raw, source: "unspecified", confirmed: false, considered: [] } : undefined
+    return raw > 0 ? { tokens: raw, source: "unspecified", confirmed: false, assumed: true, basis: "unspecified", considered: [] } : undefined
   }
   return raw && raw.tokens > 0 ? raw : undefined
 }
@@ -1615,7 +1615,7 @@ class ToolLoop {
     }
     const capacity = toCapacity(raw)
     const limits = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
-    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, limits.maxOutputTokens) : undefined
+    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, limits.maxOutputTokens, this._estimator.charsPerToken) : undefined
     const plan = this._plan
     if (!capacity || !plan) return
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
@@ -1623,7 +1623,7 @@ class ToolLoop {
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
-    if (estimate() > plan.limit) {
+    if (!plan.refused && estimate() > plan.threshold) {
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
       let trimmed = 0
       for (const eligible of passes) {
@@ -1675,13 +1675,15 @@ class ToolLoop {
     const freshResults = removedFrom(["cut to remaining room", "omitted: no room"])
     const cut = freshSlots.filter((slot) => changed.get(slot) === "cut to remaining room").length
     const omitted = freshSlots.length - freshSlots.filter((slot) => !slot.omitted).length
-    const exhausted = used > plan.limit
+    const exhausted = !plan.refused && used > plan.threshold
     const reasons = [
+      plan.refused,
       olderResults.results ? `${olderResults.results} older result(s) trimmed` : undefined,
       cut ? `${cut} fresh result(s) cut` : undefined,
       omitted ? `${omitted} fresh result(s) omitted` : undefined,
-      plan.outputCapped ? `configured output maximum ${plan.configuredOutputTokens} capped to ${plan.effectiveOutputTokens}` : undefined,
-      plan.limit < 512 ? "prompt capacity below 512 tokens; increase context window or reduce output maximum" : undefined,
+      plan.reservation.cannotFit
+        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.threshold}-token prompt budget. That is a reservation, not context in use.`
+        : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
     this._options.onContext?.({
@@ -1690,6 +1692,8 @@ class ToolLoop {
         tokens: capacity.tokens,
         source: capacity.source,
         confirmed: capacity.confirmed,
+        assumed: capacity.assumed,
+        basis: capacity.basis,
         advertised: capacity.advertised,
         slots: capacity.slots
       },
@@ -1697,8 +1701,10 @@ class ToolLoop {
       margin: plan.margin,
       promptBudget: plan.limit,
       estimatedPromptTokens: used,
-      remainingTokens: plan.limit - used,
+      remainingTokens: plan.refused ? 0 : plan.threshold - used,
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
+      threshold: plan.threshold,
+      thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,
       fresh: { total: freshSlots.length, retained: freshSlots.length - omitted, cut, omitted },
       removed: { olderResults, freshResults },
       reason: reasons.length ? reasons.join("; ") : "none",

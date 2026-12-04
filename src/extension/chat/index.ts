@@ -1858,8 +1858,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** The size the composer's bar and footer show for a provider. */
   public async contextWindowOf(provider: TwinnyProvider): Promise<ContextWindowStatus> {
-    const { tokens, source, confirmed } = await this.contextCapacity(provider)
-    return { tokens, source, confirmed }
+    const capacity = await this.contextCapacity(provider)
+    return {
+      tokens: capacity.tokens,
+      source: capacity.source,
+      confirmed: capacity.confirmed,
+      assumed: capacity.assumed,
+      basis: capacity.basis,
+      ...(capacity.advertised === undefined ? {} : { advertised: capacity.advertised }),
+      ...(capacity.slots === undefined ? {} : { slots: capacity.slots })
+    }
   }
 
   /** Memory only; answers the bar's timer without any model or network call. */
@@ -1904,14 +1912,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) {
     const { capacity, fresh, removed } = entry
     logger.debug(
-      `[Context] request=${entry.request} model=${provider.modelName} ` +
-        `capacity=${capacity.tokens} source=${capacity.source}${capacity.confirmed ? "" : " (unconfirmed)"}` +
-        `${capacity.advertised === undefined ? "" : ` advertised=${capacity.advertised}`}` +
-        `${capacity.slots === undefined ? "" : ` slots=${capacity.slots}`} ` +
-        `promptBudget=${entry.promptBudget} reserved=${entry.reserved} margin=${entry.margin} ` +
-        `estimatedPrompt=${entry.estimatedPromptTokens} remaining=${entry.remainingTokens} ` +
-        `utilization=${entry.utilizationPercent}% ` +
-        `fresh=${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} ` +
+      `[Context] tool-loop request ${entry.request} (${provider.modelName}) · ` +
+        `planned for ${capacity.tokens} tokens from the ${capacity.basis ?? capacity.source}${capacity.assumed ? " (assumed)" : ""}; ` +
+        `threshold ${entry.threshold}, reserve ${entry.reserved}, margin ${entry.margin}, prompt budget ${entry.promptBudget} · ` +
+        `estimated ${entry.estimatedPromptTokens} tokens of that threshold, ${entry.remainingTokens} left · ` +
+        `utilization against the planning capacity ${entry.utilizationPercent}% (a prompt-token estimate, not what the server holds in memory) · ` +
+        `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} ` +
         `removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} ` +
         `exhausted=${entry.exhausted} reason=${entry.reason}`
     )

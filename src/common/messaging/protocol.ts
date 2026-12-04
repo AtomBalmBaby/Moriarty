@@ -467,11 +467,19 @@ export type PromptCompileResult =
 /*  webview  ->  extension                                                    */
 /* -------------------------------------------------------------------------- */
 
-/** The context the provider's server says its model holds, and whether a server confirmed it. */
+/** What the composer shows for a provider: the capacity planning uses, what backs that figure, and what the model's own maximum is as the server states it. */
 export interface ContextWindowStatus {
   tokens: number
   source: string
   confirmed: boolean
+  /** True when nothing a server stated backs `tokens`; a user's figure or the default is an assumption. */
+  assumed?: boolean
+  /** What `tokens` is a claim about, so it is never read as physical memory or cache occupancy. */
+  basis?: "server-confirmed" | "user-setting" | "assumed-default" | "unspecified",
+  /** The model's own maximum as the server states it; not what planning uses. */
+  advertised?: number
+  /** Informational only: a multi-slot server's slot count, never a planning capacity. */
+  slots?: number
 }
 
 /** The live prompt usage of the running conversation; `counted` is true once the server has reported its own count. */
