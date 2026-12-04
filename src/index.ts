@@ -75,6 +75,7 @@ import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmPr
 import { delayExecution } from "./extension/utils"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
+import { UiLabProvider } from "./extension/webview/lab"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
 
 /**
@@ -330,6 +331,7 @@ async function activateInner(context: ExtensionContext) {
     teamPlugins,
     workspaceSearchIndex
   )
+  const uiLabProvider = new UiLabProvider(context)
 
   const workspaceIndex = await WorkspaceIndex.open(context)
   if (workspaceIndex) context.subscriptions.push(workspaceIndex)
@@ -664,6 +666,9 @@ async function activateInner(context: ExtensionContext) {
     commands.registerCommand(TWINNY_COMMAND_NAME.openPanelChat, () => {
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
+    }),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => {
+      uiLabProvider.createOrShow()
     }),
     // From the editor (no arguments), or the explorer (clicked uri plus the
     // whole multi-selection as the second argument).

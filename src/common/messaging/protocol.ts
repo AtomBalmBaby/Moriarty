@@ -130,6 +130,13 @@ export interface ChatRequest {
   continuation?: ChatContinuation
 }
 
+export interface UiLabObservationEntry {
+  type: string
+  data: unknown
+  observedAt: number
+  sequence: number
+}
+
 /** The user asked to resume the task the latest reply left off. */
 export interface ChatContinuation {
   kind: "continue"
@@ -472,6 +479,7 @@ export interface ContextUsageStatus {
 }
 
 export interface ClientEvents {
+  [EVENT_NAME.twinnyUiLabReady]: Channel<void, UiLabObservationEntry[]>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>

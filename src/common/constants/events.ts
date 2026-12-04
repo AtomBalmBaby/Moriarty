@@ -60,6 +60,7 @@ export const EVENT_NAME = {
   twinnySetTab: "twinny-set-tab",
   twinnySetWorkspaceContext: "twinny-set-workspace-context",
   twinnySidebarReady: "twinny-sidebar-ready",
+  twinnyUiLabReady: "twinny-ui-lab-ready",
   twinnyStopGeneration: "twinny-stop-generation",
   twinnySymbolSearch: "twinny-symbol-search",
   twinnyTextSelection: "twinny-text-selection",

@@ -82,6 +82,7 @@
     "onCommand:twinny.revokeFileAccess",
     "onCommand:twinny.recoverEditOperations",
     "onCommand:twinny.openPanelChat",
+    "onCommand:twinny.openUiLab",
     "onCommand:twinny.openChat",
     "onCommand:twinny.openTeamPlugins",
     "onCommand:twinny.refactor",
@@ -337,6 +338,12 @@
         "shortTitle": "Open twinny panel chat",
         "title": "Open twinny panel chat",
         "icon": "$(screen-full)"
+      },
+      {
+        "command": "twinny.openUiLab",
+        "shortTitle": "Open Moriarty UI Lab",
+        "title": "Moriarty: Open UI Lab",
+        "icon": "$(beaker)"
       },
       {
         "command": "twinny.exportConversation",

@@ -1337,7 +1337,7 @@ Never retire host services merely because an interface no longer calls them dire
 | Stage | Status | Commit/branch | Measurable completion | Evidence | Notes |
 |---|---|---|---|---:|---|
 | 0 — Audit and baselines | complete, pending review | `02f632c037a28dd49abfba9eea37049cdbc8aea0` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Baseline_Report.md`; browser 1/1, viewport 11/11, history 7/7, context 23/23 | Baseline, traceability, reproduction fixtures and unresolved measurements recorded; no implementation or provider changes |
-| 1 — UI Lab shell/live observation | planned | — | 0/4 acceptance gates | — | Existing interface preserved |
+| 1 — UI Lab shell/live observation | complete, pending review | `4a936cde4b6` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Targeted standalone 2/2; targeted VS Code 1/1; full standalone 1361/1361 | Started 2026-12-04 in `/home/stark/source/moriarty-three`; worktree was clean before implementation; full VS Code suite run was interrupted and recorded below; no commit, push or merge |
 | 2 — Lab history/replay | planned | — | 0/4 acceptance gates | — | |
 | 3 — Lab synthetic isolation | planned | — | 0/4 acceptance gates | — | |
 | 4 — Framework/virtualization gate | planned | — | 0/4 acceptance gates | — | Visual acceptance blocked unless real verification exists |
@@ -1393,6 +1393,66 @@ Deferred issues:
 - UI Lab implementation is not started.
 Next stage:
 - Stage 1 - Independent UI Lab shell and live observation, only after review authorization.
+```
+
+**Stage 1 completion report**
+
+```text
+Stage: 1 - Independent UI Lab shell and live observation
+Status: complete, pending review
+Files changed:
+- docs/Moriarty_Interface_Overhaul_Implementation_Plan.md
+- package.json
+- scripts/build.mjs
+- src/common/constants/commands.ts
+- src/common/constants/events.ts
+- src/common/messaging/protocol.ts
+- src/extension/messaging/bridge.ts
+- src/extension/live-observation-hub.ts
+- src/extension/live-observation.ts
+- src/extension/webview/lab.ts
+- src/index.ts
+- src/test/standalone/ui-lab.standalone.ts
+- src/test/suite/ui-lab.test.ts
+- src/webview/lab.tsx
+- src/webview/styles/lab.module.css
+Architecture decisions:
+- Moriarty UI Lab is a separate webview panel and separate lab.js bundle.
+- Opening the Lab never registers or initializes a second Chat service; it receives read-only server events through a bounded observation hub.
+- The Lab is Live/Read Only only. It has no chat, approval, tool, terminal, conversation, provider or editing command handlers.
+- Lab disposal unsubscribes and disposes only the Lab bridge/panel. Production bridge and provider ownership remain unchanged.
+- Reload/reopen requests a bounded 200-entry journal snapshot, while live reconnect subscriptions receive subsequent host server events.
+- Lab and production panels may coexist. Existing Main/Chat/sidebar/panel behavior is preserved.
+Acceptance results:
+- 4/4 Stage 1 gates pass in the implemented/disposable isolation slice.
+- Lab closure/reload cannot call production completion, stop, tool or conversation handlers: the Lab bridge has no ClientEvent handlers except the read-only UiLabReady request.
+- Live observation makes no live command dispatch; standalone fanout tests prove unsubscribe and bounded replay behavior.
+- Existing interface and production bundle remain operational; the existing sidebar/full-screen bundles were rebuilt unchanged.
+- Lab and production panels coexist and the command opens/reopens independently.
+Test evidence:
+- Repository/build: npm run build passed.
+- Standalone targeted UI Lab: 2 passing.
+- Full standalone SQLite suite: 1361 passing, 0 failing.
+- VS Code targeted UI Lab: 1 passing, 0 failing.
+- TypeScript diagnostics: no errors in changed Lab/protocol files.
+- ESLint: targeted pretest/build phase passed with existing repository warnings.
+- git diff --check: passed.
+- Full VS Code suite: not completed; launch began, harness reported running with 0 discovered/0 executed tests after the tool boundary, and the stale run could not be canceled because its status never transitioned out of running.
+Measured limits or unresolved measurements:
+- No live provider, credential or inference run was used.
+- Token-to-frame latency remains not measured.
+- Lab screenshot and real VS Code sidebar/full-screen geometry remain unmeasured.
+- DOM element count, JS heap trend, layout/long-task count and 2 MB payload load remain carried from Stage 0.
+- Full standalone count increased from the Stage 0 83 baseline inventory to 84 standalone files, with 1361 cases passing.
+- Screenshot/geometry acceptance remains blocked until a real VS Code visual/geometry pass is available.
+Deferred issues:
+- History, Replay and Synthetic modes remain deferred to later stages.
+- No Lab composer or live control capability was added.
+- No rendering architecture or existing renderer was repaired or selected.
+- Replay fidelity, context contract, attachment identity and synthetic isolation remain unresolved Stage 0/Stage 2+ gates.
+- The outstanding full VS Code suite run must be rerun and recorded before any future stage or review acceptance that requires it.
+Next stage:
+- Stage 2 - Lab history and replay, only after review authorization and satisfaction of Stage 1 dependencies.
 ```
 
 ---

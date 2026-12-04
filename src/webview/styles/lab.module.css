@@ -1,0 +1,75 @@
+.lab {
+  min-height: 100vh;
+  padding: 16px;
+  box-sizing: border-box;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  padding-bottom: 12px;
+}
+
+.header h1 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+
+.mode {
+  display: inline-block;
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-textLink-foreground);
+  color: var(--vscode-textLink-foreground);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.status,
+.event time {
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.notice {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--vscode-textLink-foreground);
+  background: var(--vscode-textBlockQuote-background);
+}
+
+.events {
+  display: grid;
+  gap: 8px;
+}
+
+.empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.event {
+  display: grid;
+  grid-template-columns: 90px 230px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 8px;
+  border: 1px solid var(--vscode-panel-border);
+  font-size: 12px;
+}
+
+.event code {
+  overflow-wrap: anywhere;
+}
+
+.event pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--vscode-editor-font-family);
+}

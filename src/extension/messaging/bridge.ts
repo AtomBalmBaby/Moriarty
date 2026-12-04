@@ -11,6 +11,7 @@ import {
   ServerPayloadOf
 } from "../../common/messaging/protocol"
 import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
+import { liveObservationHub } from "../live-observation-hub"
 
 export type Handler<K extends ClientEventName> = (
   payload: PayloadOf<K>
@@ -87,6 +88,23 @@ export class ExtensionBridge implements Disposable {
     data?: ServerPayloadOf<K>
   ): void {
     if (this._disposed) return
+    liveObservationHub.publish(type, data)
+    this.deliver(type, data)
+  }
+
+  /** Deliver an observed server event without publishing it back into the Lab journal. */
+  public emitObserved<K extends ServerEventName>(
+    type: K,
+    data?: ServerPayloadOf<K>
+  ): void {
+    if (this._disposed) return
+    this.deliver(type, data)
+  }
+
+  private deliver<K extends ServerEventName>(
+    type: K,
+    data?: ServerPayloadOf<K>
+  ): void {
     const configuration = workspace.getConfiguration("twinny")
     const webviewDebugEnabled = configuration.get<boolean>("debug.webview", false)
     const aggregateEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloads", false)
