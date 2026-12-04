@@ -70,8 +70,7 @@ export async function* responsesChat(
             type: "function",
             name: tool.name,
             description: tool.description,
-            parameters: tool.parameters,
-            strict: false
+            parameters: tool.parameters
           }))
         }
       : {}),

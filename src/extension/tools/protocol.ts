@@ -225,7 +225,7 @@ export const repairJson = (text: string): string => {
       } else if (char === "\"") {
         let next = i + 1
         while (next < text.length && /\s/.test(text[next])) next++
-        if (text[next] === "," || text[next] === "}" || text[next] === "]") {
+        if (text[next] === "," || text[next] === ":" || text[next] === "}" || text[next] === "]") {
           inString = false
           out += char
         } else {
@@ -374,7 +374,7 @@ export const normalizeToolArgumentsForName = (name: string, args: unknown): { ar
   if (name !== "edit_lines") return { args }
   if (Object.prototype.hasOwnProperty.call(args, "path\"")) {
     if (Object.prototype.hasOwnProperty.call(args, "path")) {
-      return { error: "Conflicting property names \"path\" and \"path\\\"\"." }
+      return { error: "not valid JSON: Conflicting property names \"path\" and \"path\\\"\"." }
     }
     const copy = { ...args, path: args["path\""] } as Record<string, unknown>
     delete copy["path\""]
@@ -422,15 +422,8 @@ export const parseStrictJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLIC
     if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
     return { value: strict }
   } catch (error) {
-    try {
-      const repaired = repairJson(text)
-      const strict = JSON.parse(repaired)
-      const duplicates = duplicateJsonKeys(repaired)
-      if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
-      return { value: strict }
-    } catch {
-      return { error: error instanceof Error ? error.message : String(error) }
-    }
+    const message = error instanceof Error ? error.message : String(error)
+    return { error: message.includes("Conflicting property names") ? `Duplicate JSON object key: ${message}` : message }
   }
 }
 

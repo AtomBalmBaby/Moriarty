@@ -62,6 +62,14 @@ const provenanceOf = (provenance?: RetrievedSpan["provenance"]): Record<string, 
 
 /** A whole number as the tool declares it, with its own lower bound. A byte offset counts from 0. */
 const wholeNumber = (a: ArgumentReader, name: string, minimum: number, phrasing: string): number | undefined => {
+  const raw = a.raw(name)
+  if (raw === undefined) return undefined
+  if (typeof raw !== "number") {
+    throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${QUERY_EVIDENCE_TOOL}: ${name} must be integer, got ${typeof raw}.`, {
+      required_argument: name,
+      recovery: `Send ${name} as a JSON integer.`
+    }))
+  }
   const value = a.number(name)
   if (value === undefined) return undefined
   if (!Number.isSafeInteger(value) || value < minimum) {

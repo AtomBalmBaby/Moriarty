@@ -178,7 +178,7 @@ export const flagArgument = (subject: string, name: string, args: ToolArguments)
     if (text === "false") return false
   }
   throw new ToolArgumentError(
-    argumentFailure("invalid_argument_type", `${subject}: ${name} must be true or false, got "${describeValue(value)}".`, {
+    argumentFailure("invalid_argument_type", `${subject}: ${name} must be true or false, got ${typeof value === "string" ? JSON.stringify(value) : `"${describeValue(value)}"`}.`, {
       required_argument: name,
       recovery: `Send ${name} as a JSON boolean.`
     })
@@ -260,7 +260,7 @@ export const positiveNumberArgument = (
   }
   if (!Number.isInteger(number) || number < 1) {
     throw new ToolArgumentError(
-      argumentFailure("invalid_range", `${subject}: ${name} must be ${phrasing}, got "${describeValue(value)}".`, {
+      argumentFailure("invalid_range", `${subject}: ${name} must be ${phrasing}, got ${typeof value === "string" ? JSON.stringify(value) : `"${describeValue(value)}"`}.`, {
         required_argument: name,
         recovery: `Send ${name} as ${phrasing}.`
       })
@@ -519,8 +519,37 @@ const validateArgumentSchema = (
 ): void => {
   const type = schemaType(schema)
   if (type === "string") {
-    if (typeof value !== "string") invalidSchemaArgument(tool, name, "text", value)
+    if (typeof value !== "string") {
+      if (tool === "read_file" && name === "full_file") {
+        const rendered = typeof value === "string" ? JSON.stringify(value) : describeValue(value)
+        throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: full_file must be true or false, got ${rendered}.`, {
+          required_argument: name,
+          recovery: "Send full_file as true or false."
+        }))
+      }
+      if (tool === "edit_lines" && name.endsWith(".operation")) {
+        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be a string operation; use "operation", not "type".`, {
+          required_argument: name,
+          recovery: 'Send "operation" as replace, delete, insert_before, insert_after, or replace_text.'
+        }))
+      }
+      invalidSchemaArgument(tool, name, "text", value)
+    }
     const textValue = value as string
+    if (tool === "edit_lines" && (name.endsWith(".old_text") || name.endsWith(".content"))) {
+      if (name.endsWith(".old_text") && (!textValue.length || /[\r\n]/.test(textValue))) {
+        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be a non-empty single-line substring.`, {
+          required_argument: name,
+          recovery: "Send old_text as a nonempty literal string without newline or carriage return."
+        }))
+      }
+      if (name.endsWith(".content") && /[\r\n]/.test(textValue)) {
+        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} cannot hold a newline or carriage return for replace_text.`, {
+          required_argument: name,
+          recovery: "Send replace_text content as a one-line string."
+        }))
+      }
+    }
     if (typeof schema.minLength === "number" && textValue.length < schema.minLength) {
       invalidSchemaArgument(tool, name, "a non-empty string", value)
     }
@@ -533,13 +562,44 @@ const validateArgumentSchema = (
     }
   } else if (type === "integer" || type === "number") {
     if (typeof value !== "number" || !Number.isFinite(value)) {
+      if (tool === "query_evidence" && name === "start_line") {
+        throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: start_line must be integer, got ${typeof value}.`, {
+          required_argument: name,
+          recovery: "Send start_line as a JSON integer."
+        }))
+      }
+      if (tool === "read_file" && name === "start_line") {
+        const rendered = typeof value === "string" ? JSON.stringify(value) : describeValue(value)
+        throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: start_line must be a line number from 1, got ${rendered}.`, {
+          required_argument: name,
+          recovery: "Send start_line as a JSON integer."
+        }))
+      }
+      if (tool === "edit_lines") {
+        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be an integer or range coordinate, got ${describeValue(value)}.`, {
+          required_argument: name,
+          recovery: "Send 1-based integer coordinates."
+        }))
+      }
       invalidSchemaArgument(tool, name, type === "integer" ? "an integer" : "a number", value)
     }
     const numberValue = value as number
     if (type === "integer" && !Number.isSafeInteger(numberValue)) {
+      if (tool === "edit_lines") {
+        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be a 1-based integer coordinate.`, {
+          required_argument: name,
+          recovery: "Send a whole integer coordinate."
+        }))
+      }
       invalidSchemaArgument(tool, name, "an integer", value)
     }
     if (typeof schema.minimum === "number" && numberValue < schema.minimum) {
+      if (tool === "edit_lines") {
+        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be at least ${schema.minimum}.`, {
+          required_argument: name,
+          recovery: "Send a 1-based integer coordinate."
+        }))
+      }
       invalidSchemaArgument(tool, name, `a value at least ${schema.minimum}`, value)
     }
     if (typeof schema.maximum === "number" && numberValue > schema.maximum) {
@@ -564,6 +624,22 @@ const validateArgumentSchema = (
     if (Array.isArray(schema.required)) {
       for (const required of schema.required) {
         if (typeof required === "string" && !argumentWasSent(objectValue, required)) {
+          if (tool === "edit_lines" && name.includes("edits")) {
+            throw new ToolArgumentError(
+                argumentFailure("invalid_range", `${tool}: ${name}.${required} is required. Use "operation" for the operation key; "type" and "op" are not operation keys.`, {
+                required_argument: `${name}.${required}`,
+                recovery: `Send ${required} for this edit operation.`
+              })
+            )
+          }
+          if (tool === "edit_lines" && name.startsWith("edits[")) {
+            throw new ToolArgumentError(
+              argumentFailure("invalid_range", `${tool}: ${name}.${required} is required.`, {
+                required_argument: `${name}.${required}`,
+                recovery: `Send ${required} for this edit operation.`
+              })
+            )
+          }
           throw new ToolArgumentError(
             argumentFailure("missing_argument", `${tool}: ${name}.${required} is required.`, {
               required_argument: `${name}.${required}`,
@@ -587,6 +663,14 @@ const validateArgumentSchema = (
     }
   }
   if (Array.isArray(schema.enum) && !schema.enum.some((candidate) => Object.is(candidate, value))) {
+    if (tool === "edit_lines" && name.endsWith(".operation")) {
+      throw new ToolArgumentError(
+        argumentFailure("invalid_range", `${tool}: ${name} must name one of ${schema.enum.map(describeValue).join(", ")}; received ${describeValue(value)}. "type" and "op" are not operation keys.`, {
+          required_argument: name,
+          recovery: 'Send "operation" as one of replace, delete, insert_before, insert_after, replace_text.'
+        })
+      )
+    }
     invalidSchemaArgument(tool, name, `one of ${schema.enum.map(describeValue).join(", ")}`, value)
   }
 }
@@ -745,6 +829,7 @@ export const normalizeDeclaredArguments = (
         result[parameter.name] = number
         continue
       }
+      if (tool === "read_file" || tool === "query_evidence") continue
     }
     if (typeof value === "string" && type === "boolean") {
       const text = value.trim().toLowerCase()
@@ -754,6 +839,7 @@ export const normalizeDeclaredArguments = (
         result[parameter.name] = boolean
         continue
       }
+      if (tool === "read_file" || tool === "query_evidence") continue
     }
     if (typeof value === "string" && (type === "array" || type === "object")) {
       try {

@@ -5,7 +5,7 @@
  */
 import { HttpMcpClient } from "./mcp/http"
 import { StdioMcpClient } from "./mcp/stdio"
-import { normalizeDeclaredArguments, type ToolArguments } from "./arguments"
+import type { ToolArguments } from "./arguments"
 import type { ToolParameter, ToolSpec } from "./protocol"
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -128,13 +128,28 @@ const typeOf = (schema: JsonSchema | undefined) => (Array.isArray(schema?.type) 
  */
 export const coerceArguments = (schema: JsonSchema | undefined, args: ToolArguments): Record<string, unknown> => {
   const properties = schema?.properties ?? {}
-  const required = new Set(schema?.required ?? [])
-  const parameters = Object.entries(properties).map(([name, property]) => ({
-    name,
-    optional: !required.has(name),
-    type: typeOf(property)
-  }))
-  return normalizeDeclaredArguments("MCP tool", parameters, args, schema as unknown as Record<string, unknown>)
+  const result = { ...args }
+  for (const [name, property] of Object.entries(properties)) {
+    if (!Object.prototype.hasOwnProperty.call(result, name)) continue
+    const value = result[name]
+    const type = typeOf(property)
+    if (typeof value === "string") {
+      if (type === "number" || type === "integer") {
+        const text = value.trim()
+        const number = text === "" ? NaN : Number(text)
+        if (Number.isFinite(number) && (type === "number" || Number.isSafeInteger(number))) result[name] = number
+      } else if (type === "boolean") {
+        if (value.trim().toLowerCase() === "true") result[name] = true
+        else if (value.trim().toLowerCase() === "false") result[name] = false
+      } else if (type === "array" || type === "object") {
+        try {
+          const parsed = JSON.parse(value)
+          if (type === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)) result[name] = parsed
+        } catch {}
+      }
+    }
+  }
+  return result
 }
 
 export interface McpToolSpec extends ToolSpec {

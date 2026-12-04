@@ -316,7 +316,11 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
       assert.deepStrictEqual(chunks.at(-1), {
         content: "",
         finishReason: "stop",
-        usage: { promptTokens: 31, completionTokens: 9 }
+        usage: { promptTokens: 31, completionTokens: 9 },
+        toolCalls: [
+          { id: "call-1", name: "read_file", arguments: "{\"path\":\"src/extension/tools/workspace.ts\",\"start_line\":865,\"end_line\":902}" },
+          { id: "call-2", name: "find_files", arguments: "{\"enabled\":false,\"count\":0,\"label\":\"\",\"nested\":{\"value\":null},\"items\":[]}" }
+        ]
       })
       assert.deepStrictEqual(fake.received[0].body?.tools, [
         {

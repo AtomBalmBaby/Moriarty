@@ -133,6 +133,7 @@ export const TodoPanel = ({ conversationId }: TodoPanelProps) => {
           <button
             type="button"
             className={styles.showCompleted}
+            data-control="show-completed"
             aria-pressed={showCompleted}
             title={showCompleted ? t("todo-hide-completed") : t("todo-show-completed")}
             onClick={() => setShowCompleted((value) => !value)}

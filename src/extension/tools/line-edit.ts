@@ -435,7 +435,13 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid("Each edit must be an operation object.")
     const edit = raw as Record<string, unknown>
     const operation = edit.operation
-    if (typeof operation !== "string" || !LINE_EDIT_OPERATIONS.includes(operation)) {
+    if (!Object.prototype.hasOwnProperty.call(edit, "operation")) {
+      invalid(`Unknown line operation (no "operation" field). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}. The "type" field is not the operation key. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
+    }
+    if (typeof operation !== "string") {
+      invalid(`Edit ${index + 1}: operation must be a string; use "operation", not "type" or "op".`)
+    }
+    if (!LINE_EDIT_OPERATIONS.includes(operation)) {
       const received = operation === undefined ? "no \"operation\" field" : `"operation": ${JSON.stringify(operation)}`
       invalid(`Unknown line operation (${received}). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
     }
@@ -516,6 +522,9 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
         }
       }
       // Ordinary replace_text remains line-specific and never falls back to document-wide search.
+      if (typeof edit.line !== "number" || !Number.isSafeInteger(edit.line)) {
+        invalid(`${name}: replace_text line must be an integer, got ${typeof edit.line}.`)
+      }
       if (!integer(edit.line, 1, lines.length)) invalid(`${name}: replace_text needs a line from 1 through ${lines.length} in the snapshot expected_hash names.`)
       const line = edit.line
       // linesOf only ever removes a line separator, so an index inside a line's content addresses
@@ -551,6 +560,9 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       const before = operation === "insert_before"
       const min = before ? 1 : lines.length ? 1 : 0
       const max = before ? lines.length + 1 : lines.length
+      if (typeof edit.line !== "number" || !Number.isSafeInteger(edit.line)) {
+        invalid(`Edit ${index + 1}: ${operation} line must be an integer.`)
+      }
       if (!integer(edit.line, min, max)) invalid(`Invalid insertion line; expected ${min} through ${max}.`)
       const boundary = before ? edit.line - 1 : edit.line
       const offset = starts[boundary] ?? text.length
@@ -574,12 +586,19 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     let startLine: number
     let endLine: number
     if (hasLine) {
+      if (typeof edit.line !== "number" || !Number.isSafeInteger(edit.line)) {
+        invalid(`Edit ${index + 1}: line must be an integer.`)
+      }
       if (!integer(edit.line, 1, lines.length)) invalid(`Invalid line shorthand; expected 1 through ${lines.length}.`)
       startLine = edit.line
       endLine = edit.line
     } else {
       if (!hasStart || !hasEnd) {
         invalid("Invalid inclusive range: replace and delete require start_line and end_line, or line as shorthand for both.")
+      }
+      if (typeof edit.start_line !== "number" || !Number.isSafeInteger(edit.start_line) ||
+          typeof edit.end_line !== "number" || !Number.isSafeInteger(edit.end_line)) {
+        invalid(`Edit ${index + 1}: start_line and end_line must be integers.`)
       }
       if (!integer(edit.start_line, 1, lines.length) || !integer(edit.end_line, edit.start_line, lines.length)) {
         invalid(`Invalid inclusive range; expected lines 1 through ${lines.length}.`)

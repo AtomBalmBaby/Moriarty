@@ -603,7 +603,7 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
       }
       if (offsetText("start_char") !== undefined || offsetText("end_char") !== undefined) {
         if (from !== last) {
-          throw new ToolInputError(`${rel}: start_char and end_char are only valid for exactly one source line; set start_line and end_line to the same line.`)
+          throw new ToolInputError(`${rel}: start_char and end_char must be positive character offsets within the one source line; character offsets are only valid for exactly one source line; set start_line and end_line to the same line.`)
         }
         const charStartRaw = offsetText("start_char")
         const charEndRaw = offsetText("end_char")
@@ -1002,6 +1002,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   name: "edit_lines",
   description:
     "Change an existing source file atomically with the whole-file expected_hash from read_file. " +
+    "Do not reproduce the complete line. " +
+    "Do not retype a long line wholesale; use replace_text for a surgical substring change. " +
     "Send edits as a direct JSON array of operation objects. Encode source-code strings normally in JSON; do not double-serialize the edits array. " +
     "expected_hash is mandatory and both identifies the target and proves the source snapshot. " +
     "A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. " +
@@ -1014,6 +1016,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     "persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. " +
     "Uses existing permissions and workspace scope; protected/review files require approval.",
   guidance:
+    "Do not reproduce the complete line. " +
     "Read read_file first and send its content_hash as expected_hash. " +
     "expected_hash is mandatory and both the target identifier and source-version precondition. " +
     "If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. " +
@@ -1720,6 +1723,21 @@ export const workspaceTools = (
     })
     try {
       const rawArgs = argumentObject(call.args, call.name)
+      const requestedPath = textArgument(call.name, "path", rawArgs)
+      if (requestedPath) {
+        const blocked = view.blocked(requestedPath)
+        if (blocked) {
+          const write = call.name === "create_file" || call.name === "edit_file" || call.name === "edit_lines"
+          const message = write
+            ? `${requestedPath} is kept from the agent by the team's rules; twinny does not write there.`
+            : `${requestedPath} is kept from the agent by the team's rules and cannot be read.`
+          return {
+            output: message,
+            summary: `\`${requestedPath}\` kept from the agent`,
+            failed: true
+          }
+        }
+      }
       if (call.name === "create_file") {
         const content = rawArgs.content
         if (typeof content !== "string" || content.trim().length === 0) {
@@ -1748,6 +1766,15 @@ export const workspaceTools = (
       )
       const argumentRecovery = getArgumentRecoveryNotes(args)
       checkDeclaredArguments(call.name, tool.parameters, args)
+      if (call.name === "edit_lines" && !Object.prototype.hasOwnProperty.call(args, "expected_hash")) {
+        return structuredErrorResult(
+          argumentFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", {
+            required_argument: "expected_hash",
+            recovery: "Read the file with read_file, then send its content_hash as expected_hash."
+          }),
+          call.name
+        )
+      }
       /** Whether this call reads, as the tool says when the call itself decides (a typed git operation). */
       const reads = tool.readOnlyFor ? tool.readOnlyFor(args) : tool.readOnly
       /** The file this call is about: the one it named, or the one its content fingerprint names. */

@@ -180,6 +180,7 @@ const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() 
 
 const observe = async (scenario: string): Promise<void> => {
   await nextFrame()
+  await nextFrame()
   const added = scrollInstrumentation.decisions.slice(decisionSeen)
   decisionSeen += added.length
   const conversationDecisions = added.filter((decision) => decision.path === CONVERSATION_PATH)

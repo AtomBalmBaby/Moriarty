@@ -325,8 +325,11 @@ export class WorkspaceView {
     if (!external && (!rel || rel.startsWith("..") || path.isAbsolute(rel))) {
       throw new ToolInputError(`${cleaned} is outside the workspace.`)
     }
-    if (present(absolute) && fs.statSync(absolute).isDirectory()) {
-      throw new ToolInputError(`${cleaned} is a directory, not a file.`)
+    if (present(absolute)) {
+      if (fs.lstatSync(absolute).isDirectory()) {
+        throw new ToolInputError(`${cleaned} is a directory, not a file.`)
+      }
+      throw new ToolInputError(`${cleaned} already exists; twinny creates files only at paths that do not exist.`)
     }
     let parent = path.dirname(absolute)
     while (!present(parent)) parent = path.dirname(parent)
