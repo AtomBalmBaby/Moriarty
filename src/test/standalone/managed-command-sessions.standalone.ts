@@ -83,6 +83,7 @@ test("explicit cwd and temporary sessions get independent identities", async () 
     for (const session of await manager.list(scope)) {
       await manager.close(session.sessionId, "host_shutdown")
     }
+    assert.equal((await manager.list(scope)).length, 0, "temporary and persistent sessions leave no active resource behind")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
