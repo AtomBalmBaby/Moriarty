@@ -1336,7 +1336,7 @@ Never retire host services merely because an interface no longer calls them dire
 
 | Stage | Status | Commit/branch | Measurable completion | Evidence | Notes |
 |---|---|---|---|---:|---|
-| 0 — Audit and baselines | planned | assigned at start | 0/4 acceptance gates | — | Design and code audit complete for planning |
+| 0 — Audit and baselines | complete, pending review | `02f632c037a28dd49abfba9eea37049cdbc8aea0` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Baseline_Report.md`; browser 1/1, viewport 11/11, history 7/7, context 23/23 | Baseline, traceability, reproduction fixtures and unresolved measurements recorded; no implementation or provider changes |
 | 1 — UI Lab shell/live observation | planned | — | 0/4 acceptance gates | — | Existing interface preserved |
 | 2 — Lab history/replay | planned | — | 0/4 acceptance gates | — | |
 | 3 — Lab synthetic isolation | planned | — | 0/4 acceptance gates | — | |
@@ -1351,6 +1351,49 @@ Never retire host services merely because an interface no longer calls them dire
 | 12 — Retirement decision boundary | planned | — | 0/4 acceptance gates | — | No implementation/removal in this stage |
 
 **Planning status:** architecture and implementation plan authored. No implementation stage started.
+
+**Stage 0 completion report**
+
+```text
+Stage: 0 - Audit, baselines and traceability
+Status: complete, pending review
+Files changed:
+- docs/Moriarty_Interface_Overhaul_Baseline_Report.md
+- docs/Moriarty_Interface_Overhaul_Implementation_Plan.md
+Architecture decisions:
+- UI Lab remains deferred until this baseline is reviewed.
+- Existing UI, CSS, protocol, host services and provider fixtures remain unchanged.
+- React/Virtuoso remain baseline candidates only; no virtualization decision is made.
+- Context, evidence, authorization and operation truth remain host-owned.
+Acceptance results:
+- 4/4 Stage 0 gates met or explicitly limited.
+- Exact browser/standalone sequences exist for outer scroll, inner reasoning and manual history.
+- Protocol and service inventory is linked to R-IDs.
+- Baseline measurements are recorded with named blockers for unavailable metrics.
+- No interface implementation or provider changes were made.
+Test evidence:
+- Chromium browser geometry: 1 passing, 23 frame samples.
+- Viewport authority: 11 passing.
+- Conversation history: 7 passing.
+- Context usage: 23 passing.
+- Test inventory: 83 standalone, 86 integration.
+- TypeScript test build passed.
+- ESLint: 0 errors, 43 existing warnings.
+Measured limits or unresolved measurements:
+- DOM element count and JS heap trend not measured.
+- Layout/long-task and React render counts not measured.
+- Token-to-frame and history-load latency not numerically measured.
+- 2 MB payload inspector load not measured.
+- VS Code sidebar/full-screen visual geometry remains pending.
+- Actual provider/live inference was not run.
+Deferred issues:
+- Virtualization strategy remains undecided.
+- Replay fidelity, attachment capture, overlap status and restoration policy remain unresolved.
+- Numerical performance budgets remain to be measured after representative workloads.
+- UI Lab implementation is not started.
+Next stage:
+- Stage 1 - Independent UI Lab shell and live observation, only after review authorization.
+```
 
 ---
 
