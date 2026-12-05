@@ -26,6 +26,7 @@ import { GenerationTracker } from "../../extension/generations"
 import { ChatRequest, InferenceError, InferenceProvider, providerRegistry } from "../../extension/inference"
 import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { commandDigest, observedSourceReferences } from "../../extension/todos/evidence"
+import { createPolicySource } from "../../extension/todos/evidence-config"
 import { todoReviewSystemPrompt } from "../../extension/todos/feedback"
 import { PROJECT_TODO_DATABASE_NAME, PROJECT_TODO_DIRECTORY } from "../../extension/todos/project-home"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository, trustedTodoPanelApproval, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -1797,6 +1798,62 @@ suite("Read-file acceptance, production controller", function () {
       }
     })
   })
+  test("the projector runs in the real chat path with the host's settings, and a change reaches the next request", async () => {
+    const body = Array.from({ length: 40 }, (_, index) => `export const value${index} = "y".repeat(20)`).join("\n")
+    await withWorkspace(async (workspace) => {
+      fs.writeFileSync(path.join(workspace.root, "src", "big.ts"), body)
+      const settings = vscode.workspace.getConfiguration("twinny")
+      const previousWindow = settings.inspect<number | string>("chatContextWindow")?.globalValue
+      const previousPruning = settings.inspect<boolean>("chatContextAutoPruning")?.globalValue
+      const previousUtilization = settings.inspect<number>("chatContextMaxUtilization")?.globalValue
+      // A window big enough that a carried body can be projected, and a slider position that does not yet ask for it.
+      await settings.update("chatContextWindow", 12288, vscode.ConfigurationTarget.Global)
+      await settings.update("chatContextAutoPruning", true, vscode.ConfigurationTarget.Global)
+      await settings.update("chatContextMaxUtilization", 95, vscode.ConfigurationTarget.Global)
+      try {
+        let holds = 0
+        const turn = await runTurn(workspace, {
+          conversationId: "stage9-real-path-projection",
+          planReply: JSON.stringify({ track: false, plan: null }),
+          replies: [call("read_file", { path: "src/big.ts" }), call("twinny_todo_list", {}), "Done."],
+          hold: async () => {
+            holds += 1
+            // The change lands after the second request was already built, so only a later request can use it.
+            if (holds !== 2) return
+            fs.writeFileSync(path.join(workspace.root, "src", "big.ts"), "the text as it is now\n")
+            await settings.update("chatContextMaxUtilization", 40, vscode.ConfigurationTarget.Global)
+          }
+        })
+        const contents = (request: ChatRequest | undefined) => (request?.messages ?? []).map((message) => String(message.content)).join("\n")
+        const before = contents(turn.agent.requests[1])
+        const after = contents(turn.agent.requests[2])
+        assert.ok(before.includes("value39"), `the request already built at 95% carried its body: ${before.slice(0, 300)}`)
+        assert.ok(!before.includes("query_evidence"), `and asked for no retrieval it could not answer: ${before.slice(0, 300)}`)
+        const stored = await turn.repository.projectObservations(turn.scope, { toolName: "read_file" })
+        assert.ok(stored.length > 0, "the production hook recorded the real tool run")
+        const access = await turn.repository.evidenceAccess(turn.scope)
+        const facts = await access.projectionFacts([stored[0]?.observationId ?? ""])
+        const fact = facts.get(stored[0]?.observationId ?? "")
+        assert.ok(fact !== undefined, `the service answers for its own record: ${JSON.stringify([...facts])}`)
+        assert.equal(fact.retrievable, true, "and reports content it can actually answer for")
+        assert.ok(after.includes("delivery") && after.includes("reference"), `the next request carries the reference the projector decided for it: ${after.slice(0, 300)}`)
+        assert.ok(!after.includes("value39"), "the body was replaced, not carried alongside the reference")
+        const shown = turn.chat.contextUsageOf(turn.scope.conversationId)
+        assert.ok(shown !== undefined, "the display reads what the real path recorded")
+        assert.equal(shown?.capacity, 12288, "the configured capacity as the setting gives it")
+        assert.ok((shown?.planningBudget ?? 0) > 0 && (shown?.planningBudget ?? 0) < (shown?.capacity ?? 0), "the planning budget is what the threshold is measured against")
+        assert.equal(shown?.thresholdPercent, 40, "the slider position the later request used")
+        assert.ok(shown?.pruningEnabled === true, "the toggle the setting carries")
+        assert.ok((shown?.removedStale ?? 0) + (shown?.removedValid ?? 0) > 0, `the counters are actual numbers for that request: ${JSON.stringify(shown)}`)
+        assert.ok(typeof shown?.projectionReason === "string" && (shown?.projectionReason ?? "").length > 0, "and the row has a reason to show")
+      } finally {
+        await settings.update("chatContextWindow", previousWindow, vscode.ConfigurationTarget.Global)
+        await settings.update("chatContextAutoPruning", previousPruning, vscode.ConfigurationTarget.Global)
+        await settings.update("chatContextMaxUtilization", previousUtilization, vscode.ConfigurationTarget.Global)
+      }
+    })
+  })
+
 
   test("the read_file investigation is controller-verified, persisted, reused after reopen, and isolated by project", async () => {
     const fingerprint = await contentHash(toolsSource)

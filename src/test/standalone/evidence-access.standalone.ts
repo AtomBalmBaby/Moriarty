@@ -13,13 +13,15 @@ import path from "node:path"
 import { test } from "node:test"
 
 import { recordToolResult } from "../../extension/chat/tool-evidence"
+import { project, type ProjectedSegment } from "../../extension/context/projector"
+import { readProjectorSettings } from "../../extension/context/settings"
 import { MAX_RETAINED_EVIDENCE_CHARS } from "../../extension/todos/evidence"
 import { createPolicySource } from "../../extension/todos/evidence-config"
 import { type CapturedResult, type EvidenceStream, ProjectEvidenceStore, type StoredOutcome } from "../../extension/todos/evidence-store"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage, SqliteFile } from "../../extension/todos/sqlite"
-import type { EvidenceAccess } from "../../extension/todos/types"
-import { fitResult } from "../../extension/tools/budget"
+import type { EvidenceAccess, EvidenceProjectionFacts } from "../../extension/todos/types"
+import { DEFAULT_CHARS_PER_TOKEN, fitResult, planContext, TokenEstimator } from "../../extension/tools/budget"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { ToolCall } from "../../extension/tools/protocol"
 import { workspaceTools } from "../../extension/tools/workspace"
@@ -564,5 +566,74 @@ test("regex search runs over retained output and reports exact counts where its 
     assert.equal(next.matches[0].line, 3, "continuation reaches the second match without a rerun")
     assert.ok(next.matches[0].byte! > bounded.matches[0].byte!, "continuation moves forward in (stream, byte) order")
     assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId), 1, "the regex search stored no observation and ran no tool")
+  })
+})
+
+test("boundary facts feed projector decisions", async () => {
+  await withProject("stage9-facts-", async (state) => {
+    fs.writeFileSync(path.join(state.root, "src", "a.ts"), "the text as it was read\n")
+    const tools = workspaceTools(state.root)
+    const call: ToolCall = { name: "read_file", args: { path: "src/a.ts" } }
+    const result = await tools.run(call)
+    const observation = await recordToolResult({ repository: state.repository, scope: state.scope }, call, result, { invocationId: "facts-read" })
+    const storedSource = (await state.repository.projectObservations(state.scope))[0].sources[0]?.contentHash
+    assert.ok(storedSource !== undefined, "the recording stored the hash it read the source at")
+    const factsOf = async (id: string) => (await state.access.projectionFacts([id])).get(id)
+    const segmentOf = (facts?: EvidenceProjectionFacts): ProjectedSegment => {
+      const base: ProjectedSegment = {
+        id: "call-1",
+        kind: "evidence_projection",
+        observationId: observation.id,
+        protected: false,
+        favourite: facts?.favourite ?? false,
+        ageOrder: 1,
+        chars: 250_000,
+        tokens: Math.ceil(250_000 / DEFAULT_CHARS_PER_TOKEN),
+        relevance: 0
+      }
+      if (facts === undefined) return base
+      return { ...base, validity: facts.validity, staleReason: facts.staleReason, observedHash: facts.observedHash, retrievable: facts.retrievable, storedRange: facts.storedRange }
+    }
+    const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
+    const settings = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback).settings
+
+    const whileCurrent = await factsOf(observation.id)
+    assert.ok(whileCurrent !== undefined, "a real recorded observation answers with its own facts")
+    assert.equal(whileCurrent?.validity, "current", "the source still matches what was read")
+    assert.equal(whileCurrent?.retrievable, true, "content the store holds is reported as retrievable")
+    assert.ok(whileCurrent?.storedRange !== undefined, "and its recorded range travels with the segment")
+    assert.equal(whileCurrent?.favourite, false, "ordinary evidence starts unfavoured")
+
+    fs.writeFileSync(path.join(state.root, "src", "a.ts"), "the text as it is now\n")
+    const currentHash = await fingerprintContent(fs.readFileSync(path.join(state.root, "src", "a.ts"), "utf8"), "xxh64")
+    const afterChange = await factsOf(observation.id)
+    assert.equal(afterChange?.validity, "stale", "the boundary's own decision is the field the projector reads")
+    assert.equal(afterChange?.observedHash, storedSource, "with the hash as this record observed it")
+    assert.ok(!JSON.stringify(afterChange).includes(currentHash), "never the replacement hash (Rule 3)")
+
+    const pruned = project([segmentOf(afterChange)], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
+    assert.equal(pruned.removedStale, 1, "the fact the service decided makes this a stale body at the threshold")
+    const reference = pruned.references[0]
+    assert.equal(reference?.observationId, observation.id, "the reference names the real observation")
+    assert.equal(reference?.originalHash, storedSource, "and the hash as it was observed")
+    assert.equal(reference?.retrieve?.tool, "query_evidence", "with only the call the store can answer")
+    assert.equal(reference?.retrieve?.startLine, afterChange?.storedRange?.fromLine)
+
+    const service = await state.repository.favourites(state.scope)
+    const marked = await service.apply({ observationId: observation.id, favourite: true, requestId: "facts-favourite" })
+    assert.equal(marked.state, "changed", "the real preference service wrote the preference")
+    const favoured = await factsOf(observation.id)
+    assert.equal(favoured?.favourite, true, "the store's preference reaches the segment, and stays stale (Rule 5)")
+
+    const nothing = await state.store.record(capturedOf("facts-nothing", [], { toolName: "read_file", status: "exited", executed: true }), { projectId: state.projectId })
+    const notRetained = await factsOf(nothing.observationId)
+    assert.equal(notRetained?.retrievable, false, "content nothing was retained for is not advertised as retrievable")
+    const unretained = project([segmentOf(notRetained)], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
+    assert.equal(unretained.references[0]?.retrieve, undefined, "so the reference advertises no retrieval (Rule 6)")
+    assert.equal(unretained.segments[0]?.decision, "compact_reference")
+
+    const unknown = project([segmentOf(await factsOf("nothing-here"))], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
+    assert.equal(unknown.segments[0]?.validity, undefined, "a fact the service did not answer for stays unknown")
+    assert.ok((unknown.reason ?? "").length > 0, "and the projection says what it decided with that unknown, not with a guess")
   })
 })

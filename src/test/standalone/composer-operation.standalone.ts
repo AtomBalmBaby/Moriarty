@@ -5,7 +5,7 @@ import Module from "node:module"
 import path from "node:path"
 import { test } from "node:test"
 
-import { CONVERSATION_EVENT_NAME, EVENT_NAME, TODO_EVENT_NAME } from "../../common/constants/events"
+import { CONVERSATION_EVENT_NAME, EVENT_NAME, PROVIDER_EVENT_NAME, TODO_EVENT_NAME } from "../../common/constants/events"
 import { applyTodoSnapshot, isStaleTodoSnapshot, snapshotForConversation } from "../../common/guards"
 import type { ChatCompletionMessage, TodoItem, TodoListSnapshot } from "../../common/types"
 import {
@@ -179,8 +179,11 @@ const todoLists = new Map<string, TodoListSnapshot>()
 let heldListReplies: { conversationId: string; reply: () => void }[] | undefined
 
 /** The host's answer to a webview request on mount, shaped as the webview expects each reply. */
+/** What a test wants the host to answer for one request; unlisted types keep their default shape. */
+const hostAnswers = new Map<string, unknown>()
 const hostReply = (type: string, request?: unknown): unknown => {
   if (type === EVENT_NAME.twinnyAgentRegistry) return []
+  if (hostAnswers.has(type)) return hostAnswers.get(type)
   if (type === EVENT_NAME.twinnyTextSelection) return ""
   if (type === TODO_EVENT_NAME.getList) return todoLists.get((request as { conversationId: string }).conversationId)
   return {}
@@ -1199,6 +1202,47 @@ test("Stop finalises the open reasoning as stopped and keeps it out of the activ
     assert.equal(reasoningSections(chat.document).filter((item) => item.getAttribute("data-reasoning-state") === "active").length, 0)
     assert.ok(reasoningHeader(chat.document, "Thinking stopped"), "the open round reads stopped")
   } finally {
+    await chat.unmount()
+  }
+})
+
+test("the composer row renders the projector's counters as estimates, not as memory occupancy", async () => {
+  outbound.length = 0
+  hostAnswers.clear()
+  hostAnswers.set(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
+  hostAnswers.set(EVENT_NAME.twinnyGetContextWindow, { tokens: 4096, source: "override", confirmed: true, assumed: false, basis: "user-setting" })
+  hostAnswers.set(EVENT_NAME.twinnyGetContextUsage, {
+    tokens: 2500,
+    counted: false,
+    capacity: 4096,
+    planningBudget: 3000,
+    thresholdPercent: 80,
+    projectedThreshold: 2400,
+    utilizationPercent: 61,
+    thresholdUtilizationPercent: 83.3,
+    pruningEnabled: true,
+    projectionReason: "crossed the 80% threshold",
+    reason: "still over budget after trimming",
+    removedStale: 2,
+    removedValid: 1,
+    compactedFavourites: 0
+  })
+  const chat = await mountChat()
+  try {
+    // Providers reach the webview on a pushed channel, not one the harness answers per request.
+    await sendHost(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
+    const { act } = await loadWebview()
+    await act(async () => { await Promise.resolve() })
+    const row = chat.document.querySelector("[class~=\"contextStatus\"]")
+    assert.ok(row, "the composer shows the context row once a provider and a usage answer are in place")
+    const text = row.textContent ?? ""
+    for (const part of ["4.1k", "3.0k", "2.5k", "2.4k", "80%", "stale 2, valid 1, favourites compacted 0"]) {
+      assert.ok(text.includes(part), `the row carries ${part}: ${text}`)
+    }
+    assert.match(text, /not physical memory or KV-cache occupancy/, "the rendered row keeps the estimate distinction")
+    assert.doesNotMatch(text, /memory in use|cache is full|GPU/i, "and does not present the estimate as occupancy")
+  } finally {
+    hostAnswers.clear()
     await chat.unmount()
   }
 })

@@ -1,8 +1,8 @@
 /**
- * Stage 8 (§4.6): the projector settings, read through the host's configuration reader so the mapping from a
+ * Stage 9 (§4.6): the projector settings, read through the host's configuration reader so the mapping from a
  * setting to a projection decision is testable without VS Code - the same shape as `readFileSettings`.
  *
- * Registering these keys in `package.json` and showing them in the inline chat settings is Stage 9's work; this
+ * The keys are registered in `package.json` and shown in the inline chat settings; this
  * file only reads what the host hands it.
  *
  * An absent value takes the documented default. A value that is present but wrong is reported as an actionable
@@ -22,8 +22,8 @@ export const HYSTERESIS_RANGE = { min: 0, max: 20 }
 export const PRUNE_STRATEGIES = ["two-tier", "stale-first"] as const
 
 export const PROJECTOR_SETTING_KEYS = {
-  enabled: "chatContextPruningEnabled",
-  thresholdPercent: "chatContextThresholdPercent",
+  enabled: "chatContextAutoPruning",
+  thresholdPercent: "chatContextMaxUtilization",
   strategy: "chatContextPruneStrategy",
   hysteresisPoints: "chatContextHysteresisPoints"
 }

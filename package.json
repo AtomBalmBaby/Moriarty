@@ -1235,6 +1235,31 @@
           "markdownDescription": "The context size, in tokens, for chat requests. `Auto` asks the provider's server for the model's context, and uses the smallest size it confirms. A number sets the size yourself and is used as given, which is useful for testing small windows. Agent work needs 65536 tokens; a smaller size is reported with a warning.",
           "scope": "machine"
         },
+        "twinny.chatContextAutoPruning": {
+          "order": 19,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically compact older chat evidence before a request reaches its utilization threshold. The threshold measures estimated prompt tokens against effective planning capacity after response reserve, tool definitions, system instructions and safety margin; it is not physical memory or KV-cache occupancy.",
+          "scope": "machine"
+        },
+        "twinny.chatContextMaxUtilization": {
+          "order": 19,
+          "type": "number",
+          "default": 80,
+          "minimum": 40,
+          "maximum": 95,
+          "step": 5,
+          "markdownDescription": "Prune chat evidence at this estimated prompt-token utilization of effective planning capacity, after response reserve, tool definitions, system instructions and safety margin. This is not physical memory or KV-cache occupancy.",
+          "scope": "machine"
+        },
+        "twinny.chatContextPruneStrategy": {
+          "order": 19,
+          "type": "string",
+          "enum": ["two-tier", "stale-first"],
+          "default": "two-tier",
+          "markdownDescription": "Choose which evidence bodies are compacted at the estimated prompt-token utilization threshold. This affects prompt projection only; it does not describe physical memory or KV-cache occupancy.",
+          "scope": "machine"
+        },
         "twinny.chatToolsMaxSteps": {
           "order": 20,
           "type": "number",

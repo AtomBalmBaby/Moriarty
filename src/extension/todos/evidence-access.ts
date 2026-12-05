@@ -38,7 +38,7 @@ import { toPosixPath } from "./source-roots"
 import type { SourceValidityBoundary } from "./source-validity"
 import { type Database, SqliteFile } from "./sqlite"
 import type {
-  ByteRange, EvidenceAccess, EvidenceAccessScope, EvidenceFilter, EvidenceMatch, EvidenceObservation,
+  ByteRange, EvidenceAccess, EvidenceAccessScope, EvidenceFilter, EvidenceMatch, EvidenceObservation, EvidenceProjectionFacts,
   RangeRequest, RetrievalState, RetrievedSpan, SearchMode, SearchPage, SearchRequest, SpanCoverage
 } from "./types"
 
@@ -524,6 +524,53 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     const last = found[found.length - 1]
     if (matches.length > 0 && last !== undefined && found.length >= limit) matches[matches.length - 1].cursor = findCursorOf(last.rowid, key)
     return matches
+  }
+
+  /**
+   * Facts for segments in this exact project/host/root scope. Source freshness comes from the repository's
+   * validity boundary; retention, ranges and favourites come from the store, never from transcript text.
+   */
+  async projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> {
+    const result = new Map<string, EvidenceProjectionFacts>()
+    const ids = [...new Set(observationIds.map((id) => id.trim()).filter(Boolean))]
+    if (!ids.length || this.boundary === undefined) return result
+    const policy = await this.policySource.effective()
+    if (policy.state !== "effective" || !policy.reading.policy.enabled) return result
+    const favourites = new Set(await this.sqlite.read((database) => rows<{ observation_id: string }>(
+      database,
+      `SELECT observation_id FROM evidence_favourites WHERE project_id = ? AND observation_id IN (${ids.map(() => "?").join(", ")})`,
+      [this.scope.projectId, ...ids]
+    ).map((row) => row.observation_id)))
+    for (const id of ids) {
+      const snapshot = await this.snapshot(id)
+      if (!snapshot.observation || !this.decide(snapshot).ok || !snapshot.outcome || snapshot.outcome.pending || snapshot.outcome.state !== "recorded") continue
+      const references = snapshot.references.filter((reference) => this.mayRead(reference.root_id))
+      const assessment = await this.boundary.classifyRecord(references.map((reference) => ({
+        path: this.canonicalOf(reference),
+        role: reference.role as SourceRole,
+        ...(reference.content_hash === null ? {} : { contentHash: reference.content_hash }),
+        observedVersion: reference.observed_version as ObservedVersion
+      })), snapshot.observation.id)
+      const available = [...snapshot.streams.values()].filter((view) =>
+        view.bytes !== undefined && view.bytes.length > 0 && view.state.coverage.some((range) => range.toByte > range.fromByte) &&
+        view.state.storageComplete !== "evicted" && view.state.storageComplete !== "inaccessible"
+      )
+      const soleStream = available.length === 1 && snapshot.streams.size === 1 ? available[0] : undefined
+      const storedRange = soleStream && snapshot.outcome.lineIndex.lines > 0 && !snapshot.outcome.lineIndex.bounded
+        ? { fromLine: 1, toLine: snapshot.outcome.lineIndex.lines }
+        : undefined
+      const stale = assessment.references.find((reference) => reference.notice !== undefined)
+      const observedHash = stale?.notice?.originalHash
+      result.set(id, {
+        validity: assessment.class ?? "unknown",
+        ...(stale?.notice === undefined ? {} : { staleReason: stale.notice.reason }),
+        ...(observedHash === undefined ? {} : { observedHash }),
+        retrievable: available.length > 0,
+        ...(storedRange === undefined ? {} : { storedRange }),
+        favourite: favourites.has(snapshot.observation.id)
+      })
+    }
+    return result
   }
 
   /** One read: the rows Stage 1 wrote for this observation, plus the bytes those rows point at. */

@@ -486,6 +486,21 @@ export interface ContextWindowStatus {
 export interface ContextUsageStatus {
   tokens: number
   counted: boolean
+  /** The capacity the request was planned against, as the setting or the server gave it. */
+  capacity?: number
+  /** Capacity after the reply reserve and estimate margin: what a prompt may take. */
+  planningBudget?: number
+  /** The percent the projector was told to prune at, and that percent as tokens of the planning budget. */
+  thresholdPercent?: number
+  projectedThreshold?: number
+  utilizationPercent?: number
+  thresholdUtilizationPercent?: number
+  pruningEnabled?: boolean
+  projectionReason?: string
+  reason?: string
+  removedStale?: number
+  removedValid?: number
+  compactedFavourites?: number
 }
 
 export interface ClientEvents {

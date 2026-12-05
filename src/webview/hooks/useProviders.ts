@@ -73,7 +73,7 @@ export const useContextUsage = (conversationId: string | undefined): ContextUsag
         .then((answer) => {
           if (cancelled) return
           setUsage((previous) =>
-            previous?.tokens === answer?.tokens && previous?.counted === answer?.counted ? previous : answer ?? null
+            previous?.tokens === answer?.tokens && previous?.counted === answer?.counted && previous?.projectedThreshold === answer?.projectedThreshold && previous?.reason === answer?.reason && previous?.removedStale === answer?.removedStale ? previous : answer ?? null
           )
         })
         .catch(() => {

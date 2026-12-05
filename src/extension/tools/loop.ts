@@ -47,7 +47,7 @@ import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
 import { prunableOf } from "../todos/protected-intent"
-import type { SegmentKind } from "../todos/types"
+import type { EvidenceProjectionFacts, SegmentKind } from "../todos/types"
 
 import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
@@ -342,10 +342,12 @@ export interface ToolLoopOptions {
    * before; with it a body the projector decided against is replaced by its bounded reference inside its own
    * message, so every call keeps the result it produced and no decision runs a tool again.
    */
-  project?(segments: ProjectedSegment[], settings: ProjectorSettings): ProjectionResult
+  project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number }): ProjectionResult
   /** The settings `project` is called with. The host reads them; nothing here decides them. */
-  projectorSettings?: ProjectorSettings
-  /** Wait before re-sending a provider request that failed; tests shorten it. */
+  projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
+  /** The boundary's measured facts for a result this request carries, read at planning time; never assumed when absent. */
+  projectionFacts?(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> | Map<string, EvidenceProjectionFacts>
+  /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
   /**
    * Asked before each request after the first: messages the user sent
@@ -629,7 +631,7 @@ export interface ResultBudget {
   /** What the conversation holds for it once the context was budgeted. */
   budgeted: number
   reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room" | "replaced by an evidence reference"
-  /** Tokens left under the window's limit when the request was budgeted; negative when over. */
+  /** Non-negative tokens left under the window's limit when the request was budgeted; over-budget usage is reported separately. */
   remainingTokens?: number
   /** Whether the result's text is in the next request, rather than a notice in its place. */
   retained?: boolean
@@ -1634,14 +1636,21 @@ class ToolLoop {
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
-    const projection = this._options.project && this._options.projectorSettings
-      ? this._options.project(this.projectSegments(), this._options.projectorSettings)
+    const projectorSettings = typeof this._options.projectorSettings === "function" ? this._options.projectorSettings() : this._options.projectorSettings
+    // What the boundary and the store decided for each result this request carries, read at planning time.
+    const facts = projectorSettings !== undefined && this._options.projectionFacts !== undefined
+      ? await this.projectionFacts()
+      : undefined
+    const projection = this._options.project !== undefined && projectorSettings !== undefined
+      ? this._options.project(this.projectSegments(facts), projectorSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
       : undefined
     if (projection !== undefined) {
       const replaced = this.applyProjection(projection, changed)
       if (replaced) this._options.onTrim?.(replaced, estimate())
     }
-    if (projection === undefined && !plan.refused && estimate() > plan.threshold) {
+    // The provider's hard limit is enforced whatever the projector decided. Its own threshold decides trimming when the projector did not run, was off or could not plan.
+    const fitAgainst = projection === undefined || projectorSettings === undefined || !projectorSettings.enabled || projection.problems.length > 0 ? plan.threshold : plan.limit
+    if (!plan.refused && estimate() > fitAgainst) {
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
       let trimmed = 0
       for (const eligible of passes) {
@@ -1677,7 +1686,7 @@ class ToolLoop {
         name: slot.name,
         budgeted: textOf(message?.content).length,
         reason: changed.get(slot) ?? (slot.omitted ? "omitted: no room" : "kept whole"),
-        remainingTokens: plan.limit - estimate(),
+        remainingTokens: Math.max(0, plan.limit - estimate()),
         retained: !slot.omitted,
         integrity: slot.integrity
       })
@@ -1719,10 +1728,21 @@ class ToolLoop {
       margin: plan.margin,
       promptBudget: plan.limit,
       estimatedPromptTokens: used,
-      remainingTokens: plan.refused ? 0 : plan.threshold - used,
+      remainingTokens: plan.refused ? 0 : Math.max(0, plan.threshold - used),
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
       threshold: plan.threshold,
       thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,
+      projection: projection === undefined ? undefined : {
+        enabled: projectorSettings?.enabled ?? false,
+        thresholdPercent: projectorSettings?.thresholdPercent ?? 0,
+        projectedThreshold: projection.threshold,
+        targetTokens: projection.targetTokens,
+        removedStale: projection.removedStale,
+        removedValid: projection.removedValid,
+        compactedFavourites: projection.compactedFavourites,
+        problems: projection.problems,
+        reason: projection.reason
+      },
       fresh: { total: freshSlots.length, retained: freshSlots.length - omitted, cut, omitted },
       removed: { olderResults, freshResults },
       reason: reasons.length ? reasons.join("; ") : "none",
@@ -1734,7 +1754,7 @@ class ToolLoop {
   }
 
   /** The request as §4.6's segments. What the loop cannot know - what the boundary decided for a record and whether the store can still answer content for it - is filled in by the caller that supplies the projector. */
-  private projectSegments(): ProjectedSegment[] {
+  private projectSegments(facts?: Map<string, EvidenceProjectionFacts>): ProjectedSegment[] {
     return this._messages.map((message, index) => {
       const slot = this._results.find((result) => result.message === index)
       const kind: SegmentKind = slot !== undefined
@@ -1742,12 +1762,14 @@ class ToolLoop {
         : message.role === SYSTEM ? "system_policy" : message.role === ASSISTANT ? "assistant_reply" : "user_instruction"
       const chars = textOf(message.content).length
       const callId = (message as { tool_call_id?: string }).tool_call_id
+      const factsFor = slot?.observationId === undefined ? undefined : facts?.get(slot.observationId)
       return {
         id: slot?.id ?? `turn${index}`,
         kind,
         ...(slot?.observationId === undefined ? {} : { observationId: slot.observationId }),
+        ...(factsFor === undefined ? {} : factsFor),
         protected: !prunableOf(kind),
-        favourite: false,
+        favourite: factsFor?.favourite ?? false,
         ageOrder: index + 1,
         chars,
         tokens: this._estimator.tokens(chars),
@@ -1755,6 +1777,19 @@ class ToolLoop {
         ...(callId === undefined ? {} : { callId })
       }
     })
+  }
+
+  /** The boundary's facts for the results this request carries. An unavailable boundary leaves every fact unknown, which the projector must not read as current or retained.
+ */
+  private async projectionFacts(): Promise<Map<string, EvidenceProjectionFacts> | undefined> {
+    const ids = this._results.map((slot) => slot.observationId).filter((id): id is string => id !== undefined)
+    if (this._options.projectionFacts === undefined || ids.length === 0) return undefined
+    try {
+      return await this._options.projectionFacts(ids)
+    } catch (error) {
+      logger.warn(`[Context] projector facts unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
   }
 
   /** A body the projector decided against is replaced by its bounded reference inside the same message, never dropped, so each call keeps the result it produced. */

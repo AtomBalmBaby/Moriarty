@@ -58,6 +58,8 @@ import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CON
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
+import { project } from "../context/projector"
+import { readProjectorSettings } from "../context/settings"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
 import type { EditorVisibility } from "../edit/line-edit"
 import type { ChatEditMode } from "../edit/service"
@@ -109,8 +111,8 @@ import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig,
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
-import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS } from "../tools/budget"
-import { formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
+import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
+import { formatContextLog, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
@@ -165,6 +167,8 @@ import {
   openDocumentVersion} from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
+
+export type { EvidenceProjectionFacts } from "../todos/types"
 
 /** Templates whose answer benefits from `@workspace`-style lookups. */
 const TEMPLATES_WITH_RAG = ["explain"]
@@ -1888,12 +1892,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
   private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics) {
     this.logContext(provider, entry)
-    this._contextUsage.record(conversationId, { tokens: entry.estimatedPromptTokens, counted: false })
+    this._contextUsage.record(conversationId, usageForDisplay(entry))
   }
 
   private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) {
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
-    this._contextUsage.record(conversationId, { tokens: promptTokens, counted: true })
+    this._contextUsage.record(conversationId, { ...this._contextUsage.read(conversationId), tokens: promptTokens, counted: true })
   }
 
   /** The full request for the trace log, only when `twinny.toolTrace.fullRequests` is on. */
@@ -1908,19 +1912,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  /** Counts only; no prompt or tool content is logged. */
+  /** Counts only; no prompt or tool content is logged. The projector's own counts are part of the line.
+ */
   private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) {
-    const { capacity, fresh, removed } = entry
-    logger.debug(
-      `[Context] tool-loop request ${entry.request} (${provider.modelName}) · ` +
-        `planned for ${capacity.tokens} tokens from the ${capacity.basis ?? capacity.source}${capacity.assumed ? " (assumed)" : ""}; ` +
-        `threshold ${entry.threshold}, reserve ${entry.reserved}, margin ${entry.margin}, prompt budget ${entry.promptBudget} · ` +
-        `estimated ${entry.estimatedPromptTokens} tokens of that threshold, ${entry.remainingTokens} left · ` +
-        `utilization against the planning capacity ${entry.utilizationPercent}% (a prompt-token estimate, not what the server holds in memory) · ` +
-        `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} ` +
-        `removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} ` +
-        `exhausted=${entry.exhausted} reason=${entry.reason}`
-    )
+    logger.debug(formatContextLog(provider.modelName, entry))
   }
 
   private generationOptions() {
@@ -3350,6 +3345,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       DEFAULT_RESULT_CHARS
     )
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    const projectorRead = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
+    const projectionFacts = reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined
+    if (projectorRead.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorRead.problems.join("; ")}`)
+    const projectorFunction = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
@@ -3369,6 +3368,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
+      projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      project: projectorFunction,
+      projectionFacts,
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
       onOutOfSteps: hooks.onOutOfSteps,
@@ -3697,10 +3699,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     hooks.onTools(available)
 
+    const projectorReadTools = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
+    if (projectorReadTools.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorReadTools.problems.join("; ")}`)
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    const projectorFunctionTools = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      project: projectorFunctionTools,
+      projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
       model: provider.modelName,
       abe: await this.abePolicyFor(provider),
       abeInstruction: await this.abeInstructionFor(provider),

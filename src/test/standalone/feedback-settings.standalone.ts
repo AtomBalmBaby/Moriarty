@@ -131,6 +131,16 @@ test("Feedback and Prompt Compiler settings are contributed to the VS Code Setti
   assert.match(String(properties["twinny.promptCompiler.enabled"].markdownDescription ?? properties["twinny.promptCompiler.enabled"].description), /Click/)
 })
 
+test("context pruning settings have the promised range, descriptions, and machine scope", () => {
+  const enabled = properties["twinny.chatContextAutoPruning"]
+  const utilization = properties["twinny.chatContextMaxUtilization"]
+  const strategy = properties["twinny.chatContextPruneStrategy"]
+  assert.deepEqual([enabled.type, enabled.default, enabled.scope], ["boolean", true, "machine"])
+  assert.deepEqual([utilization.type, utilization.default, utilization.minimum, utilization.maximum, utilization.step, utilization.scope], ["number", 80, 40, 95, 5, "machine"])
+  assert.deepEqual([strategy.type, strategy.enum, strategy.default, strategy.scope], ["string", ["two-tier", "stale-first"], "two-tier", "machine"])
+  for (const property of [enabled, utilization, strategy]) assert.match(String(property.markdownDescription), /prompt|utilization|planning capacity/i)
+})
+
 test("legacy Intent settings stay registered only as deprecated", () => {
   const legacy = [...new Set([...Object.values(LEGACY_SETTING_KEYS).flat(), ...RETIRED_SETTING_KEYS])]
     .filter((key) => properties["twinny." + key])

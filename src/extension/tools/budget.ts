@@ -76,6 +76,27 @@ export interface ContextCapacity {
   warning?: string
 }
 
+/**
+ * What one projector run decided, as counts only: the percent it was told to prune at,
+ * that percent inside the planning budget, where it stopped for the next step, and how many
+ * bodies each tier took. Nothing here is content, and nothing here is memory occupancy.
+ */
+export interface ProjectionReport {
+  enabled: boolean
+  /** The configured utilization percent (§4.6), as the setting gives it. */
+  thresholdPercent: number
+  /** That percent as tokens of the planning budget; the projector's own projected threshold. */
+  projectedThreshold: number
+  /** Where the projector stops so the next step does not need pruning again. */
+  targetTokens: number
+  removedStale: number
+  removedValid: number
+  compactedFavourites: number
+  reason: string
+  /** What the projector could not carry, stated as an actionable error rather than a silent fallback. */
+  problems: string[]
+}
+
 export interface ContextDiagnostics {
   request: number
   capacity: {
@@ -97,6 +118,7 @@ export interface ContextDiagnostics {
   threshold: number
   /** The estimate as a share of that threshold, kept apart from utilization against raw capacity. */
   thresholdUtilizationPercent: number
+  projection?: ProjectionReport
   fresh: { total: number; retained: number; cut: number; omitted: number }
   removed: {
     olderResults: { results: number; chars: number; tokens: number }
@@ -365,7 +387,44 @@ export const trimmedResult = (output: string): string => {
 export interface ContextUsage {
   tokens: number
   counted: boolean
+  /** What the request was planned against: the user's setting, or the size the server confirmed. */
+  capacity?: number
+  /** That capacity after the reply reserve and the estimate margin: what a prompt may take. */
+  planningBudget?: number
+  /** The utilization percent the projector was told to prune at, and that percent as tokens of the planning budget. */
+  thresholdPercent?: number
+  projectedThreshold?: number
+  /** Utilization against the planning capacity, and against the projected threshold: both estimates. */
+  utilizationPercent?: number
+  thresholdUtilizationPercent?: number
+  reason?: string
+  pruningEnabled?: boolean
+  projectionReason?: string
+  removedStale?: number
+  removedValid?: number
+  compactedFavourites?: number
 }
+
+
+/** The request as the composer row shows it: configured capacity, planning budget, projected threshold and what was pruned.
+ * Every number here is an estimate of prompt tokens unless the server counted it; none of it is physical memory.
+ */
+export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
+  tokens: entry.estimatedPromptTokens,
+  counted: false,
+  capacity: entry.capacity.tokens,
+  planningBudget: entry.promptBudget,
+  thresholdPercent: entry.projection?.thresholdPercent ?? 0,
+  projectedThreshold: entry.projection?.projectedThreshold ?? entry.threshold,
+  utilizationPercent: entry.utilizationPercent,
+  thresholdUtilizationPercent: entry.thresholdUtilizationPercent,
+  reason: entry.reason,
+  pruningEnabled: entry.projection?.enabled ?? false,
+  projectionReason: entry.projection?.reason,
+  removedStale: entry.projection?.removedStale ?? 0,
+  removedValid: entry.projection?.removedValid ?? 0,
+  compactedFavourites: entry.projection?.compactedFavourites ?? 0
+})
 
 /** Holds live usage for the conversation that is running. Another conversation reads as no usage. */
 export class ContextUsageStore {

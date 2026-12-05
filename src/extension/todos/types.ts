@@ -433,6 +433,19 @@ export interface EvidenceAccess {
   search(observationId: string, request: SearchRequest): Promise<SearchPage>
   /** Filter observations by source path, fingerprint, tool, time, status, project - bounded. */
   find(filter: EvidenceFilter): Promise<EvidenceMatch[]>
+  /** Boundary facts for request projection, decided from recorded references and the scoped evidence store. */
+  projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>>
+}
+
+/** Only measured store and source-boundary facts supplied for one projected evidence segment. */
+export interface EvidenceProjectionFacts {
+  /** The projector's own segment field, so a boundary decision reaches the tier decision. */
+  validity: ValidityClass
+  staleReason?: import("./source-validity").StaleReason
+  observedHash?: string
+  retrievable: boolean
+  storedRange?: { fromLine: number; toLine: number }
+  favourite: boolean
 }
 
 /** One observation as the store can prove it, with no content attached. */

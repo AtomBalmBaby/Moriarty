@@ -352,4 +352,23 @@ test("the settings reader reports an unusable value instead of quietly substitut
 
   const off = project([given("u", "user_instruction", 11_751), given("s", "evidence_projection", 6_600, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true })], settings({ enabled: false }), optionsFor(10_000))
   assert.strictEqual(off.removedStale + off.removedValid + off.compactedFavourites, 0, "pruning off keeps every body; the request is still reported against its budget")
+
+  assert.ok(off.tokensAfter > 0, "disabled projection preserves a non-empty request; hard-budget fit remains the loop's responsibility")
+})
+
+test("Stage 9 inline settings change the threshold used by the next projection request", () => {
+  const values = { chatContextAutoPruning: true, chatContextMaxUtilization: 40, chatContextPruneStrategy: "two-tier" }
+  const read = readProjectorSettings(readerOf(values)).settings
+  const segment = given("evidence", "evidence_projection", 120_000, { validity: "stale", ageOrder: 1, observationId: UUID, retrievable: true })
+  const projected = project([segment], read, optionsFor(100_000))
+  assert.equal(projected.threshold, Math.floor(planContext(100_000).limit * 0.4))
+  assert.equal(projected.removedStale, 1, "the next request applies the changed minimum threshold")
+})
+test("the stale-first setting remains available while protecting user instructions", () => {
+  const selected = readProjectorSettings(readerOf({ chatContextAutoPruning: true, chatContextMaxUtilization: 40, chatContextPruneStrategy: "stale-first" })).settings
+  const user = given("user", "user_instruction", 100, { ageOrder: 1 })
+  const stale = given("stale", "evidence_projection", 20_000, { ageOrder: 2, validity: "stale" })
+  const result = project([user, stale], selected, optionsFor(10_000))
+  assert.equal(decisionOf(result, "user"), "kept")
+  assert.equal(result.removedStale, 1)
 })

@@ -2008,6 +2008,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
               title={chatDisabled ? t("chat-disabled-no-provider") : undefined}
               onMouseDown={handleComposerMouseDown}
             >
+              {contextWindow && liveContext && (
+                <div className={styles.contextStatus} title={liveContext.reason ?? contextTitle}>
+                  {t("context-projection-display", { capacity: compactCount(liveContext.capacity ?? contextWindow.tokens), planningBudget: compactCount(liveContext.planningBudget ?? 0), used: compactCount(liveContext.tokens), thresholdPercent: liveContext.thresholdPercent ?? 0, projectedThreshold: compactCount(liveContext.projectedThreshold ?? 0), stale: liveContext.removedStale ?? 0, valid: liveContext.removedValid ?? 0, favourites: liveContext.compactedFavourites ?? 0 })}
+                </div>
+              )}
               {contextWindow && (
                 <div
                   className={styles.contextBar}
