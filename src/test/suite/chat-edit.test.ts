@@ -39,6 +39,7 @@ suite("Chat edit_file", () => {
   let file: string
   let tempRoot: string
   let closeWorkspace: (() => Promise<void>) | undefined
+  let originalVisibility: "background" | "visible" | undefined
 
   const openWorkspace = async (root: string): Promise<() => Promise<void>> => {
     const saved = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
@@ -66,6 +67,9 @@ suite("Chat edit_file", () => {
     try {
       closeWorkspace = await openWorkspace(tempRoot)
       service = new InlineEditService(fakeContext(tempRoot), new GenerationTracker())
+      const config = vscode.workspace.getConfiguration("twinny")
+      originalVisibility = config.inspect<string>("chatToolsEditorVisibility")?.globalValue as "background" | "visible" | undefined
+      await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     } catch (error) {
       await closeWorkspace?.()
       fs.rmSync(tempRoot, { recursive: true, force: true })
@@ -133,6 +137,7 @@ suite("Chat edit_file", () => {
     try {
       service.dispose()
     } finally {
+      await vscode.workspace.getConfiguration("twinny").update("chatToolsEditorVisibility", originalVisibility, vscode.ConfigurationTarget.Global)
       try {
         await vscode.commands.executeCommand("workbench.action.closeAllEditors")
       } finally {
@@ -344,6 +349,47 @@ suite("Chat edit_file", () => {
     assert.strictEqual(fs.readFileSync(target, "utf8"), "x")
   })
 
+  test("create_file applies the effective editor visibility setting to actual reveals", async () => {
+    const config = vscode.workspace.getConfiguration("twinny")
+    const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
+    const tabFor = (uri: vscode.Uri) => vscode.window.tabGroups.all
+      .flatMap((group) => group.tabs)
+      .find((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString())
+    try {
+      await config.update("chatToolsEditorVisibility", "background", vscode.ConfigurationTarget.Global)
+      const activeBefore = await vscode.workspace.openTextDocument(file)
+      await vscode.window.showTextDocument(activeBefore, { preview: false })
+
+      const backgroundTarget = path.join(tempRoot, "background-create.ts")
+      const backgroundTargetUri = vscode.Uri.file(backgroundTarget)
+      const activeEvents: string[] = []
+      const visibleEvents: string[] = []
+      const activeListener = vscode.window.onDidChangeActiveTextEditor((editor) => {
+        if (editor) activeEvents.push(editor.document.uri.toString())
+      })
+      const visibleListener = vscode.window.onDidChangeVisibleTextEditors((editors) => {
+        visibleEvents.push(...editors.map((editor) => editor.document.uri.toString()))
+      })
+      const background = await service.chatCreate(backgroundTarget, "export const background = true\n", "apply")
+      assert.strictEqual(background.ok, true, background.message)
+      activeListener.dispose()
+      visibleListener.dispose()
+      assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.toString() === backgroundTargetUri.toString()), false, "background create does not open a visible target editor")
+      assert.strictEqual(activeEvents.includes(backgroundTargetUri.toString()), false, "background create does not activate the target editor")
+      assert.strictEqual(visibleEvents.includes(backgroundTargetUri.toString()), false, "background create does not add the target to visible editors")
+
+      await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
+      const visibleTarget = path.join(tempRoot, "visible-create.ts")
+      const visible = await service.chatCreate(visibleTarget, "export const visible = true\n", "apply")
+      assert.strictEqual(visible.ok, true, visible.message)
+      assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), vscode.Uri.file(visibleTarget).toString(), "visible create takes focus")
+      assert.strictEqual(tabFor(vscode.Uri.file(visibleTarget))?.isPreview, false, "visible create uses a persistent tab")
+
+    } finally {
+      await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
+    }
+  })
+
   test("create_file is a no-op for identical content and rejects directories", async () => {
     const target = path.join(path.dirname(file), "same-create.ts")
     fs.writeFileSync(target, "export const same = true\n")
@@ -358,17 +404,40 @@ suite("Chat edit_file", () => {
     assert.match(directory.message, /directory/)
   })
 
+  test("background create review mode refuses instead of opening a pending editor", async () => {
+    const config = vscode.workspace.getConfiguration("twinny")
+    const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
+    try {
+      await config.update("chatToolsEditorVisibility", "background", vscode.ConfigurationTarget.Global)
+      const target = path.join(tempRoot, "background-review-create.ts")
+      const result = await service.chatCreate(target, "export const review = true\n", "review")
+      assert.strictEqual(result.ok, false)
+      assert.strictEqual(result.pending, false)
+      assert.strictEqual(fs.existsSync(target), false)
+      assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.fsPath === target), false)
+    } finally {
+      await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
+    }
+  })
+
   test("create_file in review mode opens the file unsaved until accepted", async () => {
+    const config = vscode.workspace.getConfiguration("twinny")
+    const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
+    await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     const target = path.join(path.dirname(file), "c.ts")
-    const shown = await service.chatCreate(target, "export const c = 1", "review")
-    assert.deepStrictEqual([shown.ok, shown.pending], [true, true])
-    assert.ok(!fs.existsSync(target))
-    const document = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "untitled" && d.uri.fsPath === target)!
-    assert.strictEqual(document.getText(), "export const c = 1\n")
-    assert.ok(service.pendingFor(document))
-    await service.accept()
-    assert.strictEqual(document.getText(), "export const c = 1\n")
-    assert.strictEqual(service.pendingFor(document), undefined)
+    try {
+      const shown = await service.chatCreate(target, "export const c = 1", "review")
+      assert.deepStrictEqual([shown.ok, shown.pending], [true, true])
+      assert.ok(!fs.existsSync(target))
+      const document = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "untitled" && d.uri.fsPath === target)!
+      assert.strictEqual(document.getText(), "export const c = 1\n")
+      assert.ok(service.pendingFor(document))
+      await service.accept()
+      assert.strictEqual(document.getText(), "export const c = 1\n")
+      assert.strictEqual(service.pendingFor(document), undefined)
+    } finally {
+      await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
+    }
   })
 
   for (const place of ["background", "terminal"] as const) {

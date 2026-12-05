@@ -16,7 +16,7 @@ import { claimWrites, WriteOperation } from "../tools/operation-authorization"
 import { linesOf } from "../tools/view"
 
 import { DiffLayout, layoutDiff, locateSnippet } from "./diff"
-import { applyDocumentLineEdits, EditorVisibility } from "./line-edit"
+import { applyDocumentLineEdits, EditorVisibility, nativeEditDebugSnapshot, revealEditor } from "./line-edit"
 import {
   buildEditMessages,
   clampContext,
@@ -90,6 +90,7 @@ export interface FileTextEditProposal {
   endLine: number
   original: string
   text: string
+  visibility?: EditorVisibility
 }
 
 /** With a folder open, a chat edit stays inside it. */
@@ -354,6 +355,14 @@ export class InlineEditService extends Base {
       if (mode !== "apply") return { ok: false, message: "Line edits require approval before application.", error: lineEditFailure("permission_denied", "Line edits require approval before application.") }
       return applyDocumentLineEdits(proposal.file, proposal.lineEdits, { save: proposal.save !== false, visibility: proposal.visibility ?? "background" })
     }
+    if (mode === "review" && vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background") === "background") {
+      return {
+        ok: false,
+        pending: false,
+        message: "Review mode is incompatible with background editor visibility. No file was opened or changed.",
+        error: lineEditFailure("permission_denied", "Review mode requires twinny.chatToolsEditorVisibility to be visible.")
+      }
+    }
     const document = await vscode.workspace.openTextDocument(uri)
     const last = document.lineAt(Math.min(proposal.endLine, document.lineCount - 1))
     const range = new vscode.Range(proposal.startLine, 0, proposal.endLine, last.range.end.character)
@@ -370,18 +379,26 @@ export class InlineEditService extends Base {
         : `lines ${proposal.startLine + 1}-${proposal.endLine + 1}`
 
     if (mode === "apply") {
+      const editVisibility = "visibility" in proposal
+        ? proposal.visibility ?? vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+        : vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
       const edit = new vscode.WorkspaceEdit()
       edit.replace(uri, proposal.text === "" ? removedLines(document, range) : range, proposal.text)
       if (!(await vscode.workspace.applyEdit(edit))) {
         return { ok: false, message: `Not changed: the editor refused the edit to ${relative}.` }
       }
       const saved = await document.save()
-      const editor = await vscode.window.showTextDocument(document, { preview: true, preserveFocus: true })
+      const shown = vscode.window.visibleTextEditors.some((entry) => entry.document.uri.toString() === document.uri.toString())
+      const editor = editVisibility === "visible"
+        ? await revealEditor(document, "visible")
+        : shown
+          ? vscode.window.visibleTextEditors.find((entry) => entry.document.uri.toString() === document.uri.toString())!
+          : undefined
       // Lines taken out from the end leave fewer lines than the edit started at.
       const lastLine = document.lineCount - 1
       const start = Math.min(proposal.startLine, lastLine)
       const end = Math.min(lastLine, Math.max(start, proposal.startLine + proposal.text.split("\n").length - 1))
-      editor.revealRange(new vscode.Range(start, 0, end, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport)
+      editor?.revealRange(new vscode.Range(start, 0, end, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport)
       logger.info(`Chat edited ${relative}:${proposal.startLine + 1}${saved ? "" : " (not saved)"}`)
       return {
         ok: true,
@@ -391,7 +408,8 @@ export class InlineEditService extends Base {
       }
     }
 
-    const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: true })
+    const reviewVisibility = vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+    const editor = await revealEditor(document, reviewVisibility)
     const region = new DiffRegion(editor, range)
     this._pending = region
     await region.render(layoutDiff(current, proposal.text))
@@ -420,6 +438,16 @@ export class InlineEditService extends Base {
     write?: unknown,
     invocationId?: string
   ): Promise<ChatEditOutcome> {
+    const visibility = vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+    nativeEditDebugSnapshot("native_create_enter", file, { mode, existing: fs.existsSync(file), length: content.length }, visibility)
+    if (mode === "review" && visibility === "background") {
+      return {
+        ok: false,
+        pending: false,
+        message: "Review mode is incompatible with background editor visibility. No file was opened or changed. Use visible visibility for review operations.",
+        error: lineEditFailure("permission_denied", "Review mode requires twinny.chatToolsEditorVisibility to be visible.")
+      }
+    }
     if (invocationId) {
       const prior = this._createInvocations.get(invocationId)
       if (prior) return prior
@@ -433,9 +461,12 @@ export class InlineEditService extends Base {
       if (fs.statSync(file).isDirectory()) {
         return { ok: false, message: `Not created: ${relative} is a directory.` }
       }
+      nativeEditDebugSnapshot("create_existing_acquisition_before", file, { mode }, visibility)
       const document = await vscode.workspace.openTextDocument(target)
+      nativeEditDebugSnapshot("create_existing_acquisition_after", file, { mode, documentVersion: document.version, dirty: document.isDirty }, visibility)
       const before = document.getText()
       if (before === content) {
+        nativeEditDebugSnapshot("create_existing_noop", file, { mode }, visibility)
         const hash = await contentHash(before)
         return {
           ok: true,
@@ -454,13 +485,16 @@ export class InlineEditService extends Base {
           operationId: invocationId
         }
       }
+      nativeEditDebugSnapshot("create_existing_replacement_editor_reveal_before", file, { mode, visibility }, visibility)
       const replaced = await this.chatEdit({
         file,
         startLine: 0,
         endLine: Math.max(0, document.lineCount - 1),
         original: before,
-        text: content
+        text: content,
+        visibility
       }, mode, write)
+      nativeEditDebugSnapshot("create_existing_replacement_after", file, { mode, outcomeOk: replaced.ok, postSave: replaced.postSave, createStatus: replaced.createStatus }, visibility)
       if (!replaced.ok) return replaced
       if (mode === "apply") {
         const savedDocument = await vscode.workspace.openTextDocument(target)
@@ -505,6 +539,79 @@ export class InlineEditService extends Base {
     }
 
     if (mode === "apply") {
+      nativeEditDebugSnapshot("create_initial_creation_before", file, {}, visibility)
+      if (visibility === "background") {
+        const edit = new vscode.WorkspaceEdit()
+        edit.createFile(target, { ignoreIfExists: false, contents: Buffer.from(content, "utf8") })
+        nativeEditDebugSnapshot("create_initial_creation_before", file, { kind: "WorkspaceEdit", contentLength: content.length, atomicContent: true }, visibility)
+        if (!(await vscode.workspace.applyEdit(edit))) {
+          const outcome: ChatEditOutcome = {
+            ok: false,
+            message: `Not created: the editor refused to create ${relative}.`,
+            createStatus: fs.existsSync(file) ? "already_exists" : "unresolved"
+          }
+          if (invocationId) this._createInvocations.set(invocationId, outcome)
+          return outcome
+        }
+        const document = await vscode.workspace.openTextDocument(target)
+        if (document.getText() !== content) {
+          return { ok: false, message: "Not created: the created document did not match the requested content.", error: lineEditFailure("application_failed", "The created file content could not be verified."), createStatus: "unresolved", operationId: invocationId }
+        }
+        const saved = await document.save()
+        if (!saved || document.isDirty) {
+          const outcome: ChatEditOutcome = {
+            ok: false,
+            message: "Created the editor document but VS Code did not confirm the save.",
+            error: lineEditFailure("save_failed", "Creation reached the editor but save could not be confirmed."),
+            createStatus: "unresolved",
+            operationId: invocationId
+          }
+          if (invocationId) this._createInvocations.set(invocationId, outcome)
+          return outcome
+        }
+        let persistedText: string | undefined
+        try {
+          persistedText = fs.readFileSync(file, "utf8").replace(/^\ufeff/, "")
+        } catch {
+          persistedText = undefined
+        }
+        if (persistedText === undefined) {
+          const outcome: ChatEditOutcome = {
+            ok: false,
+            message: "Creation was applied, but the saved file could not be read back for verification.",
+            error: lineEditFailure("save_failed", "The created file could not be read back."),
+            createStatus: "unresolved",
+            operationId: invocationId
+          }
+          if (invocationId) this._createInvocations.set(invocationId, outcome)
+          return outcome
+        }
+        const finalHash = await contentHash(persistedText)
+        const requestedHash = await contentHash(content)
+        const transformed = persistedText !== content
+        const outcome: ChatEditOutcome = {
+          ok: true,
+          message: transformed
+            ? `Created and saved ${relative}; save-time actions transformed the final file. The document was not revealed, so no fresh diagnostics were obtained.`
+            : `Created and saved ${relative}. The document was not revealed, so no fresh diagnostics were obtained.`,
+          contentHash: finalHash,
+          contentSource: "disk",
+          persisted: true,
+          postSave: transformed ? "applied_and_transformed" : "applied_exactly",
+          requestedEdits: "verified",
+          intendedHash: requestedHash,
+          sourceVersion: "changed",
+          previousSourceVersion: "superseded",
+          transformationNotice: transformed ? "Save-time formatting or code actions transformed the created file." : undefined,
+          finalText: persistedText,
+          totalLines: linesOf(persistedText).length,
+          createStatus: transformed ? "created_and_transformed" : "created",
+          operationId: invocationId
+        }
+        nativeEditDebugSnapshot("create_final_verification", file, { ok: true, postSave: outcome.postSave, createStatus: outcome.createStatus, persisted: outcome.persisted, targetVisible: false }, visibility)
+        if (invocationId) this._createInvocations.set(invocationId, outcome)
+        return outcome
+      }
       const edit = new vscode.WorkspaceEdit()
       edit.createFile(target, { ignoreIfExists: false, contents: Buffer.alloc(0) })
       if (!(await vscode.workspace.applyEdit(edit))) {
@@ -517,12 +624,16 @@ export class InlineEditService extends Base {
         return outcome
       }
       const document = await vscode.workspace.openTextDocument(target)
+      nativeEditDebugSnapshot("create_initial_creation_after", file, { documentOpened: true, documentVersion: document.version }, visibility)
       const requestedHash = await contentHash(content)
-      const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: true })
+      nativeEditDebugSnapshot("create_editor_reveal_before", file, {}, visibility)
+      const editor = await revealEditor(document, visibility)
+      nativeEditDebugSnapshot("create_editor_reveal_after", file, { preview: false, preserveFocus: true, activeEditor: vscode.window.activeTextEditor?.document.uri.toString() }, visibility)
       const inserted = await editor.edit((builder) =>
         builder.replace(new vscode.Range(0, 0, document.lineCount, 0), content),
         { undoStopBefore: true, undoStopAfter: true }
       )
+      nativeEditDebugSnapshot("create_transaction_after", file, { inserted, documentVersion: document.version, dirty: document.isDirty }, visibility)
       if (!inserted) {
         const outcome: ChatEditOutcome = {
           ok: false,
@@ -537,7 +648,9 @@ export class InlineEditService extends Base {
       }
       let saved = false
       try {
+        nativeEditDebugSnapshot("create_save_before", file, { dirty: document.isDirty, version: document.version }, visibility)
         saved = await document.save()
+        nativeEditDebugSnapshot("create_save_after", file, { saved, dirty: document.isDirty, version: document.version }, visibility)
       } catch (error) {
         const outcome: ChatEditOutcome = {
           ok: false,
@@ -584,8 +697,10 @@ export class InlineEditService extends Base {
       let persistedText: string | undefined
       try {
         persistedText = fs.readFileSync(file, "utf8").replace(/^\ufeff/, "")
+        nativeEditDebugSnapshot("create_post_save_verification", file, { persistedTextRead: true, diskMatchesEditor: persistedText === document.getText(), diskHash: await contentHash(persistedText) }, visibility)
       } catch {
         persistedText = undefined
+        nativeEditDebugSnapshot("create_post_save_verification", file, { persistedTextRead: false }, visibility)
       }
       if (persistedText === undefined) {
         const outcome: ChatEditOutcome = {
@@ -649,15 +764,20 @@ export class InlineEditService extends Base {
         operationId: invocationId
       }
       logger.info(`Chat created ${relative}`)
+      nativeEditDebugSnapshot("create_final_verification", file, { ok: true, postSave: outcome.postSave, createStatus: outcome.createStatus, persisted: outcome.persisted }, visibility)
       if (invocationId) this._createInvocations.set(invocationId, outcome)
       return { ...outcome, message: transformed ? `Created and saved ${relative}; save-time actions transformed the final file.` : `Created and saved ${relative}.` }
     }
 
+    nativeEditDebugSnapshot("create_review_acquisition_before", file, { mode }, visibility)
     const document = await vscode.workspace.openTextDocument(target.with({ scheme: "untitled" }))
-    const editor = await vscode.window.showTextDocument(document, { preview: false, preserveFocus: true })
+    nativeEditDebugSnapshot("create_review_acquisition_after", file, { mode, untitled: document.isUntitled }, visibility)
+    const editor = await revealEditor(document, visibility)
+    nativeEditDebugSnapshot("create_review_editor_reveal_after", file, { preview: false, preserveFocus: true, activeEditor: vscode.window.activeTextEditor?.document.uri.toString() }, visibility)
     const region = new DiffRegion(editor, new vscode.Range(0, 0, 0, 0))
     this._pending = region
     await region.render(layoutDiff("", content.endsWith("\n") ? content : `${content}\n`))
+    nativeEditDebugSnapshot("create_review_final_verification", file, { pending: true, unsaved: document.isDirty }, visibility)
     this.present()
     logger.info(`Chat proposed a new file ${relative}`)
     return {

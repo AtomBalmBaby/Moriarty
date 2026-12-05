@@ -1,6 +1,8 @@
-import { EndOfLine, Range, TextDocument, TextEditor, Uri, window, workspace } from "vscode"
+import { EndOfLine, Range, TabInputText, TextDocument, TextEditor, Uri, window, workspace, WorkspaceEdit } from "vscode"
 
 import { sourceLineCount } from "../../common/source-lines"
+import { logger } from "../../common/logger"
+import { diagnosticEvent } from "../diagnostics"
 import { contentHash, ContentSource, LineEditError, lineEditFailure, LineEditFailureCode, LineEditRequest, LinePatch, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit, verifyLineEdits } from "../tools/line-edit"
 
 import type { ChatEditOutcome } from "./service"
@@ -17,6 +19,63 @@ export interface DocumentEditOptions {
   /** Saves the complete resulting document. `false` leaves the edit unsaved for review, and is only allowed when `visibility` is `visible`. */
   save: boolean
   visibility: EditorVisibility
+}
+
+interface NativeEditDebugSnapshot {
+  stage: string
+  targetUri: string
+  effectiveSetting: string
+  activeEditorUri: string | undefined
+  activeTabUri: string | undefined
+  activeTabIsPreview: boolean | undefined
+  visibleEditorUris: string[]
+  targetVisible: boolean
+  targetDocumentVersion: number | undefined
+  targetDocumentDirty: boolean | undefined
+  details?: unknown
+}
+
+const nativeEditingDebugEnabled = (): boolean =>
+  workspace.getConfiguration("twinny").get<boolean>("debug.nativeEditing", false)
+
+export const nativeEditDebugSnapshot = (
+  stage: string,
+  target: string,
+  details?: unknown,
+  visibility?: EditorVisibility
+): NativeEditDebugSnapshot | undefined => {
+  if (!nativeEditingDebugEnabled()) return undefined
+  const uri = Uri.file(target)
+  const active = window.activeTextEditor
+  const activeTab = window.tabGroups.activeTabGroup.activeTab
+  const activeTabUri = activeTab?.input instanceof TabInputText ? activeTab.input.uri.toString() : undefined
+  const document = workspace.textDocuments.find((entry) => entry.uri.toString() === uri.toString())
+  const snapshot: NativeEditDebugSnapshot = {
+    stage,
+    targetUri: uri.toString(),
+    effectiveSetting: visibility ?? workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background"),
+    activeEditorUri: active?.document.uri.toString(),
+    activeTabUri,
+    activeTabIsPreview: activeTab?.isPreview,
+    visibleEditorUris: window.visibleTextEditors.map((editor) => editor.document.uri.toString()),
+    targetVisible: window.visibleTextEditors.some((editor) => editor.document.uri.toString() === uri.toString()),
+    targetDocumentVersion: document?.version,
+    targetDocumentDirty: document?.isDirty,
+    ...(details === undefined ? {} : { details })
+  }
+  logger.debug(`[NativeEditVisibility] ${JSON.stringify(snapshot)}`)
+  diagnosticEvent("toolcalls", "native_edit_visibility.stage", {}, snapshot)
+  return snapshot
+}
+
+const captureNativeEditEvents = (target: string): (() => void) => {
+  if (!nativeEditingDebugEnabled()) return () => undefined
+  const disposables = [
+    window.onDidChangeActiveTextEditor(() => nativeEditDebugSnapshot("active_editor_changed", target)),
+    window.onDidChangeVisibleTextEditors(() => nativeEditDebugSnapshot("visible_editors_changed", target)),
+    window.tabGroups.onDidChangeTabs(() => nativeEditDebugSnapshot("tabs_changed", target))
+  ]
+  return () => disposables.forEach((disposable) => disposable.dispose())
 }
 /** The text a file holds on disk, or undefined when its bytes cannot be read as UTF-8 or UTF-16 with a byte-order mark. */
 const decodePersisted = (bytes: Uint8Array): string | undefined => {
@@ -39,14 +98,21 @@ const failed = (code: LineEditFailureCode, message: string, current_hash?: strin
  * from an edit failure. An unsaved edit is only applied in Visible mode, so it is never left unsaved in the background.
  */
 export const applyDocumentLineEdits = async (file: string, request: LineEditRequest, options: DocumentEditOptions = { save: true, visibility: "background" }): Promise<ChatEditOutcome> => {
+  nativeEditDebugSnapshot("document_acquisition_before", file, { save: options.save }, options.visibility)
+  const stopEventCapture = captureNativeEditEvents(file)
   if (!options.save && options.visibility !== "visible") {
+    nativeEditDebugSnapshot("unsaved_permission_refused", file, { save: false }, options.visibility)
+    stopEventCapture()
     return failed("permission_denied", UNSAVED_REQUIRES_VISIBLE)
   }
   let document: TextDocument
   try {
     document = await workspace.openTextDocument(Uri.file(file))
+    nativeEditDebugSnapshot("document_acquisition_after", file, { documentOpened: true }, options.visibility)
   } catch (error) {
+    stopEventCapture()
     const message = error instanceof Error ? error.message : String(error)
+    nativeEditDebugSnapshot("document_acquisition_failed", file, { reason: message }, options.visibility)
     return { ok: false, message, error: lineEditFailure("document_unavailable", message) }
   }
   if (!document.isDirty) {
@@ -69,6 +135,31 @@ export const applyDocumentLineEdits = async (file: string, request: LineEditRequ
     }
   }
   try {
+    if (options.visibility === "background" && !window.visibleTextEditors.some((entry) => entry.document.uri.toString() === document.uri.toString())) {
+      const version = document.version
+      const original = document.getText()
+      const patches = await planLineEdits(original, request, document.eol === EndOfLine.CRLF ? "\r\n" : "\n")
+      const expected = patchedText(original, patches)
+      const edit = new WorkspaceEdit()
+      for (const patch of patches) {
+        edit.replace(document.uri, new Range(document.positionAt(patch.start), document.positionAt(patch.end)), patch.text)
+      }
+      nativeEditDebugSnapshot("transaction_application_before", file, { kind: "WorkspaceEdit", patches: patches.length, capturedVersion: version }, options.visibility)
+      if (document.version !== version || !(await workspace.applyEdit(edit))) {
+        return failed("stale_hash", "The document changed before the background transaction; no line edits were applied. Reread it.", await contentHash(document.getText()))
+      }
+      if (document.version === version) {
+        return failed("application_failed", "The background transaction did not change the document model; no save was attempted.", await contentHash(document.getText()))
+      }
+      nativeEditDebugSnapshot("transaction_application_after", file, { kind: "WorkspaceEdit", documentVersion: document.version, dirty: document.isDirty }, options.visibility)
+      if (document.getText() !== expected) {
+        return failed("application_failed", "The background transaction changed the document unexpectedly or conflicted with a concurrent modification; no save was attempted.", await contentHash(document.getText()))
+      }
+      if (!options.save) {
+        return failed("permission_denied", UNSAVED_REQUIRES_VISIBLE)
+      }
+      return await saveAndVerify(document, original, expected, patches)
+    }
     const editor = await revealEditor(document, options.visibility)
     const version = document.version
     const original = document.getText()
@@ -104,6 +195,9 @@ export const applyDocumentLineEdits = async (file: string, request: LineEditRequ
     if (error instanceof LineEditError) return { ok: false, message: error.message, error: error.detail }
     const message = error instanceof Error ? error.message : String(error)
     return { ok: false, message, error: lineEditFailure("application_failed", message) }
+  } finally {
+    nativeEditDebugSnapshot("final_tool_completion", file, {}, options.visibility)
+    stopEventCapture()
   }
 }
 
@@ -113,10 +207,23 @@ export const applyDocumentLineEdits = async (file: string, request: LineEditRequ
  * as a preview tab without taking focus.
  */
 export const revealEditor = async (document: TextDocument, visibility: EditorVisibility): Promise<TextEditor> => {
+  nativeEditDebugSnapshot("editor_reveal_before", document.uri.fsPath, { visibility }, visibility)
   const shown = window.visibleTextEditors.find((editor) => editor.document.uri.toString() === document.uri.toString())
-  if (visibility === "visible") return window.showTextDocument(document, { preview: false, viewColumn: shown?.viewColumn })
-  if (shown) return shown
-  return window.showTextDocument(document, { preview: true, preserveFocus: true })
+  if (visibility === "visible") {
+    const editor = await window.showTextDocument(document, { preview: false, viewColumn: shown?.viewColumn })
+    nativeEditDebugSnapshot("editor_reveal_after", document.uri.fsPath, { visibility, active: window.activeTextEditor?.document.uri.toString() }, visibility)
+    return editor
+  }
+  if (shown) {
+    nativeEditDebugSnapshot("editor_reveal_after", document.uri.fsPath, { visibility, reusedVisibleEditor: true }, visibility)
+    return shown
+  }
+  const editor = await window.showTextDocument(document, {
+    preview: true,
+    preserveFocus: true
+  })
+  nativeEditDebugSnapshot("editor_reveal_after", document.uri.fsPath, { visibility, preserveFocus: true, active: window.activeTextEditor?.document.uri.toString() }, visibility)
+  return editor
 }
 
 /**
@@ -126,12 +233,14 @@ export const revealEditor = async (document: TextDocument, visibility: EditorVis
  * Patches reach this point planned bottom-to-top, so a range that changes the line count cannot move a range above it.
  */
 const applyTransaction = async (editor: TextEditor, document: TextDocument, version: number, original: string, patches: LinePatch[]): Promise<ChatEditOutcome | undefined> => {
+  nativeEditDebugSnapshot("transaction_application_before", document.uri.fsPath, { kind: "TextEditor.edit", patches: patches.length, capturedVersion: version })
   if (document.isClosed || document.version !== version) {
     return failed("stale_hash", "The document changed after the edit was prepared; no line edits were applied. Reread it.", await contentHash(document.getText()))
   }
   const applied = await editor.edit((builder) => {
     for (const patch of patches) builder.replace(new Range(document.positionAt(patch.start), document.positionAt(patch.end)), patch.text)
   }, { undoStopBefore: true, undoStopAfter: true })
+  nativeEditDebugSnapshot("transaction_application_after", document.uri.fsPath, { kind: "TextEditor.edit", applied, documentVersion: document.version, dirty: document.isDirty })
   if (applied) return undefined
   if (document.getText() !== original) {
     return failed("stale_hash", "The document changed during the transaction; no line edits were applied. Reread it.", await contentHash(document.getText()))
@@ -146,6 +255,7 @@ const saveAndVerify = async (
   expected: string,
   patches: readonly LinePatch[]
 ): Promise<ChatEditOutcome> => {
+  nativeEditDebugSnapshot("document_save_before", document.uri.fsPath, { dirty: document.isDirty, version: document.version })
   const saveProblem = async (reason: string): Promise<ChatEditOutcome> => {
     const hash = await contentHash(document.getText())
     const message = `The line edits are applied in the editor buffer but are not confirmed on disk: ${reason} Reread the file before editing again.`
@@ -167,6 +277,7 @@ const saveAndVerify = async (
   }
   try {
     const saved = await document.save()
+    nativeEditDebugSnapshot("document_save_after", document.uri.fsPath, { saved, dirty: document.isDirty, version: document.version })
     if (!saved || document.isDirty) return await saveProblem("VS Code did not save the document.")
   } catch (error) {
     return await saveProblem(error instanceof Error ? error.message : String(error))
@@ -174,6 +285,7 @@ const saveAndVerify = async (
   let bytes: Uint8Array
   try {
     bytes = await workspace.fs.readFile(document.uri)
+    nativeEditDebugSnapshot("post_save_verification_before", document.uri.fsPath, { bytesRead: true })
   } catch (error) {
     return await saveProblem(`the saved file could not be read back (${error instanceof Error ? error.message : String(error)}).`)
   }
@@ -206,6 +318,12 @@ const saveAndVerify = async (
   const previousHash = await contentHash(original)
   const ranges = refreshedRangesForEdit(original, expected, text, patches)
   const totalLines = sourceLineCount(text)
+  nativeEditDebugSnapshot("post_save_verification_after", document.uri.fsPath, {
+    reconciliation: reconciliation.reconciliation,
+    requestedEdits: reconciliation.requestedEdits,
+    mutations,
+    diskTextMatchesEditor: persisted === document.getText()
+  })
   if (reconciliation.reconciliation === "conflicted") {
     const message = "The save completed and the final snapshot is identified, but one or more requested mutations were removed, contradicted or replaced. Inspect the affected ranges before another edit."
     return {
