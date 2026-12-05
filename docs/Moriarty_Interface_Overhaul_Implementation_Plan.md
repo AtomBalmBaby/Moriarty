@@ -1338,7 +1338,7 @@ Never retire host services merely because an interface no longer calls them dire
 |---|---|---|---|---:|---|
 | 0 — Audit and baselines | complete, pending review | `02f632c037a28dd49abfba9eea37049cdbc8aea0` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Baseline_Report.md`; browser 1/1, viewport 11/11, history 7/7, context 23/23 | Baseline, traceability, reproduction fixtures and unresolved measurements recorded; no implementation or provider changes |
 | 1 — UI Lab shell/live observation | complete, pending review | `4a936cde4b6` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Targeted standalone 2/2; targeted VS Code 1/1; full standalone 1361/1361 | Started 2026-12-04 in `/home/stark/source/moriarty-three`; worktree was clean before implementation; full VS Code suite run was interrupted and recorded below; no commit, push or merge |
-| 2 — Lab history/replay | complete, pending review | `e1853aa9` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Lab ordering/stream standalone 18/18; evidence 21/21; targeted VS Code 1/1; full standalone 1376/1378 | Started 2026-12-05 in `/home/stark/source/moriarty-three`; worktree clean before implementation; existing production Live Lab preserved; manual playback confirmed; shared newest/oldest ordering corrected; no commit, push or merge until review |
+| 2 — Lab history/replay | complete | `23497a63` / `interface-overhaul` | 4/4 acceptance gates | Lab/recording standalone 10/10; evidence 21/21; targeted VS Code 1/1; maintainer import/playback confirmed | Agent Bench export/import, clipboard export, native import and isolated replay verified; no Stage 3 implementation started |
 | 3 — Lab synthetic isolation | planned | — | 0/4 acceptance gates | — | |
 | 4 — Framework/virtualization gate | planned | — | 0/4 acceptance gates | — | Visual acceptance blocked unless real verification exists |
 | 5 — Canonical state/transport core | planned | — | 0/5 acceptance gates | — | |
@@ -1462,7 +1462,7 @@ Next stage:
 
 ```text
 Stage: 2 - Lab history and replay
-Status: complete, pending review
+Status: complete
 Files changed:
 - docs/Moriarty_Interface_Overhaul_Implementation_Plan.md
 - src/common/constants/events.ts
@@ -1505,7 +1505,7 @@ Test evidence:
 - Evidence storage standalone: 21 passing.
 - Evidence access standalone: 15 passing.
 - Targeted VS Code UI Lab: 1 passing.
-- Maintainer manual export/import acceptance: native file dialog, JSON parsing and 147-event extension acceptance were observed. A post-import replay handoff hang was identified from the Bench UI and corrected by returning the complete fixture in the import reply. Final manual replay confirmation should be rerun after the corrected extension build is installed.
+- Maintainer manual export/import acceptance: confirmed. The native file dialog, JSON parsing and 147-event import work, and imported recordings open and play back correctly after the replay handoff correction.
 - Manual Stage 2 playback: recording and playback were confirmed functional.
 - Manual presentation issue: Live displayed newest at the top while Replay displayed newest at the bottom; resolved by the shared persisted observation direction preference, newest-first by default.
 - Known observation for future UI development: repeated reasoning/progress/tool updates can remain visually repetitive because replay preserves every recorded presentation stage; coalescing is a future presentation concern, not an import/export replay-fidelity change.
