@@ -80,6 +80,7 @@ const withProject = async (files: Record<string, string>, run: (project: Project
   const ownership = createGitOwnershipStore(baselines)
   const service = createGitExecutionService({
     view: new WorkspaceView(repo),
+    scratch: path.join(os.tmpdir(), "twinny-git-scratch"),
     configSource: source,
     baselines,
     ownership,
@@ -448,7 +449,7 @@ test("partial reconciliation combines independent staged and committed changes",
     const patch = "--- a/partial.ts\n+++ b/partial.ts\n@@ -5 +5 @@\n-five\n+agent five\n"
     const call = { paths: ["partial.ts"], message: "commit the independent agent line", hunks: [{ path: "partial.ts", patch }] }
     const prepared = preparedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-independent-1" }))
-    const scratchIndex = `/tmp/twinny-git-scratch/index-${prepared.operationId}`
+    const scratchIndex = path.join(os.tmpdir(), "twinny-git-scratch", `index-${prepared.operationId}`)
     const privateTree = execFileSync("git", ["write-tree"], { cwd: repo, env: { ...process.env, GIT_INDEX_FILE: scratchIndex }, stdio: "pipe" }).toString().trim()
     assert.equal(execFileSync("git", ["show", `${privateTree}:partial.ts`], { cwd: repo, stdio: "pipe" }).toString(), "one\ntwo\nthree\nfour\nagent five\n")
     const committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-independent-2" })

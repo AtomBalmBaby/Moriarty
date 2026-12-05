@@ -1,12 +1,12 @@
 # Moriarty: Interface Overhaul — Implementation Plan
 
-**Audience:** any coding agent or maintainer continuing this work in a fresh conversation.  
+**Audience:** any coding agent or maintainer continuing this work in a fresh conversation.
 **Repository:** establish the current authorized Moriarty checkout from the active workspace at assignment start
 **Work branch:** establish and confirm the assigned development branch at assignment start
 **Planning baseline:** record the current HEAD when implementation begins
-**Status:** implementation plan. No interface implementation is assigned or started by this document.  
-**Authoritative design input:** `docs/Moriarty_Interface_Design_and_Exploration_Guide.md`  
-**Reference implementation discipline:** `docs/Moriarty_Context_Management_Implementation_Plan.md`  
+**Status:** implementation plan. No interface implementation is assigned or started by this document.
+**Authoritative design input:** `docs/Moriarty_Interface_Design_and_Exploration_Guide.md`
+**Reference implementation discipline:** `docs/Moriarty_Context_Management_Implementation_Plan.md`
 **Context-management branch boundary:** `context-management`
 
 ---

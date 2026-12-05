@@ -1,8 +1,8 @@
 # Moriarty Interface Design and Exploration Guide
 
-**Revision:** 0.1 (living design baseline)  
-**Date:** 2026-12-04  
-**Status:** Conceptual design / preliminary exploration; not an implementation assignment or compatibility standard.  
+**Revision:** 0.1 (living design baseline)
+**Date:** 2026-12-04
+**Status:** Conceptual design / preliminary exploration; not an implementation assignment or compatibility standard.
 **Suggested repository location:** `docs/Moriarty_Interface_Design_and_Exploration_Guide.md`
 
 ## 1. Purpose and reading conventions

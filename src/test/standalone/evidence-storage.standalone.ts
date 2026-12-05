@@ -145,7 +145,7 @@ test("a failed call records its typed arguments, status, timing and structured e
     const storedArguments = (withSqlite(project.databasePath, (database) => database.prepare("SELECT arguments_json FROM todo_tool_observations WHERE id = ?").get(observation.id)) as { arguments_json: string }).arguments_json
     const capture = input.capture!
     assert.deepEqual(capture.args, call.args, "the store keeps the typed arguments as they were sent")
-    // The row is the presentation copy Feedback and lookup already read; it disagrees with the capture in the documented way.
+    // The row is the presentation copy existing consumers read; it disagrees with the capture in the documented way.
     assert.deepEqual(JSON.parse(storedArguments) as Record<string, unknown>, { path: "src/a.ts" }, "the presentation copy stays what existing consumers read")
     const errorRow = (withSqlite(project.databasePath, (database) => database.prepare("SELECT error_code FROM todo_tool_observations WHERE id = ?").get(observation.id)) as { error_code: string | null }).error_code
     assert.equal(errorRow, "refused_before_execution")

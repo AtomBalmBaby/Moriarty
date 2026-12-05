@@ -1409,7 +1409,7 @@ test("every public evidence path reports the same state for the same record, dec
         ["stale", "stale", "stale"],
         "every path answers with the state the same boundary decided"
       )
-      assert.deepEqual(review.retainedEvidence[0].validity?.references.map((reference) => [reference.path, reference.validity]), [[file, "stale"]], "the Feedback package carries the per-reference state, not only an aggregate")
+      assert.deepEqual(review.retainedEvidence[0].validity?.references.map((reference) => [reference.path, reference.validity]), [[file, "stale"]], "the evidence package carries the per-reference state, not only an aggregate")
       assert.equal(throughLookup[0].itemId, item.id, "the record still names the task that made it as provenance")
     } finally {
       repository.close()
