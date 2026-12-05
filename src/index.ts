@@ -75,7 +75,7 @@ import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmPr
 import { delayExecution } from "./extension/utils"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
-import { UiLabProvider } from "./extension/webview/lab"
+import { UiLabProvider, shouldAutoloadMoriartyUiLab } from "./extension/webview/lab"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
 
 /**
@@ -332,6 +332,9 @@ async function activateInner(context: ExtensionContext) {
     workspaceSearchIndex
   )
   const uiLabProvider = new UiLabProvider(context)
+  if (shouldAutoloadMoriartyUiLab()) {
+    void Promise.resolve().then(() => uiLabProvider.createOrShow())
+  }
 
   const workspaceIndex = await WorkspaceIndex.open(context)
   if (workspaceIndex) context.subscriptions.push(workspaceIndex)

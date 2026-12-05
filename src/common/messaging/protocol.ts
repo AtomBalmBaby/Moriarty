@@ -186,6 +186,8 @@ export interface UiLabReplayEvent {
   fidelity: "recorded" | "reconstructed"
   timingFidelity: "recorded" | "unavailable"
   recordingKind: "event" | "delta" | "checkpoint"
+  streamId?: string
+  lifecycle?: "start" | "update" | "end" | "boundary"
   baseSequence?: number
   replacement?: boolean
   textChange?: { field: string; start: number; end: number; inserted: string }
@@ -195,11 +197,48 @@ export interface UiLabReplayEvent {
 export interface UiLabReplayFixture {
   id: string
   title: string
-  source: "live" | "history"
+  source: "live" | "history" | "imported"
   createdAt: number
   timingFidelity: "recorded" | "mixed" | "unavailable"
   rawPayloadFidelity: "recorded" | "reconstructed"
   events: UiLabReplayEvent[]
+}
+
+export interface UiLabRecordingPackage {
+  format: "moriarty-agent-bench-recording"
+  formatVersion: 1
+  metadata: {
+    id: string
+    title: string
+    source: "live" | "history" | "imported"
+    createdAt: number
+    exportedAt: number
+    timingFidelity: "recorded" | "mixed" | "unavailable"
+    rawPayloadFidelity: "recorded" | "reconstructed"
+  }
+  retention: {
+    limit: number
+    capturedEventCount: number
+    retainedEventCount: number
+    truncated: boolean
+    droppedEventCount: number
+  }
+  counts: {
+    events: number
+    deltas: number
+    checkpoints: number
+    byType: Record<string, number>
+  }
+  events: UiLabReplayEvent[]
+}
+
+export interface UiLabImportRecordingResult {
+  imported: boolean
+  title?: string
+  error?: string
+  fixtureId?: string
+  fixture?: UiLabReplayFixture
+  diagnostics?: string[]
 }
 
 /** The user asked to resume the task the latest reply left off. */
@@ -552,6 +591,9 @@ export interface ClientEvents {
   [EVENT_NAME.twinnyUiLabGetUnfiltered]: Channel<void, UiLabObservationEntry[]>
   [EVENT_NAME.twinnyUiLabSetObservationFilter]: Channel<UiLabObservationFilterConfig, void>
   [EVENT_NAME.twinnyUiLabGetObservationMetrics]: Channel<void, UiLabObservationMetrics>
+  [EVENT_NAME.twinnyUiLabExportRecording]: Channel<void, void>
+  [EVENT_NAME.twinnyUiLabCopyRecording]: Channel<void, { copied: boolean; eventCount: number; error?: string }>
+  [EVENT_NAME.twinnyUiLabImportRecording]: Channel<void, UiLabImportRecordingResult>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>

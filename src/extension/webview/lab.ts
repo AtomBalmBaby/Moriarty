@@ -7,8 +7,15 @@ import { CONVERSATION_STORAGE_KEY } from "../../common/constants/storage"
 import type { Conversation } from "../../common/types"
 import { liveObservationHub } from "../live-observation-hub"
 import { redactLiveObservationPayload } from "../live-observation"
+import { logger } from "../../common/logger"
 import { ExtensionBridge } from "../messaging/bridge"
 import { getNonce } from "../utils"
+
+export const MORIARTY_PLAYGROUND_AUTOLOAD_SETTING = "moriarty.playground.autoload"
+export const MORIARTY_PLAYGROUND_IMPORT_DEBUG_SETTING = "moriarty.debug.playground.import"
+
+export const shouldAutoloadMoriartyUiLab = (): boolean =>
+  vscode.workspace.getConfiguration("moriarty").get<boolean>("playground.autoload", false)
 
 export class UiLabProvider {
   private _panel?: vscode.WebviewPanel
@@ -58,6 +65,92 @@ export class UiLabProvider {
     this._bridge.handle(EVENT_NAME.twinnyUiLabGetReplayFixture, (id) =>
       liveObservationHub.replayFixtureById(id)
     )
+    this._bridge.handle(EVENT_NAME.twinnyUiLabExportRecording, async () => {
+      const packageValue = liveObservationHub.exportRecording()
+      const fileUri = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file("moriarty-agent-bench-recording.json"),
+        filters: { "Moriarty Agent Bench recording": ["json"] },
+        saveLabel: "Export Recording"
+      })
+      if (!fileUri) return
+      try {
+        await vscode.workspace.fs.writeFile(
+          fileUri,
+          new TextEncoder().encode(JSON.stringify(packageValue, null, 2))
+        )
+        await vscode.window.showInformationMessage(
+          `Exported ${packageValue.events.length} retained Agent Bench events.`
+        )
+      } catch (error) {
+        await vscode.window.showErrorMessage(
+          `Could not export the recording: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    })
+    this._bridge.handle(EVENT_NAME.twinnyUiLabCopyRecording, async () => {
+      const packageValue = liveObservationHub.exportRecording()
+      try {
+        await vscode.env.clipboard.writeText(JSON.stringify(packageValue, null, 2))
+        await vscode.window.showInformationMessage(
+          `Copied ${packageValue.events.length} retained Agent Bench events to the clipboard.`
+        )
+        return { copied: true, eventCount: packageValue.events.length }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        await vscode.window.showErrorMessage(`Could not copy the recording: ${message}`)
+        return { copied: false, eventCount: packageValue.events.length, error: message }
+      }
+    })
+    this._bridge.handle(EVENT_NAME.twinnyUiLabImportRecording, async () => {
+      const debugImport = vscode.workspace
+        .getConfiguration("moriarty")
+        .get<boolean>("debug.playground.import", false)
+      const diagnostics: string[] = []
+      const trace = (message: string) => {
+        if (!debugImport) return
+        diagnostics.push(message)
+        logger.debug(`Moriarty playground import: ${message}`)
+      }
+
+      trace("native file dialog opened")
+      const fileUris = await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        filters: { "Moriarty Agent Bench recording": ["json"] },
+        openLabel: "Import Recording"
+      })
+      if (!fileUris?.length) {
+        trace("native file dialog cancelled")
+        return { imported: false, error: "Import cancelled.", ...(debugImport ? { diagnostics } : {}) }
+      }
+      trace(`selected uri: ${fileUris[0].toString(false)}`)
+      try {
+        const data = await vscode.workspace.fs.readFile(fileUris[0])
+        trace(`file read: ${data.byteLength} bytes`)
+        if (data.byteLength > 25 * 1024 * 1024) {
+          trace("file rejected: too large")
+          return { imported: false, error: "Recording is too large.", ...(debugImport ? { diagnostics } : {}) }
+        }
+        const parsed = JSON.parse(new TextDecoder().decode(data))
+        trace("JSON parsed")
+        trace(`top-level format: ${typeof parsed === "object" && parsed ? String((parsed as Record<string, unknown>).format) : "missing"}`)
+        const result = liveObservationHub.importRecordingPackage(parsed)
+        if (result.imported) {
+          trace(`import accepted: ${result.title}`)
+          await vscode.window.showInformationMessage(`Imported recording: ${result.title}.`)
+        } else {
+          trace(`import rejected: ${result.error}`)
+          await vscode.window.showErrorMessage(`Could not import recording: ${result.error}`)
+        }
+        return { ...result, ...(debugImport ? { diagnostics } : {}) }
+      } catch (error) {
+        const message = error instanceof SyntaxError
+          ? "The selected file is not valid JSON."
+          : error instanceof Error ? error.message : "The selected file could not be read."
+        trace(`import failed: ${message}`)
+        await vscode.window.showErrorMessage(`Could not import recording: ${message}`)
+        return { imported: false, error: message, ...(debugImport ? { diagnostics } : {}) }
+      }
+    })
     this._unsubscribe = liveObservationHub.subscribe(this._bridge)
 
     this._panel.onDidDispose(

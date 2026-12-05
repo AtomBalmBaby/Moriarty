@@ -4,7 +4,9 @@ import type {
   UiLabObservationMetrics,
   UiLabObservationUpdate,
   UiLabReplayEvent,
-  UiLabReplayFixture
+  UiLabReplayFixture,
+  UiLabRecordingPackage,
+  UiLabImportRecordingResult
 } from "../common/messaging/protocol"
 import { redactSecrets } from "../common/secret-shield"
 import type { ExtensionContext } from "vscode"
@@ -54,6 +56,126 @@ const OBSERVABLE_TYPES = new Set<ServerEventName>([
 const CREDENTIAL_FIELD =
   /^(?:api[_-]?key|apikey|authorization|auth[_-]?token|access[_-]?token|bearer|client[_-]?secret|credential(?:s)?|password|passwd|private[_-]?key|secret|token)$/i
 
+export const UI_LAB_RECORDING_FORMAT = "moriarty-agent-bench-recording"
+export const UI_LAB_RECORDING_FORMAT_VERSION = 1
+export const UI_LAB_RECORDING_MAX_BYTES = 25 * 1024 * 1024
+export const UI_LAB_RECORDING_MAX_EVENTS = 2000
+
+export class UiLabRecordingValidationError extends Error {}
+
+export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPackage => {
+  const json = JSON.stringify(value)
+  if (!json || Buffer.byteLength(json, "utf8") > UI_LAB_RECORDING_MAX_BYTES) {
+    throw new UiLabRecordingValidationError("Recording is too large.")
+  }
+  if (!value || typeof value !== "object") throw new UiLabRecordingValidationError("Recording must be a JSON object.")
+  const pkg = value as Record<string, unknown>
+  if (pkg.format !== UI_LAB_RECORDING_FORMAT) throw new UiLabRecordingValidationError("Unsupported recording format.")
+  if (pkg.formatVersion !== UI_LAB_RECORDING_FORMAT_VERSION) throw new UiLabRecordingValidationError("Unsupported recording format version.")
+  if (!pkg.metadata || typeof pkg.metadata !== "object") throw new UiLabRecordingValidationError("Recording metadata is missing.")
+  if (!pkg.retention || typeof pkg.retention !== "object") throw new UiLabRecordingValidationError("Recording retention metadata is missing.")
+  if (!pkg.counts || typeof pkg.counts !== "object") throw new UiLabRecordingValidationError("Recording event counts are missing.")
+  if (!Array.isArray(pkg.events)) throw new UiLabRecordingValidationError("Recording events are missing.")
+  if (pkg.events.length > UI_LAB_RECORDING_MAX_EVENTS) throw new UiLabRecordingValidationError("Recording contains too many events.")
+
+  const events: UiLabReplayEvent[] = []
+  const sequences = new Set<number>()
+  for (const item of pkg.events) {
+    if (!item || typeof item !== "object") throw new UiLabRecordingValidationError("Recording contains an invalid event.")
+    const event = item as Record<string, unknown>
+    if (
+      typeof event.id !== "string" ||
+      typeof event.sequence !== "number" ||
+      !Number.isInteger(event.sequence) ||
+      typeof event.recordedAt !== "number" ||
+      !Number.isFinite(event.recordedAt) ||
+      typeof event.type !== "string" ||
+      !isUiLabObservableType(event.type as ServerEventName) ||
+      !["recorded", "reconstructed"].includes(String(event.fidelity)) ||
+      !["recorded", "unavailable"].includes(String(event.timingFidelity)) ||
+      !["event", "delta", "checkpoint"].includes(String(event.recordingKind))
+    ) {
+      throw new UiLabRecordingValidationError("Recording contains an invalid event structure.")
+    }
+    if (sequences.has(event.sequence)) throw new UiLabRecordingValidationError("Recording contains duplicate event sequences.")
+    sequences.add(event.sequence)
+    events.push({
+      id: event.id,
+      sequence: event.sequence,
+      recordedAt: event.recordedAt,
+      type: event.type,
+      data: redactLiveObservationPayload(event.data),
+      fidelity: event.fidelity as UiLabReplayEvent["fidelity"],
+      timingFidelity: event.timingFidelity as UiLabReplayEvent["timingFidelity"],
+      recordingKind: event.recordingKind as UiLabReplayEvent["recordingKind"],
+      ...(typeof event.streamId === "string" ? { streamId: event.streamId } : {}),
+      ...(["start", "update", "end", "boundary"].includes(String(event.lifecycle))
+        ? { lifecycle: event.lifecycle as UiLabReplayEvent["lifecycle"] }
+        : {}),
+      ...(typeof event.baseSequence === "number" ? { baseSequence: event.baseSequence } : {}),
+      ...(typeof event.replacement === "boolean" ? { replacement: event.replacement } : {}),
+      ...(event.textChange && typeof event.textChange === "object"
+        ? { textChange: event.textChange as UiLabReplayEvent["textChange"] }
+        : {}),
+      ...(event.patch && typeof event.patch === "object"
+        ? { patch: redactLiveObservationPayload(event.patch) as Record<string, unknown> }
+        : {})
+    })
+  }
+
+  const metadata = pkg.metadata as Record<string, unknown>
+  if (
+    typeof metadata.id !== "string" ||
+    typeof metadata.title !== "string" ||
+    !["live", "history", "imported"].includes(String(metadata.source)) ||
+    typeof metadata.createdAt !== "number" ||
+    typeof metadata.exportedAt !== "number" ||
+    !["recorded", "mixed", "unavailable"].includes(String(metadata.timingFidelity)) ||
+    !["recorded", "reconstructed"].includes(String(metadata.rawPayloadFidelity))
+  ) {
+    throw new UiLabRecordingValidationError("Recording metadata is incomplete.")
+  }
+
+  const retention = pkg.retention as Record<string, unknown>
+  const counts = pkg.counts as Record<string, unknown>
+  if (
+    typeof retention.limit !== "number" ||
+    typeof retention.capturedEventCount !== "number" ||
+    typeof retention.retainedEventCount !== "number" ||
+    typeof retention.truncated !== "boolean" ||
+    typeof retention.droppedEventCount !== "number" ||
+    typeof counts.events !== "number" ||
+    typeof counts.deltas !== "number" ||
+    typeof counts.checkpoints !== "number" ||
+    !counts.byType || typeof counts.byType !== "object"
+  ) {
+    throw new UiLabRecordingValidationError("Recording summary metadata is incomplete.")
+  }
+  if (
+    (counts.events as number) !== events.length ||
+    (retention.retainedEventCount as number) !== events.length
+  ) {
+    throw new UiLabRecordingValidationError("Recording event counts are incomplete or inconsistent.")
+  }
+
+  return {
+    format: UI_LAB_RECORDING_FORMAT,
+    formatVersion: UI_LAB_RECORDING_FORMAT_VERSION,
+    metadata: {
+      id: metadata.id,
+      title: metadata.title,
+      source: "imported",
+      createdAt: metadata.createdAt,
+      exportedAt: typeof metadata.exportedAt === "number" ? metadata.exportedAt : Date.now(),
+      timingFidelity: metadata.timingFidelity as UiLabReplayFixture["timingFidelity"],
+      rawPayloadFidelity: metadata.rawPayloadFidelity as UiLabReplayFixture["rawPayloadFidelity"]
+    },
+    retention: retention as UiLabRecordingPackage["retention"],
+    counts: counts as UiLabRecordingPackage["counts"],
+    events
+  }
+}
+
 export const isUiLabObservableType = (type: ServerEventName): boolean =>
   OBSERVABLE_TYPES.has(type)
 
@@ -77,8 +199,11 @@ export class LiveObservationHub {
   private readonly _journal: LiveObservationEntry[] = []
   private readonly _unfilteredJournal: LiveObservationEntry[] = []
   private readonly _replayEvents: UiLabReplayEvent[] = []
+  private readonly _importedFixtures = new Map<string, UiLabReplayFixture>()
   private readonly _replayLimit = 2000
   private readonly _checkpointEvery = 25
+  private _capturedReplayEventCount = 0
+  private _droppedReplayEventCount = 0
   private _context?: ExtensionContext
   private _replayPersistTimer?: ReturnType<typeof setTimeout>
   private _fixtureLoaded = false
@@ -135,11 +260,83 @@ export class LiveObservationHub {
       timingFidelity: fixture.timingFidelity,
       rawPayloadFidelity: fixture.rawPayloadFidelity
     }
-    return [summary]
+    const imported = [...this._importedFixtures.values()].map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      source: entry.source,
+      createdAt: entry.createdAt,
+      timingFidelity: entry.timingFidelity,
+      rawPayloadFidelity: entry.rawPayloadFidelity
+    }))
+    return [summary, ...imported]
   }
 
   public replayFixtureById(id: string): UiLabReplayFixture | undefined {
-    return id === "live-capture" ? this.replayFixture() : undefined
+    if (id === "live-capture") return this.replayFixture()
+    return this._importedFixtures.get(id)
+  }
+
+  public exportRecording(): UiLabRecordingPackage {
+    const events = this._replayEvents.map((event) => ({
+      ...event,
+      data: redactLiveObservationPayload(event.data),
+      patch: event.patch ? redactLiveObservationPayload(event.patch) as Record<string, unknown> : undefined
+    }))
+    const byType: Record<string, number> = {}
+    for (const event of events) byType[event.type] = (byType[event.type] ?? 0) + 1
+    const now = Date.now()
+    return {
+      format: UI_LAB_RECORDING_FORMAT,
+      formatVersion: UI_LAB_RECORDING_FORMAT_VERSION,
+      metadata: {
+        id: "live-capture",
+        title: "Live capture",
+        source: "live",
+        createdAt: this._replayEvents[0]?.recordedAt ?? now,
+        exportedAt: now,
+        timingFidelity: this._replayEvents.length ? "recorded" : "unavailable",
+        rawPayloadFidelity: "recorded"
+      },
+      retention: {
+        limit: this._replayLimit,
+        capturedEventCount: this._capturedReplayEventCount,
+        retainedEventCount: events.length,
+        truncated: this._droppedReplayEventCount > 0,
+        droppedEventCount: this._droppedReplayEventCount
+      },
+      counts: {
+        events: events.length,
+        deltas: events.filter((event) => event.recordingKind === "delta").length,
+        checkpoints: events.filter((event) => event.recordingKind === "checkpoint").length,
+        byType
+      },
+      events
+    }
+  }
+
+  public importRecordingPackage(value: unknown): UiLabImportRecordingResult {
+    try {
+      const pkg = validateUiLabRecordingPackage(value)
+      const id = `imported-${Date.now().toString(36)}-${pkg.metadata.id.slice(0, 12)}`
+      const fixture: UiLabReplayFixture = {
+        id,
+        title: `${pkg.metadata.title} (imported)`,
+        source: "imported",
+        createdAt: pkg.metadata.createdAt,
+        timingFidelity: pkg.metadata.timingFidelity,
+        rawPayloadFidelity: pkg.metadata.rawPayloadFidelity,
+        events: pkg.events
+      }
+      this._importedFixtures.set(id, fixture)
+      return { imported: true, title: fixture.title, fixtureId: id, fixture }
+    } catch (error) {
+      return {
+        imported: false,
+        error: error instanceof UiLabRecordingValidationError
+          ? error.message
+          : "The recording could not be read."
+      }
+    }
   }
 
   private persistReplay(): void {
@@ -154,6 +351,7 @@ export class LiveObservationHub {
   }
 
   private recordReplayEvent(type: ServerEventName, data: unknown, recordedAt: number): void {
+    this._capturedReplayEventCount++
     const operationId = this.operationIdOf(data)
     const logicalKey = this.logicalKey(type, data, operationId)
     const previousFull = this._lastFullReplayData.get(logicalKey)
@@ -214,6 +412,8 @@ export class LiveObservationHub {
     }
     this._lastFullReplayData.set(logicalKey, data)
 
+    const streamId = this.streamIdOf(type, data, operationId)
+    const lifecycle = this.lifecycleOf(type)
     this._replayEvents.push({
       id: `replay-${sequence}`,
       sequence,
@@ -223,12 +423,17 @@ export class LiveObservationHub {
       fidelity: "recorded",
       timingFidelity: "recorded",
       recordingKind,
+      ...(streamId === undefined ? {} : { streamId }),
+      ...(lifecycle === undefined ? {} : { lifecycle }),
       replacement,
       ...(textChange === undefined ? {} : { textChange }),
       ...(patch === undefined ? {} : { patch }),
       ...(baseSequence === undefined ? {} : { baseSequence })
     })
-    if (this._replayEvents.length > this._replayLimit) this._replayEvents.shift()
+    if (this._replayEvents.length > this._replayLimit) {
+      this._replayEvents.shift()
+      this._droppedReplayEventCount++
+    }
     this.persistReplay()
   }
 
@@ -380,6 +585,25 @@ export class LiveObservationHub {
       afterEnd--
     }
     return { field, start, end: beforeEnd, inserted: after.slice(start, afterEnd) }
+  }
+
+  private streamIdOf(type: string, data: unknown, operationId: string | undefined): string | undefined {
+    if (operationId) return `${type}:${operationId}`
+    if (data && typeof data === "object") {
+      const value = data as Record<string, unknown>
+      for (const field of ["requestId", "round", "id"]) {
+        if (typeof value[field] === "string") return `${type}:${value[field]}`
+      }
+    }
+    return `${type}:default`
+  }
+
+  private lifecycleOf(type: ServerEventName): UiLabReplayEvent["lifecycle"] | undefined {
+    if (type === "twinny-on-loading") return "start"
+    if (type === "twinny-stop-generation") return "end"
+    if (type === "twinny-add-message" || type === "twinny-on-completion") return "boundary"
+    if (type === "twinny-tool-steps" || type === "twinny-reply-steps" || type === "twinny.todo.changed") return "boundary"
+    return "update"
   }
 
   private logicalKey(type: string, data: unknown, operationId: string | undefined): string {

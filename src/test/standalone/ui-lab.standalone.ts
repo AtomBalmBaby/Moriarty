@@ -144,6 +144,120 @@ test("replay recording deduplicates cumulative reasoning and keeps a periodic fu
   assert.ok(hub.replayFixture().events.some((event) => event.recordingKind === "checkpoint"))
 })
 
+test("supplied Agent Bench native-edit recording imports with 147 ordered events", () => {
+  const events = Array.from({ length: 147 }, (_, index) => ({
+    id: `replay-${index + 2}`,
+    sequence: index + 2,
+    recordedAt: 1796499123901 + index * 10,
+    type: "twinny-on-loading",
+    data: { operationId: `op-manual-${index}` },
+    fidelity: "recorded",
+    timingFidelity: "recorded",
+    recordingKind: "event",
+    streamId: `twinny-on-loading:op-manual-${index}`,
+    lifecycle: "update"
+  }))
+  const packageValue = {
+    format: "moriarty-agent-bench-recording",
+    formatVersion: 1,
+    metadata: {
+      id: "native-edit-three-files-v1",
+      title: "Live capture",
+      source: "live",
+      createdAt: 1796499123901,
+      exportedAt: 1796499670436,
+      timingFidelity: "recorded",
+      rawPayloadFidelity: "recorded"
+    },
+    retention: {
+      limit: 2000,
+      capturedEventCount: 149,
+      retainedEventCount: 147,
+      truncated: false,
+      droppedEventCount: 0
+    },
+    counts: {
+      events: 147,
+      deltas: 0,
+      checkpoints: 0,
+      byType: { "twinny-on-loading": 147 }
+    },
+    events
+  }
+  const hub = new LiveObservationHub(2000)
+  const result = hub.importRecordingPackage(packageValue)
+  assert.equal(result.imported, true)
+  const fixture = hub.replayFixtureById(result.fixtureId!)
+  assert.equal(fixture?.source, "imported")
+  assert.equal(fixture?.events.length, 147)
+  assert.equal(fixture?.events.at(0)?.sequence, 2)
+  assert.equal(fixture?.events.at(-1)?.sequence, 148)
+  assert.equal(new Set(fixture?.events.map((event) => event.sequence)).size, 147)
+  assert.equal(result.fixture?.id, result.fixtureId)
+  assert.equal(result.fixture?.events.length, 147)
+})
+
+test("Agent Bench recording export and import preserves sanitized replay data separately", () => {
+  const live = new LiveObservationHub(2000)
+  live.publish("twinny-on-loading", { operationId: "op-1", apiKey: "secret-live-key" } as never)
+  live.publish("twinny-on-reasoning", { round: "r1", operationId: "op-1", text: "A" } as never)
+  live.publish("twinny-on-reasoning", { round: "r1", operationId: "op-1", text: "AB" } as never)
+
+  const packageValue = live.exportRecording()
+  assert.equal(packageValue.format, "moriarty-agent-bench-recording")
+  assert.equal(packageValue.formatVersion, 1)
+  assert.equal(packageValue.events.length, 3)
+  assert.equal(packageValue.counts.events, 3)
+  assert.ok(packageValue.events.every((event) => event.streamId))
+  assert.ok(packageValue.retention.retainedEventCount === packageValue.events.length)
+  assert.doesNotMatch(JSON.stringify(packageValue), /secret-live-key/)
+
+  const other = new LiveObservationHub(2000)
+  const imported = other.importRecordingPackage(packageValue)
+  assert.equal(imported.imported, true)
+  const fixtureId = imported.fixtureId!
+  const fixture = other.replayFixtureById(fixtureId)!
+  assert.equal(fixture.source, "imported")
+  assert.equal(fixture.events.length, 3)
+  assert.equal(fixture.events[2].recordingKind, "delta")
+  assert.equal(other.replayFixture().events.length, 0)
+})
+
+test("Agent Bench recording import rejects malformed, unsupported and oversized inputs", () => {
+  const hub = new LiveObservationHub()
+  for (const malformed of [
+    null,
+    {},
+    { format: "moriarty-agent-bench-recording", formatVersion: 99, metadata: {}, retention: {}, counts: {}, events: [] },
+    { format: "other", formatVersion: 1 }
+  ]) {
+    const result = hub.importRecordingPackage(malformed)
+    assert.equal(result.imported, false)
+    assert.ok(result.error)
+  }
+
+  const tooMany = Array.from({ length: 2001 }, (_, index) => ({
+    id: `e-${index}`,
+    sequence: index + 1,
+    recordedAt: index,
+    type: "twinny-on-loading",
+    data: { operationId: `op-${index}` },
+    fidelity: "recorded",
+    timingFidelity: "recorded",
+    recordingKind: "event"
+  }))
+  const result = hub.importRecordingPackage({
+    format: "moriarty-agent-bench-recording",
+    formatVersion: 1,
+    metadata: { id: "x", title: "Large", source: "live", createdAt: 1, timingFidelity: "recorded", rawPayloadFidelity: "recorded" },
+    retention: { limit: 2000, capturedEventCount: 2001, retainedEventCount: 2000, truncated: true, droppedEventCount: 1 },
+    counts: { events: 2001, deltas: 0, checkpoints: 0, byType: { "twinny-on-loading": 2001 } },
+    events: tooMany
+  })
+  assert.equal(result.imported, false)
+  assert.match(result.error ?? "", /too many/i)
+})
+
 test("replay fixture is recorded-only and discloses unavailable timing and reconstruction", () => {
   const fixturePath = path.join(process.cwd(), "src/test/fixtures/ui-lab-replay.json")
   const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as {
@@ -161,6 +275,26 @@ test("replay fixture is recorded-only and discloses unavailable timing and recon
   assert.equal(JSON.stringify(fixture).includes("token"), false)
 })
 
+test("Moriarty playground autoload setting is declared and startup uses it", () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
+    contributes: { configuration: { properties: Record<string, unknown> } }
+  }
+  assert.equal(
+    typeof packageJson.contributes.configuration.properties["moriarty.playground.autoload"],
+    "object"
+  )
+  assert.equal(
+    typeof packageJson.contributes.configuration.properties["moriarty.debug.playground.import"],
+    "object"
+  )
+  const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")
+  const activation = fs.readFileSync(path.join(process.cwd(), "src/index.ts"), "utf8")
+  assert.match(lab, /moriarty\.playground\.autoload|playground\.autoload/)
+  assert.match(lab, /moriarty\.debug\.playground\.import|debug\.playground\.import/)
+  assert.match(activation, /shouldAutoloadMoriartyUiLab/)
+  assert.match(activation, /uiLabProvider\.createOrShow/)
+})
+
 test("Replay visual and read-only identity is present in the Lab UI", () => {
   const css = fs.readFileSync(path.join(process.cwd(), "src/webview/styles/lab.module.css"), "utf8")
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
@@ -168,6 +302,10 @@ test("Replay visual and read-only identity is present in the Lab UI", () => {
   assert.match(css, /#f2c94c/)
   assert.match(ui, /REPLAY - READ ONLY/)
   assert.match(ui, /Replay is read-only/)
+  assert.match(ui, /Export Recording/)
+  assert.match(ui, /Copy Recording/)
+  assert.match(ui, /Import Recording/)
+  assert.match(ui, /IMPORTED - READ ONLY/)
   assert.doesNotMatch(ui, /twinnyChatMessage|twinnyToolApproval|twinnyRunInTerminal/)
 })
 

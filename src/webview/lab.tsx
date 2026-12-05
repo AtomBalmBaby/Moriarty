@@ -7,7 +7,8 @@ import type {
   UiLabHistorySummary,
   UiLabObservationUpdate,
   UiLabReplayEvent,
-  UiLabReplayFixture
+  UiLabReplayFixture,
+  UiLabImportRecordingResult
 } from "../common/messaging/protocol"
 import type { ChatCompletionMessage, Conversation } from "../common/types"
 import { bridge, useServerEvent } from "./messaging"
@@ -172,6 +173,7 @@ export const UiLab = () => {
   const [replayIndex, setReplayIndex] = useState(0)
   const [replayPaused, setReplayPaused] = useState(true)
   const [replaySpeed, setReplaySpeed] = useState(1)
+  const [recordingNotice, setRecordingNotice] = useState("")
 
   useEffect(() => {
     modeRef.current = mode
@@ -442,6 +444,73 @@ export const UiLab = () => {
     setReplayPaused(true)
   }
 
+  const exportRecording = async () => {
+    setRecordingNotice("Exporting retained recording...")
+    try {
+      await bridge.request(EVENT_NAME.twinnyUiLabExportRecording)
+      setRecordingNotice("Recording export complete")
+    } catch (error) {
+      setRecordingNotice(error instanceof Error ? `Export failed: ${error.message}` : "Recording export failed")
+    }
+  }
+
+  const copyRecording = async () => {
+    setRecordingNotice("Copying retained recording...")
+    try {
+      const result = await bridge.request(EVENT_NAME.twinnyUiLabCopyRecording)
+      setRecordingNotice(result.copied
+        ? `Copied ${result.eventCount} retained recording events to the clipboard`
+        : `Clipboard copy failed: ${result.error ?? "unknown error"}`)
+    } catch (error) {
+      setRecordingNotice(error instanceof Error ? `Clipboard copy failed: ${error.message}` : "Clipboard copy failed")
+    }
+  }
+
+  const importRecording = async () => {
+    setRecordingNotice("Importing recording...")
+    try {
+      const result = await bridge.request(
+        EVENT_NAME.twinnyUiLabImportRecording,
+        undefined,
+        { timeoutMs: 300_000 }
+      ) as UiLabImportRecordingResult
+      if (result.imported) {
+        if (result.fixture) {
+          setReplayFixture(result.fixture)
+        } else if (result.fixtureId) {
+          const fixture = await bridge.request(EVENT_NAME.twinnyUiLabGetReplayFixture, result.fixtureId)
+          setReplayFixture(fixture)
+        }
+        setReplayFixtures((fixtures) =>
+          result.fixture
+            ? [
+                ...fixtures.filter((fixture) => fixture.id !== result.fixture?.id),
+                {
+                  id: result.fixture.id,
+                  title: result.fixture.title,
+                  source: result.fixture.source,
+                  createdAt: result.fixture.createdAt,
+                  timingFidelity: result.fixture.timingFidelity,
+                  rawPayloadFidelity: result.fixture.rawPayloadFidelity
+                }
+              ]
+            : fixtures
+        )
+        setReplayIndex(0)
+        setReplayPaused(true)
+        setMode("replay")
+        setRecordingNotice("Imported recording - read only")
+      } else {
+        const diagnostics = result.diagnostics?.length
+          ? ` Diagnostics: ${result.diagnostics.join(" | ")}`
+          : ""
+        setRecordingNotice(result.error ? `Import failed: ${result.error}.${diagnostics}` : `Import cancelled.${diagnostics}`)
+      }
+    } catch (error) {
+      setRecordingNotice(error instanceof Error ? `Import failed: ${error.message}` : "Import failed")
+    }
+  }
+
   const replayProjectionValue = useMemo(
     () => replayFixture ? replayProjection(replayFixture.events, replayIndex) : { projected: [], messages: [] },
     [replayFixture, replayIndex]
@@ -677,6 +746,9 @@ export const UiLab = () => {
             Replay is read-only. Recorded effects never dispatch approvals, tools, files, terminals or live inference.
           </section>
           <div className={styles.replayControls}>
+            <button type="button" onClick={() => void exportRecording()}>Export Recording</button>
+            <button type="button" onClick={() => void copyRecording()} title="Copy the complete recording JSON to the clipboard">📋 Copy Recording</button>
+            <button type="button" onClick={() => void importRecording()}>Import Recording</button>
             <select value={replayFixture?.id ?? ""} onChange={(event) => void openReplay(event.target.value)}>
               <option value="">Select recorded fixture</option>
               {replayFixtures.map((fixture) => (
@@ -715,9 +787,12 @@ export const UiLab = () => {
               Jump to Newest
             </button>
           </div>
+          {recordingNotice && <section className={styles.fidelity}>{recordingNotice}</section>}
           {replayFixture && (
             <>
               <section className={styles.fidelity}>
+                Source: {replayFixture.source === "imported" ? "IMPORTED - READ ONLY" : replayFixture.source === "live" ? "LIVE CAPTURE" : "HISTORY"}.
+                {" "}
                 Timing: {replayFixture.timingFidelity === "recorded" ? "recorded" : replayFixture.timingFidelity === "mixed" ? "mixed" : "unavailable/reconstructed"}.
                 {" "}Raw payload stages: {replayFixture.rawPayloadFidelity === "recorded" ? "recorded" : "reconstructed"}.
               </section>

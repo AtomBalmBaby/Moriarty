@@ -172,7 +172,7 @@ export class ExtensionBridge implements Disposable {
 
     try {
       const result = await handler(message.data as never)
-      if (result === undefined) return
+      if (result === undefined && !id) return
       // A correlated reply goes only to its caller; anything else is a
       // broadcast on the same channel.
       void this._webview.postMessage(

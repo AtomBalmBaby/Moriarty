@@ -1483,6 +1483,9 @@ Architecture decisions:
 - Replay uses hazard-stripe yellow/black border styling and persistent text, not color alone.
 - Replay and live event journals exclude provider credentials and credential-shaped fields before display or persistence.
 - Live observation is configurable and coalesces exact duplicate and cumulative payloads by complete sanitized JSON, not truncated previews.
+- Agent Bench recordings use a versioned portable JSON package containing metadata, event counts, retained-event/truncation metadata, stream identities and incremental replay events.
+- Export/import uses native VS Code file dialogs and import remains isolated in a separate read-only fixture map; imports never enter the live journal or dispatch live handlers.
+- Imported packages are re-redacted, validated for format/version/structure/resource limits and clearly labeled as imported read-only replay sources.
 - Important lifecycle, tool, notification and stop events cannot be displaced by low-priority reasoning or progress eviction.
 - An unfiltered inspection mode retains individual sanitized events up to a separate bounded limit.
 - Completion and reasoning emission is source-throttled to at least 50 ms between presentation updates.
@@ -1491,15 +1494,21 @@ Acceptance results:
 - Recorded replay events cannot dispatch live chat, approval, tool, file or terminal handlers.
 - Missing replay timing or raw-stage fidelity is disclosed by the fixture metadata and UI.
 - History switching and Escape-to-Live behavior are implemented.
+- Export/import controls are implemented for complete retained replay recordings, including metadata, counts, truncation and incremental stream updates.
+- Imported replay is isolated from live capture and cannot dispatch production chat, approval, tool, file or terminal handlers.
+- Malformed JSON, unsupported versions, incomplete structures and recordings over the resource limit fail gracefully.
 - Real VS Code visual recording/screenshot geometry remains limited; no visual recorder was available.
 Test evidence:
 - npm run build: passed.
 - UI Lab replay/spam standalone: 11 passing.
+- Agent Bench export/import focused standalone: 5 passing, later expanded to 147-event native-import/direct-fixture regression.
 - Evidence storage standalone: 21 passing.
 - Evidence access standalone: 15 passing.
 - Targeted VS Code UI Lab: 1 passing.
+- Maintainer manual export/import acceptance: native file dialog, JSON parsing and 147-event extension acceptance were observed. A post-import replay handoff hang was identified from the Bench UI and corrected by returning the complete fixture in the import reply. Final manual replay confirmation should be rerun after the corrected extension build is installed.
 - Manual Stage 2 playback: recording and playback were confirmed functional.
 - Manual presentation issue: Live displayed newest at the top while Replay displayed newest at the bottom; resolved by the shared persisted observation direction preference, newest-first by default.
+- Known observation for future UI development: repeated reasoning/progress/tool updates can remain visually repetitive because replay preserves every recorded presentation stage; coalescing is a future presentation concern, not an import/export replay-fidelity change.
 - Shared direction regression: 18/18 Lab ordering/stream tests passing.
 - Evidence storage: 21/21 passing.
 - Full standalone suite: 1376 passing, 2 failing, 0 pending.
