@@ -224,6 +224,38 @@ export class SecretShield {
   }
 }
 
+const PRESENTATION_BEARER =
+  /Bearer\s+[A-Za-z0-9._~+/=-]+/g
+const PRESENTATION_SECRET_KEY =
+  /("?(?:api[_-]?key|authorization|token|secret|password)"?\s*[:=]\s*)("?)(?!Bearer\b)(?!\[?(?:REDACTED(?:_[A-Z_]+_\d+)?|credential withheld)\]?)(?!\*\*\*)[^"\s,}&]+/gi
+
+const EXCLUDED_CREDENTIAL_VALUES = new Set<string>()
+
+/** Register a real provider credential so every capture/presentation boundary can exclude it. */
+export const registerProviderCredential = (credential: string | undefined): void => {
+  if (credential && credential.length >= 8) EXCLUDED_CREDENTIAL_VALUES.add(credential)
+}
+
+/** Remove exact provider credential values before text enters evidence or observation stores. */
+export const redactProviderCredentials = (text: string): string => {
+  let out = text
+  for (const credential of [...EXCLUDED_CREDENTIAL_VALUES].sort((a, b) => b.length - a.length)) {
+    if (credential) out = out.split(credential).join("[credential withheld]")
+  }
+  return out
+}
+
+export const containsProviderCredential = (text: string): boolean =>
+  [...EXCLUDED_CREDENTIAL_VALUES].some((credential) => credential.length > 0 && text.includes(credential))
+
+/** Presentation-safe text redaction shared by logs and read-only UI surfaces. */
+export const redactSecrets = (text: string): string =>
+  redactProviderCredentials(new SecretShield().redact(
+    text
+      .replace(PRESENTATION_BEARER, "Bearer ***")
+      .replace(PRESENTATION_SECRET_KEY, (_, key: string, quote: string) => `${key}${quote}***`)
+  ))
+
 const MARKER = "REDACTED_"
 
 /**

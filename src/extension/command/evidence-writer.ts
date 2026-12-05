@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto"
 
 import type { CaptureCompleteness, CaptureMode, TerminationReason } from "../../common/types"
+import { containsProviderCredential } from "../../common/secret-shield"
 import { redactEvidence } from "../todos/evidence"
 import type { EvidenceStoragePolicy } from "../todos/evidence-config"
 import type { CaptureScope, EvidenceStream, ProjectEvidenceStore, StorageGapReason, StoredOutcome, StoredStreamState } from "../todos/evidence-store"
@@ -102,7 +103,11 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       stream.gapReason = "storage_limit"
       return
     }
-    if (policy.redactionMode === "exclude_raw_secrets" && redactEvidence(bytes.toString("utf8")) !== bytes.toString("utf8")) {
+    const text = bytes.toString("utf8")
+    if (
+      containsProviderCredential(text) ||
+      (policy.redactionMode === "exclude_raw_secrets" && redactEvidence(text) !== text)
+    ) {
       stream.gapReason = "redaction"
       stream.redaction = "excluded_by_policy"
       return
