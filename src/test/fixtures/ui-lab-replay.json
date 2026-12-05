@@ -1,0 +1,63 @@
+{
+  "id": "ui-lab-regression-fixture",
+  "title": "UI Lab replay regression",
+  "source": "history",
+  "createdAt": 1764870000000,
+  "timingFidelity": "recorded",
+  "rawPayloadFidelity": "recorded",
+  "events": [
+    {
+      "id": "replay-1",
+      "sequence": 1,
+      "recordedAt": 1764870000000,
+      "type": "twinny-on-loading",
+      "data": {
+        "operationId": "fixture-operation"
+      },
+      "fidelity": "recorded",
+      "timingFidelity": "recorded",
+      "recordingKind": "checkpoint"
+    },
+    {
+      "id": "replay-2",
+      "sequence": 2,
+      "recordedAt": 1764870000200,
+      "type": "twinny-on-reasoning",
+      "data": {
+        "round": "fixture-round",
+        "text": "Recorded reasoning."
+      },
+      "fidelity": "recorded",
+      "timingFidelity": "recorded",
+      "recordingKind": "event"
+    },
+    {
+      "id": "replay-3",
+      "sequence": 3,
+      "recordedAt": 1764870001000,
+      "type": "twinny-on-completion",
+      "data": {
+        "id": "fixture-message",
+        "role": "assistant",
+        "content": "Recorded replay response.",
+        "contentFormat": "markdown"
+      },
+      "fidelity": "recorded",
+      "timingFidelity": "recorded",
+      "recordingKind": "event"
+    },
+    {
+      "id": "replay-4",
+      "sequence": 4,
+      "recordedAt": 1764870001100,
+      "type": "twinny-stop-generation",
+      "data": {
+        "operationId": "fixture-operation",
+        "cancelled": false
+      },
+      "fidelity": "recorded",
+      "timingFidelity": "recorded",
+      "recordingKind": "event"
+    }
+  ]
+}

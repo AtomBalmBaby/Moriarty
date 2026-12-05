@@ -1338,7 +1338,7 @@ Never retire host services merely because an interface no longer calls them dire
 |---|---|---|---|---:|---|
 | 0 — Audit and baselines | complete, pending review | `02f632c037a28dd49abfba9eea37049cdbc8aea0` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Baseline_Report.md`; browser 1/1, viewport 11/11, history 7/7, context 23/23 | Baseline, traceability, reproduction fixtures and unresolved measurements recorded; no implementation or provider changes |
 | 1 — UI Lab shell/live observation | complete, pending review | `4a936cde4b6` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Targeted standalone 2/2; targeted VS Code 1/1; full standalone 1361/1361 | Started 2026-12-04 in `/home/stark/source/moriarty-three`; worktree was clean before implementation; full VS Code suite run was interrupted and recorded below; no commit, push or merge |
-| 2 — Lab history/replay | planned | — | 0/4 acceptance gates | — | |
+| 2 — Lab history/replay | complete, pending review | `e1853aa9` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Lab ordering/stream standalone 18/18; evidence 21/21; targeted VS Code 1/1; full standalone 1376/1378 | Started 2026-12-05 in `/home/stark/source/moriarty-three`; worktree clean before implementation; existing production Live Lab preserved; manual playback confirmed; shared newest/oldest ordering corrected; no commit, push or merge until review |
 | 3 — Lab synthetic isolation | planned | — | 0/4 acceptance gates | — | |
 | 4 — Framework/virtualization gate | planned | — | 0/4 acceptance gates | — | Visual acceptance blocked unless real verification exists |
 | 5 — Canonical state/transport core | planned | — | 0/5 acceptance gates | — | |
@@ -1456,6 +1456,76 @@ Deferred issues:
 - The outstanding full VS Code suite run must be rerun and recorded before any future stage or review acceptance that requires it.
 Next stage:
 - Stage 2 - Lab history and replay, only after review authorization and satisfaction of Stage 1 dependencies.
+```
+
+**Stage 2 completion report**
+
+```text
+Stage: 2 - Lab history and replay
+Status: complete, pending review
+Files changed:
+- docs/Moriarty_Interface_Overhaul_Implementation_Plan.md
+- src/common/constants/events.ts
+- src/common/messaging/protocol.ts
+- src/extension/chat/generation.ts
+- src/extension/live-observation.ts
+- src/extension/webview/lab.ts
+- src/test/fixtures/ui-lab-replay.json
+- src/test/standalone/ui-lab.standalone.ts
+- src/webview/lab.tsx
+- src/webview/styles/lab.module.css
+Architecture decisions:
+- History uses a read-only Lab adapter over the existing durable conversation store.
+- Replay uses isolated redacted fixtures and isolated Lab state; it has no live command handlers.
+- Replay timing, raw-payload fidelity and reconstructed suffixes are explicitly labeled.
+- Live, History and Replay are persistent source modes in the Lab; Escape returns to Live.
+- Replay uses the existing production Message row, while keeping the replay readout pointer and command inactive.
+- Replay uses hazard-stripe yellow/black border styling and persistent text, not color alone.
+- Replay and live event journals exclude provider credentials and credential-shaped fields before display or persistence.
+- Live observation is configurable and coalesces exact duplicate and cumulative payloads by complete sanitized JSON, not truncated previews.
+- Important lifecycle, tool, notification and stop events cannot be displaced by low-priority reasoning or progress eviction.
+- An unfiltered inspection mode retains individual sanitized events up to a separate bounded limit.
+- Completion and reasoning emission is source-throttled to at least 50 ms between presentation updates.
+Acceptance results:
+- Replay/history/replay UI is implemented and reads existing production history and live captures.
+- Recorded replay events cannot dispatch live chat, approval, tool, file or terminal handlers.
+- Missing replay timing or raw-stage fidelity is disclosed by the fixture metadata and UI.
+- History switching and Escape-to-Live behavior are implemented.
+- Real VS Code visual recording/screenshot geometry remains limited; no visual recorder was available.
+Test evidence:
+- npm run build: passed.
+- UI Lab replay/spam standalone: 11 passing.
+- Evidence storage standalone: 21 passing.
+- Evidence access standalone: 15 passing.
+- Targeted VS Code UI Lab: 1 passing.
+- Manual Stage 2 playback: recording and playback were confirmed functional.
+- Manual presentation issue: Live displayed newest at the top while Replay displayed newest at the bottom; resolved by the shared persisted observation direction preference, newest-first by default.
+- Shared direction regression: 18/18 Lab ordering/stream tests passing.
+- Evidence storage: 21/21 passing.
+- Full standalone suite: 1376 passing, 2 failing, 0 pending.
+- The 2 full-suite failures are isolated Git scratch/migration assertions:
+  1. git-index-staging partial reconciliation: scratch index lock directory disappeared during git write-tree.
+  2. git-stage8 migration: the migration assertion reported touching a database outside the scratch guard.
+- Targeted reruns reproduced both Git failures independently of Lab evidence; no Lab evidence store or provider fixture was changed.
+Measured limits or unresolved measurements:
+- Exact replay timing and raw payload stages are available only for events actually recorded by the Live Observation Hub.
+- Cumulative replay reconstruction uses 25-event/full-state checkpoints plus suffix deltas; unavailable timing remains disclosed.
+- 500-event completion storm test produced 500 unfiltered events and one replay/observation coalescing target in the event storm fixture.
+- Progressive 5,000-update stream storm remains bounded to 100 filtered entries and 500 unfiltered entries; heap growth is asserted below 100 MB in the standalone harness.
+- Filtered, unfiltered and replay retained payload bytes are exposed in the Lab; browser visual heap remains not measured outside the VS Code webview.
+- Full VS Code visual/screenshot geometry remains not measured.
+- History load wall-clock latency remains not numerically measured.
+- DOM, memory, layout/long-task and live token-to-frame measurements remain carried from Stage 0/1.
+- The full standalone suite has 2 unresolved Git scratch failures.
+Deferred issues:
+- Synthetic mode remains deferred.
+- Original timing playback is best-effort for live captures and unavailable for old reconstructed history.
+- History stored by older builds may lack raw event stages.
+- Conversation restoration scroll policy remains unresolved.
+- Virtualization/renderer architecture remains undecided.
+- No Stage 3 synthetic implementation is started.
+Next stage:
+- Stage 3 - Lab synthetic scenarios and adversarial isolation, only after review authorization.
 ```
 
 ---

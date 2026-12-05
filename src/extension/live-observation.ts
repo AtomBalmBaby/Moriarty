@@ -1,5 +1,13 @@
-import type { ServerEventName, ServerPayloadOf } from "../common/messaging/protocol"
+import type {
+  ServerEventName,
+  ServerPayloadOf,
+  UiLabObservationMetrics,
+  UiLabObservationUpdate,
+  UiLabReplayEvent,
+  UiLabReplayFixture
+} from "../common/messaging/protocol"
 import { redactSecrets } from "../common/secret-shield"
+import type { ExtensionContext } from "vscode"
 import type { ExtensionBridge } from "./messaging/bridge"
 
 export interface LiveObservationEntry {
@@ -7,6 +15,27 @@ export interface LiveObservationEntry {
   data: unknown
   observedAt: number
   sequence: number
+  count: number
+  firstObservedAt: number
+  lastObservedAt: number
+  operationId?: string
+  coalescedKind: "single" | "exact" | "cumulative" | "meaningful"
+  retainedPayloadBytes: number
+  updates: UiLabObservationUpdate[]
+}
+
+export interface ObservationFilterConfig {
+  cumulativeWindowMs: number
+  exactDuplicateWindowMs: number
+  journalLimit: number
+  unfilteredLimit: number
+}
+
+export const DEFAULT_OBSERVATION_FILTER_CONFIG: ObservationFilterConfig = {
+  cumulativeWindowMs: 250,
+  exactDuplicateWindowMs: 1000,
+  journalLimit: 200,
+  unfilteredLimit: 2000
 }
 
 const OBSERVABLE_TYPES = new Set<ServerEventName>([
@@ -18,7 +47,8 @@ const OBSERVABLE_TYPES = new Set<ServerEventName>([
   "twinny-stop-generation",
   "twinny-tool-steps",
   "twinny-reply-steps",
-  "twinny.todo.changed"
+  "twinny.todo.changed",
+  "twinny-notification"
 ])
 
 const CREDENTIAL_FIELD =
@@ -45,9 +75,162 @@ export const redactLiveObservationPayload = (value: unknown): unknown => {
 export class LiveObservationHub {
   private readonly _observers = new Set<ExtensionBridge>()
   private readonly _journal: LiveObservationEntry[] = []
+  private readonly _unfilteredJournal: LiveObservationEntry[] = []
+  private readonly _replayEvents: UiLabReplayEvent[] = []
+  private readonly _replayLimit = 2000
+  private readonly _checkpointEvery = 25
+  private _context?: ExtensionContext
+  private _replayPersistTimer?: ReturnType<typeof setTimeout>
+  private _fixtureLoaded = false
+  private readonly _lastFullReplayData = new Map<string, unknown>()
+  private readonly _completePayloadByKey = new Map<string, unknown>()
+  private _filterConfig: ObservationFilterConfig
   private _sequence = 0
 
-  public constructor(private readonly _limit = 200) {}
+  public constructor(
+    private readonly _limit = DEFAULT_OBSERVATION_FILTER_CONFIG.journalLimit,
+    filterConfig?: Partial<ObservationFilterConfig>
+  ) {
+    this._filterConfig = {
+      ...DEFAULT_OBSERVATION_FILTER_CONFIG,
+      journalLimit: _limit,
+      ...filterConfig
+    }
+  }
+
+  public setFilterConfig(config: Partial<ObservationFilterConfig>): void {
+    this._filterConfig = { ...this._filterConfig, ...config }
+  }
+
+  public configureReplayStorage(context: ExtensionContext): void {
+    this._context = context
+    if (this._fixtureLoaded) return
+    this._fixtureLoaded = true
+    const stored = context.globalState.get<{ events?: UiLabReplayEvent[] }>("twinny.uiLabReplayV1")
+    if (stored?.events?.length) {
+      this._replayEvents.push(...stored.events.slice(-this._replayLimit))
+      this._sequence = Math.max(this._sequence, ...this._replayEvents.map((event) => event.sequence))
+    }
+  }
+
+  public replayFixture(): UiLabReplayFixture {
+    return {
+      id: "live-capture",
+      title: "Live capture",
+      source: "live",
+      createdAt: this._replayEvents[0]?.recordedAt ?? Date.now(),
+      timingFidelity: this._replayEvents.length ? "recorded" : "unavailable",
+      rawPayloadFidelity: "recorded",
+      events: this._replayEvents.map((event) => ({ ...event }))
+    }
+  }
+
+  public replayFixtureSummaries(): Array<Omit<UiLabReplayFixture, "events">> {
+    const fixture = this.replayFixture()
+    const summary: Omit<UiLabReplayFixture, "events"> = {
+      id: fixture.id,
+      title: fixture.title,
+      source: fixture.source,
+      createdAt: fixture.createdAt,
+      timingFidelity: fixture.timingFidelity,
+      rawPayloadFidelity: fixture.rawPayloadFidelity
+    }
+    return [summary]
+  }
+
+  public replayFixtureById(id: string): UiLabReplayFixture | undefined {
+    return id === "live-capture" ? this.replayFixture() : undefined
+  }
+
+  private persistReplay(): void {
+    if (!this._context) return
+    if (this._replayPersistTimer) clearTimeout(this._replayPersistTimer)
+    this._replayPersistTimer = setTimeout(() => {
+      this._replayPersistTimer = undefined
+      void this._context?.globalState.update("twinny.uiLabReplayV1", {
+        events: this._replayEvents.map((event) => ({ ...event }))
+      })
+    }, 500)
+  }
+
+  private recordReplayEvent(type: ServerEventName, data: unknown, recordedAt: number): void {
+    const operationId = this.operationIdOf(data)
+    const logicalKey = this.logicalKey(type, data, operationId)
+    const previousFull = this._lastFullReplayData.get(logicalKey)
+    if (previousFull && JSON.stringify(previousFull) === JSON.stringify(data)) return
+
+    const previous = [...this._replayEvents].reverse().find((event) => {
+      const eventOperationId = this.operationIdOf(event.data)
+      return this.logicalKey(event.type, event.data, eventOperationId) === logicalKey
+    })
+    const sequence = ++this._sequence
+    let replayData = data
+    let recordingKind: UiLabReplayEvent["recordingKind"] = "event"
+    let baseSequence: number | undefined
+    let replacement = false
+    let textChange: UiLabReplayEvent["textChange"]
+    let patch: UiLabReplayEvent["patch"]
+
+    if (previous && previousFull && previousFull !== data) {
+      for (const field of ["text", "content"]) {
+        const change = this.textChange(previousFull, data, field)
+        if (!change) continue
+        const before = (previousFull as Record<string, unknown>)[field] as string
+        const after = (data as Record<string, unknown>)[field] as string
+        textChange = change
+        replayData = { [field]: change.inserted }
+        recordingKind = "delta"
+        baseSequence = previous.sequence
+        replacement =
+          typeof before === "string" &&
+          typeof after === "string" &&
+          !after.startsWith(before)
+        if (replacement) {
+          replayData = data
+          recordingKind = "delta"
+          replacement = true
+        }
+      }
+      if (!textChange && previousFull && typeof previousFull === "object" && data && typeof data === "object") {
+        const before = previousFull as Record<string, unknown>
+        const after = data as Record<string, unknown>
+        const changed: Record<string, unknown> = {}
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+          if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed[key] = after[key]
+        }
+        if (Object.keys(changed).length) {
+          patch = changed
+          replayData = changed
+          recordingKind = "delta"
+          baseSequence = previous.sequence
+        }
+      }
+    }
+
+    if (sequence % this._checkpointEvery === 0) {
+      replayData = data
+      recordingKind = "checkpoint"
+      baseSequence = undefined
+    }
+    this._lastFullReplayData.set(logicalKey, data)
+
+    this._replayEvents.push({
+      id: `replay-${sequence}`,
+      sequence,
+      recordedAt,
+      type,
+      data: replayData,
+      fidelity: "recorded",
+      timingFidelity: "recorded",
+      recordingKind,
+      replacement,
+      ...(textChange === undefined ? {} : { textChange }),
+      ...(patch === undefined ? {} : { patch }),
+      ...(baseSequence === undefined ? {} : { baseSequence })
+    })
+    if (this._replayEvents.length > this._replayLimit) this._replayEvents.shift()
+    this.persistReplay()
+  }
 
   public subscribe(bridge: ExtensionBridge): () => void {
     this._observers.add(bridge)
@@ -59,20 +242,308 @@ export class LiveObservationHub {
     }
   }
 
+  private operationIdOf(data: unknown): string | undefined {
+    if (!data || typeof data !== "object") return undefined
+    const value = data as Record<string, unknown>
+    if (typeof value.operationId === "string") return value.operationId
+    if (value.progress && typeof value.progress === "object") {
+      const progress = value.progress as Record<string, unknown>
+      if (typeof progress.operationId === "string") return progress.operationId
+    }
+    return undefined
+  }
+
+  private isPriority(type: ServerEventName): boolean {
+    return ![
+      "twinny-on-reasoning",
+      "twinny-inference-progress"
+    ].includes(type)
+  }
+
+  private completePayloadFor(
+    type: ServerEventName,
+    operationId: string | undefined,
+    data: unknown
+  ): unknown {
+    const round =
+      data && typeof data === "object"
+        ? (data as Record<string, unknown>).round
+        : undefined
+    const key = `${type}:${operationId ?? "-"}:${typeof round === "string" ? round : "-"}`
+    const previous = this._completePayloadByKey.get(key)
+    if (!previous || !data || typeof data !== "object" || typeof previous !== "object") {
+      this._completePayloadByKey.set(key, data)
+      return data
+    }
+    const previousValue = previous as Record<string, unknown>
+    const nextValue = data as Record<string, unknown>
+    const complete = { ...nextValue }
+    for (const field of ["text", "content"]) {
+      const previousText = previousValue[field]
+      const nextText = nextValue[field]
+      if (typeof previousText !== "string" || typeof nextText !== "string") continue
+      if (nextText.startsWith(previousText)) {
+        complete[field] = nextText
+      } else if (type === "twinny-on-reasoning") {
+        complete[field] = `${previousText}${nextText}`
+      }
+    }
+    this._completePayloadByKey.set(key, complete)
+    return complete
+  }
+
+  private evictJournal(): void {
+    const limit = this._filterConfig.journalLimit
+    while (this._journal.length > limit) {
+      const lowIndex = this._journal.findIndex((entry) => !this.isPriority(entry.type))
+      if (lowIndex >= 0) this._journal.splice(lowIndex, 1)
+      else this._journal.shift()
+    }
+  }
+
+  public unfilteredSnapshot(): LiveObservationEntry[] {
+    return this._unfilteredJournal.map((entry) => ({ ...entry, data: entry.data }))
+  }
+
+  private appendObservationUpdate(
+    entry: LiveObservationEntry,
+    sequence: number,
+    observedAt: number,
+    kind: "exact" | "cumulative" | "replacement" | "meaningful",
+    previous: unknown,
+    next: unknown
+  ): void {
+    let textChange: UiLabObservationUpdate["textChange"]
+    for (const field of ["text", "content"]) {
+      const change = this.textChange(previous, next, field)
+      if (change) {
+        textChange = change
+        break
+      }
+    }
+    let patch: Record<string, unknown> | undefined
+    if (!textChange && previous && next && typeof previous === "object" && typeof next === "object") {
+      const before = previous as Record<string, unknown>
+      const after = next as Record<string, unknown>
+      const changed: Record<string, unknown> = {}
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed[key] = after[key]
+      }
+      if (Object.keys(changed).length) patch = changed
+    }
+    const payloadBytes = Buffer.byteLength(JSON.stringify(next) ?? "null", "utf8")
+    entry.updates.push({
+      sequence,
+      observedAt,
+      kind,
+      payloadBytes,
+      ...(textChange === undefined ? {} : { textChange }),
+      ...(patch === undefined ? {} : { patch })
+    })
+    if (entry.updates.length > 64) entry.updates.shift()
+    entry.retainedPayloadBytes = Buffer.byteLength(JSON.stringify(entry.data) ?? "null", "utf8")
+  }
+
+  public metrics(): UiLabObservationMetrics {
+    const bytes = (entries: Array<{ data: unknown }>) =>
+      entries.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry.data) ?? "null", "utf8"), 0)
+    let estimatedHeapBytes: number | undefined
+    try {
+      if (typeof process !== "undefined" && process.memoryUsage) {
+        estimatedHeapBytes = process.memoryUsage().heapUsed
+      }
+    } catch {
+      estimatedHeapBytes = undefined
+    }
+    return {
+      filteredEntries: this._journal.length,
+      unfilteredEntries: this._unfilteredJournal.length,
+      replayEvents: this._replayEvents.length,
+      filteredPayloadBytes: bytes(this._journal),
+      unfilteredPayloadBytes: bytes(this._unfilteredJournal),
+      replayPayloadBytes: bytes(this._replayEvents),
+      estimatedHeapBytes
+    }
+  }
+
+  private textChange(previous: unknown, next: unknown, field: string): UiLabObservationUpdate["textChange"] | undefined {
+    if (!previous || !next || typeof previous !== "object" || typeof next !== "object") return undefined
+    const before = (previous as Record<string, unknown>)[field]
+    const after = (next as Record<string, unknown>)[field]
+    if (typeof before !== "string" || typeof after !== "string" || before === after) return undefined
+    let start = 0
+    while (start < before.length && start < after.length && before[start] === after[start]) start++
+    let beforeEnd = before.length
+    let afterEnd = after.length
+    while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) {
+      beforeEnd--
+      afterEnd--
+    }
+    return { field, start, end: beforeEnd, inserted: after.slice(start, afterEnd) }
+  }
+
+  private logicalKey(type: string, data: unknown, operationId: string | undefined): string {
+    if (!data || typeof data !== "object") return `${type}:${operationId ?? "-"}`
+    const value = data as Record<string, unknown>
+    const round = typeof value.round === "string" ? value.round : undefined
+    if (type === "twinny-on-reasoning" && round) return `${type}:${operationId ?? "-"}:${round}`
+    if (type === "twinny-on-completion") {
+      const messageId = typeof value.id === "string" ? value.id : undefined
+      return `${type}:${operationId ?? "-"}:${messageId ?? "completion"}`
+    }
+    if (type === "twinny-inference-progress") {
+      const requestId = typeof value.requestId === "string" ? value.requestId : undefined
+      return `${type}:${operationId ?? "-"}:${requestId ?? "progress"}`
+    }
+    if (type === "twinny-tool-steps" && Array.isArray(data)) {
+      const ids = data
+        .map((step) => step && typeof step === "object" && typeof (step as Record<string, unknown>).id === "string"
+          ? (step as Record<string, unknown>).id
+          : undefined)
+        .filter((id): id is string => !!id)
+        .sort()
+      return `${type}:${operationId ?? "-"}:${ids.join(",") || "steps"}`
+    }
+    if (type === "twinny-reply-steps" && Array.isArray(data)) {
+      const ids = data
+        .map((step) => step && typeof step === "object" && typeof (step as Record<string, unknown>).id === "string"
+          ? (step as Record<string, unknown>).id
+          : undefined)
+        .filter((id): id is string => !!id)
+        .sort()
+      return `${type}:${operationId ?? "-"}:${ids.join(",") || "reply"}`
+    }
+    return `${type}:${operationId ?? "-"}`
+  }
+
   public publish<K extends ServerEventName>(type: K, data?: ServerPayloadOf<K>): void {
     if (!isUiLabObservableType(type)) return
     const presentationData = redactLiveObservationPayload(data)
+    const recordedAt = Date.now()
+    const operationId = this.operationIdOf(presentationData)
+    const completePayload = this.completePayloadFor(type, operationId, presentationData)
+    const unfilteredSequence = ++this._sequence
+    this._unfilteredJournal.push({
+      type,
+      data: presentationData,
+      observedAt: recordedAt,
+      sequence: unfilteredSequence,
+      count: 1,
+      firstObservedAt: recordedAt,
+      lastObservedAt: recordedAt,
+      ...(operationId === undefined ? {} : { operationId }),
+      coalescedKind: "single",
+      retainedPayloadBytes: Buffer.byteLength(JSON.stringify(presentationData) ?? "null", "utf8"),
+      updates: [{
+        sequence: unfilteredSequence,
+        observedAt: recordedAt,
+        kind: "exact",
+        payloadBytes: Buffer.byteLength(JSON.stringify(presentationData) ?? "null", "utf8")
+      }]
+    })
+    if (this._unfilteredJournal.length > this._filterConfig.unfilteredLimit) {
+      this._unfilteredJournal.shift()
+    }
+    this.recordReplayEvent(type, presentationData, recordedAt)
+
+    const completeJson = JSON.stringify(completePayload)
+    const journalKey = this.logicalKey(type, presentationData, operationId)
+    const existingIndex = this._journal.findIndex((entry) =>
+      this.logicalKey(entry.type, entry.data, entry.operationId) === journalKey
+    )
+    const existing = existingIndex >= 0 ? this._journal[existingIndex] : undefined
+    const elapsed = existing ? recordedAt - existing.lastObservedAt : Infinity
+
+    if (existing && elapsed <= this._filterConfig.exactDuplicateWindowMs) {
+      const existingJson = JSON.stringify(existing.data)
+      if (existingJson === completeJson) {
+        existing.count++
+        existing.lastObservedAt = recordedAt
+        existing.observedAt = recordedAt
+        existing.sequence = unfilteredSequence
+        this.appendObservationUpdate(existing, unfilteredSequence, recordedAt, "exact", existing.data, completePayload)
+        existing.data = completePayload
+        existing.coalescedKind = "exact"
+        this.notifyObservers(type, completePayload)
+        this.evictJournal()
+        return
+      }
+    }
+
+    const cumulativeType =
+      type === "twinny-on-reasoning" ||
+      type === "twinny-on-completion" ||
+      type === "twinny-inference-progress"
+    if (
+      existing &&
+      elapsed <= this._filterConfig.cumulativeWindowMs &&
+      cumulativeType
+    ) {
+      existing.count++
+      existing.lastObservedAt = recordedAt
+      existing.observedAt = recordedAt
+      existing.sequence = unfilteredSequence
+      const textChange = ["text", "content"].map((field) => this.textChange(existing.data, completePayload, field)).find((change) => !!change)
+      const replacement = !!textChange && (() => {
+        const before = existing.data as Record<string, unknown>
+        const after = completePayload as Record<string, unknown>
+        const beforeText = before[textChange!.field]
+        const afterText = after[textChange!.field]
+        return typeof beforeText === "string" && typeof afterText === "string" && !afterText.startsWith(beforeText)
+      })()
+      this.appendObservationUpdate(
+        existing,
+        unfilteredSequence,
+        recordedAt,
+        replacement ? "replacement" : "cumulative",
+        existing.data,
+        completePayload
+      )
+      existing.data = completePayload
+      existing.coalescedKind = replacement ? "meaningful" : "cumulative"
+      this.notifyObservers(type, completePayload)
+      this.evictJournal()
+      return
+    }
+
+    if (existing && elapsed <= this._filterConfig.cumulativeWindowMs && !this.isPriority(type)) {
+      existing.count++
+      existing.lastObservedAt = recordedAt
+      existing.observedAt = recordedAt
+      existing.sequence = unfilteredSequence
+      this.appendObservationUpdate(existing, unfilteredSequence, recordedAt, "meaningful", existing.data, presentationData)
+      existing.data = presentationData
+      existing.coalescedKind = "meaningful"
+      this.notifyObservers(type, presentationData)
+      this.evictJournal()
+      return
+    }
+
     this._journal.push({
       type,
       data: presentationData,
-      observedAt: Date.now(),
-      sequence: ++this._sequence
+      observedAt: recordedAt,
+      sequence: unfilteredSequence,
+      count: 1,
+      firstObservedAt: recordedAt,
+      lastObservedAt: recordedAt,
+      ...(operationId === undefined ? {} : { operationId }),
+      coalescedKind: "single",
+      retainedPayloadBytes: Buffer.byteLength(JSON.stringify(presentationData) ?? "null", "utf8"),
+      updates: [{
+        sequence: unfilteredSequence,
+        observedAt: recordedAt,
+        kind: "exact",
+        payloadBytes: Buffer.byteLength(JSON.stringify(presentationData) ?? "null", "utf8")
+      }]
     })
-    if (this._journal.length > this._limit) {
-      this._journal.shift()
-    }
+    this.evictJournal()
+    this.notifyObservers(type, presentationData)
+  }
+
+  private notifyObservers(type: ServerEventName, data: unknown): void {
     for (const observer of this._observers) {
-      observer.emitObserved(type, presentationData as never)
+      observer.emitObserved(type, data as never)
     }
   }
 
@@ -82,5 +553,7 @@ export class LiveObservationHub {
 
   public clear(): void {
     this._journal.length = 0
+    this._unfilteredJournal.length = 0
+    this._completePayloadByKey.clear()
   }
 }

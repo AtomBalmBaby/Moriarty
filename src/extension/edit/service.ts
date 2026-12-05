@@ -353,7 +353,8 @@ export class InlineEditService extends Base {
     }
     if ("lineEdits" in proposal) {
       if (mode !== "apply") return { ok: false, message: "Line edits require approval before application.", error: lineEditFailure("permission_denied", "Line edits require approval before application.") }
-      return applyDocumentLineEdits(proposal.file, proposal.lineEdits, { save: proposal.save !== false, visibility: proposal.visibility ?? "background" })
+      const visibility = proposal.visibility ?? vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+      return applyDocumentLineEdits(proposal.file, proposal.lineEdits, { save: proposal.save !== false, visibility })
     }
     if (mode === "review" && vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background") === "background") {
       return {

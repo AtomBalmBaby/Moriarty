@@ -6,6 +6,23 @@
   color: var(--vscode-editor-foreground);
 }
 
+.replay {
+  border: 12px solid transparent;
+  border-image: repeating-linear-gradient(
+    135deg,
+    #f2c94c 0,
+    #f2c94c 12px,
+    #111 12px,
+    #111 24px
+  ) 12;
+  box-sizing: border-box;
+}
+
+.history {
+  border: 4px solid #7ea7c7;
+  box-sizing: border-box;
+}
+
 .header {
   display: flex;
   justify-content: space-between;
@@ -72,4 +89,115 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--vscode-editor-font-family);
+}
+
+.modes {
+  display: flex;
+  gap: 6px;
+}
+
+.modes button,
+.replayControls button,
+.replayControls select,
+.sourceList button {
+  border: 1px solid var(--vscode-button-border, var(--vscode-panel-border));
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  padding: 6px 10px;
+}
+
+.sourceGrid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 280px;
+}
+
+.sourceList {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  border-right: 1px solid var(--vscode-panel-border);
+  padding-right: 12px;
+}
+
+.sourceList button {
+  display: grid;
+  text-align: left;
+  gap: 4px;
+}
+
+.sourceList button span {
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.productionReadout {
+  min-width: 0;
+  pointer-events: none;
+  user-select: text;
+}
+
+.replayNotice,
+.fidelity,
+.seek,
+.replayControls {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.replayNotice {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 2px solid #f2c94c;
+  background: var(--vscode-textBlockQuote-background);
+  font-weight: 700;
+}
+
+.replayControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.fidelity {
+  margin: 8px 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.seek {
+  margin: 8px 0 12px;
+}
+
+.filterControls {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.filterControls button {
+  border: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  padding: 6px 10px;
+}
+
+.event small,
+.expandedPayload {
+  grid-column: 1 / -1;
+}
+
+.expandedPayload {
+  max-height: 260px;
+  overflow: auto;
+  border-top: 1px solid var(--vscode-panel-border);
+  padding-top: 8px;
+}
+
+.liveEvents {
+  max-height: calc(100vh - 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

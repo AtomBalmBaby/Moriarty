@@ -135,6 +135,71 @@ export interface UiLabObservationEntry {
   data: unknown
   observedAt: number
   sequence: number
+  count: number
+  firstObservedAt: number
+  lastObservedAt: number
+  operationId?: string
+  coalescedKind: "single" | "exact" | "cumulative" | "meaningful"
+  retainedPayloadBytes: number
+  updates: UiLabObservationUpdate[]
+}
+
+export interface UiLabObservationUpdate {
+  sequence: number
+  observedAt: number
+  kind: "exact" | "cumulative" | "replacement" | "meaningful"
+  payloadBytes: number
+  textChange?: { field: string; start: number; end: number; inserted: string }
+  patch?: Record<string, unknown>
+}
+
+export interface UiLabObservationMetrics {
+  filteredEntries: number
+  unfilteredEntries: number
+  replayEvents: number
+  filteredPayloadBytes: number
+  unfilteredPayloadBytes: number
+  replayPayloadBytes: number
+  estimatedHeapBytes?: number
+}
+
+export interface UiLabObservationFilterConfig {
+  cumulativeWindowMs?: number
+  exactDuplicateWindowMs?: number
+  journalLimit?: number
+  unfilteredLimit?: number
+}
+
+export interface UiLabHistorySummary {
+  id: string
+  title: string
+  updatedAt?: number
+  messageCount: number
+}
+
+export interface UiLabReplayEvent {
+  id: string
+  sequence: number
+  recordedAt: number
+  type: string
+  data: unknown
+  fidelity: "recorded" | "reconstructed"
+  timingFidelity: "recorded" | "unavailable"
+  recordingKind: "event" | "delta" | "checkpoint"
+  baseSequence?: number
+  replacement?: boolean
+  textChange?: { field: string; start: number; end: number; inserted: string }
+  patch?: Record<string, unknown>
+}
+
+export interface UiLabReplayFixture {
+  id: string
+  title: string
+  source: "live" | "history"
+  createdAt: number
+  timingFidelity: "recorded" | "mixed" | "unavailable"
+  rawPayloadFidelity: "recorded" | "reconstructed"
+  events: UiLabReplayEvent[]
 }
 
 /** The user asked to resume the task the latest reply left off. */
@@ -480,6 +545,13 @@ export interface ContextUsageStatus {
 
 export interface ClientEvents {
   [EVENT_NAME.twinnyUiLabReady]: Channel<void, UiLabObservationEntry[]>
+  [EVENT_NAME.twinnyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>
+  [EVENT_NAME.twinnyUiLabGetHistoryConversation]: Channel<string, import("../types").Conversation | undefined>
+  [EVENT_NAME.twinnyUiLabGetReplayFixtures]: Channel<void, Array<Omit<UiLabReplayFixture, "events">>>
+  [EVENT_NAME.twinnyUiLabGetReplayFixture]: Channel<string, UiLabReplayFixture | undefined>
+  [EVENT_NAME.twinnyUiLabGetUnfiltered]: Channel<void, UiLabObservationEntry[]>
+  [EVENT_NAME.twinnyUiLabSetObservationFilter]: Channel<UiLabObservationFilterConfig, void>
+  [EVENT_NAME.twinnyUiLabGetObservationMetrics]: Channel<void, UiLabObservationMetrics>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>
@@ -674,7 +746,7 @@ export interface ServerEvents {
     progress: InferenceProgressView
   }
   /** Reasoning streamed for the turn in progress, as it arrives. `round` names the thinking round the text belongs to. */
-  [EVENT_NAME.twinnyOnReasoning]: { round: string; text: string }
+  [EVENT_NAME.twinnyOnReasoning]: { round: string; text: string; operationId?: string }
   [EVENT_NAME.twinnySendLanguage]: LanguageType
   [EVENT_NAME.twinnySendLoader]: string
   [EVENT_NAME.twinnySendTheme]: ThemeType
