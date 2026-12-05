@@ -1539,6 +1539,34 @@ Next stage:
 
 ---
 
+## Week49 integration closeout
+
+Integration commit: `5f62ebb5` (`week49`).
+
+Integration method:
+- Preserved the untracked native recording export fixture.
+- Fast-forwarded the local Week49 baseline to `origin/week49` at `ae074e34`.
+- Reproduced the chat-edit diagnostic-verification assertion failure before integration.
+- Merged `origin/interface-overhaul` into Week49 with a merge commit because the branches had diverged after the latest Week49 updates.
+- Confirmed `ef4bdc4e` is an ancestor of the integrated Week49 HEAD.
+
+Verification:
+- Compilation/build: passed.
+- Lint: passed with 56 existing warnings and no errors.
+- Complete standalone suite: 1380 passing, 2 failing; both failures are the existing Git scratch/migration assertions also identified in previous closeout evidence.
+- Complete VS Code suite: 1005 passing, 78 failing, 11 pending; failures remain concentrated in registered-setting/configuration and existing read-file, agent-reply, Git and chat-edit areas.
+- Targeted UI Lab integration: 1 passing.
+- Targeted line-edit/background-editing integration: 66 passing, 6 pending, 0 failing.
+- Targeted Agent Bench/UI Lab standalone: 10 passing.
+- Post-integration chat-edit diagnostic test reproduces the pre-existing diagnostic-verification failure already present on the baseline.
+- Targeted production-chat responsiveness test is blocked by an unregistered `twinny.feedback.enabled` test setting.
+
+Readiness:
+- Agent Bench, UI Lab, background editing and the existing production chat are not replaced or coupled through replay.
+- No implementation changes are made by this closeout.
+- Week49 is ready to freeze only after review of the outstanding baseline and integration failures.
+- Main and Week50 remain unchanged.
+
 ## 14. Risks and unresolved decisions
 
 | Risk / decision | Impact | Recommended resolution |
