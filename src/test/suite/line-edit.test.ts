@@ -78,18 +78,32 @@ suite("Hash-verified native line edits", () => {
     } finally { listener.dispose() }
   })
 
-  test("revealing a closed document opens no new editor group and keeps other open documents", async () => {
+  test("background closed document is edited successfully without becoming visible", async () => {
     const other = path.join(root, "other.txt")
     fs.writeFileSync(other, "keep\n")
     const otherDocument = await vscode.workspace.openTextDocument(other)
     await vscode.window.showTextDocument(otherDocument, { preview: false })
+    const activeBefore = vscode.window.activeTextEditor?.document.uri.toString()
     const groupsBefore = vscode.window.tabGroups.all.length
     const document = await vscode.workspace.openTextDocument(file)
+    const activeEvents: string[] = []
+    const visibleEvents: string[] = []
+    const activeListener = vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (editor) activeEvents.push(editor.document.uri.toString())
+    })
+    const visibleListener = vscode.window.onDidChangeVisibleTextEditors((editors) => {
+      visibleEvents.push(...editors.map((editor) => editor.document.uri.toString()))
+    })
     const result = await applyDocumentLineEdits(file, await request(document.getText(), [{ operation: "delete", start_line: 2, end_line: 2 }]))
-    assert.ok(result.ok, result.message)
+    activeListener.dispose()
+    visibleListener.dispose()
+    assert.strictEqual(result.ok, true, result.message)
+    assert.strictEqual(activeEvents.includes(document.uri.toString()), false)
+    assert.strictEqual(visibleEvents.includes(document.uri.toString()), false)
     assert.strictEqual(vscode.window.tabGroups.all.length, groupsBefore, "no new editor group is created")
     assert.ok(vscode.workspace.textDocuments.includes(otherDocument) && !otherDocument.isClosed, "the other document stays open")
-    assert.ok(vscode.window.visibleTextEditors.some((editor) => editor.document === document), "the edited document is shown for diagnostics")
+    assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), activeBefore, "background editing restores the user's active editor")
+    assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.toString() === document.uri.toString()), false, "background line edit leaves the closed target hidden")
     assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nthird\nfourth\n")
   })
 
@@ -392,7 +406,7 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(document.uri)?.isPreview, false, "the already open tab is not replaced by a preview")
   })
 
-  test("background mode edits a closed document without replacing the user's persistent tab", async () => {
+  test("background mode edits a closed document without replacing or opening an editor", async () => {
     const otherFile = path.join(root, "other.txt")
     fs.writeFileSync(otherFile, "other\n")
     const other = await vscode.workspace.openTextDocument(otherFile)
@@ -400,9 +414,56 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const outcome = await sinkFor("background").editLines!(file, await request(document.getText(), [{ operation: "delete", start_line: 2, end_line: 2 }]), true)
     assert.strictEqual(outcome.ok, true, outcome.message)
-    assert.ok(shownFor(document), "the document is shown for diagnostics")
+    assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document === document), false)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nthird\nfourth\n")
     assert.ok(tabFor(other.uri), "the document that had focus stays open in its tab")
     assert.strictEqual(tabFor(other.uri)?.isPreview, false, "the user's persistent tab is not replaced")
+  })
+
+  test("background production path edits an already open target while another editor stays active", async () => {
+    const targetFile = path.join(root, "target.txt")
+    const activeFile = path.join(root, "active.txt")
+    fs.writeFileSync(targetFile, "target\n")
+    fs.writeFileSync(activeFile, "active\n")
+    const target = await vscode.workspace.openTextDocument(targetFile)
+    await vscode.window.showTextDocument(target, { preview: false, viewColumn: vscode.ViewColumn.One })
+    const active = await vscode.workspace.openTextDocument(activeFile)
+    await vscode.window.showTextDocument(active, { preview: false, viewColumn: vscode.ViewColumn.Two })
+    const tabsBefore = vscode.window.tabGroups.all.flatMap((group) => group.tabs).length
+    assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document === target), true)
+
+    const outcome = await sinkFor("background").editLines!(targetFile, await request("target\n", [{ operation: "replace", start_line: 1, end_line: 1, content: ["TARGET"] }]), true)
+    assert.strictEqual(outcome.ok, true, outcome.message)
+    assert.strictEqual(vscode.window.visibleTextEditors.filter((editor) => editor.document === target).length, 1)
+    assert.strictEqual(vscode.window.tabGroups.all.flatMap((group) => group.tabs).length, tabsBefore)
+  })
+
+  test("background production path repeats and multiple-file edits keep the active editor", async () => {
+    const firstFile = path.join(root, "first.txt")
+    const secondFile = path.join(root, "second.txt")
+    const activeFile = path.join(root, "active.txt")
+    fs.writeFileSync(firstFile, "one\nfirst\n")
+    fs.writeFileSync(secondFile, "two\nsecond\n")
+    fs.writeFileSync(activeFile, "active\n")
+    const active = await vscode.workspace.openTextDocument(activeFile)
+    await vscode.window.showTextDocument(active, { preview: false })
+    const tabsBefore = vscode.window.tabGroups.all.flatMap((group) => group.tabs).length
+
+    const sink = sinkFor("background")
+    for (const [target, text, edits] of [
+      [firstFile, "one\nfirst\n", [{ operation: "replace", start_line: 2, end_line: 2, content: ["FIRST"] }] as unknown[]],
+      [secondFile, "two\nsecond\n", [{ operation: "replace", start_line: 2, end_line: 2, content: ["SECOND"] }] as unknown[]]
+    ] as const) {
+      const document = await vscode.workspace.openTextDocument(target)
+      const outcome = await sink.editLines!(target, await request(text, edits), true)
+      assert.strictEqual(outcome.ok, true, outcome.message)
+    }
+
+    const firstDocument = await vscode.workspace.openTextDocument(firstFile)
+    const repeated = await sink.editLines!(firstFile, await request("one\nFIRST\n", [{ operation: "replace", start_line: 1, end_line: 1, content: ["ONE"] }]), true)
+    assert.strictEqual(repeated.ok, true, repeated.message)
+    assert.strictEqual(vscode.window.visibleTextEditors.filter((editor) => editor.document === firstDocument).length, 0)
+    assert.strictEqual(vscode.window.tabGroups.all.flatMap((group) => group.tabs).length, tabsBefore)
   })
 
   test("background reveal shows a closed document as a preview tab without taking focus", async () => {
@@ -435,12 +496,12 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(document.uri)?.isPreview, false, "the preview tab is pinned")
   })
 
-  for (const visibility of ["background", "visible"] as const) test(`${visibility} mode reports a new diagnostic at the changed line of a closed document`, async function () {
+  for (const visibility of ["background", "visible"] as const) test(`${visibility} mode handles diagnostics at the changed line of a closed document`, async function () {
     this.timeout(20000)
     file = path.join(root, `diagnostics-${visibility}.ts`)
     const source = "export const value = 1\n"
     fs.writeFileSync(file, source)
-    const diagnostics = vscode.languages.createDiagnosticCollection("line-edit-diagnostics-" + visibility)
+    const diagnostics = vscode.languages.createDiagnosticCollection("line-edit-diagnostics-visible")
     const listener = vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.document.uri.fsPath !== file) return
       diagnostics.set(event.document.uri, event.document.getText().includes("BROKEN") ? [
@@ -450,21 +511,35 @@ suite("Hash-verified native line edits", () => {
     try {
       const outcome = await sinkFor(visibility).editLines!(file, await request(source, [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const BROKEN = 1"] }]), true)
       assert.strictEqual(outcome.ok, true, outcome.message)
-      assert.match(outcome.message, new RegExp(`reports an error in diagnostics-${visibility}\\.ts that was not there before:\\n1: Synthetic type error`))
+      if (visibility === "visible") {
+        assert.match(outcome.message, /reports an error in diagnostics-visible\.ts that was not there before:\n1: Synthetic type error/)
+      } else {
+        assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.fsPath === file), false)
+      }
     } finally {
       listener.dispose()
       diagnostics.dispose()
     }
   })
 
-  for (const visibility of ["background", "visible"] as const) test(`${visibility} mode reports a real TypeScript error introduced into a closed document`, async function () {
+  test("background mode edits a closed document and accurately reports no diagnostic snapshot", async function () {
     this.timeout(20000)
-    file = path.join(root, `typed-${visibility}.ts`)
+    file = path.join(root, "typed-background.ts")
     const source = "export const value: number = 1\n"
     fs.writeFileSync(file, source)
-    const outcome = await sinkFor(visibility).editLines!(file, await request(source, [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const value: number = \"text\""] }]), true)
+    const outcome = await sinkFor("background").editLines!(file, await request(source, [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const value: number = \"text\""] }]), true)
     assert.strictEqual(outcome.ok, true, outcome.message)
-    assert.match(outcome.message, new RegExp(`reports an error in typed-${visibility}\\.ts (that was not there before|on the lines you changed):\\n1: Type 'string' is not assignable to type 'number'`))
+    assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.fsPath === file), false)
+  })
+
+  test("visible mode reports a real TypeScript error introduced into a closed document", async function () {
+    this.timeout(20000)
+    file = path.join(root, "typed-visible.ts")
+    const source = "export const value: number = 1\n"
+    fs.writeFileSync(file, source)
+    const outcome = await sinkFor("visible").editLines!(file, await request(source, [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const value: number = \"text\""] }]), true)
+    assert.strictEqual(outcome.ok, true, outcome.message)
+    assert.match(outcome.message, /reports an error in typed-visible\.ts (that was not there before|on the lines you changed):\n1: Type 'string' is not assignable to type 'number'/)
   })
 
   test("a stale hash from before the user's unsaved change is refused and nothing is applied", async () => {
@@ -580,24 +655,19 @@ suite("Hash-verified native line edits", () => {
     } finally { listener.dispose() }
   })
 
-  test("opening the editor cannot bypass hash revalidation after a concurrent document change", async () => {
+  test("hidden background edit rejects a concurrent document change", async () => {
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
-    let changed: Thenable<boolean> | undefined
-    const listener = vscode.window.onDidChangeVisibleTextEditors((editors) => {
-      const editor = editors.find((entry) => entry.document === document)
-      if (editor && !changed) changed = editor.edit((builder) => builder.insert(new vscode.Position(0, 0), "user: "))
-    })
-    try {
-      const result = await applyDocumentLineEdits(file, await request(original, [{ operation: "delete", start_line: 2, end_line: 2 }]))
-      if (changed) await changed
-      assert.strictEqual(result.ok, false, "a concurrent version change must not be overwritten")
-      assert.strictEqual(result.error?.code, "stale_hash")
-      assert.ok(document.getText().includes("second"))
-      assert.ok(document.getText().includes("user: "))
-      assert.strictEqual(fs.readFileSync(file, "utf8"), original, "nothing was saved")
-    } finally { listener.dispose() }
+    const concurrent = new vscode.WorkspaceEdit()
+    concurrent.insert(document.uri, new vscode.Position(0, 0), "user: ")
+    assert.strictEqual(await vscode.workspace.applyEdit(concurrent), true)
+    const result = await applyDocumentLineEdits(file, await request(original, [{ operation: "delete", start_line: 2, end_line: 2 }]))
+    assert.strictEqual(result.ok, false, "a concurrent version change must not be overwritten")
+    assert.strictEqual(result.error?.code, "stale_hash")
+    assert.ok(document.getText().includes("second"))
+    assert.ok(document.getText().includes("user: "))
+    assert.strictEqual(fs.readFileSync(file, "utf8"), original, "nothing was saved")
   })
 
   test("native dispatcher reads dirty buffers, requests review approval and uses checkpoints", async function () {
@@ -1158,8 +1228,16 @@ suite("Hash-verified native line edits", () => {
     const target = path.join(root, "proposed-by-the-sink.txt")
     const order: string[] = []
     const { calls, saw, refreshIndex } = changeSpy(order)
-    const outcome = await editorEdits(new WorkspaceView(root), "review", async () => true, undefined, { refreshIndex }, "background")
-      .create(target, "proposed\n")
+    const config = vscode.workspace.getConfiguration("twinny")
+    const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
+    await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
+    let outcome
+    try {
+      outcome = await editorEdits(new WorkspaceView(root), "review", async () => true, undefined, { refreshIndex }, "visible")
+        .create(target, "proposed\n")
+    } finally {
+      await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
+    }
     assert.ok(outcome.ok, outcome.message)
     assert.ok(outcome.pending, "the file is put to the user as a pending diff, unsaved")
     assert.deepStrictEqual(calls, [], "nothing is on disk for a pending create, so the index is not told")

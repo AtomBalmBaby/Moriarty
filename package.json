@@ -633,6 +633,11 @@
           "default": false,
           "markdownDescription": "Enable complete native and MCP tool invocation and result tracing."
         },
+        "twinny.debug.nativeEditing": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Trace native edit_lines document, editor, tab, transaction, save, verification and completion stages."
+        },
         "twinny.debug.transport": {
           "type": "boolean",
           "default": false,

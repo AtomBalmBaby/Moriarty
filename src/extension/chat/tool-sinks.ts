@@ -43,7 +43,7 @@ import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRec
 import type { CompletedDelivery } from "../command/completion-delivery"
 import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { ManagedCommandPolicyRejection, ManagedExecutionEngine, ManagedSessionBusyError } from "../command/managed-execution"
-import { EditorVisibility, revealEditor, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
+import { EditorVisibility, nativeEditDebugSnapshot, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
 import { type ChatEditMode, type ChatEditOutcome, preauthorizedNow } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
 import { ABSENT_STATE_DIGEST } from "../git/ownership"
@@ -589,6 +589,7 @@ export const editorEdits = (
       return (await workspace.openTextDocument(Uri.file(file))).getText()
     },
     async editLines(file, request, save, write) {
+      nativeEditDebugSnapshot("native_edit_lines_enter", file, { save, visibility }, visibility)
       const denied = blocked(file)
       if (denied) return { ...denied, error: lineEditFailure("permission_denied", denied.message) }
       const refused = outsideRefusal(outsideWrites("edit", [file]), write)
@@ -658,13 +659,6 @@ export const editorEdits = (
       }
       const deniedAfterApproval = blocked(file)
       if (deniedAfterApproval) return { ...deniedAfterApproval, error: lineEditFailure("permission_denied", deniedAfterApproval.message) }
-      try {
-        await revealEditor(document, visibility)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        const failure = lineEditFailure("document_unavailable", message)
-        return { ok: false, message: failure.message, error: failure }
-      }
       await safety.checkpoints?.capture([file])
       const span = changedSpan(patches)
       const changed = { start: document.positionAt(span.start).line, end: document.positionAt(span.end).line + span.added }
@@ -677,6 +671,7 @@ export const editorEdits = (
       let command: EditOutcome | undefined
       let checked: EditOutcome
       try {
+        nativeEditDebugSnapshot("diagnostic_acquisition_before", file, { requestedSave: save, visibility }, visibility)
         const outcome = await withNewErrors(view, file, "apply", changed, () => held(async () => {
           await changes?.touch(file)
           return (await runCommand<ChatEditOutcome>(
@@ -685,13 +680,17 @@ export const editorEdits = (
         }), async () => { await safety.checkpoints?.markChanged([file]) })
         command = outcome
         checked = await checkedOutcome(file, outcome)
+        nativeEditDebugSnapshot("diagnostic_acquisition_after", file, { outcomeOk: outcome.ok, checkedOk: checked.ok, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
         // The saved file is what the index sees, including a checkpoint that restored it.
         if (command.ok && !command.pending && command.persisted !== false) checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
         await settleEdit(pending, command, checked)
       } finally {
         editOperationsInFlight.delete(pending.id)
       }
-      if (!checked.ok) return checked
+      if (!checked.ok) {
+        nativeEditDebugSnapshot("final_tool_completion", file, { ok: false, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
+        return checked
+      }
       const hash = await contentHash(document.getText())
       if (hash !== checked.contentHash) {
         const error = lineEditFailure("application_failed", "The document changed while diagnostics were checked. Reread it before another edit.", hash)
@@ -699,6 +698,7 @@ export const editorEdits = (
       }
       if (checked.ok && checked.postSave !== "conflicted" && checked.postSave !== "unresolved")
         safety.markAgentWrite?.(file, hash)
+      nativeEditDebugSnapshot("final_tool_completion", file, { ok: true, contentHash: hash, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
       return { ...checked, contentHash: hash }
     },
     async edit(file, replacement, write) {
@@ -740,6 +740,7 @@ export const editorEdits = (
       return checked
     },
     async create(file, content, write, invocationId) {
+      nativeEditDebugSnapshot("native_create_enter", file, { mode: modeFor(file), length: content.length, existing: existsSync(file) }, visibility)
       const denied = blocked(file)
       if (denied) return denied
       const refused = outsideRefusal(outsideWrites("create", [file]), write)
@@ -748,9 +749,12 @@ export const editorEdits = (
         if (statSync(file).isDirectory()) {
           return { ok: false, message: `Not created: ${view.relative(file)} is a directory.` }
         }
+        nativeEditDebugSnapshot("create_existing_acquisition_before", file, { mode: modeFor(file) }, visibility)
         const document = await workspace.openTextDocument(Uri.file(file))
+        nativeEditDebugSnapshot("create_existing_acquisition_after", file, { mode: modeFor(file), documentVersion: document.version, dirty: document.isDirty }, visibility)
         const before = document.getText()
         if (before === content) {
+          nativeEditDebugSnapshot("create_existing_noop", file, { mode: modeFor(file) }, visibility)
           const hash = await contentHash(before)
           return {
             ok: true,
@@ -776,6 +780,7 @@ export const editorEdits = (
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
         }
+        nativeEditDebugSnapshot("create_existing_replacement_before", file, { mode: modeFor(file) }, visibility)
         const outcome = await withNewErrors(view, file, modeFor(file), { start: 0, end: document.lineCount - 1 }, () =>
           held(async () => {
             if (modeFor(file) === "apply") await changes?.touch(file)
@@ -795,11 +800,13 @@ export const editorEdits = (
           async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
         )
         let checked = await checkedOutcome(file, outcome)
+        nativeEditDebugSnapshot("create_existing_replacement_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
         if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
           checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
         }
         await settleEdit(pending, outcome, checked)
         if (!checked.ok) return checked
+        nativeEditDebugSnapshot("create_existing_final_verification", file, { ok: checked.ok, postSave: checked.postSave, createStatus: checked.createStatus, persisted: checked.persisted, contentHash: checked.contentHash, message: checked.message }, visibility)
         return {
           ...checked,
           message: "File was not created. Existing file contents have been replaced instead.",
@@ -817,6 +824,8 @@ export const editorEdits = (
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
         }
+        nativeEditDebugSnapshot("create_initial_creation_before", file, { mode: modeFor(file) }, visibility)
+        nativeEditDebugSnapshot("create_diagnostic_acquisition_before", file, { mode: modeFor(file) }, visibility)
         const outcome = await withNewErrors(view, file, modeFor(file), undefined, () =>
           held(async () => {
             if (modeFor(file) === "apply") await changes?.touch(file)
@@ -832,6 +841,8 @@ export const editorEdits = (
           async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
         )
         let checked = await checkedOutcome(file, outcome)
+        nativeEditDebugSnapshot("create_diagnostic_acquisition_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
+        nativeEditDebugSnapshot("create_initial_creation_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
         if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
           // The saved file is what the index sees, and the hash the model is given is read back from it.
           checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
@@ -881,6 +892,7 @@ export const editorEdits = (
         } else {
           await settleEdit(pending, outcome, checked)
         }
+        nativeEditDebugSnapshot("create_final_verification", file, { ok: checked.ok, postSave: checked.postSave, createStatus: checked.createStatus, persisted: checked.persisted, contentHash: checked.contentHash, message: checked.message }, visibility)
         return checked
       } finally {
         if (pending) editOperationsInFlight.delete(pending.id)

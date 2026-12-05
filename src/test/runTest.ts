@@ -341,6 +341,8 @@ async function main() {
         `--user-data-dir=${userDataDir}`,
         `--extensions-dir=${extensionsDir}`,
         "--disable-extensions",
+        "--disable-gpu",
+        "--ozone-platform=x11",
         "--disable-workspace-trust",
         "--skip-welcome",
         "--skip-release-notes",
