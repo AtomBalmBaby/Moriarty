@@ -101,56 +101,56 @@ Classic is the first production restoration target. Dashboard and Lab mature wit
 
 | ID | Requirement | Source | Planned stage |
 |---|---|---|---|
-| R01 | Existing content remains stationary while viewport space permits incoming growth | Main Guide §5; Historical Appendix §5 | 8 |
-| R02 | Live status follows in natural document flow, not as a floating docked footer | Main Guide §§5, 7; Historical Appendix §§5, 7 | 8 |
-| R03 | Page-like viewport advancement with bounded trigger policy and useful bottom growth space | Main Guide §§5, 13; Historical Appendix §5 | 5, 8 |
-| R04 | Live status fully visible during automatic following wherever physically possible | Main Guide §§5, 13; Historical Appendix §5 | 5, 8 |
-| R05 | Manual scrolling suspends following and displays Jump to latest | Main Guide §§5, 13; Historical Appendix §5 | 5, 8 |
-| R06 | Programmatic scrolling must not be confused with user scrolling | Main Guide §§5, 10, 12; Historical Appendix §§5, 12 | 5, 8 |
-| R07 | Conversation restore, reload and switching have predictable scroll and presentation state | Main Guide §§5, 10 | 7 |
-| R08 | Reasoning is inline and active reasoning is bounded by an independent inner viewport | Main Guide §6; Historical Appendix §6 | 6, 8 |
-| R09 | Active reasoning follows internally, and upward manual scrolling suspends inner following | Main Guide §6; Historical Appendix §6 | 6, 8 |
-| R10 | Completed reasoning collapses to concise timing summary without overriding user expansion | Main Guide §6; Historical Appendix §6 | 6, 8 |
-| R11 | Automatic collapse preserves upper anchor and preceding geometry | Main Guide §§6, 13; Historical Appendix §§6, 14 | 8 |
-| R12 | One unified live operation status covers all phases | Main Guide §7; Historical Appendix §7 | 6, 8 |
-| R13 | Operation phases derive from lifecycle events, not answer absence or presentation text | Main Guide §§7, 10 | 6 |
-| R14 | Prefill and reasoning present real measurements only and respect reduced motion | Main Guide §7; Historical Appendix §7 | 6 |
-| R15 | Tool activity is chronological and groups preparation, arguments, execution, outcome and recovery | Main Guide §8; Historical Appendix §8 | 6 |
-| R16 | Raw, decoded, effective and delivered tool data remain distinguishable | Main Guide §8; Historical Appendix §8 | 6 |
-| R17 | Invalid/incomplete JSON remains inspectable and is never silently rewritten | Main Guide §8; Historical Appendix §8 | 6 |
-| R18 | Large results are bounded and lazily accessible | Main Guide §§8, 10, 13; Historical Appendix §§8, 13 | 5, 6 |
-| R19 | Copy, undo, keep and keep-all reflect genuinely available host state | Main Guide §9; Historical Appendix §9 | 7 |
-| R20 | Pause, Continue and Stop are distinct and state persists across reload/switch | Main Guide §9; Historical Appendix §9 | 7 |
-| R21 | Managed invocation completion differs from underlying command completion | Main Guide §§8, 9 | 6, 7 |
-| R22 | Composer is resizable and independent of transcript scrolling | Main Guide §10; Historical Appendix §10 | 7 |
-| R23 | Shared context and attachment semantics are authoritative and not owned by the renderer | Main Guide §§7, 10, 11 | 7, 10 |
-| R24 | Context status is explicitly categorized as draft, retained, incorporated or stale/evicted | Main Guide §7.3 | 10 |
-| R25 | Dashboard tree and inspector provide stable live/history switching and keyboard navigation | Main Guide §§5, 13 | 9 |
-| R26 | Search uses existing conversation, index and evidence services rather than a competing store | Main Guide §9 | 10 |
-| R27 | Host events and durable facts feed shared state, presentation projection, rendering and layout boundaries | Main Guide §10 | 2, 6 |
-| R28 | Incremental/lazy loading avoids whole-conversation serialization per token | Main Guide §§10, 13 | 2, 7, 10 |
-| R29 | Persisted facts are distinct from transient presentation state | Main Guide §§10, 11 | 2, 7 |
-| R30 | Lab replay is based on real past sessions or explicit replay records | Main Guide §11.2 | 3 |
-| R31 | Replay/synthetic/live boundaries prohibit accidental live side effects | Main Guide §§11, 13 | 2-4 |
-| R32 | Lab mode identity is visible, text-labelled and independent of theme | Main Guide §11.1 | 2-4 |
-| R33 | Synthetic catalogue covers reasoning, tools, managed execution, resize, failures, compaction and stress | Main Guide §11.3 | 4 |
-| R34 | Telemetry comes from authoritative inference/context subsystems and never invents measurements | Main Guide §12 | 9, 10 |
-| R35 | Browser geometry is verified at intermediate frames, not only after settlement | Main Guide §13 | 5, 8, 10 |
-| R36 | Keyboard access, focus, contrast, reduced motion and narrow/wide layouts are preserved | Main Guide §13 | 1-10 |
-| R37 | Long sessions remain bounded in DOM count, memory, layout work and update frequency | Main Guide §13 | 5, 8, 10 |
-| R38 | Existing interface, Classic and Dashboard may coexist indefinitely without an acceptance gate authorizing retirement | Reviewed maintainer decision | 10, 12 |
-| R39 | Public SDK/theme/widget compatibility is deferred unless a separate stage proves a direct need | Main Guide §15 | Deferred |
-| R40 | Deferred future work remains separate: context, Overseer, worktrees, notifications and ALICE | Guide §15 | 12 |
-| R41 | UI Lab opens immediately after baseline investigation and preserves the existing production interface | Main Guide §§11, 14; reviewed maintainer decision | 1 |
-| R42 | Interface regions are resizable with maximize and restore controls | Reviewed maintainer decision | 7-9 |
-| R43 | One authoritative draft is preserved across presentation and placement changes | Main Guide §7.1; reviewed maintainer decision | 7 |
-| R44 | Native IDE editor drafting remains optional, not mandatory | Main Guide §§7.1, 15 | Deferred |
-| R45 | Initial Dashboard themes are Dark and Light only | Reviewed maintainer decision; Main Guide §6 | 9 |
-| R46 | Themes separate semantic appearance from functionality, layout and execution semantics | Reviewed maintainer decision; Main Guide §6 | 9 |
-| R47 | SiC and previous LCARS work inform later experiments but are not initial dependencies | Main Guide §6 and §15 | Deferred |
-| R48 | Missing mandatory visual verification prevents visual acceptance | Main Guide §13; reviewed maintainer decision | 5, 8, 9 |
-| R49 | Repository portability and assigned-worktree isolation apply to all implementation and validation | Reviewed maintainer decision | All stages |
-| R50 | Completed stages require authorization before commit/push; merges and cross-checkout synchronization are prohibited | Reviewed maintainer decision | All stages |
+| R01 | Existing content remains stationary while viewport space permits incoming growth | UI Framework Specification §§9.1, 13 | 11 |
+| R02 | Live status follows in natural document flow, not as a floating docked footer | UI Framework Specification §9.1 | 11 |
+| R03 | Page-like viewport advancement with bounded trigger policy and useful bottom growth space | UI Framework Specification §9.1 | 11 |
+| R04 | Live status fully visible during automatic following wherever physically possible | UI Framework Specification §§9.1, 13 | 11 |
+| R05 | Manual scrolling suspends following and displays Jump to latest | UI Framework Specification §§7.2, 9.1 | 11 |
+| R06 | Programmatic scrolling must not be confused with user scrolling | UI Framework Specification §§7.1-7.2 | 11 |
+| R07 | Conversation restore, reload and switching have predictable scroll and presentation state | UI Framework Specification §§5.4, 12 | 5, 11 |
+| R08 | Reasoning is inline and active reasoning is bounded by an independent inner viewport | UI Framework Specification §9.1 | 11 |
+| R09 | Active reasoning follows internally, and upward manual scrolling suspends inner following | UI Framework Specification §7.2 | 11 |
+| R10 | Completed reasoning collapses to concise timing summary without overriding user expansion | UI Framework Specification §9.1 | 11 |
+| R11 | Automatic collapse preserves upper anchor and preceding geometry | UI Framework Specification §9.1 | 11 |
+| R12 | One unified live operation status covers all phases | UI Framework Specification §§4.3, 9.4 | 7, 11 |
+| R13 | Operation phases derive from lifecycle events, not answer absence or presentation text | UI Framework Specification §§2.2, 4.2 | 4-7 |
+| R14 | Prefill and reasoning present real measurements only and respect reduced motion | UI Framework Specification §§3.3, 9.4 | 4, 10, 11 |
+| R15 | Tool activity is chronological and groups preparation, arguments, execution, outcome and recovery | UI Framework Specification §§4.1-4.3, 9.4 | 4-7 |
+| R16 | Raw, decoded, effective and delivered tool data remain distinguishable | UI Framework Specification §§3.1, 7.3 | 7, 13 |
+| R17 | Invalid/incomplete JSON remains inspectable and is never silently rewritten | UI Framework Specification §§3.3, 7.3 | 7, 8 |
+| R18 | Large results are bounded and lazily accessible | UI Framework Specification §§5.3, 10 | 5, 7, 10 |
+| R19 | Copy, undo, keep and keep-all reflect genuinely available host state | UI Framework Specification §§2.2, 9.4 | 11, 13 |
+| R20 | Pause, Continue and Stop are distinct and state persists across reload/switch | UI Framework Specification §§2.2, 4.2 | 4-5, 11 |
+| R21 | Managed invocation completion differs from underlying command completion | UI Framework Specification §§3.1, 4.2 | 4-7 |
+| R22 | Composer is resizable and independent of transcript scrolling | UI Framework Specification §§9.1-9.2 | 11, 12 |
+| R23 | Shared context and attachment semantics are authoritative and not owned by the renderer | UI Framework Specification §§2.1, 13 | 13 |
+| R24 | Context status is explicitly categorized as draft, retained, incorporated or stale/evicted | UI Framework Specification §§9.1, 13 | 13 |
+| R25 | Dashboard tree and inspector provide stable live/history switching and keyboard navigation | UI Framework Specification §§7.1-7.3, 9.2 | 12 |
+| R26 | Search uses existing conversation, index and evidence services rather than a competing store | UI Framework Specification §§2.1, 12-13 | 13 |
+| R27 | Host events and durable facts feed shared state, presentation projection, rendering and layout boundaries | UI Framework Specification §§1-2 | 4-7 |
+| R28 | Incremental/lazy loading avoids whole-conversation serialization per token | UI Framework Specification §§2.3, 5.2-5.3 | 4-7 |
+| R29 | Persisted facts are distinct from transient presentation state | UI Framework Specification §§4-5, 7.1 | 5, 7, 11-12 |
+| R30 | Lab replay is based on real past sessions or explicit replay records | UI Framework Specification §§11-12 | 8 |
+| R31 | Replay/synthetic/live boundaries prohibit accidental live side effects | UI Framework Specification §§0.2, 11 | 4-5, 8 |
+| R32 | Lab mode identity is visible, text-labelled and independent of theme | UI Framework Specification §§9.3, 11 | 8 |
+| R33 | Synthetic catalogue covers reasoning, tools, managed execution, resize, failures, compaction and stress | UI Framework Specification §§11, 13 | 8 |
+| R34 | Telemetry comes from authoritative inference/context subsystems and never invents measurements | UI Framework Specification §10 | 10, 13 |
+| R35 | Browser geometry is verified at intermediate frames, not only after settlement | UI Framework Specification §13 | 10-11 |
+| R36 | Keyboard access, focus, contrast, reduced motion and narrow/wide layouts are preserved | UI Framework Specification §§7.2, 13 | 7-12 |
+| R37 | Long sessions remain bounded in DOM count, memory, layout work and update frequency | UI Framework Specification §§5.2, 10 | 5, 7, 10-12 |
+| R38 | Existing interface, Classic and Dashboard may coexist indefinitely without an acceptance gate authorizing retirement | UI Framework Specification §§12-15 | 14-15 |
+| R39 | Public SDK/theme/widget compatibility is deferred unless a separate stage proves a direct need | UI Framework Specification §§14-15 | Deferred |
+| R40 | Deferred future work remains separate: context, Overseer, worktrees, notifications and ALICE | UI Framework Specification §§12.4, 14 | 13, 15 |
+| R41 | UI Lab opens immediately after baseline investigation and preserves the existing production interface | Completed Stage 1 and UI Framework Specification §12 | 1 |
+| R42 | Interface regions are resizable with maximize and restore controls | UI Framework Specification §§8.1-8.3, 9.1 | 9, 11-12 |
+| R43 | One authoritative draft is preserved across presentation and placement changes | UI Framework Specification §§9.1, 12 | 11 |
+| R44 | Native IDE editor drafting remains optional, not mandatory | UI Framework Specification §§14-15 | Deferred |
+| R45 | Initial Dashboard themes are Dark and Light only | UI Framework Specification §§9.2, 14 | 12 |
+| R46 | Themes separate semantic appearance from functionality, layout and execution semantics | UI Framework Specification §§9.2, 14 | 12 |
+| R47 | SiC and previous LCARS work inform later experiments but are not initial dependencies | UI Framework Specification §14 | Deferred |
+| R48 | Missing mandatory visual verification prevents visual acceptance | UI Framework Specification §13 | 10-12 |
+| R49 | Repository portability and assigned-worktree isolation apply to all implementation and validation | Plan Hard Rules | All stages |
+| R50 | Completed stages require authorization before commit/push; merges and cross-checkout synchronization are prohibited | Plan Hard Rules | All stages |
 
 ### 1.3.1 Stage-number reconciliation
 
@@ -278,7 +278,7 @@ Constraints and gaps:
 |---|---|---|---|
 | React | Existing UI framework | Retain for at least first production stage | Split and extract, but do not widen framework churn until evidence |
 | Tiptap | Composer | Retain/adapt | Keep native draft ownership and decouple from transcript |
-| Virtuoso | Transcript virtualizer | Evaluate, not automatically retain | Stage 4 benchmark against Classic geometry; replace only with measured defect and fallback |
+| Virtuoso | Transcript virtualizer | Evaluate, not automatically retain | Stage 10 resource/rendering evidence; replace only with measured defect and fallback |
 | VS Code toolkit | Native controls | Retain | Continue where Native; test custom Dashboard controls |
 | `buildChatRows` | Chronological row projection | Retain concept | Adapt stable identity model and separate presentation projection |
 | `useViewportAnchor` | Outer scroll authority | Replace/adapt | Make one explicit viewport controller; remove competing mechanisms |
@@ -398,7 +398,7 @@ Responsibilities:
 - `ToolTimeline`: lifecycle grouping and stage-specific payload access.
 - `ComposerRegion`: draft and send/continue/stop user intents; no context policy.
 - `HostModeBoundary`: live/history/replay/synthetic execution isolation.
-- `WidgetHost`: third-party or experimental widgets only after Stage 8 contracts are tested.
+- `WidgetHost`: third-party or experimental widgets only after Stage 7 runtime contracts and Stage 9 canvas placement are tested.
 
 ### 3.4 Projection model
 
@@ -422,7 +422,7 @@ Projection must not receive enough ambient UI context to guess authorization, va
 
 ### 3.5 Rendering approach
 
-Initial implementation should retain React provisionally and use Stage 4 to evaluate React Virtuoso against ordinary DOM or a purpose-built benchmark. This minimizes unrelated churn until real geometry evidence exists.
+Initial implementation should retain React provisionally and use Stage 10 to evaluate React Virtuoso against ordinary DOM or a purpose-built benchmark. This minimizes unrelated churn until real geometry evidence exists and after the pipeline/journal/widget foundations are available.
 
 The replacement is allowed to:
 
@@ -731,7 +731,9 @@ The maintainer-reviewed progression is:
 | 11 | Cross-interface adversarial, performance and integration acceptance | Production readiness without retirement | 8-10 |
 | 12 | Retirement consideration only; no implementation or removal | Maintainer decision/assignment | 11, separate authorization |
 
-Stages 1-12 may be committed and pushed only after review and authorization. Stages 8-10 pass independently and do not imply that the existing interface or either replacement is removed.
+Revised Stages 4-15 may be committed and pushed only after review and authorization.
+Stages 11-12 pass independently and do not imply that the existing interface or
+either framework composition is removed.
 
 ### Detailed workstream mapping
 
@@ -2141,18 +2143,18 @@ Readiness:
 
 | Risk / decision | Impact | Recommended resolution |
 |---|---|---|
-| Virtualization approach remains undecided | Geometry defects may persist or replacement add risk | Stage 0 benchmark React Virtuoso and ordinary DOM/purpose-built candidates against real fixtures |
-| Host webview coupling may impede Lab/multi-view work | Second view can interrupt or couple operations | Stages 1-2 isolate host observation and Lab mode adapters before live dispatch |
-| Context contract is on another branch | Interface could duplicate or infer context policy | Consume only read-only authoritative facts; make Stage 10 a contract gate |
+| Rendering/virtualization approach remains undecided | Geometry and memory defects may persist or replacement add risk | Stage 10 evaluates React, ordinary DOM and purpose-built candidates against real framework workloads |
+| Host webview coupling may impede Lab/multi-view work | Second view can interrupt or couple operations | Stage 4 isolates pipeline dispatch; Stage 8 reconstructs Agent Bench without duplicate subscriptions |
+| Context contract is on another branch | Interface could duplicate or infer context policy | Consume only read-only authoritative facts; make Stage 13 a contract gate |
 | Replay fidelity is incomplete | Replay could falsely claim exact timing/raw stages | Mark unavailable fields explicitly and separate reconstructed evidence |
-| Attachment capture differs among editor/terminal/explorer sources | Incorrect frozen identity or reinjection | Stage 7 host contract test; stage-by-stage source inventory |
+| Attachment capture differs among editor/terminal/explorer sources | Incorrect frozen identity or reinjection | Stage 13 host contract test; stage-by-stage source inventory |
 | `ChatCompletionMessage` mixes durable facts and presentation | State migration can misclassify UI data | Introduce explicit fact/presentation types; compatibility mapper only |
 | Existing protocol broadcasts whole data sets | Memory and update regressions | Snapshot/delta and lazy detail contracts before migration |
-| Scroll policy final thresholds unknown | Stage 8 could chase or lag | Measure baseline, define budgets from observed geometry and user acceptance |
+| Scroll policy final thresholds unknown | Classic could chase or lag | Measure baseline in Stage 10; define budgets in Stage 11 |
 | One live operation status vs. concurrent operations | Status may hide a relevant approval or execution | Research real overlap in Stage 0; prioritize terminal/approval states explicitly |
-| Draft recovery policy | Reload could lose or duplicate work | Stage 7 keeps one draft across presentations; native editor remains optional |
-| Dashboard layout and widget lifecycle | Complexity could block Classic | Keep Stage 8 Classic independent; Stage 9 starts simple stable Dashboard layout |
-| Custom themes/SiC format | Early format could become irreversible | Stage 9 uses only Dark/Light; defer SiC and SDK work |
+| Draft recovery policy | Reload could lose or duplicate work | Stage 11 keeps one draft across Classic presentations; native editor remains optional |
+| Dashboard layout and widget lifecycle | Complexity could block Classic | Keep Stage 11 Classic independent; Stage 12 starts simple stable Dashboard layout |
+| Custom themes/SiC format | Early format could become irreversible | Stage 12 uses only Dark/Light; defer SiC and SDK work |
 | 2 MB tool response budget | Browser and memory risk | Lazy detail plus bounded renderer; record measured baseline |
 | Visual verification availability | Automated geometry may not cover host integration | Report limitation and retain maintainer acceptance gate |
 
@@ -2177,7 +2179,7 @@ Readiness:
 
 ## 16. Outstanding questions for review
 
-1. Which virtualization approach is acceptable after Stage 4 evidence gates and real-browser geometry benchmarks?
+1. Which virtualization or ordinary-DOM approach is acceptable after Stage 10 evidence and real-browser geometry benchmarks?
 2. What exact trigger and advancement policy should be used for tiny and shallow viewports?
 3. Which scroll/follow presentation state, if any, should restore across reload?
 4. Which context-management contract types and revision semantics are available on `context-management`?
