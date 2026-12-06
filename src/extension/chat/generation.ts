@@ -236,6 +236,10 @@ export class ChatGeneration {
     let streamChunks = 0
     let streamedContentChars = 0
     let reasoningChars = 0
+    let reasoningPending = ""
+    let reasoningPendingRound = ""
+    let lastReasoningEmitAt = 0
+    let lastCompletionEmitAt = 0
     let finishReason: string | undefined
     const elapsed = this.logRequest(request.messages, provider)
     const started = Date.now()
@@ -257,6 +261,29 @@ export class ChatGeneration {
       // Stopped by the user; a failure ends the run too, but is not a stop.
       ...(this._cancelled ? { stopped: true } : {})
     })
+    const emitReasoning = (force = false) => {
+      if (!reasoningPending) return
+      const now = Date.now()
+      if (!force && now - lastReasoningEmitAt < 50) return
+      lastReasoningEmitAt = now
+      this._bridge.emit(EVENT_NAME.twinnyOnReasoning, {
+        round: reasoningPendingRound || `${reasoningRun}:0`,
+        text: reasoningPending,
+        operationId: trace.operationId
+      })
+      reasoningPending = ""
+    }
+    const emitCompletion = (force = false) => {
+      if (holding) return
+      const now = Date.now()
+      if (!force && now - lastCompletionEmitAt < 50) return
+      lastCompletionEmitAt = now
+      this._bridge.emit(EVENT_NAME.twinnyOnCompletion, {
+        content: text || " ",
+        role: ASSISTANT,
+        operationId: trace.operationId
+      })
+    }
 
     try {
       const chunks = inference.chat(request, {
@@ -315,10 +342,9 @@ export class ChatGeneration {
           if (chunk.reasoning) {
             interruptionMonitor?.recordContinuationReasoning(chunk.reasoning)
             if (!chunk.toolCalls?.length) progressTracker.fallbackActivity("reasoning")
-            this._bridge.emit(EVENT_NAME.twinnyOnReasoning, {
-              round: `${reasoningRun}:${chunk.reasoningStep ?? 0}`,
-              text: redactEvidence(chunk.reasoning)
-            })
+            reasoningPending += redactEvidence(chunk.reasoning)
+            reasoningPendingRound = `${reasoningRun}:${chunk.reasoningStep ?? 0}`
+            emitReasoning()
             const interruption = interruptionMonitor?.observeReasoning(chunk.reasoning)
             if (interruption?.kind === "dispatch") {
               interrupted = true
@@ -338,12 +364,7 @@ export class ChatGeneration {
             meta.promptTokens = chunk.usage.promptTokens
           }
           text += chunk.content
-          if (!holding) {
-            this._bridge.emit(EVENT_NAME.twinnyOnCompletion, {
-              content: text || " ",
-              role: ASSISTANT
-            })
-          }
+          emitCompletion()
         }
       } catch (error) {
         // Stopping is not a failure: what arrived is the reply.
@@ -351,6 +372,8 @@ export class ChatGeneration {
         emitProgress()
         if (!isCancelled(error)) throw error
       }
+      emitReasoning(true)
+      emitCompletion(true)
 
       if (interrupted && interruptionMonitor) {
         const config = extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG

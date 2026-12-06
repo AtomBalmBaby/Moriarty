@@ -1027,7 +1027,7 @@ test("the migration is additive on a scratch copy, and a second run changes noth
   const second = await migrateGitSchema(database, databasePath)
   assert.ok(second.ok === true, JSON.stringify(second))
   assert.equal((second as { from: number }).from, 22, "a run with nothing to add does not reset the database")
-  assert.ok(fs.existsSync(path.join(base, ".twinny")) && !path.resolve(databasePath).startsWith(path.resolve(process.cwd())), "only a scratch database was touched")
+  assert.ok(fs.existsSync(path.join(base, ".twinny")) && path.resolve(databasePath).startsWith(`${path.resolve(base)}${path.sep}`) && path.resolve(base).startsWith(path.resolve(os.tmpdir())), "only this test's scratch database under the system temp directory was touched")
   const kept = (database.prepare("SELECT COUNT(*) AS n FROM git_operations").get() as { n: number }).n
   assert.equal(kept, 0, "the tables are there and empty; nothing was carried over or rewritten")
   database.close()
