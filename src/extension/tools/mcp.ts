@@ -128,26 +128,30 @@ const typeOf = (schema: JsonSchema | undefined) => (Array.isArray(schema?.type) 
  */
 export const coerceArguments = (schema: JsonSchema | undefined, args: ToolArguments): Record<string, unknown> => {
   const properties = schema?.properties ?? {}
-  return Object.fromEntries(
-    Object.entries(args).map(([name, value]) => {
-      const type = typeOf(properties[name])
-      // A value that already has the shape the schema asks for is left alone.
-      if (typeof value !== "string") return [name, value]
+  const result = { ...args }
+  for (const [name, property] of Object.entries(properties)) {
+    if (!Object.prototype.hasOwnProperty.call(result, name)) continue
+    const value = result[name]
+    const type = typeOf(property)
+    if (typeof value === "string") {
       if (type === "number" || type === "integer") {
-        const number = Number(value)
-        return [name, Number.isFinite(number) && value.trim() !== "" ? number : value]
-      }
-      if (type === "boolean") return [name, value === "true" ? true : value === "false" ? false : value]
-      if (type === "object" || type === "array" || type === "null") {
+        const text = value.trim()
+        const number = text === "" ? NaN : Number(text)
+        if (Number.isFinite(number) && (type === "number" || Number.isSafeInteger(number))) result[name] = number
+      } else if (type === "boolean") {
+        if (value.trim().toLowerCase() === "true") result[name] = true
+        else if (value.trim().toLowerCase() === "false") result[name] = false
+      } else if (type === "array" || type === "object") {
         try {
-          return [name, JSON.parse(value)]
+          const parsed = JSON.parse(value)
+          if (type === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)) result[name] = parsed
         } catch {
-          return [name, value]
+          // Invalid text is deliberately left unchanged for schema-aware callers to diagnose.
         }
       }
-      return [name, value]
-    })
-  )
+    }
+  }
+  return result
 }
 
 export interface McpToolSpec extends ToolSpec {
@@ -165,6 +169,7 @@ export const mcpToolSpecs = (server: string, tools: McpTool[], taken: Set<string
     const parameters: ToolParameter[] = Object.entries(schema.properties ?? {}).map(([parameter, property]) => ({
       name: parameter,
       description: clipDescription(property?.description) || parameter,
+      schema: property as unknown as Record<string, unknown>,
       ...(required.has(parameter) ? {} : { optional: true }),
       type: typeOf(property) === "integer" || typeOf(property) === "number"
         ? "integer"

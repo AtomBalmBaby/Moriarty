@@ -152,6 +152,14 @@
   color: var(--vscode-errorForeground);
 }
 
+.error .glyph {
+  color: var(--vscode-errorForeground);
+}
+
+.warning .glyph {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
 .stopped .glyph {
   color: var(--tw-fg-faint);
 }
@@ -428,17 +436,20 @@
   display: inline-flex;
   flex: 1 1 96px;
   align-items: center;
-  gap: 4px;
-  padding: 2px 10px;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 12px;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: 4px;
   font-family: var(--tw-font);
   font-size: var(--tw-fs-xs);
+  font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
   min-width: 0;
   justify-content: center;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .run {
@@ -448,22 +459,37 @@
 
 .run:hover {
   background: var(--tw-primary-hover);
+  border-color: var(--tw-primary-hover);
 }
 
 .skip {
-  background: transparent;
+  background: var(--vscode-button-secondaryBackground, var(--tw-surface));
   border-color: var(--tw-rule);
-  color: var(--tw-fg-dim);
+  color: var(--vscode-button-secondaryForeground, var(--tw-fg));
 }
 
 .skip:hover {
+  background: var(--tw-surface);
+  border-color: var(--tw-fg-faint);
   color: var(--tw-fg);
+}
+
+.run:active,
+.skip:active {
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
 .run:focus-visible,
 .skip:focus-visible {
-  outline: 1px solid var(--tw-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--vscode-focusBorder, var(--tw-accent));
+  outline-offset: 2px;
+}
+
+.run:disabled,
+.skip:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
 }
 
 .run :global(.codicon) {

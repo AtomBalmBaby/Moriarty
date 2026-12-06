@@ -1,4 +1,4 @@
-import { Disposable, Webview } from "vscode"
+import { Disposable, Webview, workspace } from "vscode"
 
 import { messageOf } from "../../common/errors"
 import { logger } from "../../common/logger"
@@ -10,6 +10,8 @@ import {
   ServerEventName,
   ServerPayloadOf
 } from "../../common/messaging/protocol"
+import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
+import { liveObservationHub } from "../live-observation-hub"
 
 export type Handler<K extends ClientEventName> = (
   payload: PayloadOf<K>
@@ -41,12 +43,20 @@ type ErasedHandler = (payload: never) => unknown
 export class ExtensionBridge implements Disposable {
   private readonly _handlers = new Map<string, ErasedHandler>()
   private readonly _subscription: Disposable
+  private readonly _payloadDiagnostics = new WebviewPayloadDiagnostics()
+  private readonly _payloadTimer: ReturnType<typeof setInterval>
   private _disposed = false
 
   constructor(private readonly _webview: Webview) {
     this._subscription = _webview.onDidReceiveMessage((message: unknown) => {
       void this._dispatch(message)
     })
+    const interval = workspace
+      .getConfiguration("twinny")
+      .get<number>("debug.memoryPayloadIntervalMs", 30_000)
+    this._payloadTimer = setInterval(() => this.reportPayloadDiagnostics(), Math.max(1_000, interval))
+    const payloadTimer = this._payloadTimer as ReturnType<typeof setInterval> & { unref?: () => void }
+    payloadTimer.unref?.()
   }
 
   /**
@@ -78,11 +88,76 @@ export class ExtensionBridge implements Disposable {
     data?: ServerPayloadOf<K>
   ): void {
     if (this._disposed) return
+    liveObservationHub.publish(type, data)
+    this.deliver(type, data)
+  }
+
+  /** Deliver an observed server event without publishing it back into the Lab journal. */
+  public emitObserved<K extends ServerEventName>(
+    type: K,
+    data?: ServerPayloadOf<K>
+  ): void {
+    if (this._disposed) return
+    this.deliver(type, data)
+  }
+
+  private deliver<K extends ServerEventName>(
+    type: K,
+    data?: ServerPayloadOf<K>
+  ): void {
+    const configuration = workspace.getConfiguration("twinny")
+    const webviewDebugEnabled = configuration.get<boolean>("debug.webview", false)
+    const aggregateEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloads", false)
+    const traceEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloadTrace", false)
+    if (aggregateEnabled) {
+      const bytes = this._payloadDiagnostics.record(type, data)
+      if (traceEnabled) {
+        logger.trace(`[Memory] webview.payload type=${type} bytes=${bytes}`)
+      }
+      if (bytes >= 64 * 1024) {
+        logger.debug(`[Memory] webview.payload.large type=${type} bytes=${bytes}`)
+      }
+    } else if (traceEnabled) {
+      try {
+        const bytes = Buffer.byteLength(JSON.stringify({ type, data }), "utf8")
+        logger.trace(`[Memory] webview.payload type=${type} bytes=${bytes}`)
+        if (bytes >= 64 * 1024) {
+          logger.debug(`[Memory] webview.payload.large type=${type} bytes=${bytes}`)
+        }
+      } catch {
+        // Diagnostics must never affect delivery.
+      }
+    }
     void this._webview.postMessage({ type, data } satisfies Envelope)
+  }
+
+  private reportPayloadDiagnostics(): void {
+    if (this._disposed) return
+    const configuration = workspace.getConfiguration("twinny")
+    if (!configuration.get<boolean>("debug.webview", false)) return
+    if (!configuration.get<boolean>("debug.memoryPayloads", false)) return
+    const snapshot = this._payloadDiagnostics.snapshot()
+    if (!Object.keys(snapshot).length) return
+    logger.debug(
+      `[Memory] webview.payload.stats types=${JSON.stringify(
+        Object.fromEntries(
+          Object.entries(snapshot).map(([type, stats]) => [
+            type,
+            {
+              count: stats.count,
+              bytes: stats.bytes,
+              maxBytes: stats.maxBytes
+            }
+          ])
+        )
+      )}`
+    )
+    this._payloadDiagnostics.reset()
   }
 
   public dispose(): void {
     this._disposed = true
+    clearInterval(this._payloadTimer)
     this._handlers.clear()
     this._subscription.dispose()
   }
@@ -97,7 +172,7 @@ export class ExtensionBridge implements Disposable {
 
     try {
       const result = await handler(message.data as never)
-      if (result === undefined) return
+      if (result === undefined && !id) return
       // A correlated reply goes only to its caller; anything else is a
       // broadcast on the same channel.
       void this._webview.postMessage(

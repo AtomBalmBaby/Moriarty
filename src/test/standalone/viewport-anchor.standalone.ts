@@ -1,255 +1,163 @@
-import React, { act } from "react"
-import { createRoot } from "react-dom/client"
-import { JSDOM } from "jsdom"
 import assert from "node:assert/strict"
-import fs from "node:fs"
-import path from "node:path"
 import { test } from "node:test"
 
-import { useViewportAnchor } from "../../webview/hooks/useViewportAnchor"
+import { reasoningScrollTarget } from "../../webview/reasoning-scroll"
 import {
-  advanceToLive,
   anchorResponse,
-  anchorSpacer,
-  collapsedToolHeightSinceClear,
-  followAfterScroll,
+  anchorRowTarget,
+  BOTTOM_GUARD,
+  conversationScrollTarget,
   followingViewport,
   followLatest,
-  liveCanvasAdvanceAllowed,
+  GROWTH_ROOM,
+  isAtTail,
+  lockLatest,
+  lockedViewport,
+  lockedScrollTarget,
   scrollAway,
-  scrollBehavior,
-  shouldFollow,
-  viewportIsAtBottom
+  TAIL_THRESHOLD,
+  unlockLatest
 } from "../../webview/viewport-anchor"
 
-test("a new response anchors once while following", () => {
+test("a new response is anchored once, and only while the view follows it", () => {
   const first = anchorResponse(followingViewport, "op-1")
   assert.deepEqual(first, { following: true, anchoredKey: "op-1" })
-  assert.equal(anchorResponse(first, "op-1"), first, "a repeated key changes nothing")
+  assert.equal(anchorResponse(first, "op-1"), first, "the same operation does not anchor again")
   assert.deepEqual(anchorResponse(first, "op-2"), { following: true, anchoredKey: "op-2" })
+  const reading = scrollAway(followingViewport)
+  assert.equal(anchorResponse(reading, "op-2"), reading, "a view that is reading history anchors nothing")
 })
 
-test("a scrolled-away viewport does not anchor a new response", () => {
-  const away = scrollAway(followingViewport)
-  assert.equal(anchorResponse(away, "op-1"), away)
-})
+test("following is the reader's state: a manual scroll suspends it, coming back resumes it", () => {
+  const anchored = anchorResponse(followingViewport, "op-1")
+  const away = scrollAway(anchored)
+  assert.equal(away.following, false)
+  assert.equal(away.anchoredKey, "op-1", "which response was read is not forgotten by scrolling away")
+  assert.equal(scrollAway(away), away, "reading further back changes nothing")
 
-test("manual scroll suspends following and only a return to the end resumes it", () => {
-  const away = scrollAway({ following: true, anchoredKey: "op-1" })
-  assert.deepEqual(away, { following: false, anchoredKey: "op-1" })
-  assert.equal(scrollAway(away), away, "a repeated scroll-away is idempotent")
-  assert.deepEqual(followLatest(away), { following: true, anchoredKey: "op-1" })
+  const back = followLatest(away)
+  assert.equal(back.following, true)
+  assert.deepEqual(back, anchored, "coming back to the tail restores the same state")
   assert.equal(followLatest(followingViewport), followingViewport)
 })
 
-test("anchor spacer fills the space below a short response and vanishes once it overflows", () => {
-  assert.equal(anchorSpacer(600, 150), 450)
-  assert.equal(anchorSpacer(600, 600), 0)
-  assert.equal(anchorSpacer(600, 900), 0)
-  assert.equal(anchorSpacer(600.7, 150), 450)
+test("the reader at the tail is measured from the position, not from a flag", () => {
+  assert.equal(isAtTail(980, 1000), true)
+  assert.equal(isAtTail(900, 1000), false)
+  assert.equal(isAtTail(0, 0), true, "nothing to scroll means the reader is at the tail")
+  assert.equal(TAIL_THRESHOLD > BOTTOM_GUARD, true, "the tail is measured more widely than a single adjustment")
 })
 
-test("following chases only overflowing growth", () => {
-  const following = { following: true }
-  assert.equal(shouldFollow(following, 400, 700, 600), true)
-  assert.equal(shouldFollow(following, 400, 500, 600), false, "under the viewport: the anchor holds")
-  assert.equal(shouldFollow(following, 700, 650, 600), false, "shrinking content never moves the view")
-  assert.equal(shouldFollow(following, 700, 700, 600), false, "unchanged content never moves the view")
-  assert.equal(shouldFollow({ following: false }, 400, 700, 600), false, "a scrolled-away viewport is not followed")
-})
-
-test("the live viewport advances only after measured content fills the viewport", () => {
-  assert.equal(collapsedToolHeightSinceClear(600, [220, 220, 220], 0), true)
-  assert.equal(collapsedToolHeightSinceClear(600, [180, 180], 0), false)
-  assert.equal(collapsedToolHeightSinceClear(600, [220, 220, 220], 660), false)
-  assert.equal(liveCanvasAdvanceAllowed("thinking", false), false)
-  assert.equal(liveCanvasAdvanceAllowed("response-generation", true), false)
-  assert.equal(liveCanvasAdvanceAllowed("processing", false), true)
-
-  const following = { following: true, anchoredKey: "op-1" }
-  assert.deepEqual(advanceToLive(following), {
-    following: true,
-    anchoredKey: "op-1",
-    advanced: true
-  })
-  assert.equal(advanceToLive({ following: false, anchoredKey: "op-1" }).advanced, undefined)
-})
-
-test("bottom detection and manual scroll restore independent following state", () => {
-  assert.equal(viewportIsAtBottom(980, 1600, 600), true)
-  assert.equal(viewportIsAtBottom(900, 1600, 600), false)
-  assert.deepEqual(
-    followAfterScroll({ following: false, anchoredKey: "op-1" }, true),
-    { following: true, anchoredKey: "op-1" }
-  )
-  assert.deepEqual(
-    followAfterScroll({ following: true, anchoredKey: "op-1" }, false),
-    { following: false, anchoredKey: "op-1" }
-  )
-})
-
-test("scroll behavior respects reduced motion", () => {
-  assert.equal(scrollBehavior(true), "auto")
-  assert.equal(scrollBehavior(false), "smooth")
-})
-
-test("chat and viewport hook use measured live-following instead of stale one-shot scrolling", () => {
-  const source = (file: string) =>
-    fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
-  const chat = source("src/webview/chat.tsx")
-  const hook = source("src/webview/hooks/useViewportAnchor.ts")
-  const css = source("src/webview/styles/chat.module.css")
-  const base = source("src/extension/webview/base.ts")
-  const sidebar = source("src/extension/webview/sidebar.ts")
-  const conversationHistory = source("src/webview/hooks/useConversationHistory.ts")
-
-  assert.match(chat, /initialTopMostItemIndex=\{Math\.max\(0, rows\.length - 1\)\}/)
-  assert.match(chat, /chatOptionsEmpty/)
-  assert.match(hook, /if \(!programmaticRef\.current\)/)
-  assert.match(hook, /align: "end"/)
-  assert.match(hook, /data-live-operation-id/)
-  assert.match(hook, /behavior: "auto"/)
-  assert.match(hook, /top: Infinity/)
-  assert.match(hook, /liveRect\.bottom/)
-  assert.match(hook, /lastScrollKeyRef/)
-  assert.match(css, /\.chatOptionsEmpty/)
-  assert.match(base, /if \(this\.webView === webView\) return/)
-  assert.match(sidebar, /if \(this\.webView === webView\) return/)
-  assert.match(conversationHistory, /setConversation\(active\)/)
-  assert.doesNotMatch(hook, /scrollBehavior\(prefersReducedMotion\(\)\)/)
-})
-
-test("the live viewport hook resumes at bottom and a jump reveals the status row", async () => {
-  const dom = new JSDOM("<!doctype html><html><body><div id=\"root\"></div></body></html>", {
-    pretendToBeVisual: true
-  })
-  const { window } = dom
-  class InertResizeObserver {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
+test("with room below the live status, the view holds and content grows downward", () => {
+  const inside = {
+    viewportTop: 0,
+    viewportBottom: 600,
+    subjectTop: 300,
+    subjectBottom: 330,
+    scrollPosition: 200,
+    maxScrollPosition: 900
   }
-  const previous = {
-    window: globalThis.window,
-    document: globalThis.document,
-    HTMLElement: globalThis.HTMLElement,
-    ResizeObserver: globalThis.ResizeObserver,
-    requestAnimationFrame: globalThis.requestAnimationFrame,
-    cancelAnimationFrame: globalThis.cancelAnimationFrame,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
+  assert.equal(conversationScrollTarget(inside), 200, "content inside the viewport does not move the view")
+
+  // Just approaching the bottom edge is not yet an occlusion.
+  const approaching = { ...inside, subjectTop: 560, subjectBottom: 578 }
+  assert.equal(conversationScrollTarget(approaching), 200, "the view does not chase every arriving token")
+})
+
+test("when the live status would leave the viewport, the view advances by the overflow plus room", () => {
+  const geometry = {
+    viewportTop: 0,
+    viewportBottom: 600,
+    subjectTop: 590,
+    subjectBottom: 640,
+    scrollPosition: 500,
+    maxScrollPosition: 1200
   }
-  Object.assign(globalThis, {
-    window,
-    document: window.document,
-    HTMLElement: window.HTMLElement,
-    ResizeObserver: InertResizeObserver,
-    requestAnimationFrame: (callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0),
-    cancelAnimationFrame: (id: number) => window.clearTimeout(id),
-    IS_REACT_ACT_ENVIRONMENT: true
-  })
+  const target = conversationScrollTarget(geometry)
+  assert.equal(target, geometry.scrollPosition + (geometry.subjectBottom - geometry.viewportBottom) + BOTTOM_GUARD + GROWTH_ROOM)
+  assert.ok(target > geometry.scrollPosition, "the advance is downward")
 
-  try {
-    let exposed: {
-      following: boolean
-      scrolledAway: () => void
-      jumpToLatest: () => void
-      scrollerRef: (element: HTMLElement | Window | null) => void
-      components: { Footer?: React.ComponentType<{ context?: unknown }> }
-    } | undefined
-    const virtuosoRef = {
-      current: {
-        scrollTo: (options: { top: number }) =>
-          (() => {
-            const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
-            if (scroller) scroller.scrollTop = options.top === Infinity
-              ? scroller.scrollHeight - scroller.clientHeight
-              : options.top
-          })(),
-        scrollToIndex: () => {
-          const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")
-          if (scroller) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight
-        }
-      }
-    }
-    const Harness = () =>
-      React.createElement(() => {
-        const viewport = useViewportAnchor<unknown>(virtuosoRef as never)
-        exposed = viewport
-        return React.createElement(
-          "div",
-          { ref: (element: HTMLElement | null) => viewport.scrollerRef(element), "data-testid": "virtuoso-scroller" },
-          React.createElement("div", { "data-index": "0" }, "Historical"),
-          React.createElement("div", { "data-index": "1" },
-            React.createElement("div", { "data-live-operation-id": "operation-1", "data-live-operation-kind": "thinking" }, "Thinking")
-          ),
-          React.createElement(viewport.components.Footer!)
-        )
-      })
+  // Room only exists where content can still be scrolled into view.
+  const atTheEnd = { ...geometry, maxScrollPosition: 505 }
+  assert.equal(conversationScrollTarget(atTheEnd), 505, "the advance cannot go past what is there to show")
 
-    const root = createRoot(window.document.getElementById("root")!)
-    await act(async () => {
-      root.render(React.createElement(Harness))
-    })
-    const scroller = window.document.querySelector<HTMLElement>("[data-testid=\"virtuoso-scroller\"]")!
-    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 })
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1000 })
-    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 0 })
-    scroller.getBoundingClientRect = () => ({
-      top: 0,
-      bottom: 600,
-      left: 0,
-      right: 800,
-      width: 800,
-      height: 600,
-      x: 0,
-      y: 0,
-      toJSON: () => ({})
-    })
-    const liveStatus = scroller.querySelector<HTMLElement>("[data-live-operation-id]")!
-    liveStatus.getBoundingClientRect = () => ({
-      top: 500,
-      bottom: 520,
-      left: 0,
-      right: 800,
-      width: 800,
-      height: 20,
-      x: 0,
-      y: 500,
-      toJSON: () => ({})
-    })
+  // A following view that cannot measure its subject reaches the end of what exists;
+  // a view that is not following makes no decision at all, which the hook holds.
+  const unmeasured = { ...geometry, subjectTop: undefined, subjectBottom: undefined }
+  assert.equal(conversationScrollTarget(unmeasured), 1200, "a following view reaches the end it cannot measure")
+  assert.equal(conversationScrollTarget({ ...unmeasured, maxScrollPosition: 480 }), 500,
+    "there is nothing to reach when there is nothing past the view")
+})
 
-    await act(async () => {
-      const wheel = new window.Event("wheel") as WheelEvent
-      Object.defineProperty(wheel, "deltaY", { value: -10 })
-      scroller.dispatchEvent(wheel)
-    })
-    assert.equal(exposed?.following, false)
-
-    await act(async () => {
-      scroller.scrollTop = 400
-      scroller.dispatchEvent(new window.Event("scroll"))
-    })
-    assert.equal(exposed?.following, true)
-
-    await act(async () => {
-      exposed?.scrolledAway()
-      exposed?.jumpToLatest()
-      await new Promise((resolve) => window.setTimeout(resolve, 20))
-    })
-    assert.equal(exposed?.following, true)
-    assert.equal(scroller.scrollTop, 400)
-
-    await act(async () => root.unmount())
-  } finally {
-    dom.window.close()
-    Object.assign(globalThis, {
-      window: previous.window,
-      document: previous.document,
-      HTMLElement: previous.HTMLElement,
-      ResizeObserver: previous.ResizeObserver,
-      requestAnimationFrame: previous.requestAnimationFrame,
-      cancelAnimationFrame: previous.cancelAnimationFrame,
-      IS_REACT_ACT_ENVIRONMENT: previous.IS_REACT_ACT_ENVIRONMENT
-    })
+test("a single decision never reverses the direction it was made in", () => {
+  const geometry = {
+    viewportTop: 100,
+    viewportBottom: 700,
+    subjectTop: 640,
+    subjectBottom: 680,
+    scrollPosition: 400,
+    maxScrollPosition: 1500
   }
+  const target = conversationScrollTarget(geometry)
+  assert.ok(target >= geometry.scrollPosition, "the view is not pulled back up for a token")
+})
+
+test("anchoring a response puts its top edge at the top edge, once", () => {
+  const geometry = {
+    viewportTop: 100,
+    viewportBottom: 700,
+    subjectTop: 260,
+    subjectBottom: 320,
+    scrollPosition: 260,
+    maxScrollPosition: 1500
+  }
+  assert.equal(anchorRowTarget(geometry, 400), geometry.scrollPosition + 300)
+  assert.equal(anchorRowTarget(geometry, 100), geometry.scrollPosition, "a row already at the top is left where it is")
+  assert.equal(anchorRowTarget({ ...geometry, maxScrollPosition: 300 }, 400), 300, "anchoring does not read past what is there")
+})
+
+test("the panel follows only measured growth, and stays still below its height", () => {
+  // Below the panel height there is nothing to follow: growth is room, not overflow.
+  const growing = reasoningScrollTarget(0, 220, 200, 300, true)
+  assert.equal(growing, 0, "content inside a panel that has not filled does not move inside it")
+
+  // At its height, only the overflow is followed, by the amount it overflowed.
+  const full = reasoningScrollTarget(120, 460, 440, 300, true)
+  assert.equal(full, 140, "the newest line shows without dragging the lines above it")
+
+  assert.equal(reasoningScrollTarget(140, 460, 460, 300, true), 140, "an unchanged panel does not move")
+  assert.equal(reasoningScrollTarget(140, 420, 460, 300, true), 140, "a shrinking panel does not jump downward")
+  assert.equal(reasoningScrollTarget(60, 500, 460, 300, false), 60, "a reader inside the panel keeps their place")
+})
+
+test("a reader's scroll inside the panel is read as theirs, not as the panel's", () => {
+  const element = { scrollTop: 120, scrollHeight: 460, clientHeight: 300 }
+  const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= 2
+  assert.equal(atEnd, false, "reading inside the panel suspends its own following")
+
+  const backToEnd = { ...element, scrollTop: 158 }
+  assert.equal(backToEnd.scrollHeight - backToEnd.scrollTop - backToEnd.clientHeight <= 2, true)
+})
+
+test("temporary bottom locking has one locked state that manual and button scrolling can leave", () => {
+  assert.deepEqual(lockLatest(followingViewport), lockedViewport)
+  assert.equal(lockedScrollTarget({
+    viewportTop: 100,
+    viewportBottom: 600,
+    scrollPosition: 220,
+    maxScrollPosition: 900
+  }), 900, "a locked transcript jumps directly to its bottom")
+  assert.equal(unlockLatest(lockedViewport).locked, undefined)
+  assert.equal(unlockLatest(lockedViewport).following, true)
+
+  const manual = scrollAway(lockedViewport)
+  assert.deepEqual(manual, { following: false })
+  assert.equal(manual.locked, undefined)
+})
+
+test("locking preserves response anchoring while manual unlock removes the lock", () => {
+  const anchored = anchorResponse(lockedViewport, "op-1")
+  assert.deepEqual(anchored, { following: true, locked: true, anchoredKey: "op-1" })
+  assert.equal(anchorResponse(anchored, "op-1"), anchored)
+  assert.deepEqual(scrollAway(anchored), { following: false, anchoredKey: "op-1" })
 })

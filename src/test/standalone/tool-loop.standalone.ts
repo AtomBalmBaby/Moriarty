@@ -473,7 +473,7 @@ for (const window of [65_536, 131_072]) {
     assert.ok(finalOutputs.at(-1)?.includes("const value59") && finalOutputs.at(-1)?.includes("content_hash: xxh64:"), "the fresh read is whole and carries its fingerprint")
     assert.ok(finalOutputs.some((output) => output.includes("value5")), "the search output survives")
     assert.strictEqual(finalOutputs.join("\n").split("const value0 = ").length - 1, 2, "each file's first line is kept once per result, not duplicated")
-    assert.ok(String(requests[4].messages.at(-1)?.content).includes("Now note the next change."), "the new instruction is in the continued request")
+    assert.ok(requests[4].messages.some((message) => String(message.content).includes("Now note the next change.")), "the new instruction is in the continued request")
   })
 }
 

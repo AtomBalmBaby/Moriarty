@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 
 import { logger, redact } from "../../common/logger"
+import { sourceLineCount } from "../../common/source-lines"
 import type { CriterionFailureReason, ReplyChangesView, SourceIdentity, TodoAssessmentScore, TodoAssessmentScoreValue, TodoCriterionReconciliation, TodoEvaluation, TodoEvaluationCriterion, TodoObservation, TypedCriterion, WorkspaceMutationOperation } from "../../common/types"
 
 import { codeIdentifiers, commandDigest, type ObservedVersion, samePath } from "./evidence"
@@ -647,8 +648,7 @@ const authenticateSource = async (
   if (sourceHash === undefined) return { status: "changed", observationIds: reads.map(({ record }) => record.observationId) }
   const analysis = analyzeSource(path, text)
   if (analysis.status === "unanalysed") return { status: "unanalysed", reason: analysis.reason, reads: matchedReads.map(({ record }) => record) }
-  const lines = text.split("\n")
-  const lineCount = lines[lines.length - 1] === "" ? lines.length - 1 : lines.length
+  const lineCount = sourceLineCount(text)
   return { status: "authenticated", analysis, reads: matchedReads.map(({ record }) => record), facts: matchedFacts, sourceHash, lineCount, staleObservationIds }
 }
 

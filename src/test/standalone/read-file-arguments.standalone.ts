@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import { compactToolEvidence, preserveEvidence } from "../../extension/todos/evidence"
 import { contentHash } from "../../extension/tools/line-edit"
+import { toolDefinition } from "../../extension/tools/protocol"
 import { readFileSettings, ToolExtras, workspaceTools } from "../../extension/tools/workspace"
 
 const TEXT = "const a = 1\nconst b = 2\nconst c = 3\n"
@@ -21,6 +22,20 @@ const read = (tools: ReturnType<typeof fixture>, args: Record<string, string>) =
 
 const isFailure = (result: { failed?: boolean }) => assert.equal(result.failed, true)
 
+test("read_file's original native schema keeps every optional argument out of required", () => {
+  const tool = fixture().tools.find((entry) => entry.name === "read_file")!
+  const definition = toolDefinition(tool)
+  const schema = definition.parameters as {
+    required: string[]
+    properties: Record<string, { type: string | string[]; minimum?: number }>
+  }
+  assert.deepEqual(schema.required, [])
+  assert.equal(schema.properties.path.type, "string")
+  assert.equal(schema.properties.full_file.type, "boolean")
+  assert.equal(schema.properties.start_line.type, "integer")
+  assert.equal(schema.properties.start_char.type, "integer")
+})
+
 test("a range read returns the requested lines with their numbers", async () => {
   const result = await read(fixture(), { start_line: "1", end_line: "2" })
   assert.notEqual(result.failed, true)
@@ -29,6 +44,35 @@ test("a range read returns the requested lines with their numbers", async () => 
   assert.equal(result.integrity?.status, "complete")
   assert.deepEqual(result.integrity?.selected, { startLine: 1, endLine: 2, totalLines: 3 })
   assert.deepEqual(result.integrity?.delivered, { startLine: 1, endLine: 2, totalLines: 3 })
+})
+
+test("read_file rejects zero offsets, and character offsets cannot accompany multi-line or whole-file reads", async () => {
+  const tools = fixture()
+  const zeroStart = await tools.run({ name: "read_file", args: { path: "three.ts", start_char: 0 } })
+  isFailure(zeroStart)
+  assert.match(zeroStart.output, /start_char and end_char must be positive/)
+
+  const zeroLine = await tools.run({ name: "read_file", args: { path: "three.ts", start_line: 0 } })
+  isFailure(zeroLine)
+  assert.match(zeroLine.output, /start_line must be a line number from 1/)
+
+  const multiLine = await tools.run({
+    name: "read_file",
+    args: { path: "three.ts", start_line: 1, end_line: 2, start_char: 1, end_char: 4 }
+  })
+  isFailure(multiLine)
+  assert.match(multiLine.output, /only valid for exactly one source line/)
+
+  const wholeFile = await tools.run({
+    name: "read_file",
+    args: { path: "three.ts", start_char: 1, end_char: 4 }
+  })
+  isFailure(wholeFile)
+  assert.match(wholeFile.output, /only valid for exactly one source line/)
+
+  const omitted = await tools.run({ name: "read_file", args: { path: "three.ts" } })
+  assert.notEqual(omitted.failed, true)
+  assert.match(omitted.output, /^three\.ts \(lines 1–3 of 3\)/)
 })
 
 test("a single-line read is start_line and end_line set to the same number", async () => {

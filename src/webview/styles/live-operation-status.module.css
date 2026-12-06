@@ -1,3 +1,9 @@
+.statusWrap {
+  width: 100%;
+  min-width: 0;
+  transform: translateY(-8px);
+}
+
 .status {
   display: flex;
   align-items: center;
@@ -18,6 +24,48 @@
   width: 16px;
   height: 18px;
   color: var(--tw-fg-faint);
+}
+
+.prefillIcon {
+  animation: prefill-icon-cycle 1.2s ease-in-out infinite;
+}
+
+.thinkingIcon {
+  animation: thinking-pulse 1.4s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.brainFallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 18px;
+  font-size: 12px;
+  line-height: 1;
+  transform-origin: center;
+}
+
+@keyframes prefill-icon-cycle {
+  0%, 100% {
+    opacity: 0.65;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes thinking-pulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
 }
 
 .text,
@@ -68,8 +116,38 @@
   text-overflow: ellipsis;
 }
 
+.detailsToggle {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--tw-fg-faint);
+  cursor: pointer;
+}
+
+.details {
+  max-height: 160px;
+  margin: 6px 0 0 24px;
+  overflow: auto;
+  border: 1px solid var(--vscode-editorWidget-border, var(--tw-rule));
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--vscode-editorWidget-background, var(--tw-surface));
+  color: var(--vscode-editor-foreground, var(--tw-fg));
+  font-family: var(--tw-mono);
+  font-size: var(--tw-fs-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .progressFill {
     transition: none;
+  }
+  .prefillIcon,
+  .thinkingIcon {
+    animation: none;
   }
 }

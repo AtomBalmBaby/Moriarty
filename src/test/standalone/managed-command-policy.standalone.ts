@@ -87,7 +87,7 @@ test("shell programming is allowed, and its wasteful parts are reported as guida
   assert.ok(exitCodeOnly.patterns.some((pattern) => pattern.id === "printed_exit_code"))
 })
 
-test("unmanaged background work is refused at enforce with the managed replacement named", async () => {
+test("trailing background work stays guidance while nohup/disown remain unmanaged", async () => {
   const decision = await policyFor("enforce").evaluate(request("npm test &"))
   assert.equal(decision.disposition, "soft_refuse")
   assert.equal(decision.executed, false)
@@ -127,4 +127,13 @@ test("a repeated call is answered from retained evidence rather than by running 
   const decision = await new CommandPolicy(ports).evaluate(request("npm test"))
   assert.equal(decision.disposition, "allow")
   assert.ok(decision.advisories.some((advisory) => advisory.includes("exec-1")))
+})
+
+test("compound, redirection and substitution commands execute as supplied", async () => {
+  const policy = policyFor("enforce")
+  assert.equal((await policy.evaluate(request("npm test 2>&1"))).disposition, "allow")
+  assert.equal((await policy.evaluate(request("cd /workspace/project && npm test"))).disposition, "allow")
+  assert.equal((await policy.evaluate(request("npm test >/tmp/moriarty-test.log"))).disposition, "allow")
+  assert.equal((await policy.evaluate(request("printf \"%s\n\" \"a b\" && echo done"))).disposition, "allow")
+  assert.equal((await policy.evaluate(request("npm test $(cat args.txt)"))).disposition, "allow")
 })

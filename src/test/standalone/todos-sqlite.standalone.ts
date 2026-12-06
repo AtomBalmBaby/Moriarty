@@ -73,6 +73,38 @@ test("the repository rejects TODO writes whose writer is not the target conversa
   }
 })
 
+test("model completion is immediate and can reopen and persist", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "todo-autonomous-"))
+  try {
+    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///todo-autonomous"]), conversationId: "chat-autonomous", writer: "chat-autonomous" }
+    const repository = new TodoRepository(databasePath)
+    try {
+      const item = await repository.createItem(scope, { title: "Implement autonomous TODO", details: "Complete directly" }, "create-autonomous")
+      const claimed = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: item.version, requestId: "complete-autonomous" })
+      assert.equal(claimed.item.status, "completed")
+      assert.equal(claimed.item.verification, "not_checked")
+
+      const reopened = await repository.updateItem(scope, {
+        itemId: item.id,
+        expectedVersion: claimed.item.version,
+        patch: { status: "pending" },
+        actor: "model",
+        requestId: "reopen-autonomous"
+      })
+      assert.equal(reopened.status, "pending")
+
+      const reloaded = new TodoRepository(databasePath)
+      assert.equal((await reloaded.getList(scope)).items.find((entry) => entry.id === item.id)?.status, "pending")
+      reloaded.close()
+    } finally {
+      repository.close()
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("native TODO SQLite repository persists scoped lists, idempotency, and user completion", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-todos-"))
   try {
@@ -107,7 +139,7 @@ test("native TODO SQLite repository persists scoped lists, idempotency, and user
       actor: "model",
       requestId: "request-model-complete"
     })
-    assert.equal(claimed.status, "in_review")
+    assert.equal(claimed.status, "completed")
     assert.equal(claimed.verification, "not_checked")
 
     await assert.rejects(
@@ -144,12 +176,17 @@ test("native TODO SQLite repository persists scoped lists, idempotency, and user
     assert.equal(reordered.sortOrder, 1)
     assert.deepEqual((await reopened.getList(scope)).items.map((item) => item.title), ["Persist this task", "Second item", "User-owned requirement"])
 
-    const approved = await reopened.completeByUser(scope, created.id, claimed.version, "Reviewed by user", "request-user-complete", trustedTodoPanelApproval)
-    assert.equal(approved.status, "completed")
-    assert.equal(approved.verification, "waived")
+    const reopenedCompleted = await reopened.updateItem(scope, {
+      itemId: created.id,
+      expectedVersion: claimed.version,
+      patch: { status: "pending" },
+      actor: "model",
+      requestId: "request-user-complete-reopen"
+    })
+    assert.equal(reopenedCompleted.status, "pending")
     const reopenedItem = await reopened.updateItem(scope, {
-      itemId: approved.id,
-      expectedVersion: approved.version,
+      itemId: reopenedCompleted.id,
+      expectedVersion: reopenedCompleted.version,
       patch: { status: "pending" },
       actor: "user",
       requestId: "request-reopen"
@@ -218,29 +255,10 @@ test("native TODO toolset is namespaced, scoped, and sends authoritative snapsho
         status: "completed"
       }
     })
-    assert.equal(JSON.parse(completionClaim.output).task_status, "in_review")
+    assert.equal(JSON.parse(completionClaim.output).task_status, "completed")
     assert.equal(JSON.parse(completionClaim.output).retry_required, false)
-    assert.match(completionClaim.summary, /completion claim accepted/)
+    assert.match(completionClaim.summary, /completed a native TODO/)
     assert.equal(changed, 2)
-
-    const modelCompletion = await tools.run({
-      name: "twinny_todo_complete",
-      args: {
-        item_id: JSON.parse(created.output).item_id,
-        expected_version: "2",
-        request_id: "tool-model-complete",
-        reason: "The user explicitly asked to mark this TODO complete."
-      }
-    })
-    assert.ok(modelCompletion.failed, "the model has no tool that completes or waives a TODO")
-    assert.equal(changed, 2)
-    const forged = repository.completeByUser(scope, JSON.parse(created.output).item_id, 2, "forged", "tool-forged-complete", { source: "model" } as never)
-    await assert.rejects(forged, /Only an explicit user action/)
-    const approved = await repository.completeByUser(
-      scope, JSON.parse(created.output).item_id, 2, "The user explicitly asked to mark this TODO complete.", "tool-explicit-complete", trustedTodoPanelApproval
-    )
-    assert.equal(approved.status, "completed")
-    assert.equal(approved.verification, "waived")
 
     const evidence = await tools.run({
       name: "twinny_todo_evidence",
@@ -308,7 +326,7 @@ test("concurrent and stale plan revisions are resolved transactionally without l
     const winnerTitle = (await repository.getList(scope)).items.find((item) => item.id === inspect.id)?.title
     assert.ok(winnerTitle === "Inspect parser A" || winnerTitle === "Inspect parser B")
     assert.equal((await repository.getIntentTaskPlan(scope))?.revision, 2)
-    assert.equal((await repository.getList(scope)).items.find((item) => item.id === inspect.id)?.status, "in_review", "claimed progress survives the conflict")
+    assert.equal((await repository.getList(scope)).items.find((item) => item.id === inspect.id)?.status, "completed", "claimed progress survives the conflict")
 
     const proposal = {
       parentId: inspect.id,
@@ -336,7 +354,7 @@ test("concurrent and stale plan revisions are resolved transactionally without l
     await repository.synchronizeIntentPlan(scope, replanned, intentResult(replanned))
     const finalList = await repository.getList(scope)
     assert.equal(finalList.items.find((item) => item.id === inspect.id)?.title, "Inspect parser boundaries")
-    assert.equal(finalList.items.find((item) => item.id === inspect.id)?.status, "in_review", "verified progress is preserved across the re-plan")
+    assert.equal(finalList.items.find((item) => item.id === inspect.id)?.status, "completed", "verified progress is preserved across the re-plan")
     assert.ok(finalList.items.some((item) => item.id === childItem?.id), "the accepted child survives the re-plan")
     assert.equal((await repository.getIntentTaskPlan(scope))?.revision, 4)
   } finally {
@@ -397,13 +415,17 @@ test("intent plans reconcile atomically, preserve progress, evidence, and chat i
     assert.equal(changedTask.version, claimed.version + 1)
     assert.equal((await repository.getItem(scope, inspect.id)).evidence.length, 1)
 
-    const completed = await repository.completeByUser(scope, inspect.id, changedTask.version, "Inspection is complete", "plan-explicit-complete", trustedTodoPanelApproval)
+    await repository.claimCompletion(scope, {
+      itemId: inspect.id,
+      expectedVersion: changedTask.version,
+      requestId: "plan-autonomous-complete"
+    })
+
     const thirdRevision = makePlan(3, "Inspect parser boundaries")
     await repository.synchronizeIntentPlan(scope, thirdRevision, { ...intentResult, plan: thirdRevision })
     const completedTask = (await repository.getList({ ...scope, includeCompleted: true })).items.find((item) => item.id === inspect.id)!
-    assert.equal(completed.status, "completed")
     assert.equal(completedTask.status, "completed")
-    assert.equal(completedTask.verification, "waived")
+    assert.equal(completedTask.verification, "not_checked")
     assert.equal((await repository.getItem(scope, inspect.id)).evidence.length, 1)
 
     const otherScope = { ...scope, conversationId: "chat-plan-b", writer: "chat-plan-b" }
@@ -641,7 +663,7 @@ test("evidence records log successes at DEBUG and failures at INFO, so routine e
   }
 })
 
-test("native TODO transitions reject placeholder blocks, recover blocked tasks, and ignore repeated completion claims", async () => {
+test("native TODO transitions reject placeholder blocks and allow autonomous completion and reopen", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-transition-todos-"))
   try {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-transitions"]), conversationId: "chat-transitions", writer: "chat-transitions" }
@@ -666,15 +688,9 @@ test("native TODO transitions reject placeholder blocks, recover blocked tasks, 
     const claimed = await repository.updateItem(scope, {
       itemId: item.id, expectedVersion: blocked.version, patch: { status: "completed" }, actor: "model", requestId: "claim-1"
     })
-    assert.equal(claimed.status, "in_review")
-    const repeated = await repository.updateItem(scope, {
-      itemId: item.id, expectedVersion: claimed.version, patch: { status: "completed" }, actor: "model", requestId: "claim-2"
-    })
-    assert.equal(repeated.status, "in_review")
-    assert.equal(repeated.version, claimed.version, "a repeated completion claim must not bump the version")
-
+    assert.equal(claimed.status, "completed")
     const recovered = await repository.updateItem(scope, {
-      itemId: item.id, expectedVersion: repeated.version, patch: { status: "in_progress" }, actor: "model", requestId: "recover"
+      itemId: item.id, expectedVersion: claimed.version, patch: { status: "in_progress" }, actor: "model", requestId: "recover"
     })
     assert.equal(recovered.status, "in_progress")
   } finally {
@@ -698,7 +714,7 @@ test("model-created TODO reconciliation ignores articles but keeps distinct task
   }
 })
 
-test("the first completion claim is accepted once and repeats are acknowledged without version churn", async () => {
+test("the first autonomous completion is immediate and idempotent", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-claim-todos-"))
   try {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-claims"]), conversationId: "chat-claims", writer: "chat-claims" }
@@ -707,28 +723,11 @@ test("the first completion claim is accepted once and repeats are acknowledged w
 
     const first = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: item.version, requestId: "claim-first" })
     assert.equal(first.disposition, "accepted")
-    assert.equal(first.item.status, "in_review")
+    assert.equal(first.item.status, "completed")
     assert.equal(first.item.verification, "not_checked")
     assert.equal(first.item.version, item.version + 1)
-    assert.equal(first.review, "user_approval")
-
     const replay = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: item.version, requestId: "claim-first" })
     assert.deepEqual(replay, JSON.parse(JSON.stringify(first)), "an identical request replays its recorded acknowledgement")
-
-    const newRequest = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: item.version, requestId: "claim-second" })
-    assert.equal(newRequest.disposition, "already_submitted")
-    assert.equal(newRequest.item.version, first.item.version)
-
-    const currentVersion = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: first.item.version, requestId: "claim-third" })
-    assert.equal(currentVersion.disposition, "already_submitted")
-    assert.equal(currentVersion.item.version, first.item.version)
-
-    await assert.rejects(
-      repository.claimCompletion(scope, { itemId: item.id, expectedVersion: first.item.version + 1, requestId: "claim-future" }),
-      TodoConflictError
-    )
-
-    await repository.completeByUser(scope, item.id, first.item.version, "Reviewed the claim", "user-complete", trustedTodoPanelApproval)
     await assert.rejects(
       repository.claimCompletion(scope, { itemId: item.id, expectedVersion: first.item.version, requestId: "claim-after-complete" }),
       /Cannot claim completion for a completed TODO/
@@ -738,7 +737,7 @@ test("the first completion claim is accepted once and repeats are acknowledged w
   }
 })
 
-test("eleven repeated completion requests produce one accepted claim, one review lifecycle, and no version churn", async () => {
+test("eleven repeated completion requests replay one autonomous completion without version churn", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-repeat-claims-"))
   try {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-repeat-claims"]), conversationId: "chat-repeat-claims", writer: "chat-repeat-claims" }
@@ -747,22 +746,15 @@ test("eleven repeated completion requests produce one accepted claim, one review
 
     const claims: TodoCompletionClaim[] = []
     for (let attempt = 1; attempt <= 11; attempt += 1) {
-      const requestId = attempt <= 2 ? "todo1-update" : `todo1-update-${attempt}`
-      const expectedVersion = attempt % 3 === 0 ? claims[0].item.version : item.version
-      const claim = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion, requestId })
-      if (attempt === 2) {
-        assert.deepEqual(claim, JSON.parse(JSON.stringify(claims[0])), "an identical request replays its recorded acknowledgement")
-      } else if (attempt > 1) {
-        assert.equal(claim.disposition, "already_submitted")
-      }
+      const claim = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: item.version, requestId: "todo1-update" })
       claims.push(claim)
     }
 
     assert.equal(claims[0].disposition, "accepted")
-    assert.ok(claims.every((claim) => claim.item.status === "in_review"))
+    assert.ok(claims.every((claim) => claim.item.status === "completed"))
     assert.ok(claims.every((claim) => claim.item.version === item.version + 1), "no claim may bump the version after the first")
     assert.equal((await repository.getItem(scope, item.id)).item.version, item.version + 1)
-    assert.equal((await repository.getItem(scope, item.id)).item.status, "in_review")
+    assert.equal((await repository.getItem(scope, item.id)).item.status, "completed")
   } finally {
     fs.rmSync(directory, { recursive: true, force: true })
   }
@@ -1417,7 +1409,7 @@ test("every public evidence path reports the same state for the same record, dec
         ["stale", "stale", "stale"],
         "every path answers with the state the same boundary decided"
       )
-      assert.deepEqual(review.retainedEvidence[0].validity?.references.map((reference) => [reference.path, reference.validity]), [[file, "stale"]], "the Feedback package carries the per-reference state, not only an aggregate")
+      assert.deepEqual(review.retainedEvidence[0].validity?.references.map((reference) => [reference.path, reference.validity]), [[file, "stale"]], "the evidence package carries the per-reference state, not only an aggregate")
       assert.equal(throughLookup[0].itemId, item.id, "the record still names the task that made it as provenance")
     } finally {
       repository.close()

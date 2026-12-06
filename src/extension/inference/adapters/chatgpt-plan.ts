@@ -1,11 +1,13 @@
 import { logger } from "../../../common/logger"
 import { TwinnyProvider } from "../../../common/types"
+import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
-import { createInferenceTrace, startInferenceAttempt } from "../trace"
+import { createInferenceTrace, inferenceEvent, startInferenceAttempt } from "../trace"
 import {
   ChatChunk,
   ChatFinishReason,
   ChatRequest,
+  ChatToolCall,
   FimChunk,
   FimRequest,
   InferenceCapability,
@@ -47,6 +49,24 @@ export const setChatGPTPlanAccessFactory = (
 export interface ChatGPTPlanEndpoints {
   models?: string
   responses?: string
+}
+
+const SENSITIVE_MODEL_METADATA_KEY =
+  /^(authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|account|account[-_]?id|account[-_]?identifier|organization|organization[-_]?id|organization[-_]?identifier|user|user[-_]?id|user[-_]?identifier|subject|email|email[-_]?address)$/i
+
+export const redactChatGPTPlanModelMetadata = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map((entry) => redactChatGPTPlanModelMetadata(entry))
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+        key,
+        SENSITIVE_MODEL_METADATA_KEY.test(key)
+          ? "[REDACTED]"
+          : redactChatGPTPlanModelMetadata(entry)
+      ])
+    )
+  }
+  return value
 }
 
 const defaultAccess = (): ChatGPTPlanAccess => {
@@ -153,13 +173,42 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
       signal: options?.signal
     })
     if (!response.ok) throw await responseError(response)
-    const payload = (await response.json()) as {
+    const raw = await response.text()
+    let payload: {
       models?: Array<{
         slug?: string
         display_name?: string
         visibility?: string
+        [key: string]: unknown
       }>
     }
+    try {
+      payload = JSON.parse(raw) as typeof payload
+    } catch (error) {
+      logger.trace(
+        `[Inference] ${JSON.stringify({
+          timestamp: new Date().toISOString(),
+          event: "chatgpt_plan.models.response",
+          status: response.status,
+          payloadType: "invalid-json",
+          payload: "[REDACTED]"
+        })}`
+      )
+      throw error
+    }
+    const safePayload = redactChatGPTPlanModelMetadata(payload)
+    inferenceEvent("chatgpt_plan.models.response", {
+      provider: this._config.provider,
+      status: response.status,
+      payload: safePayload
+    })
+    diagnosticEvent("transport", "chatgpt_plan.models.response", {
+      provider: this._config.provider,
+      model: this._config.modelName
+    }, {
+      status: response.status,
+      payload: safePayload
+    })
     return (payload.models || [])
       .filter((model) => model.visibility === "list" && !!model.slug)
       .map((model) => ({
@@ -192,6 +241,17 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
       ...(instructions ? { instructions } : {}),
       store: false,
       stream: true,
+      ...(request.tools?.length
+        ? {
+            tools: request.tools.map((tool) => ({
+              type: "function",
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters,
+              strict: false
+            }))
+          }
+        : {}),
       ...(this._config.reasoningEffort
         ? { reasoning: { effort: this._config.reasoningEffort } }
         : {})
@@ -203,6 +263,16 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
       endpoint: url,
       model: body.model
     })
+    diagnosticEvent("prompts", "provider.boundary.request", {
+      operationId: trace.operationId,
+      requestId: trace.requestId,
+      step: trace.toolLoopStep
+    }, { provider: this._config.provider, model: body.model, url, payload: body })
+    diagnosticEvent("transport", "provider.boundary.raw_request", {
+      operationId: trace.operationId,
+      requestId: trace.requestId,
+      step: trace.toolLoopStep
+    }, { provider: this._config.provider, model: body.model, url, payload: body })
     let state = "consumer-stopped"
     let failureReason: unknown
     try {
@@ -225,8 +295,15 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
       // response cannot become part of the saved conversation.
       const text: string[] = []
       const reasoning: string[] = []
+      const calls: ChatToolCall[] = []
+      const preparing = new Map<string, ChatToolCall>()
       for await (const event of responseEvents(response.body)) {
         attempt.firstResponse(event.type)
+        diagnosticEvent("transport", "provider.raw_event", {
+          operationId: trace.operationId,
+          requestId: trace.requestId,
+          step: trace.toolLoopStep
+        }, { event })
         if (options?.signal?.aborted) {
           state = "cancelled"
           return
@@ -239,6 +316,60 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
           case "response.reasoning_summary_text.delta":
             if (event.delta) reasoning.push(event.delta)
             break
+          case "response.output_item.added": {
+            if (event.item?.type === "function_call") {
+              const item = event.item as typeof event.item & { id?: string }
+              const id = item.call_id || item.id || `call_${preparing.size}`
+              const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
+              if (event.item.name) existing.name = event.item.name
+              preparing.set(id, existing)
+              if (item.id) preparing.set(item.id, existing)
+              if (item.call_id) preparing.set(item.call_id, existing)
+              if (existing.name) yield {
+                content: "",
+                toolCallPreparations: [{ ...existing, arguments: existing.arguments }]
+              }
+            }
+            break
+          }
+          case "response.function_call_arguments.delta": {
+            const argumentEvent = event as typeof event & { item_id?: string }
+            if (typeof argumentEvent.item_id === "string" && typeof argumentEvent.delta === "string") {
+              const id = argumentEvent.item_id
+              const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
+              existing.arguments += argumentEvent.delta
+              preparing.set(id, existing)
+              if (existing.name) yield {
+                content: "",
+                toolCallPreparations: [{ ...existing, arguments: existing.arguments }]
+              }
+            }
+            break
+          }
+          case "response.output_item.done": {
+            if (event.item?.type === "function_call" && event.item.name) {
+              const item = event.item as typeof event.item & { id?: string }
+              const id = item.call_id || item.id || `call_${calls.length}`
+              const rawArguments = event.item.arguments ?? ""
+              const call = {
+                id,
+                name: event.item.name,
+                arguments: rawArguments
+              }
+              preparing.set(id, call)
+              calls.push(call)
+              diagnosticEvent("transport", "provider.tool_call.delta", {
+                operationId: trace.operationId,
+                requestId: trace.requestId,
+                step: trace.toolLoopStep
+              }, {
+                callId: id,
+                name: call.name,
+                rawArguments
+              })
+            }
+            break
+          }
           case "response.completed": {
             state = "completed"
             const usage: InferenceUsage | undefined = event.response?.usage
@@ -252,10 +383,22 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
               yield { content: "", reasoning: reasoning.join("") }
             }
             const finishReason: ChatFinishReason = "stop"
+            diagnosticEvent("transport", "provider.response.completed", {
+              operationId: trace.operationId,
+              requestId: trace.requestId,
+              step: trace.toolLoopStep
+            }, {
+              finishReason,
+              usage,
+              assistantTextLength: text.join("").length,
+              reasoningLength: reasoning.join("").length,
+              toolCallCount: calls.length
+            })
             yield {
               content: "",
               finishReason,
-              ...(usage ? { usage } : {})
+              ...(usage ? { usage } : {}),
+              ...(calls.length ? { toolCalls: [...calls] } : {})
             }
             return
           }

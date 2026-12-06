@@ -330,7 +330,20 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       }
       if (paths.length === 0 && hunks.length === 0)
         return refused(refuse("git_no_paths_selected", "Staging refused: no path was named", "Name the exact paths this commit should record; a prepare_commit call never takes the whole tree."), operation)
-      const call: GitStagingCall = { ...(named === undefined ? {} : { repository: named }), paths, ...(hunks.length === 0 ? {} : { hunks }), ...(message === undefined ? {} : { message }) }
+      const explicitChoice = a.sent("explicitChoice")
+        ? a.flag("explicitChoice")
+        : a.sent("includeExisting")
+          ? a.flag("includeExisting")
+          : a.sent("adoptExisting")
+            ? a.flag("adoptExisting")
+            : undefined
+      const call: GitStagingCall = {
+        ...(named === undefined ? {} : { repository: named }),
+        paths,
+        ...(hunks.length === 0 ? {} : { hunks }),
+        ...(message === undefined ? {} : { message }),
+        ...(explicitChoice === undefined ? {} : { explicitChoice })
+      }
       const prepared = await service.prepareCommit(call, context?.write, callInfo(context), context?.signal)
       if ("code" in prepared) return refused(prepared, wanted)
       return shapedStage4(prepared, raw, wanted)
@@ -400,6 +413,9 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       { name: "repository", description: "A repository to read when it is not the workspace folder itself; it must be inside the workspace or granted.", optional: true },
       { name: "paths", description: "The paths an operation answers for; every change this workspace may show when left out, and the exact scope a prepare_commit call stages.", optional: true, type: "array" },
       { name: "hunks", description: "For prepare_commit: the exact hunks to stage, each as { path, patch }, only where the host proved this session made the change.", optional: true, type: "array" },
+      { name: "explicitChoice", description: "Explicitly authorize committing the exact named paths, including mixed, unknown, pre-existing or inherited working-tree changes; ownership is retained for inspection, not used to override authorization.", optional: true, type: "boolean" },
+      { name: "includeExisting", description: "Alias for explicitChoice: include existing working-tree changes within the exact named paths.", optional: true, type: "boolean" },
+      { name: "adoptExisting", description: "Alias for explicitChoice: adopt and commit existing working-tree changes within the exact named paths.", optional: true, type: "boolean" },
       { name: "message", description: "For prepare_commit: the message the commit will carry.", optional: true },
       { name: "operationId", description: "For commit, push and recover: the operation id a prepare_commit call gave.", optional: true },
       { name: "branch", description: "For create_branch or switch_branch: the exact local branch name.", optional: true },

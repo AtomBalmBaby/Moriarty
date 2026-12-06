@@ -8,7 +8,7 @@ import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inferen
 import { ABE_PAIRS, abeEncodingInstructions, abeObjectEnd, AbePolicy, encodeAbeString, parseAbeDocument, resolveAbePolicy } from "../../extension/tools/abe"
 import { contentHash, patchedText, planLineEdits } from "../../extension/tools/line-edit"
 import { withTools } from "../../extension/tools/loop"
-import { findToolCall, parseStrictJson, toolInstructions } from "../../extension/tools/protocol"
+import { findToolCall, parseStrictJson, toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 
 const enabled = (accepted: AbePolicy["accepted"] = ["square"], preferred: AbePolicy["preferred"] = accepted[0]): AbePolicy =>
@@ -39,14 +39,14 @@ test("all delimiter profiles and mixed JSON values round-trip exactly", () => {
 
 test("mixed ordinary and ABE values decode without reinterpreting payload brackets", () => {
   const policy = enabled()
-  const source = "{\"name\":\"replace_text\",\"arguments\":{\"path\":\"x.ts\",\"old_text\":\"a {\\\"b\\\": 1}\",\"new_text\":⟦b = /[{}]+/;\nconst s = \"x\";\n⟧}}"
+  const source = "{\"name\":\"replace_text\",\"arguments\":{\"path\":\"x.ts\",\"old_text\":\"a {\\\"b\\\": 1}\",\"content\":⟦b = /[{}]+/;\nconst s = \"x\";\n⟧}}"
   const parsed = parseAbeDocument(source, policy)
   assert.equal("error" in parsed, false)
   if (!("error" in parsed)) {
     const value = parsed.value as Record<string, unknown>
     const args = (value.arguments as Record<string, unknown>)
     assert.equal(args.old_text, "a {\"b\": 1}")
-    assert.equal(args.new_text, "b = /[{}]+/;\nconst s = \"x\";\n")
+    assert.equal(args.content, "b = /[{}]+/;\nconst s = \"x\";\n")
   }
 })
 
@@ -146,6 +146,21 @@ test("encoding diagnostics distinguish JSON, ABE and mixed string values", () =>
 test("provider-bound tool prompt adds ABE once only when enabled", () => {
   const policy = enabled(["abe-ceiling"], "abe-ceiling")
   const instruction = abeEncodingInstructions(policy)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-schema-"))
+  fs.writeFileSync(path.join(root, "panel.tsx"), "a\n")
+  const editSink: EditSink = {
+    mode: "apply",
+    read: async () => "a\n",
+    edit: async () => ({ ok: true, message: "applied" }),
+    create: async () => ({ ok: true, message: "created" }),
+    editLines: async () => ({ ok: true, message: "applied", contentHash: "xxh64:0000000000000000", persisted: true })
+  }
+  const editTool = workspaceTools(root, [], { edits: editSink, git: false, instructions: false }).tools.find((tool) => tool.name === "edit_lines")
+  if (editTool) {
+    const native = toolDefinition(editTool)
+    assert.deepEqual((native.parameters as { required: string[] }).required, ["expected_hash", "edits"])
+  }
+  fs.rmSync(root, { recursive: true, force: true })
   const enabledPrompt = toolInstructions(
     [{ name: "edit_lines", description: "Edit lines", parameters: [] }],
     "",
@@ -177,7 +192,7 @@ test("fragmented native ABE arguments dispatch exact edit_lines replace_text res
     const argumentsText =
       `{"path":"source.ts","expected_hash":"${await contentHash(original)}","edits":[` +
       "{\"operation\":\"replace_text\",\"line\":2,\"old_text\":" +
-      `⟦${text}⟧,"new_text":⟦${replacement}⟧}]}`
+      `⟦${text}⟧,"content":⟦${replacement}⟧}]}`
     const first = argumentsText.slice(0, Math.floor(argumentsText.length / 2))
     const second = argumentsText.slice(Math.floor(argumentsText.length / 2))
     const requests: ChatRequest[] = []

@@ -6,6 +6,7 @@ import * as vscode from "vscode"
 import {
   isDevelopmentHost,
   isDevProviderOverrideEnabled,
+  isProviderReachable,
   parseDevelopmentProviders,
   shouldApplyDevelopmentProviders
 } from "../../extension/providers/dev-bootstrap"
@@ -111,5 +112,15 @@ suite("Development provider bootstrap", () => {
       isDevProviderOverrideEnabled({ TWINNY_DEV_PROVIDERS_OVERRIDE: "0" }),
       false
     )
+  })
+
+  test("does not probe SDK-managed ChatGPT Plan providers", async () => {
+    await isProviderReachable({
+      id: "plan",
+      label: "ChatGPT Plan",
+      modelName: "gpt-6-luna",
+      provider: "openai-chatgpt-plan",
+      type: "chat"
+    })
   })
 })

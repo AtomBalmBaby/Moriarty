@@ -1,3 +1,4 @@
+import { sourceEol } from "../../common/source-lines"
 import { diffLines } from "../edit/diff"
 
 import { fingerprintContent, verifyContentFingerprint } from "./fingerprint"
@@ -42,12 +43,12 @@ export interface LinePatch {
   start: number
   end: number
   text: string
+  editIndex?: number
   kind?: "replace_text" | "replace" | "delete" | "insert"
   startLine?: number
   endLine?: number
   line?: number
   oldText?: string
-  newText?: string
   originalText?: string
   intendedText?: string
 }
@@ -58,8 +59,16 @@ export interface RefreshedRange {
   uncertain?: boolean
 }
 
-export type EditReconciliation = "applied_exactly" | "applied_and_transformed" | "conflicted" | "unresolved"
-export type RequestedEditVerification = "verified" | "conflicted" | "unresolved"
+export type EditReconciliation = "applied_exactly" | "applied_and_transformed" | "partially_applied" | "conflicted" | "unresolved"
+export type RequestedEditVerification = "verified" | "partial" | "conflicted" | "unresolved"
+export interface MutationVerification {
+  edit: number
+  operation: "replace_text" | "replace" | "delete" | "insert"
+  status: "verified" | "partial" | "conflicted" | "unresolved"
+  range?: RefreshedRange
+  expected?: string
+  observed?: string
+}
 
 const normalizedLine = (line: string): string =>
   line.replace(/\r$/, "").trim().replace(/\s+/g, " ")
@@ -193,34 +202,55 @@ const sequenceInWindow = (window: readonly string[], wanted: readonly string[]):
   return false
 }
 
-const sequenceInText = (text: string, wanted: readonly string[]): boolean => {
-  const window = textLines(text)
-  return sequenceInWindow(window, wanted)
+type PatchVerification = "verified" | "partial" | "conflicted" | "unresolved"
+
+const compactText = (text: string): string => {
+  const compact = text.replace(/\s+/g, " ").trim()
+  return compact.length <= 160 ? compact : compact.slice(0, 157) + "..."
 }
 
-const patchSurvived = (patch: LinePatch, original: string, final: string, mapping: readonly (number | undefined)[]): boolean => {
+const normalizedContentLine = (line: string): string =>
+  normalizedLine(line).replace(/\s+/g, "")
+
+const wholeReplacementSurvival = (wanted: readonly string[], final: readonly string[]): "verified" | "partial" | "conflicted" => {
+  const targets = wanted.map(normalizedContentLine).filter((line) => line.length)
+  if (!targets.length) return "conflicted"
+  const available = final.map(normalizedContentLine).filter((line) => line.length)
+  let matched = 0
+  for (const target of targets) {
+    if (available.includes(target)) matched++
+  }
+  if (matched === targets.length) return "verified"
+  if (matched > 0) return "partial"
+  return "conflicted"
+}
+
+const patchSurvived = (patch: LinePatch, original: string, final: string, mapping: readonly (number | undefined)[]): PatchVerification => {
   const totalLines = textLines(final).length
   if (patch.kind === "replace_text") {
-    if (patch.line === undefined) return false
+    if (patch.line === undefined) return "unresolved"
     const line = mappedLine(mapping, patch.line)
     const range = boundedRange(line, 2, totalLines)
     const window = windowLines(final, range)
-    if (patch.newText === patch.oldText) return true
-    if (patch.newText === "") {
-      return !window.some((entry) => entry.includes(patch.oldText ?? ""))
+    if (patch.intendedText === patch.oldText) return "verified"
+    if (patch.intendedText === "") {
+      return window.some((entry) => entry.includes(patch.oldText ?? "")) ? "conflicted" : "verified"
     }
-    const target = normalizedLine(patch.newText ?? "")
+    const target = normalizedLine(patch.intendedText ?? "")
     const absent = normalizedLine(patch.oldText ?? "")
-    return target.length > 0 && window.some((entry) => normalizedLine(entry).includes(target))
-      && (!absent.length || patch.newText?.includes(patch.oldText ?? "") === true || !window.some((entry) => normalizedLine(entry).includes(absent)))
+    if (!target.length) return "unresolved"
+    if (window.some((entry) => normalizedLine(entry).includes(target))) return "verified"
+    if (absent.length && window.some((entry) => normalizedLine(entry).includes(absent))) return "conflicted"
+    if (window.some((entry) => normalizedLine(entry).length > 0)) return "conflicted"
+    return "unresolved"
   }
   if (patch.kind === "replace") {
-    if (patch.startLine === undefined) return false
+    if (patch.startLine === undefined) return "unresolved"
     const wanted = textLines(patch.intendedText ?? patch.text)
-    if (!wanted.length) return false
+    if (!wanted.length) return "unresolved"
     const originalTotal = textLines(original).length
     if (patch.startLine === 1 && patch.endLine === originalTotal) {
-      return sequenceInText(final, wanted)
+      return wholeReplacementSurvival(wanted, textLines(final))
     }
     const start = mappedLine(mapping, patch.startLine)
     const end = patch.endLine === undefined ? start : mappedLine(mapping, patch.endLine)
@@ -230,31 +260,42 @@ const patchSurvived = (patch: LinePatch, original: string, final: string, mappin
       startLine: Math.max(1, Math.min(start, end) - 3),
       endLine: Math.min(Math.max(1, totalLines), Math.max(start, end) + finalSize + 3)
     }
-    return sequenceInWindow(windowLines(final, range), wanted)
+    const window = windowLines(final, range)
+    if (sequenceInWindow(window, wanted)) return "verified"
+    const surviving = wanted.filter((line) =>
+      sequenceInWindow(window, [line])
+    ).length
+    if (surviving > 0) return "partial"
+    if (textLines(patch.originalText ?? "").some((line) => sequenceInWindow(window, [line]))) return "conflicted"
+    if (window.some((line) => normalizedLine(line).length > 0)) return "conflicted"
+    return "unresolved"
   }
   if (patch.kind === "insert") {
-    if (patch.line === undefined) return false
+    if (patch.line === undefined) return "unresolved"
     const line = mappedLine(mapping, patch.line)
     const range = boundedRange(line, 3, totalLines)
     return sequenceInWindow(windowLines(final, range), textLines(patch.intendedText ?? patch.text))
+      ? "verified"
+      : "unresolved"
   }
   if (patch.kind === "delete") {
-    if (patch.startLine === undefined) return false
+    if (patch.startLine === undefined) return "unresolved"
     const line = mappedLine(mapping, patch.startLine)
     const end = patch.endLine === undefined ? line : mappedLine(mapping, patch.endLine)
     const originalTotal = textLines(original).length
     if (patch.startLine === 1 && patch.endLine === originalTotal) {
-      return textLines(final).every((entry) => normalizedLine(entry).length === 0)
+      return textLines(final).every((entry) => normalizedLine(entry).length === 0) ? "verified" : "conflicted"
     }
     const range = boundedRange(line, Math.max(3, Math.abs(end - line) + 3), totalLines)
     const removed = textLines(patch.originalText ?? "")
       .map(normalizedLine)
       .filter((entry) => entry.length)
-    if (!removed.length) return true
+    if (!removed.length) return "unresolved"
     const window = windowLines(final, range).map(normalizedLine).filter((entry) => entry.length)
-    return !sequenceInWindow(window, removed)
+    if (!sequenceInWindow(window, removed)) return "verified"
+    return "conflicted"
   }
-  return false
+  return "unresolved"
 }
 
 /** Conservative operation-associated reconciliation. Save-time formatting is allowed; removed or contradicted mutations are conflicts. */
@@ -264,13 +305,70 @@ export const reconcileLineEdits = (
   final: string,
   patches: readonly LinePatch[]
 ): { reconciliation: EditReconciliation, requestedEdits: RequestedEditVerification } => {
-  if (original === final) return { reconciliation: "conflicted", requestedEdits: "conflicted" }
   if (intended === final) return { reconciliation: "applied_exactly", requestedEdits: "verified" }
+  if (original === final) return { reconciliation: "conflicted", requestedEdits: "conflicted" }
   if (!patches.length) return { reconciliation: "unresolved", requestedEdits: "unresolved" }
   const mapping = mappingFromLineDiff(original, final)
-  const verified = patches.every((patch) => patchSurvived(patch, original, final, mapping))
-  if (verified) return { reconciliation: "applied_and_transformed", requestedEdits: "verified" }
-  return { reconciliation: "conflicted", requestedEdits: "conflicted" }
+  const states = patches.map((patch) => patchSurvived(patch, original, final, mapping))
+  if (states.every((state) => state === "verified")) {
+    return { reconciliation: "applied_and_transformed", requestedEdits: "verified" }
+  }
+  if (states.some((state) => state === "partial")) {
+    return { reconciliation: "partially_applied", requestedEdits: "partial" }
+  }
+  if (states.some((state) => state === "conflicted")) {
+    if (states.some((state) => state === "verified")) {
+      return { reconciliation: "partially_applied", requestedEdits: "partial" }
+    }
+    if (states.every((state) => state === "conflicted")) {
+      return { reconciliation: "conflicted", requestedEdits: "conflicted" }
+    }
+    return { reconciliation: "unresolved", requestedEdits: "unresolved" }
+  }
+  return { reconciliation: "unresolved", requestedEdits: "unresolved" }
+}
+
+/** Host-side, per-request mutation diagnostics. This does not expose snapshots or ask the model to inspect the file. */
+export const verifyLineEdits = (
+  original: string,
+  intended: string,
+  final: string,
+  patches: readonly LinePatch[]
+): MutationVerification[] => {
+  if (intended === final) {
+    return patches.map((patch, index) => ({
+      edit: patch.editIndex ?? index + 1,
+      operation: patch.kind ?? "replace",
+      status: "verified",
+      range: { startLine: 1, endLine: textLines(final).length }
+    }))
+  }
+  const mapping = mappingFromLineDiff(original, final)
+  return patches.map((patch, index) => {
+    const status = patchSurvived(patch, original, final, mapping)
+    const range = refreshedRangesForEdit(original, intended, final, [patch])[0]
+    const operation = patch.kind ?? "replace"
+    let expected: string | undefined
+    let observed: string | undefined
+    if (operation === "replace" || operation === "insert") {
+      expected = compactText(patch.intendedText ?? patch.text)
+    } else if (operation === "replace_text") {
+      expected = compactText(patch.intendedText ?? "")
+    } else if (operation === "delete") {
+      expected = patch.originalText ? `removed ${compactText(patch.originalText)}` : "removed lines"
+    }
+    if (range) {
+      observed = compactText(windowLines(final, range).join("\n"))
+    }
+    return {
+      edit: patch.editIndex ?? index + 1,
+      operation,
+      status,
+      ...(range ? { range } : {}),
+      ...(expected ? { expected } : {}),
+      ...(observed ? { observed } : {})
+    }
+  })
 }
 
 /** The text `patches` leave when applied to `original`; offsets address `original`, end exclusive. Applying them bottom-to-top is what keeps every offset valid. */
@@ -301,7 +399,6 @@ export const lineEditFailure = (
 ): LineEditFailure =>
   ({ code, message, ...(current_hash ? { current_hash } : {}), ...extra })
 
-function invalid(message: string): never { throw new LineEditError(lineEditFailure("invalid_range", message)) }
 
 /** The operations `edit_lines` accepts. Each names its own fields; nothing else is read as one, and no operation falls back to another. */
 export const LINE_EDIT_OPERATIONS = ["replace", "delete", "insert_before", "insert_after", "replace_text"]
@@ -311,11 +408,15 @@ const occurrencesOf = (haystack: string, needle: string): number => haystack.spl
 
 
 /** All offsets address the original text. A terminal newline is not an extra source line. */
-export const planLineEdits = async (text: string, request: LineEditRequest, eol = text.includes("\r\n") ? "\r\n" : "\n"): Promise<LinePatch[]> => {
+export const planLineEdits = async (text: string, request: LineEditRequest, eol = sourceEol(text)): Promise<LinePatch[]> => {
+  const lines = linesOf(text)
+  function invalid(message: string): never {
+    throw new LineEditError(lineEditFailure("invalid_range", message, undefined, { total_lines: lines.length }))
+  }
   const matches = await verifyContentFingerprint(text, request.expected_hash)
   if (!matches) {
     const hash = await contentHash(text)
-    throw new LineEditError(lineEditFailure("stale_hash", "The file changed. Reread it and use the current expected_hash; no changes were applied.", hash))
+    throw new LineEditError(lineEditFailure("stale_hash", "The file changed. Reread it and use the current expected_hash; no changes were applied.", hash, { total_lines: lines.length }))
   }
   if (!Array.isArray(request.edits) || !request.edits.length) {
     throw new LineEditError(lineEditFailure(
@@ -325,24 +426,29 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       { required_argument: "edits", recovery: "Send edits as an array; for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
     ))
   }
-  const lines = linesOf(text)
   const starts = [0]
-  for (const match of text.matchAll(/\r?\n/g)) starts.push(match.index! + match[0].length)
-  const terminated = text.endsWith("\n")
+  for (const match of text.matchAll(/\r\n|\r|\n/g)) starts.push(match.index! + match[0].length)
+  const terminated = /(?:\r\n|\r|\n)$/.test(text)
   const integer = (value: unknown, min: number, max: number): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max
   const planned = request.edits.map((raw: unknown, index: number): LinePatch => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid("Each edit must be an operation object.")
     const edit = raw as Record<string, unknown>
     const operation = edit.operation
-    if (typeof operation !== "string" || !LINE_EDIT_OPERATIONS.includes(operation)) {
+    if (!Object.prototype.hasOwnProperty.call(edit, "operation")) {
+      invalid(`Unknown line operation (no "operation" field). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}. The "type" field is not the operation key. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
+    }
+    if (typeof operation !== "string") {
+      invalid(`Edit ${index + 1}: operation must be a string; use "operation", not "type" or "op".`)
+    }
+    if (!LINE_EDIT_OPERATIONS.includes(operation)) {
       const received = operation === undefined ? "no \"operation\" field" : `"operation": ${JSON.stringify(operation)}`
-      invalid(`Unknown line operation (${received}). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
+      invalid(`Unknown line operation (${received}). Set "operation" to one of ${LINE_EDIT_OPERATIONS.join(", ")}; received ${JSON.stringify(operation)}. Received fields: ${Object.keys(edit).join(", ") || "none"}.`)
     }
     const insertion = operation === "insert_before" || operation === "insert_after"
     const substring = operation === "replace_text"
     const fields = substring
-      ? ["line", "match_scope", "old_text", "new_text"]
+      ? ["line", "match_scope", "old_text", "content"]
       : insertion
         ? ["line"]
         : ["line", "start_line", "end_line"]
@@ -352,10 +458,15 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     if (substring) {
       const name = `Edit ${index + 1}`
       const oldText = edit.old_text
-      const new_text = edit.new_text
+      if (!Object.prototype.hasOwnProperty.call(edit, "content")) {
+        invalid(`${name}: replace_text needs content as a string; an empty string removes old_text.`)
+      }
+      if (typeof edit.content !== "string") {
+        invalid(`${name}: replace_text content must be a string; an empty string removes old_text.`)
+      }
+      const replacement = edit.content
       if (typeof oldText !== "string" || !oldText.length) invalid(`${name}: replace_text needs a nonempty old_text.`)
-      if (typeof new_text !== "string") invalid(`${name}: replace_text needs new_text as a string; an empty string removes old_text.`)
-      for (const [field, value] of [["old_text", oldText], ["new_text", new_text]] as Array<[string, string]>) {
+      for (const [field, value] of [["old_text", oldText], ["content", replacement]] as Array<[string, string]>) {
         if (/[\r\n]/.test(value)) invalid(`${name}: replace_text ${field} cannot hold a carriage return or a newline; the match must stay within one line.`)
       }
       const unique = edit.match_scope === "unique"
@@ -401,16 +512,19 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
         return {
           start,
           end: start + oldText.length,
-          text: new_text,
+          text: replacement,
           kind: "replace_text",
+          editIndex: index + 1,
           line,
           oldText,
-          newText: new_text,
           originalText: oldText,
-          intendedText: new_text
+          intendedText: replacement
         }
       }
       // Ordinary replace_text remains line-specific and never falls back to document-wide search.
+      if (typeof edit.line !== "number" || !Number.isSafeInteger(edit.line)) {
+        invalid(`${name}: replace_text line must be an integer, got ${typeof edit.line}.`)
+      }
       if (!integer(edit.line, 1, lines.length)) invalid(`${name}: replace_text needs a line from 1 through ${lines.length} in the snapshot expected_hash names.`)
       const line = edit.line
       // linesOf only ever removes a line separator, so an index inside a line's content addresses
@@ -426,13 +540,13 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       return {
         start,
         end: start + oldText.length,
-        text: new_text,
+        text: replacement,
         kind: "replace_text",
+        editIndex: index + 1,
         line,
         oldText,
-        newText: new_text,
         originalText: oldText,
-        intendedText: new_text
+        intendedText: replacement
       }
     }
     let content = ""
@@ -446,15 +560,19 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       const before = operation === "insert_before"
       const min = before ? 1 : lines.length ? 1 : 0
       const max = before ? lines.length + 1 : lines.length
+      if (typeof edit.line !== "number" || !Number.isSafeInteger(edit.line)) {
+        invalid(`Edit ${index + 1}: ${operation} line must be an integer.`)
+      }
       if (!integer(edit.line, min, max)) invalid(`Invalid insertion line; expected ${min} through ${max}.`)
       const boundary = before ? edit.line - 1 : edit.line
       const offset = starts[boundary] ?? text.length
-      if (!text.length) return { start: 0, end: 0, text: content, kind: "insert", line: edit.line, intendedText: content }
+      if (!text.length) return { start: 0, end: 0, text: content, kind: "insert", editIndex: index + 1, line: edit.line, intendedText: content }
       return {
         start: offset,
         end: offset,
         text: boundary < lines.length || terminated ? content + eol : eol + content,
         kind: "insert",
+        editIndex: index + 1,
         line: edit.line,
         intendedText: content
       }
@@ -468,12 +586,19 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
     let startLine: number
     let endLine: number
     if (hasLine) {
+      if (typeof edit.line !== "number" || !Number.isSafeInteger(edit.line)) {
+        invalid(`Edit ${index + 1}: line must be an integer.`)
+      }
       if (!integer(edit.line, 1, lines.length)) invalid(`Invalid line shorthand; expected 1 through ${lines.length}.`)
       startLine = edit.line
       endLine = edit.line
     } else {
       if (!hasStart || !hasEnd) {
         invalid("Invalid inclusive range: replace and delete require start_line and end_line, or line as shorthand for both.")
+      }
+      if (typeof edit.start_line !== "number" || !Number.isSafeInteger(edit.start_line) ||
+          typeof edit.end_line !== "number" || !Number.isSafeInteger(edit.end_line)) {
+        invalid(`Edit ${index + 1}: start_line and end_line must be integers.`)
       }
       if (!integer(edit.start_line, 1, lines.length) || !integer(edit.end_line, edit.start_line, lines.length)) {
         invalid(`Invalid inclusive range; expected lines 1 through ${lines.length}.`)
@@ -492,6 +617,7 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
         end,
         text: "",
         kind: "delete",
+        editIndex: index + 1,
         startLine,
         endLine,
         originalText
@@ -503,6 +629,7 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
       end,
       text: intendedText + (endLine < lines.length || terminated ? eol : ""),
       kind: "replace",
+      editIndex: index + 1,
       startLine,
       endLine,
       originalText: text.slice(start, end),

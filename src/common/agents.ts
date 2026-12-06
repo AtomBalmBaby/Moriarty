@@ -73,8 +73,6 @@ export interface AgentGlyphInput {
   toolsWaiting: boolean
   /** The latest tool step failed while the reply is still in progress. */
   toolFailed: boolean
-  feedbackPlanning: boolean
-  feedbackFailed: boolean
   todoBlocked: boolean
   generating: boolean
   /** A verified completion that has just happened; shown briefly. */
@@ -99,10 +97,9 @@ export const AGENT_GLYPHS: Record<AgentGlyphState, { glyph: string; label: strin
  */
 export const agentGlyphState = (input: AgentGlyphInput): AgentGlyphState => {
   if (!input.enabled) return "off"
-  if (input.feedbackFailed || input.todoBlocked || input.toolFailed) return "blocked"
+  if (input.todoBlocked || input.toolFailed) return "blocked"
   if (input.toolsWaiting) return "waiting"
   if (input.toolsRunning) return "tools"
-  if (input.feedbackPlanning) return "verifying"
   if (input.generating) return "thinking"
   if (input.celebration) return input.celebration
   return "ready"

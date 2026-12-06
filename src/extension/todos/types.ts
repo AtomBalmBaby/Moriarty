@@ -334,9 +334,10 @@ export interface TodoReviewPackage {
 
 /** Outcome of a completion claim: recorded once, then acknowledged idempotently. */
 export interface TodoCompletionClaim {
-  disposition: "accepted" | "already_submitted"
+  disposition: "accepted"
   item: TodoItem
-  review: "feedback_turn_end" | "user_approval"
+  /** Legacy historical field; new autonomous completions do not use review paths. */
+  review?: "feedback_turn_end" | "user_approval"
 }
 
 /** Outcome of a create: a model create that matches an existing task reuses it. */

@@ -43,7 +43,7 @@ All 59 invalid-range observations were examined only by parsed payload JSON and 
 - 1 inclusive range bound
 - 1 replace-text line bound
 
-The 22 wrong-line cases comprise 13 cases where the diagnostic names an alternate line and 9 with no alternate match. The 12 multiline cases comprise 4 `old_text` and 8 `new_text` operands. The 59 payloads add no unknown case.
+The 22 wrong-line cases comprise 13 cases where the diagnostic names an alternate line and 9 with no alternate match. The 12 multiline cases comprise 4 `old_text` and 8 `content` operands. The 59 payloads add no unknown case.
 
 No implementation defect or valid-range false rejection was established. The evidence is strongest for model/schema mistakes and weak for index-origin hypotheses because complete requested arguments and provider fragments are absent.
 
@@ -58,10 +58,10 @@ The user supplied a one-trial live comparison for `qwen3.8-flash-next-iq2_xs` at
 The top-level `edit_lines` schema requires `expected_hash` and `edits`, permits optional `path` and `save`, and rejects additional top-level properties. `edits` is a nonempty array. Each item requires `operation`, whose enum is `replace`, `delete`, `insert_before`, `insert_after`, and `replace_text`.
 
 - `replace`: one of `line` as a one-line shorthand or both `start_line` and `end_line`; neither combination may mix `line` with a range field. Requires `content`, a nonempty array of newline-free complete strings.
-- `delete`: one of `line` or both `start_line` and `end_line`; forbids `content`, `old_text`, and `new_text`. The same line/range ambiguity rules apply.
+- `delete`: one of `line` or both `start_line` and `end_line`; forbids `content`, `old_text`, and `content`. The same line/range ambiguity rules apply.
 - `insert_before`: requires `line` from 1 through `total_lines + 1` and `content`, a nonempty array of newline-free complete strings.
 - `insert_after`: requires `line`; 0 is allowed for an empty document and otherwise 1 through `total_lines`, plus `content`.
-- `replace_text`: requires `line` from 1, `old_text` nonempty and newline-free, and `new_text` newline-free. It forbids `content`, `start_line`, and `end_line`. `old_text` must occur exactly once on the named line.
+- `replace_text`: requires `line` from 1, `old_text` nonempty and newline-free, and `content` newline-free. It forbids `content`, `start_line`, and `end_line`. `old_text` must occur exactly once on the named line.
 
 All coordinates are 1-based and refer to the original whole-document snapshot in a batch. `replace_text` is the only operation designed to address a substring within one line.
 
@@ -101,7 +101,7 @@ MCP dispatches MCP schemas independently and native `edit_lines` is not an MCP t
 ```
 
 ```json
-{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"replace_text","line":8,"old_text":"oldName","new_text":"newName"}]}
+{"path":"src/a.ts","expected_hash":"xxh64:0123456789abcdef","edits":[{"operation":"replace_text","line":8,"old_text":"oldName","content":"newName"}]}
 ```
 
 ### Comparative benchmark methodology
@@ -143,7 +143,7 @@ The revised native and text guidance explicitly separates whole-line/line-block 
 The revised guidance explicitly preserves:
 
 1. Reusing `content_hash`/`next_expected_hash` for subsequent edits and rereading only after `stale_hash` or unavailable lines.
-2. Empty `new_text` removes `replace_text.old_text`.
+2. Empty `content` removes `replace_text.old_text`.
 3. Terminal newline is not an extra source line.
 4. EOF insertion preserves the final-newline convention.
 5. Background editing does not take focus.
@@ -177,7 +177,7 @@ The resolver should search the authoritative snapshot, require exactly one match
 
 ## Implemented unique-match replace_text
 
-The existing `replace_text` operation now accepts `match_scope: "unique"` with `old_text` and `new_text` and no `line`. It resolves exact literal occurrences against the fingerprint-verified authoritative snapshot, including unsaved editor content.
+The existing `replace_text` operation now accepts `match_scope: "unique"` with `old_text` and `content` and no `line`. It resolves exact literal occurrences against the fingerprint-verified authoritative snapshot, including unsaved editor content.
 
 One occurrence produces a normal replace patch. Zero occurrences and multiple occurrences, including overlapping occurrences, return `invalid_range` and candidate line numbers where available. Supplying `line` together with `match_scope` is rejected as conflicting targeting.
 
@@ -186,7 +186,7 @@ All patches resolve against the same original snapshot and use the existing desc
 Complete interface:
 
 ```json
-{"operation":"replace_text","match_scope":"unique","old_text":"timeout = 500","new_text":"timeout = 2000"}
+{"operation":"replace_text","match_scope":"unique","old_text":"timeout = 500","content":"timeout = 2000"}
 ```
 
 It requires fingerprint verification, rejects `line` plus `match_scope`, and reports candidate line numbers for ambiguous matches. The standalone suite verifies exact quotes/backslashes, regex text, Unicode, empty replacement, missing/multiple/overlapping matches, stale fingerprints, unsaved text, mixed edits and overlap rejection.

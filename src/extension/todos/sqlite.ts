@@ -789,6 +789,11 @@ export class SqliteFile {
   private async migrate(database: Database): Promise<void> {
     const outcome = await migrateGitSchema(database, this.databasePath)
     if (!outcome.ok) throw new Error(`${outcome.summary}. ${outcome.output}`)
+    // Existing review-held tasks are unfinished work, not completed work.
+    // Preserve their history and move them back to active tracking.
+    database.prepare(
+      "UPDATE todo_items SET status = 'in_progress', verification = 'not_checked', blocked_reason = NULL, updated_at = ? WHERE status = 'in_review'"
+    ).run(new Date().toISOString())
   }
 
   async read<T>(operation: (database: Database) => T): Promise<T> {

@@ -5,6 +5,7 @@ import { vs, vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism"
 import cx from "classnames"
 
 import { EVENT_NAME } from "../common/constants"
+import { toolActivityDescription } from "../common/tool-activity"
 import {
   classifyDiff,
   DiffLine,
@@ -38,7 +39,7 @@ export const toolStepCompleteCopyText = (step: ToolStepView): string => {
     `Summary: ${step.summary}`
   ]
   if (step.preparation) {
-    const preparation = [`Preparation: Creating tool call: ${step.preparation.toolName}`]
+    const preparation = [`Preparation: ${toolActivityDescription(step.preparation.toolName, step.args, "preparation")}`]
     if (step.preparation.toolCallTokens !== undefined) {
       preparation.push(`${step.preparation.toolCallTokens.toLocaleString("en-US")} tool-call tokens`)
     }

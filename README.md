@@ -1,10 +1,67 @@
-# twinny
+# Moriarty
 
-The AI coding assistant for Visual Studio Code that stays inside your network. Code completion, inline edits, chat, code review and more, on a model server you choose: on your machine, on another of your devices, on a hosted API, or on one gateway your whole team shares. Free, open source, MIT licensed, no telemetry, no sign-in.
+Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Twinny, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
+
+Moriarty is actively under development. Run inference locally, on your own network or through a hosted provider. The project aims to make capable AI-assisted development accessible without requiring a particular commercial inference service.
+
+[Getting started](#getting-started) · [Capabilities](#capabilities) · [Providers](docs/providers.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+## Getting started
+
+Build Moriarty from this repository rather than installing the upstream extension from its Marketplace listing. The extension currently declares VS Code 1.93 or newer; use a recent compatible VS Code or VSCodium release.
+
+```sh
+git clone https://github.com/AtomBalmBaby/Moriarty.git
+cd Moriarty
+npm ci
+npm run vscode:package
+```
+
+Install the resulting `moriarty.vsix` using **Extensions: Install from VSIX...** in your editor, or run one of the following commands:
+
+```sh
+code --install-extension moriarty.vsix
+# Or, for VSCodium:
+codium --install-extension moriarty.vsix
+```
+
+Open the extension's sidebar, configure a provider and model, and start a conversation. Local OpenAI-compatible model servers and other supported providers can be configured in the provider settings. Hosted services may require credentials, accounts or usage fees.
+
+Moriarty still retains some inherited extension IDs, command names, settings and storage paths for compatibility. A source-built installation may share the upstream extension's identity; use a separate editor profile if you need to keep the two installations isolated.
+
+## Capabilities
+
+- **Agent-assisted development.** Agents can inspect a project, search and edit files, execute commands and use registered tools under workspace and approval policies. Choose the default agent or a registered custom profile; see [custom agent profiles](CUSTOM_AGENT_PROFILES.md).
+- **Task management.** Native TODO records let agents organize work and record progress and supporting evidence across multi-step tasks.
+- **Managed command execution.** Run commands in managed sessions, retrieve output and exit status, and continue other work while background commands execute.
+- **Git integration.** Native repository inspection and mutation tools support reviewable Git workflows, including commit and push policies.
+- **Native source editing.** `read_file` returns complete numbered lines and a self-describing fingerprint of the full editor buffer, including unsaved changes. xxHash64 is the default; xxHash3-128 and SHA-256 are configurable. `edit_lines` verifies that fingerprint before replacing, inserting or deleting 1-based line ranges in one undoable transaction, validating stale fingerprints and overlapping edits before applying changes. All coordinates refer to the original snapshot; a terminal newline is not an extra source line. Insert before line 1 (or after line 0) in an empty document, or before `total_lines + 1` / after `total_lines` at EOF. Line edits retain line endings. Edits apply to the editor's current buffer, so the user's unsaved changes in the file are kept. The editor setting `twinny.chatToolsEditorVisibility` chooses where the edited document is shown, and does not change saving. `background` (the default) edits a document already open in an editor in place, without taking focus; otherwise it shows the document as a preview tab without taking focus. `visible` shows the document in a persistent tab and gives it focus. Both modes check diagnostics, because the TypeScript service reports them only for documents in an editor. By default (`save: true`) the complete document is saved and read back from disk, so a verified successful result means the change is on disk; save failures and inconclusive or partial verification are reported separately. `save: false`, used only when the task asks for it, is allowed only in `visible` mode; it leaves the edit unsaved for review and is reported as a successful edit with `persisted: false`. In `background` mode it is refused. Undo works in the editor as usual. Review mode and protected files require chat approval. The exact-text `edit_file` tool is retired from the agent's tools; `edit_lines` is the only native editing tool, and saved profiles that name `edit_file` are given `edit_lines`.
+- **Workspace intelligence and retained evidence.** A persistent, project-scoped SQLite index supports incremental file discovery and search, with retained tool observations and source fingerprints. See [evidence storage configuration](docs/evidence-storage-config.md).
+- **Chat and code assistance.** Conversations, code completion, inline edits, code review, commit-message assistance and configurable prompt templates.
+- **Tool integration.** Native tools and Model Context Protocol (MCP) integrations, including Streamable HTTP and stdio.
+- **Inference visibility and operation notifications.** Monitor inference and operation progress; configure [operation notifications](docs/operation-notifications.md) for events requiring attention.
+
+Features continue to evolve. Development plans and design documents describe intended work as well as implemented functionality; they are not a guarantee that every proposed feature is available in a given build.
+
+## Model servers and providers
+
+Moriarty supports multiple provider configurations. Use a local model for one task and a hosted model for another.
+
+| Deployment | Examples |
+| --- | --- |
+| Local inference | Ollama, LM Studio, llama.cpp and compatible servers such as Strata |
+| Hosted inference | Supported commercial APIs and OpenAI-compatible endpoints |
+| Shared inference | A compatible gateway or configured remote model server |
+
+See [provider configuration and request tracing](docs/providers.md) and [reasoning interruption configuration](docs/reasoning-interruption-config.md).
+
+The inherited gateway implementation remains in this repository under the technical package name `twinny-server`. Its [operator reference](docs/gateway.md) describes the existing protocol, configuration and licensing mechanisms. Upstream commercial plans are not Moriarty offerings.
+
+## Development
 
 ## Development provider bootstrap
 
-For local Extension Development Host debugging, Twinny can auto-load a provider fixture from a JSON export that matches the normal `twinny-providers.json` format. Set `TWINNY_DEV_PROVIDERS_FILE` to a file such as `.vscode/twinny-debug-providers.json`, and either launch the extension with `TWINNY_DEV_PROVIDERS_OVERRIDE=1` for a persistent F5 default or set `TWINNY_LIVE=1`/`TWINNY_DEV_PROVIDERS_OVERRIDE=1` for automated live-model tests. The provider file is only consumed in VS Code Development/Test mode; production builds ignore it entirely.
+For local Extension Development Host debugging, Moriarty can auto-load a provider fixture from a JSON export that matches the normal `twinny-providers.json` format. Set `TWINNY_DEV_PROVIDERS_FILE` to a file such as `.vscode/twinny-debug-providers.json`, and either launch the extension with `TWINNY_DEV_PROVIDERS_OVERRIDE=1` for a persistent F5 default or set `TWINNY_LIVE=1`/`TWINNY_DEV_PROVIDERS_OVERRIDE=1` for automated live-model tests. The provider file is only consumed in VS Code Development/Test mode; production builds ignore it entirely.
 
 `TWINNY_DEV_PROVIDERS_FILE` is read before provider discovery and inference begin, and the active chat provider is set from the configured file if no manual provider selection is already active or override mode is requested. Missing files, invalid JSON, and unreachable servers are logged as development bootstrap warnings so the extension still loads and the providers UI can be used to fix the setup.
 
@@ -24,83 +81,27 @@ npm run test:cancel --
 
 Ordinary runs use isolated scratch/user-data/extension/workspace/storage directories and a deterministic provider fixture. `TWINNY_TEST_SCRATCH_ROOT` changes the scratch root, `TWINNY_TEST_REPORT_ROOT` changes persistent reports, `TWINNY_TEST_WORKERS` configures standalone concurrency, and `TWINNY_TEST_RETAIN_FAILED=1` retains failed-run artifacts. Live runs must set `TWINNY_LIVE=1` and `TWINNY_DEV_PROVIDERS_FILE` explicitly. See [Moriarty test infrastructure design](docs/Moriarty_Test_Infrastructure_Design.md) and [implementation plan](docs/Moriarty_Test_Infrastructure_Implementation_Plan.md).
 
-[Install from the Marketplace](https://marketplace.visualstudio.com/items?itemName=rjmacarthy.twinny) · [Documentation](https://docs.twinny.dev/) · [What's new](https://docs.twinny.dev/reference/whats-new/) · [Changelog](CHANGELOG.md) · [Teams](https://docs.twinny.dev/teams/overview/) · [中文](README.zh-CN.md) · [Português (BR)](README.pt-BR.md)
-**For teams:** one gateway on your network serves every developer's VS Code, with a key per person, usage, policy and an admin page. `npx twinny-server quickstart` sets it up. Free for five developers, $15 a seat a month after that, and a [30-day trial](https://twinny.dev/#trial) with no card. Details, prices and a live admin page at [twinny.dev](https://twinny.dev/#teams).
-
-## Getting started
-
-1. Install twinny from the Marketplace (VS Code 1.93 or newer).
-2. Run a model server. Ollama, LM Studio and llama.cpp are found on their usual ports at first start; twinny asks which models to use.
-3. Type. Completions appear as ghost text; the sidebar has chat.
-
-The [quick start](https://docs.twinny.dev/getting-started/quick-start/) covers picking a server and models for your hardware, and [troubleshooting](https://docs.twinny.dev/getting-started/troubleshooting/) explains every error message.
-
-## What it does
-
-- **[Code completion](https://docs.twinny.dev/features/code-completion/).** Fill-in-the-middle suggestions as you type, streamed as ghost text and stopped at a sensible end. Context comes from open files, imports, the language server and your recent edits. Tuned to work well with a 7B model.
-- **[Inline edit](https://docs.twinny.dev/features/inline-edit/).** Ctrl+I, describe a change, and review it as a diff in the editor. Accept or reject per hunk. *Fix with twinny* on any diagnostic.
-- **[Chat](https://docs.twinny.dev/features/chat/)** with your code. Type `@` to attach files, symbols, the problems panel, the git diff, the terminal, or a search of the workspace index. Conversations are kept.
-- **Native source editing.** `read_file` returns complete numbered lines and a self-describing fingerprint of the full editor buffer, including unsaved changes. xxHash64 is the default; xxHash3-128 and SHA-256 are configurable. `edit_lines` verifies that fingerprint before replacing, inserting or deleting 1-based line ranges in one undoable transaction, rejecting stale or overlapping edits without partial changes. All coordinates refer to the original snapshot; a terminal newline is not an extra source line. Insert before line 1 (or after line 0) in an empty document, or before `total_lines + 1` / after `total_lines` at EOF. Line edits retain line endings. Edits apply to the editor's current buffer, so the user's unsaved changes in the file are kept. The editor setting `twinny.chatToolsEditorVisibility` chooses where the edited document is shown, and does not change saving. `background` (the default) edits a document already open in an editor in place, without taking focus; otherwise it shows the document as a preview tab without taking focus. `visible` shows the document in a persistent tab and gives it focus. Both modes check diagnostics, because the TypeScript service reports them only for documents in an editor. By default (`save: true`) the complete document is saved and read back from disk, so a successful result means the change is on disk; a failed save is reported separately. `save: false`, used only when the task asks for it, is allowed only in `visible` mode; it leaves the edit unsaved for review and is reported as a successful edit with `persisted: false`. In `background` mode it is refused. Undo works in the editor as usual. Review mode and protected files require chat approval. The exact-text `edit_file` tool is retired from the agent's tools; `edit_lines` is the only native editing tool, and saved profiles that name `edit_file` are given `edit_lines`.
-- **Agent profiles**: choose Agent off, Default Agent or a registered `.agent.md` profile from the chat composer dropdown. Shift+Tab toggles between Off and the last enabled agent. See [custom agent profiles](./CUSTOM_AGENT_PROFILES.md) for registration, discovery, supported metadata and MCP references.
-- **[Workspace index](https://docs.twinny.dev/features/workspace-index/).** Hybrid keyword and vector search over the workspace, reranked before it reaches the prompt, updated on save. Sources show under replies.
-- **Workspace intelligence.** Twinny keeps a rebuildable, disk-backed SQLite index in extension-managed storage. File names and text are indexed from the filesystem without opening every document; language-service symbols are extracted lazily when requested, avoiding eager project-wide TypeScript analysis. A two-worker, backpressure-aware scan updates incrementally and becomes idle when synchronized. `search_workspace` finds identifiers and punctuation literally; `find_files` falls back to labeled symbol/content matches when a plain-text path query has no match. The existing `<>` status bar item reports live indexing and storage metrics and provides search, pause/resume and rebuild controls.
-- **[Code review](https://docs.twinny.dev/features/code-review/)** of the working tree, a branch against its base, or a GitHub pull request, and **[commit messages](https://docs.twinny.dev/features/commit-messages/)** from the staged diff.
-- **[Terminal](https://docs.twinny.dev/features/terminal/).** Write a command from a description, shown before it runs. When one fails, twinny finds the file and line and offers the fix.
-- **[Prompt templates](https://docs.twinny.dev/features/templates/)** you can edit, and every feature is a plain VS Code command you can rebind.
-
-Everything runs against a server you control. No telemetry, no account. See [Status bar, logs and privacy](https://docs.twinny.dev/features/status-and-logs/).
-
-## Model servers and providers
-
-| Where the model runs | How |
-| --- | --- |
-| **On your machine** | [Ollama](https://docs.twinny.dev/providers/ollama/), [LM Studio](https://docs.twinny.dev/providers/lm-studio/), [llama.cpp](https://docs.twinny.dev/providers/llama-cpp/), QVAC, Oobabooga, LiteLLM, Open WebUI, or [any OpenAI-compatible server](https://docs.twinny.dev/providers/other-local-servers/). |
-| **On another of your computers** | [Devices](https://docs.twinny.dev/providers/devices/): pair with a code and use that machine's GPU over an encrypted peer-to-peer link. No account, no relay. |
-| **On a hosted API** | [OpenAI, Anthropic, Mistral (Codestral for completion), DeepSeek, OpenRouter, Gemini, Groq, Cohere, Perplexity](https://docs.twinny.dev/providers/hosted-apis/). |
-| **On your team's gateway** | Connect to a `twinny-server` and use the models the team set up. See below. |
-
-Mix them: a local model for completion, a hosted one for chat. The [supported models](https://docs.twinny.dev/providers/supported-models/) page says which models work for which job on which hardware.
-
-## Teams: one gateway for everyone
-
-`twinny-server` is a small dependency-free server that runs on the machine with the models and serves chat, completion and embeddings to every developer's VS Code. Prompts go to your gateway and your backend, nowhere else.
-
-```sh
-npx twinny-server quickstart
-```
-
-That finds your model server, writes a configuration, makes an admin key and serves. From the admin page you set the team's default models, send each developer an invite link that opens VS Code and connects them, and see usage per person and per model.
-
-- **A key per developer**, stored as a hash, revoked live. Usage, failures and tokens per person and per model; never the content.
-- **Pool the team's own computers.** A developer flips *Share this computer* and their local server serves the team through the gateway. No port to open.
-- **Plugins** (licence): pull requests and issues from GitHub, GitLab, Gitea and Bitbucket listed on the admin page and reviewed by your own models, with the review posted back to the host, and shared with the developers you choose; Slack, Discord and Teams notifications; SSO sign-in with any OpenID Connect provider; one shared context index for every developer's chat; nightly backups.
-- **Team policy** (licence): team-only providers, locked defaults, routing rules that keep a workspace on local backends, a team system prompt. Shown for consent before connecting.
-- **Recording** (licence): keep prompts and replies on the gateway, disclosed to every developer, exported as training data.
-- **Operations**: a hash-chained audit log of every admin change, read-only admin keys, Prometheus metrics, costs per developer when a model has a price, a request queue for a shared GPU, Docker and a Helm chart.
-
-Free for five developers, forever. A licence bought by card at [twinny.dev](https://twinny.dev/#pricing) adds seats and switches on policy, recording and plugins; it is checked locally and the gateway never phones home. A [30-day trial](https://twinny.dev/#trial) token with every feature is issued by email, no card. See the [teams guide](https://docs.twinny.dev/teams/overview/), [licensing and seats](https://docs.twinny.dev/teams/licensing/), and the operator reference in [docs/gateway.md](docs/gateway.md).
-
 ## Repository layout
 
-| Path | What |
+| Path | Purpose |
 | --- | --- |
-| `src/extension` | The VS Code extension, by feature: completion, chat, inline edit, review, terminal, embeddings, providers, team connection. |
-| `src/webview` | The sidebar (React). |
-| `src/protocol` | The wire protocol between the extension and a gateway, and the WebSocket peer protocol for pooled computers. |
-| `src/gateway` | The gateway: routes, keys, usage, licensing, admin page, plugins. Built into `packages/twinny-server/cli.js`. |
-| `src/licensing` | Licence token verification (the signing side is private). |
-| `packages/twinny-server` | The npm package and Docker files for the gateway. |
-| `deploy/helm` | Helm chart for Kubernetes. |
-| `docs` | The operator reference for the gateway and design notes. |
+| `src/extension` | Extension host, agent execution, tools, indexing, evidence and provider integration |
+| `src/webview` | React user interface |
+| `src/protocol` | Gateway and peer communication protocols |
+| `src/gateway` | Inherited gateway implementation |
+| `src/licensing` | Inherited licence verification |
+| `packages/twinny-server` | Gateway package |
+| `deploy/helm` | Gateway deployment chart |
+| `docs` | User guides, architecture and implementation plans |
 
 ## Contributing
 
-Issues and pull requests are welcome on [GitHub](https://github.com/twinnydotdev/twinny). Describe a larger change in an issue first. [CONTRIBUTING.md](CONTRIBUTING.md) has the build and test steps; the suite runs headless with `xvfb-run -a npm test`. Questions go to [discussions](https://github.com/twinnydotdev/twinny/discussions) or [@twinnydotdev](https://x.com/twinnydotdev).
-
-## Support twinny
-
-twinny is free and open source, written and maintained by one person since 2023. If it earns its keep, a [team licence](https://twinny.dev/#pricing) is the best way to support it.
+Issues and contributions are welcome in the [Moriarty repository](https://github.com/AtomBalmBaby/Moriarty). See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and [CHANGELOG.md](CHANGELOG.md) for the development history.
 
 ## License
 
-MIT. twinny is actively developed and provided as is.
+Moriarty is distributed under the MIT license. See [LICENSE](LICENSE). Existing copyright and license notices remain applicable to their respective code and are retained.
+
+## Acknowledgements
+
+Moriarty began as a fork of [Twinny](https://github.com/twinnydotdev/twinny), originally created by Richard Macarthy. We thank Richard and the Twinny contributors for the work that provided the foundation for this project. Moriarty is independently developed and maintained, with its own direction and implementation priorities.

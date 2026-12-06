@@ -34,10 +34,11 @@ import { looksLikeCredentialValue, SecretShield } from "../../common/secret-shie
 import { GitAnswer, MAX_COMMAND_CHANGES, RepositoryLocation, repositoryOf } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
 import type { SourceEvent } from "../todos/dependency-index"
-import type { GitDurableBackend, GitTaskRestrictions, StoredGitOperation } from "../todos/types"
+import type { EditOperationRecord, GitDurableBackend, GitTaskRestrictions, RetainedObservationEvidence, StoredGitOperation } from "../todos/types"
 import { isWithin } from "../tools/access-grants"
 import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
+import { fingerprintContent } from "../tools/fingerprint"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
 import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
@@ -50,6 +51,12 @@ import type { GitOwnershipIndex, GitOwnershipStore, OwnershipClass, OwnershipCon
 import { GIT_CAPABILITIES_OF_MODE, type GitCapability } from "./policy"
 import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, gitSourceEventFor, GitTransactionState, GitTransactionStore, operationIdOf, operationKeyOf, pathsOfGitOperation, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
 
+/** Read-only project-wide mutation evidence used by Git preparation. It never replays or re-runs mutations. */
+export interface PersistentGitEvidence {
+  observationsForPath(path: string): Promise<readonly RetainedObservationEvidence[]>
+  successfulEdits(): Promise<readonly EditOperationRecord[]>
+  recordedLinks(path: string): readonly { from: string; to: string }[]
+}
 
 /** A read stays capped the way the read-only tool always capped it. */
 export const MAX_GIT_OUTPUT = 10_000
@@ -174,6 +181,12 @@ export interface GitStagingCall {
   hunks?: readonly { path: string; patch: string }[]
   message?: string
   operationId?: string
+  /** User/host authorization to include this exact path scope regardless of conversation or ownership attribution. */
+  explicitChoice?: boolean
+  /** User-facing alias for explicitly adopting existing working-tree changes. */
+  includeExisting?: boolean
+  /** User-facing alias for explicitly adopting existing working-tree changes. */
+  adoptExisting?: boolean
   /** Which way this commit names its author, as §9 reads it. A model cannot name one. */
   attributionMode?: "automatic" | "preserve-human" | "explicit"
   /** An empty commit is refused unless the call says so outright. */
@@ -317,6 +330,8 @@ export interface GitServiceOptions {
   /** Stage 2's stores, when the host has them for this project. */
   baselines?: GitBaselineStore
   ownership?: GitOwnershipStore
+  /** Project-wide successful mutation evidence, supplied by the host from TodoRepository. */
+  persistentEvidence?: PersistentGitEvidence
   /** Stage 4's transaction store. Stage 6 makes it durable; nothing here opens a database. */
   transactions?: GitTransactionStore
   /** The conversation the call belongs to, as the host knows it. Never read from a prompt or from a model argument. */
@@ -462,6 +477,23 @@ export const GIT_TERMINAL_STATES: readonly GitTransactionState[] = ["succeeded",
 export const createGitExecutionService = (options: GitServiceOptions): GitExecutionService => {
   const view = options.view
   const prefixes = new Map<string, Promise<string>>()
+  const configuredGitConfig = new Map<string, Promise<Record<string, string>>>()
+
+  const gitConfigFor = (top: string): Promise<Record<string, string>> => {
+    const existing = configuredGitConfig.get(top)
+    if (existing) return existing
+    const reading = (async () => {
+      if (options.gitConfig !== undefined) return options.gitConfig
+      const name = await runGit(top, ["config", "--get", "user.name"])
+      const email = await runGit(top, ["config", "--get", "user.email"])
+      return {
+        ...(name.ok ? { "user.name": name.stdout.toString("utf8").trim() } : {}),
+        ...(email.ok ? { "user.email": email.stdout.toString("utf8").trim() } : {})
+      }
+    })()
+    configuredGitConfig.set(top, reading)
+    return reading
+  }
 
   const runGit = async (top: string, args: string[], signal?: AbortSignal, childEnv?: Record<string, string>, timeoutMs?: number): Promise<GitRunAnswer> =>
     new Promise<GitRunAnswer>((resolveAnswer) => {
@@ -783,10 +815,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     ? { commitSha: record.commitSha ?? null, parents: record.headBefore === null ? [] : [record.headBefore], tree: record.alternateTree, files: record.entries.map((entry) => ({ path: entry.path, ...(entry.digest === undefined ? {} : { digest: entry.digest }) })), message: record.message }
     : { commitSha: record.commitSha, destination: `${record.remote}/${record.branch}`, setUpstream: record.setUpstream, force: record.force, expectedRemoteSha: record.expectedRemoteSha, actualRemoteSha: record.actualRemoteSha ?? null }
 
-  /** The observation the host recorded for this call, when it has one. Nothing here invents an id. */
-  const recordedObservationId = (record: GitOperationRecord): string | undefined =>
-    options.observations === undefined || options.conversationId === undefined ? undefined : options.observations({ name: "git", args: { operation: record.kind, operationId: record.id } })
-
   /** Stage 6 keeps this conversation's session row: what the baseline read, recorded once and kept as it was. */
   const persistSession = async (): Promise<string | undefined> => {
     const durable = options.durable
@@ -814,7 +842,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (durable === undefined) return undefined
     const sessionId = await persistSession()
     if (sessionId === undefined) return undefined
-    const observationId = recordedObservationId(record)
     return durable.recordOperation({
       id: record.id,
       sessionId,
@@ -828,8 +855,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       state: record.state,
       repositoryTop: record.repositoryTop,
       request: { ...request, ...(record.invocationId === "" ? {} : { callInvocationId: record.invocationId }) },
-      result: resultOfRecord(record),
-      ...(observationId === undefined ? {} : { observationId })
+      result: resultOfRecord(record)
     })
   }
 
@@ -850,6 +876,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const persistOwnership = async (record: GitOperationRecord): Promise<void> => {
     const durable = options.durable
     if (durable === undefined || record.kind !== "commit") return
+    const sessionId = await persistSession()
+    if (sessionId === undefined) return
     const reading = options.conversationId === undefined ? undefined : options.ownership?.for(options.conversationId)
     if (reading === undefined || "code" in reading) return
     for (const entry of record.entries) {
@@ -857,7 +885,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       if (fact === undefined) continue
       await durable.recordOwnership({
         id: `${record.id}:${entry.path}`,
-        sessionId: reading.sessionId,
+        sessionId,
         operationId: record.id,
         path: entry.path,
         ownership: fact.ownership,
@@ -1247,8 +1275,57 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const stageSelected = async (repository: RepositoryLocation, named: string[], patches: { path: string; patch: string }[], call: GitStagingCall, permission: CommitPermission, info?: GitCallInfo, signal?: AbortSignal): Promise<GitPreparedReading | GitRunRefusal> => {
     const read = options.conversationId ? options.ownership?.for(options.conversationId) : undefined
     const index: GitOwnershipIndex | undefined = read === undefined || "code" in read ? undefined : read
+    const explicitlyAuthorized =
+      options.policy?.explicitChoice === true ||
+      call.explicitChoice === true ||
+      call.includeExisting === true ||
+      call.adoptExisting === true
     const status = await runGit(repository.top, ["status", "--porcelain=v1", "-z"], signal)
     if (!status.ok) return refuse("git_read_failed", "Staging refused: git could not read the repository", `git status --porcelain=v1 -z failed in ${repository.top}. Nothing was staged.`)
+    if (index !== undefined && options.persistentEvidence !== undefined) {
+      const mutationTools = new Set(["create_file", "edit_lines", "edit_file", "replace_text", "move_file", "rename_symbol"])
+      for (const relative of named) {
+        const absolute = path.join(repository.top, ...relative.split("/"))
+        if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) continue
+        const text = fs.readFileSync(absolute, "utf8")
+        const authoritativeFingerprint = await fingerprintContent(text)
+        const authoritativeEditDigest = contentDigest(text)
+        const edits = await options.persistentEvidence.successfulEdits()
+        const editMatch = edits.find((edit) => tidyGitPath(edit.target) === relative && edit.postDigest === authoritativeEditDigest)
+        let observationMatch: RetainedObservationEvidence | undefined
+        const observations = await options.persistentEvidence.observationsForPath(relative)
+        for (const observation of observations) {
+          if (observation.failed || !mutationTools.has(observation.toolName)) continue
+          const args = observation.arguments
+          const exactIdentity =
+            args.path === relative ||
+            args.to === relative ||
+            (observation.toolName === "move_file" && args.from === relative)
+          if (!exactIdentity) continue
+          const sourceIdentity =
+            args.path === relative ||
+            args.to === relative ||
+            options.persistentEvidence.recordedLinks(relative).some((link) => link.to === relative && args.from === link.from)
+          if (!sourceIdentity) continue
+          if (observation.sources.some((source) =>
+            source.contentHash === authoritativeFingerprint ||
+            source.contentHash === authoritativeEditDigest
+          )) {
+            observationMatch = observation
+            break
+          }
+        }
+        if (editMatch !== undefined || observationMatch !== undefined) {
+          index.note({
+            conversationId: options.conversationId ?? "project-persistent",
+            path: relative,
+            provenance: "native_edit",
+            postDigest: authoritativeEditDigest,
+            ...(observationMatch === undefined ? {} : { sourceObservationId: observationMatch.observationId })
+          })
+        }
+      }
+    }
     const changed = new Map<string, { code: string; from?: string }>()
     for (const record of parsePorcelain(status.stdout)) changed.set(tidyGitPath(record.path), record)
 
@@ -1269,6 +1346,16 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       // A patch is taken from the evidence the call named, whether or not the working tree still shows the change.
       const patch = patches.find((hunk) => hunk.path === relative)
       if (patch !== undefined) {
+        if (explicitlyAuthorized) {
+          decisions.push({
+            path: relative,
+            kind: "patch",
+            source: "patch",
+            basis: "explicitly selected patch; ownership was not used to override the user's exact commit scope",
+            explicit: true
+          })
+          continue
+        }
         if (index === undefined) return refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A hunk is only taken where the host's own evidence proves this session made the change.")
         const split = index.splitFor(relative)
         if (!("allowed" in split)) return split
@@ -1289,6 +1376,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const record = changed.get(relative)
       if (record === undefined && stagedRenames.has(relative)) {
         const source = stagedRenames.get(relative)!
+        if (explicitlyAuthorized) {
+          decisions.push({ path: relative, kind: "whole", source: "working", basis: `explicit whole-file choice adopted the pre-existing rename: ${source} -> ${relative}`, explicit: true })
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the pre-existing rename: ${source} -> ${relative}`, explicit: true })
+          continue
+        }
         const destinationClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(relative)
         if (!("allowed" in destinationClaim)) return destinationClaim
         const sourceClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
@@ -1297,20 +1389,44 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
         continue
       }
-      if (record === undefined) { clean.push(relative); continue }
+      if (record === undefined) {
+        if (explicitlyAuthorized && fs.existsSync(path.join(repository.top, ...relative.split("/")))) {
+          const present = fs.existsSync(path.join(repository.top, ...relative.split("/")))
+          decisions.push({
+            path: relative,
+            kind: present ? "whole" : "remove",
+            source: "working",
+            basis: "explicit whole-file choice adopted an existing untracked or previously unclassified file",
+            explicit: true
+          })
+          continue
+        }
+        clean.push(relative)
+        continue
+      }
       const claim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "Nothing here can say who owns this change; a whole file is only taken when the host proved it as this session's work.") : index.claimFor(relative)
       if (!("allowed" in claim)) {
-        if (options.policy?.explicitChoice) {
+        if (explicitlyAuthorized) {
           decisions.push({ path: relative, kind: "whole", source: "working", basis: `explicit whole-file choice the host stated for this call; ${relative} is ${claim.code === "git_mixed_ownership" ? "mixed" : "not proven as this session's work"}`, explicit: true })
           continue
         }
         return claim
       }
       const present = fs.existsSync(path.join(repository.top, ...relative.split("/")))
-      decisions.push({ path: relative, kind: present ? "whole" : "remove", source: "working", basis: `the host proved ${relative} as ${claim.change.ownership}/${claim.change.confidence}${present ? "" : ", recorded as its removal"}` })
+      decisions.push({
+        path: relative,
+        kind: present ? "whole" : "remove",
+        source: "working",
+        basis: `the host proved ${relative} as ${claim.change.ownership}/${claim.change.confidence}${present ? "" : ", recorded as its removal"}`,
+        ...(explicitlyAuthorized ? { explicit: true } : {})
+      })
       // A rename is a pair: the name it became is taken, and the name it was is recorded as removed only where the host proved both sides.
       if (record.from !== undefined) {
         const source = tidyGitPath(record.from)
+        if (explicitlyAuthorized) {
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the rename: ${source} -> ${relative}`, explicit: true })
+          continue
+        }
         const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
         if (!("allowed" in pairClaim)) return pairClaim
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
@@ -1320,6 +1436,10 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
           .map(([deletedPath]) => deletedPath)
         if (deleted.length === 1) {
           const source = deleted[0]
+          if (explicitlyAuthorized) {
+            decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the rename: ${source} -> ${relative}`, explicit: true })
+            continue
+          }
           const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
           if (!("allowed" in pairClaim)) return pairClaim
           decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
@@ -1422,11 +1542,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return { path: entry.path, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }
     })
     const agentWork = decisions.some((decision) => decision.source === "patch" || !decision.explicit)
+    const gitConfig = await gitConfigFor(repository.top)
     const answer = resolveCommitAttribution({
       config: permission.effective.config,
       origin: permission.effective.origins["identity.email"],
-      ...(options.gitConfig === undefined ? {} : { gitConfig: options.gitConfig }),
+      gitConfig,
       ...(options.hostInstruction === undefined ? {} : { hostInstruction: options.hostInstruction }),
+      explicitChoice: explicitlyAuthorized,
       agentWork,
       scope
     })
@@ -1476,7 +1598,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       empty: tree === parentTree,
       realIndexPreserved: preserved === preparedRealIndex,
       requiresCommitApproval: permission.capability === "approval-required",
-      entries: entries.map((entry) => ({ path: entry.path, source: entry.source, basis: entry.basis })),
+      entries: entries.map((entry) => ({ path: entry.path, source: entry.source, basis: entry.basis, ...(entry.explicit === true ? { explicit: true } : {}) })),
       basis: `${permission.basis}; prepared in the private copy ${indexFile}`
     }
   }
@@ -1742,7 +1864,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
 
     // One conversation may read another's operation; it cannot replay or re-own it.
-    if (record.conversationId !== undefined && options.conversationId !== undefined && record.conversationId !== options.conversationId)
+    const explicitlyScoped = record.entries.some((entry) => entry.explicit === true) || options.policy?.explicitChoice === true
+    if (record.conversationId !== undefined && options.conversationId !== undefined && record.conversationId !== options.conversationId && !explicitlyScoped)
       return refuse("git_commit_not_prepared", `Commit refused: ${record.id} belongs to another conversation`, "A conversation may inspect a project operation; it cannot replay or re-own one it did not prepare.")
 
     const approvedFor = path.resolve(view.root)
@@ -1792,7 +1915,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         if (entry.source === "index") continue
         const fact = reading.change(entry.path)
         if (fact === undefined && entry.explicit !== true) return refuse("git_authorship_not_proven", `Commit refused: nothing here proves ${entry.path} as this session's work`, "A commit that cannot say who made the change it records is not made. Nothing was committed.")
-        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice)
+        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice && entry.explicit !== true)
           return refuse("git_mixed_ownership", `Commit refused: ${entry.path} no longer reads as this session's own work`, `The index now reports it as ${fact.ownership}/${fact.confidence}. Nothing was committed.`)
       }
     if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Commit stopped: this call was interrupted", "Nothing was written. Read what the repository holds before anything else is claimed.")

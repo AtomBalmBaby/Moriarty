@@ -64,6 +64,30 @@ function createBarrier(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve }
 }
 
+test("explicit cwd and temporary sessions get independent identities", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cwd-"))
+  const scope: ManagedCommandScope = {
+    projectId: "p-cwd", conversationId: "c-cwd", ownerId: "o-cwd", securityContextId: "s-cwd", workspaceRoots: [cwd]
+  }
+  const roomy = { ...config, maxSessionsPerProject: 3, maxSessionsPerConversation: 3, maxConcurrentSessions: 3 }
+  const manager = new ManagedSessionManager({ config: roomy })
+  try {
+    const persistent = await manager.create({ scope, cwd, allowExperimentalConcurrency: false })
+    const temporaryA = await manager.create({ scope, cwd, temporary: true, allowExperimentalConcurrency: true })
+    const temporaryB = await manager.create({ scope, cwd, temporary: true, allowExperimentalConcurrency: true })
+    assert.equal(persistent.cwd, path.resolve(cwd))
+    assert.equal(temporaryA.cwd, path.resolve(cwd))
+    assert.notEqual(temporaryA.sessionId, temporaryB.sessionId)
+    assert.equal(temporaryA.temporary, true)
+  } finally {
+    for (const session of await manager.list(scope)) {
+      await manager.close(session.sessionId, "host_shutdown")
+    }
+    assert.equal((await manager.list(scope)).length, 0, "temporary and persistent sessions leave no active resource behind")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test("implicit session reuses and experimental sessions enforce limits", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-sessions-"))
   const scope: ManagedCommandScope = {

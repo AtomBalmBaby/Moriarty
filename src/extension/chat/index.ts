@@ -80,6 +80,8 @@ import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
 import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import {
+  CHAT_CONTEXT_FALLBACK_SETTING,
+  CHAT_CONTEXT_WINDOW_SETTING,
   contextCapacityOf,
   forgetContextWindows,
   knownContextCapacity,
@@ -129,13 +131,14 @@ import { getLanguage } from "../utils"
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
 import { ChatContextBuilder } from "./context"
 import { ContextEntry, formatContextEntries } from "./context-files"
-import { DestructiveApprovalStore } from "./destructive-approvals"
+import { type DeletionAuthorizationContext,DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
-import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, type FeedbackRetryOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
+import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
 import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
+import { notifyApprovalRequired, notifyOperationTerminal, OperationNotifier, operationNotificationConfig } from "./operation-notifications"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
 import {
   DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -145,7 +148,7 @@ import {
 } from "./reasoning-interruption"
 import { ChangeStore, hydrateConversationChanges, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
-import { type RoleReply, type RoleResolution,structuredReply } from "./role-inference"
+import { type RoleReply, type RoleResolution, structuredReply } from "./role-inference"
 import { DiagnosticRegressionMonitor, SafeEditCheckpoints } from "./safe-edit-recovery"
 import { isRecordableToolResult, recordToolResult, reportRecordFailure, type ToolResultRecorder } from "./tool-evidence"
 import {
@@ -164,7 +167,8 @@ import {
   managedTerminalCommands,
   normalCommand,
   openDocumentText,
-  openDocumentVersion} from "./tool-sinks"
+  openDocumentVersion
+} from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
 
@@ -384,6 +388,7 @@ export class Chat extends Base {
   private readonly _contextUsage = new ContextUsageStore()
   private readonly _steps: ToolSteps
   /** The files outside the workspace the user has allowed: once and session in memory, always in global storage. */
+  private readonly _stepLimitOperations = new Set<string>()
   private readonly _accessStore: AccessStore
   private readonly _destructiveApprovals: DestructiveApprovalStore
   private readonly _gitApprovals: GitApprovalStore
@@ -392,6 +397,8 @@ export class Chat extends Base {
   private readonly _stopSubscription: { dispose(): void }
   /** What agent replies changed, kept so each can be compared or undone from the chat. */
   private _changes?: { store: ChangeStore; editor: ReplyChangesEditor }
+  /** The active recovery checkpoints for Keep/Keep All reclamation. */
+  private _safeEditCheckpoints?: SafeEditCheckpoints
   /** The MCP servers in the user's settings, running for this chat. */
   private readonly _mcp = new McpHost(
     () => this.config.get<Record<string, unknown>>("chatToolsMcpServers", {}),
@@ -413,6 +420,18 @@ export class Chat extends Base {
   private _evidencePreflightCheck: string | undefined
   /** Open operations (planning, replies, reviews, continuations); Stop stays available while any is open. */
   private readonly _lifecycle: OperationLifecycle
+  private readonly _operationNotifier = new OperationNotifier(
+    () => {
+      const settings = workspace.getConfiguration("twinny")
+      return operationNotificationConfig(
+        workspace.isTrusted,
+        settings,
+        window.state.focused,
+        !!workspace.workspaceFolders?.some((folder) => folder.uri.scheme !== "file")
+      )
+    },
+    logger
+  )
   private _lastInferenceProgressSignature?: string
   /** The last operation the user paused; its reply carries that as a continuable task. */
   private _interrupted?: string
@@ -453,6 +472,7 @@ export class Chat extends Base {
   private _hostEventStore?: HostEventStore
   private _hostDelivery?: CompletedDelivery
   private _hostEventInputs: string[] = []
+  private _lastDeliveredPlanContext: string | undefined
   private _pendingHostEventIds: HostEventId[] = []
   private _managedLifecycleState: AgentLifecycleState = "idle"
   private readonly _managedWaitRegistrations = new Map<string, {
@@ -488,7 +508,7 @@ export class Chat extends Base {
     this._extensionContext = extensionContext
     this._todoRepository = todoRepository
     if (todoRepository) {
-      this._hostEventStore = sqliteHostEventStore(new SqliteFile(todoRepository.databasePath()))
+      this._hostEventStore = sqliteHostEventStore(todoRepository.sqliteFile())
       this._hostDelivery = new CompletedDelivery({
         store: this._hostEventStore,
         evidenceFinalized: async (executionId) => {
@@ -555,7 +575,9 @@ export class Chat extends Base {
         } catch {
           return ""
         }
-      }
+      },
+      () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true),
+      () => this._activeConversationId ?? "extension-session"
     )
     this._gitApprovals = new GitApprovalStore(
       extensionContext.globalState,
@@ -569,6 +591,11 @@ export class Chat extends Base {
       () => this._activeConversationId ?? "chat"
     )
     this._steps = new ToolSteps((steps) => {
+      for (const step of steps) {
+        if (step.status !== "waiting" || !step.approvalRequestId) continue
+        const operationId = this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId
+        if (operationId) notifyApprovalRequired(this._operationNotifier, operationId, step.approvalRequestId, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown")
+      }
       const last = steps[steps.length - 1]
       logger.debug(`[ToolSteps] emit count=${steps.length} last=${last ? `${last.id}:${last.status}` : "none"} at=${Date.now()}`)
       bridge.emit(EVENT_NAME.twinnyToolSteps, steps)
@@ -582,7 +609,6 @@ export class Chat extends Base {
       resolve: () => this.roleResolution("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny"))),
       repository: () => this._todoRepository,
       onSnapshot: (snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot),
-      onStatus: (status) => this._bridge.emit(TODO_EVENT_NAME.feedbackStatus, status),
       onFailure: (message) => this._bridge.emit(EVENT_NAME.twinnyNotification, message)
     })
     this._childReviewer = new ChildTodoReviewer({
@@ -602,12 +628,18 @@ export class Chat extends Base {
         this._lastInferenceProgressSignature = undefined
         this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
       },
-      (operationId, outcome) => this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
-        operationId,
-        cancelled: outcome === "cancelled" || this._generation.cancelled,
-        ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
-        ...(operationId !== undefined && this._interrupted === operationId ? { paused: true } : {})
-      }),
+      (operationId, outcome) => {
+        const paused = this._interrupted === operationId
+        this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
+          operationId,
+          cancelled: outcome === "cancelled" || this._generation.cancelled,
+          ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
+          ...(paused ? { paused: true } : {})
+        })
+        const stepLimit = this._stepLimitOperations.has(operationId)
+        notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit })
+        this._stepLimitOperations.delete(operationId)
+      },
       (event, operationId, detail) => {
         logger.debug(`[Operation] ${event} operation=${operationId} conversation=${this._activeConversationId ?? "-"}${detail ? " " + detail : ""}`)
         diagnosticEvent("agent", event, {
@@ -844,7 +876,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** Accept a reply's changed files without changing workspace or Git state. */
   public acceptChanges(id: string, paths?: string[]) {
-    return this.changes().editor.accept(id, paths)
+    const answer = this.changes().editor.accept(id, paths)
+    if (!answer.error) {
+      const record = this.changes().store.load(id)
+      if (record) {
+        const selected = record.files
+          .filter(file => !file.undone && (!paths || paths.includes(file.path)))
+          .map(file => path.join(record.root, ...file.path.split("/")))
+        void this._safeEditCheckpoints?.release(selected)
+      } else if (!paths) {
+        void this._safeEditCheckpoints?.release()
+      }
+    }
+    return answer
   }
 
   /** Refresh serialized historical summaries from their persistent change records. */
@@ -913,7 +957,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const host = this._hostEventInputs
     this._hostEventInputs = []
     const plan = await this.planRequestContext()
-    return [plan, ...host].filter((entry): entry is string => !!entry?.trim()).join("\n\n") || undefined
+    let planUpdate: string | undefined
+    const normalizedPlan = plan?.trim()
+    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) {
+      planUpdate = `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${normalizedPlan}`
+      this._lastDeliveredPlanContext = normalizedPlan
+    } else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) {
+      planUpdate = "[current_plan]\nAuthoritative current plan: no active plan state."
+      this._lastDeliveredPlanContext = undefined
+    }
+    return [planUpdate, ...host.map((entry) => `[managed_host_event]\n${entry}`)]
+      .filter((entry): entry is string => !!entry?.trim())
+      .join("\n\n") || undefined
   }
 
   private async waitForManagedEvidence(executionIds: readonly ExecutionId[]): Promise<void> {
@@ -1122,12 +1177,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return text || undefined
   }
 
-  /** Options for the native TODO tools: Feedback reviews child proposals only when Feedback is on. */
+  /** Options for the native TODO tools and evidence access. */
   private todoToolOptions(): TodoToolOptions {
     return {
-      review: isFeedbackEnabled(workspace.getConfiguration("twinny"))
-        ? (proposal, context, signal) => this._childReviewer.review(proposal, context, signal)
-        : undefined,
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
       executionId: this._activeExecution?.executionId
@@ -1148,7 +1200,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (!provider) return { error: `${role} provider "${selection.provider}" is not configured. Choose an existing provider ID or label, or clear the setting.` }
     } else {
       provider = this.getIntentProvider()
-      if (!provider) return { error: `${role} has no provider. Select a Feedback provider in Twinny's providers panel or set the ${role === "Feedback" ? "twinny.feedback.provider" : "twinny.promptCompiler.provider"} setting.` }
+      if (!provider) return { error: `${role} has no provider. Set the ${role === "Feedback" ? "provider" : "twinny.promptCompiler.provider"} setting.` }
     }
     return { provider: selection.model ? { ...provider, modelName: selection.model } : provider }
   }
@@ -1257,7 +1309,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     conversationId?: string,
     continuation?: ChatContinuation
   ): Promise<string | undefined> {
+    if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
     this._activeConversationId = conversationId
+    if (!conversationId) this._lastDeliveredPlanContext = undefined
     this._managedLifecycleState = conversationId ? "active" : "idle"
     if (conversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "active")
     if (conversationId) await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, true)
@@ -1841,11 +1895,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return this._todoRepository!.getList(scope)
   }
 
-  /** Re-runs Feedback planning for the held message after a failure; the turn starts only once that plan is synchronized. */
-  public async retryFeedback(conversationId: string): Promise<FeedbackRetryOutcome> {
-    return this._feedbackGate.retry(conversationId)
-  }
-
   /** Records the outgoing tool definitions as a trusted host observation, only when they change for the active TODO. */
   public updateConfig() {
     super.updateConfig()
@@ -1855,8 +1904,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   private contextOptions() {
     return {
-      setting: this.config.get("chatContextWindow", "Auto"),
-      fallback: this.config.get("chatContextFallback", FALLBACK_CONTEXT_TOKENS)
+      setting: this.config.get(CHAT_CONTEXT_WINDOW_SETTING, "Auto"),
+      fallback: this.config.get(CHAT_CONTEXT_FALLBACK_SETTING, FALLBACK_CONTEXT_TOKENS)
     }
   }
 
@@ -1927,6 +1976,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (progress.toolCallPreparations?.length) {
+          for (const call of progress.toolCallPreparations) {
+            this._steps.prepare(call.name, undefined, undefined, call.arguments, call.id)
+          }
+        }
         if (progress.phase === "generating-tool-call") {
           const names = progress.toolCallNames?.length
             ? progress.toolCallNames
@@ -2592,6 +2646,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private gitOptionsFor(): Omit<GitServiceOptions, "view"> {
     const durable = this.gitDurableStore()
     const conversationId = this._activeConversationId
+    const repository = this._todoRepository
+    const evidenceScope = repository && conversationId ? this.activeTodoScope() : undefined
     return {
       configSource: this._gitConfigSource,
       baselines: this._gitBaselines,
@@ -2600,6 +2656,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       hostKey: currentAccessHostKey(),
       projectKey: PROJECT_FINGERPRINT,
       ...(durable === undefined ? {} : { durable }),
+      ...(repository === undefined || evidenceScope === undefined ? {} : {
+        persistentEvidence: {
+          observationsForPath: (path: string) => repository.projectObservations(evidenceScope, { path, limit: 200 }),
+          successfulEdits: () => repository.listProjectSuccessfulEditOperations(evidenceScope),
+          recordedLinks: (path: string) => repository.dependencyIndex().recordedLinks(path)
+        }
+      }),
       decision: () => this.gitCallDecision(),
       observations: (call) => this._recordedObservations.get(`${call.name}:${JSON.stringify(call.args)}`),
       policy: {
@@ -2951,7 +3014,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     let tracked: ReplyChanges | undefined
     let changed: ReplyChangesView | undefined
     let recoveryNotice: EditRecoveryNotice | undefined
-    const activeCheckpoints = checkpoints ?? (view ? createSafeEditCheckpoints(this._extensionContext.globalStorageUri) : undefined)
+    const checkpointBytes = clampNumericSetting(
+      this.config.get<number>("chatToolsCheckpointStorageBytes", 5 * 1024 * 1024),
+      64 * 1024,
+      64 * 1024 * 1024,
+      5 * 1024 * 1024
+    )
+    const activeCheckpoints = checkpoints ?? (view
+      ? createSafeEditCheckpoints(this._extensionContext.globalStorageUri, {
+          enabled: this.config.get<boolean>("chatToolsCheckpointsEnabled", true),
+          maxBytes: checkpointBytes
+        })
+      : undefined)
+    this._safeEditCheckpoints = activeCheckpoints
     const usage: ToolLoopUsage = {}
     let outOfSteps = false
     const providerFailures: unknown[] = []
@@ -2972,7 +3047,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onUsage: (counted: ToolLoopUsage) => Object.assign(usage, counted),
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),
-      onOutOfSteps: () => (outOfSteps = true),
+      onOutOfSteps: () => {
+        outOfSteps = true
+        const id = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (id) this._stepLimitOperations.add(id)
+      },
       onToolResult: async (call: ToolCall, result: ToolResult) => {
         // A declined command ran nothing, todo tools record their own results, and a retrieval is recorded by the
         // service as one access event: its text is not stored again as model-visible evidence content (§4.3).
@@ -3373,6 +3452,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       projectionFacts,
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
+      conversationId: () => conversationId,
+      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -3499,14 +3580,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       refreshIndex: this._workspaceSearch?.refresh?.bind(this._workspaceSearch),
       runEditCommand: this._editCommands,
       recordEditOperation: this.editOperationLedger(this.activeTodoScope()),
-      markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest)
+      markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest),
+      recordSuccessfulAutomaticDeletion: (file: string) => this._destructiveApprovals.recordSuccessfulAutomaticDeletion(file),
+      firstDeletionAutoAllow: () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true),
+      authorizeDeletion: (file: string, context: DeletionAuthorizationContext) => this._destructiveApprovals.authorizeDeletion(file, context)
     }
     hooks.onChanges(changes)
     const approveChange = (
       detail: string,
       approval: "command" | "change",
-      options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string }
-    ) => options?.operation && options.resource && this._destructiveApprovals.allows(options.operation, options.resource)
+      options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string; forceApproval?: boolean }
+    ) => options?.operation && options.resource && !options.forceApproval && this._destructiveApprovals.hasExplicitApproval(options.operation, options.resource)
       ? Promise.resolve(true)
       : this._steps.approve(detail, approval, options)
     const search = this._search
@@ -3727,6 +3811,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       stepLines: false,
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
+      conversationId: () => conversationId,
+      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,

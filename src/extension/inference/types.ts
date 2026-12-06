@@ -182,6 +182,8 @@ export interface ChatChunk {
   finishReason?: ChatFinishReason
   /** The model's tool calls, whole, once the reply that made them has ended. */
   toolCalls?: ChatToolCall[]
+  /** Native tool calls as argument fragments arrive, for live preparation inspection. */
+  toolCallPreparations?: ChatToolCall[]
 }
 
 export interface EmbeddingRequest {

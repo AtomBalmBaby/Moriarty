@@ -1,23 +1,36 @@
-/**
- * Viewport state for following the newest response. While following, a new
- * response is anchored near the top of the chat and grows downward; once it
- * overflows the viewport the chat follows its end. A manual scroll suspends
- * following until the user returns to the bottom or chooses Jump to latest.
- */
+import type { ScrollGeometry } from "./scroll-geometry"
 
+/**
+ * What the conversation view is doing, as policy only. The policy says whether
+ * the view follows the live tail; it never moves anything itself. One authority -
+ * the scrolling hook - reads the rendered geometry and makes the single decision
+ * per frame that this policy allows.
+ */
 export interface ViewportAnchor {
   following: boolean
-  /** The response most recently anchored; anchoring happens once per key. */
+  /** A temporary reader request that forces the transcript to remain at its bottom. */
+  locked?: boolean
+  /** The response the view was anchored to at the start of an operation, once. */
   anchoredKey?: string
-  /** The live status has been advanced to the top after the transcript filled the viewport. */
-  advanced?: boolean
 }
 
 export const followingViewport: ViewportAnchor = { following: true }
+export const lockedViewport: ViewportAnchor = { following: true, locked: true }
+
+/** Room left below the live status when the view advances, so content still arriving has somewhere to go. */
+export const GROWTH_ROOM = 32
+
+/** The status is advanced before it reaches the bottom edge, not after it has gone out of view. */
+export const BOTTOM_GUARD = 8
+
+/** A reader this far from the end is back with the live conversation. */
+export const TAIL_THRESHOLD = 40
 
 export function anchorResponse(state: ViewportAnchor, key: string): ViewportAnchor {
   if (!state.following || state.anchoredKey === key) return state
-  return { following: true, anchoredKey: key }
+  const next: ViewportAnchor = { following: true, anchoredKey: key }
+  if (state.locked) next.locked = true
+  return next
 }
 
 export function scrollAway(state: ViewportAnchor): ViewportAnchor {
@@ -28,54 +41,52 @@ export function scrollAway(state: ViewportAnchor): ViewportAnchor {
 }
 
 export function followLatest(state: ViewportAnchor): ViewportAnchor {
-  if (state.following) return state
+  if (state.following && !state.locked) return state
   const next: ViewportAnchor = { following: true }
   if (state.anchoredKey !== undefined) next.anchoredKey = state.anchoredKey
   return next
 }
 
-export function advanceToLive(state: ViewportAnchor): ViewportAnchor {
-  if (!state.following || state.advanced) return state
-  return { ...state, advanced: true }
+export function lockLatest(state: ViewportAnchor): ViewportAnchor {
+  const next: ViewportAnchor = { following: true, locked: true }
+  if (state.anchoredKey !== undefined) next.anchoredKey = state.anchoredKey
+  return next
 }
 
-export function viewportIsAtBottom(scrollTop: number, scrollHeight: number, viewportHeight: number, threshold = 20): boolean {
-  return scrollHeight - scrollTop - viewportHeight <= threshold
+export function unlockLatest(state: ViewportAnchor): ViewportAnchor {
+  return followLatest(state)
 }
 
-export function followAfterScroll(state: ViewportAnchor, atBottom: boolean): ViewportAnchor {
-  return atBottom ? followLatest(state) : scrollAway(state)
+/**
+ * The one conversation scroll decision. While the live status is inside the
+ * viewport nothing moves, so existing content stays where it is; when it would
+ * leave, the view advances by the overflow plus room for what has yet to
+ * arrive, and it never reaches back upward - that is what makes a following
+ * view settle instead of hunting. When the status is outside the window that
+ * was rendered at all, the view has to reach the tail it sits on.
+ */
+export function conversationScrollTarget(geometry: ScrollGeometry): number {
+  const { scrollPosition, maxScrollPosition, viewportBottom, subjectBottom } = geometry
+  if (subjectBottom === undefined) return Math.max(scrollPosition, maxScrollPosition)
+  const overflow = subjectBottom - (viewportBottom - BOTTOM_GUARD)
+  if (overflow <= 0) return scrollPosition
+  return Math.max(scrollPosition, Math.min(maxScrollPosition, scrollPosition + overflow + GROWTH_ROOM))
 }
 
-export function collapsedToolHeightSinceClear(
-  viewportHeight: number,
-  collapsedToolHeights: readonly number[],
-  clearBaselineHeight: number
-): boolean {
-  if (viewportHeight <= 0) return false
-  const newHeight = collapsedToolHeights.reduce((total, height) => total + Math.max(0, height), 0)
-  return Math.max(0, newHeight - Math.max(0, clearBaselineHeight)) >= viewportHeight
+/**
+ * Where the view goes when a response is anchored to its top edge, once per
+ * operation. A row already at or above the top edge is left where it is.
+ */
+export function anchorRowTarget(geometry: ScrollGeometry, rowTop: number): number {
+  const offset = rowTop - geometry.viewportTop
+  if (offset <= 0) return geometry.scrollPosition
+  return Math.min(geometry.maxScrollPosition, geometry.scrollPosition + offset)
 }
 
-export function liveCanvasAdvanceAllowed(liveOperationKind: string | undefined, activeReasoning: boolean): boolean {
-  return liveOperationKind !== "thinking" && !activeReasoning
+export function isAtTail(scrollPosition: number, maxScrollPosition: number): boolean {
+  return maxScrollPosition - scrollPosition <= TAIL_THRESHOLD
 }
 
-/** Blank space below an anchored response, so it can sit at the top; zero once it fills the viewport. */
-export function anchorSpacer(viewportHeight: number, responseHeight: number): number {
-  return Math.max(0, Math.floor(viewportHeight - responseHeight))
-}
-
-/** Follow only growth that has overflowed the viewport, so collapsing or shrinking content never moves it. */
-export function shouldFollow(
-  state: ViewportAnchor,
-  previousHeight: number,
-  height: number,
-  viewportHeight: number
-): boolean {
-  return state.following && height > previousHeight && height >= viewportHeight
-}
-
-export function scrollBehavior(reducedMotion: boolean): ScrollBehavior {
-  return reducedMotion ? "auto" : "smooth"
+export function lockedScrollTarget(geometry: ScrollGeometry): number {
+  return geometry.maxScrollPosition
 }

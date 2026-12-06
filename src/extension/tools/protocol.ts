@@ -223,8 +223,14 @@ export const repairJson = (text: string): string => {
         out += valid ? `\\${next}` : `\\\\${next}`
         i++
       } else if (char === "\"") {
-        inString = false
-        out += char
+        let next = i + 1
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text[next] === "," || text[next] === ":" || text[next] === "}" || text[next] === "]") {
+          inString = false
+          out += char
+        } else {
+          out += "\\\""
+        }
       } else if (char === "\n") out += "\\n"
       else if (char === "\r") out += "\\r"
       else if (char === "\t") out += "\\t"
@@ -368,7 +374,7 @@ export const normalizeToolArgumentsForName = (name: string, args: unknown): { ar
   if (name !== "edit_lines") return { args }
   if (Object.prototype.hasOwnProperty.call(args, "path\"")) {
     if (Object.prototype.hasOwnProperty.call(args, "path")) {
-      return { error: "Conflicting property names \"path\" and \"path\\\"\"." }
+      return { error: "not valid JSON: Conflicting property names \"path\" and \"path\\\"\"." }
     }
     const copy = { ...args, path: args["path\""] } as Record<string, unknown>
     delete copy["path\""]
@@ -416,7 +422,8 @@ export const parseStrictJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLIC
     if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
     return { value: strict }
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    const message = error instanceof Error ? error.message : String(error)
+    return { error: message.includes("Conflicting property names") ? `Duplicate JSON object key: ${message}` : message }
   }
 }
 
@@ -535,6 +542,7 @@ export interface ToolParameter {
   description: string
   optional?: boolean
   type?: "string" | "integer" | "boolean" | "array" | "object"
+  schema?: Record<string, unknown>
 }
 
 export interface ToolSpec {
@@ -583,7 +591,7 @@ export const toolDefinition = (tool: ToolSpec) => ({
   parameters: tool.schema ?? {
     type: "object",
     properties: Object.fromEntries(
-      tool.parameters.map((p) => [p.name, { type: p.type ?? "string", description: p.description }])
+      tool.parameters.map((p) => [p.name, p.schema ?? { type: p.type ?? "string", description: p.description }])
     ),
     required: tool.parameters.filter((p) => !p.optional).map((p) => p.name)
   }

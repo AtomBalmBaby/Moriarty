@@ -72,7 +72,7 @@ const FIXED = { defaultSessionMode: "single", maxForegroundExecutionsPerSession:
 
 const ENUMS: Record<string, readonly string[]> = {
   mutationConcurrency: ["serialize_mutating", "refuse_mutating"],
-  nativeToolPreference: ["off", "recommend", "enforce"],
+  nativeToolPreference: ["off", "recommend", "enforce", "disabled", "advisory", "strict"],
   terminalPresentation: ["tools_terminal", "session_terminal", "none"],
   recovery: ["host_restart_lost", "session_reconnect"]
 }

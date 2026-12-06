@@ -7,14 +7,9 @@ import * as vscode from "vscode"
 import {
   ACTIVE_CHAT_PROVIDER_STORAGE_KEY,
   ACTIVE_INTENT_PROVIDER_STORAGE_KEY,
-  EVENT_NAME,
-  TODO_EVENT_NAME,
-  USER
+  TODO_EVENT_NAME
 } from "../../common/constants"
 import {
-  FEEDBACK_ENABLED_KEY,
-  FEEDBACK_PROVIDER_KEY,
-  isFeedbackEnabled,
   isPromptCompilerEnabled,
   PROMPT_COMPILER_ENABLED_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
@@ -24,7 +19,6 @@ import {
   PROMPT_COMPILER_TRACE_KEY
 } from "../../common/feedback-settings"
 import { ChatCompletionMessage } from "../../common/types"
-import type { FeedbackPlanner } from "../../extension/chat/feedback-planner"
 import { Chat, summarizeIntentHistory } from "../../extension/chat/index"
 import { GenerationTracker } from "../../extension/generations"
 import { ChatRequest, InferenceProvider, providerRegistry } from "../../extension/inference"
@@ -42,35 +36,18 @@ const makeBridge = (emitted: Array<{ event: string; data: unknown }> = []) => ({
 }) as unknown as ExtensionBridge
 
 const COMPILED = "Review the parser, make the smallest safe fix, then run its focused test."
-const PLAN = {
-  planId: "parser-plan",
-  version: 1,
-  revision: 1,
-  goal: "Make parser behavior reliable",
-  constraints: ["Preserve public API"],
-  tasks: [
-    { id: "inspect-parser", title: "Inspect parser", description: "Inspect parser behavior", criteria: [{ id: "criterion-1", description: "Identify faulty branch", verification: { kind: "semantic_review" } }], dependencies: [] },
-    { id: "fix-parser", title: "Fix parser", description: "Correct faulty branch", criteria: [{ id: "criterion-1", description: "Regression test passes", verification: { kind: "semantic_review" } }], dependencies: ["inspect-parser"] },
-    { id: "verify-parser", title: "Verify parser", description: "Run focused tests", criteria: [{ id: "criterion-1", description: "Focused tests pass", verification: { kind: "semantic_review" } }], dependencies: ["fix-parser"] }
-  ]
-}
-
-/** Answers as the Prompt Compiler or as Feedback, from the protocol in its system prompt. */
+/** Answers as the Prompt Compiler, from the protocol in its system prompt. */
 class ScriptedRoleModel implements InferenceProvider {
   public readonly id = "scripted-role-model"
   public requests: ChatRequest[] = []
   public compilerOutput?: string
-  public feedbackOutput?: string
   public failWith?: Error
 
   async *chat(request: ChatRequest) {
     this.requests.push(structuredClone(request))
     if (this.failWith) throw this.failWith
-    const system = String(request.messages[0]?.content ?? "")
     yield {
-      content: /track \(boolean\)/.test(system)
-        ? this.feedbackOutput ?? JSON.stringify({ track: true, plan: PLAN })
-        : this.compilerOutput ?? JSON.stringify({ prompt: COMPILED })
+      content: this.compilerOutput ?? JSON.stringify({ prompt: COMPILED })
     }
   }
 
@@ -80,8 +57,8 @@ class ScriptedRoleModel implements InferenceProvider {
 }
 
 const roleProvider = {
-  id: "scripted-feedback-provider",
-  label: "Scripted feedback",
+  id: "scripted-role-provider",
+  label: "Scripted role provider",
   modelName: "scripted-role-model",
   provider: "scripted-role-model",
   type: "intent" as const
@@ -104,8 +81,6 @@ const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string
 }
 
 const SETTING_KEYS = [
-  FEEDBACK_ENABLED_KEY,
-  FEEDBACK_PROVIDER_KEY,
   PROMPT_COMPILER_ENABLED_KEY,
   PROMPT_COMPILER_PROVIDER_KEY,
   PROMPT_COMPILER_MAX_TURNS_KEY,
@@ -114,7 +89,6 @@ const SETTING_KEYS = [
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   "chatToolsIntentCompilerEnabled",
   "chatToolsIntentCompilerMode",
-  "chatToolsFeedbackEvaluatorEnabled",
   "chatBaseInstructionsMode",
   "chatBaseInstructionsFile"
 ]
@@ -133,9 +107,7 @@ const setSetting = async (key: string, value: unknown) => {
   await settings.update(key, value, vscode.ConfigurationTarget.Workspace)
 }
 
-const feedbackPlanner = (chat: Chat) => (chat as unknown as { _feedbackPlanner: FeedbackPlanner })._feedbackPlanner
-
-suite("Prompt Compiler and Feedback", () => {
+suite("Prompt Compiler", () => {
   let model: ScriptedRoleModel
 
   setup(async () => {
@@ -183,10 +155,6 @@ suite("Prompt Compiler and Feedback", () => {
     assert.equal(isPromptCompilerEnabled(settings()), true)
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, false)
     assert.equal(isPromptCompilerEnabled(settings()), false, "the new key wins over its legacy value")
-    await setSetting("chatToolsFeedbackEvaluatorEnabled", false)
-    assert.equal(isFeedbackEnabled(settings()), false)
-    await setSetting(FEEDBACK_ENABLED_KEY, true)
-    assert.equal(isFeedbackEnabled(settings()), true)
   })
 
   test("compiling returns only text for the composer: it creates no TODOs and sends no chat", async () => {
@@ -217,128 +185,19 @@ suite("Prompt Compiler and Feedback", () => {
     }
   })
 
-  test("a compiler failure is reported on its own and leaves Feedback working", async () => {
+  test("a compiler failure is reported on its own without fallback", async () => {
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     await setSetting(PROMPT_COMPILER_PROVIDER_KEY, "missing-compiler-provider")
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compile-isolation-"))
     const context = makeContext()
     const repository = new TodoRepository(path.join(root, "todos.sqlite"))
     const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(), undefined, undefined, repository)
-    const scope = { projectFingerprint: "isolation-project", conversationId: "isolation-chat", writer: "isolation-chat" }
     try {
       const compiled = await chat.compilePrompt({ requestId: "compile-missing", prompt: "Fix the parser." })
       assert.equal(compiled.status, "failed")
       assert.match(compiled.status === "failed" ? compiled.error : "", /missing-compiler-provider/)
       assert.deepEqual(model.requests, [], "no silent fallback to another provider")
 
-      const planned = await feedbackPlanner(chat).start(scope, "Fix the parser.")
-      assert.equal(planned.status, "planned")
-      assert.equal((await repository.getList(scope)).items.length, 3)
-    } finally {
-      chat.dispose()
-      await fs.rm(root, { recursive: true, force: true })
-    }
-  })
-
-  test("Feedback plans TODOs for an ordinary prompt with the compiler disabled, without duplicates", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-feedback-plan-"))
-    const context = makeContext()
-    const repository = new TodoRepository(path.join(root, "todos.sqlite"))
-    const emitted: Array<{ event: string; data: unknown }> = []
-    const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(emitted), undefined, undefined, repository)
-    const scope = { projectFingerprint: "feedback-project", conversationId: "feedback-chat", writer: "feedback-chat" }
-    try {
-      assert.equal(isPromptCompilerEnabled(vscode.workspace.getConfiguration("twinny")), false)
-      const first = await feedbackPlanner(chat).start(scope, "Fix the parser.")
-      assert.equal(first.status, "planned")
-      const list = await repository.getList(scope)
-      assert.deepEqual(list.items.map((item) => item.title), ["Inspect parser", "Fix parser", "Verify parser"])
-      assert.ok(emitted.some(({ event }) => event === TODO_EVENT_NAME.changed))
-
-      assert.equal((await feedbackPlanner(chat).start(scope, "Fix the parser.")).status, "planned")
-      const repeated = await repository.getList(scope)
-      assert.equal(repeated.id, list.id)
-      assert.equal(repeated.items.length, 3)
-      assert.ok(String(model.requests[1].messages[1]?.content ?? "").includes("parser-plan"), "the existing plan is offered for revision")
-
-      model.feedbackOutput = "not json"
-      const failed = await feedbackPlanner(chat).start(scope, "Keep the plan.")
-      assert.equal(failed.status, "failed")
-      assert.deepEqual((await repository.getList(scope)).items.map((item) => item.id), repeated.items.map((item) => item.id))
-      assert.ok(emitted.some(({ event, data }) => event === EVENT_NAME.twinnyNotification && /Feedback/.test(String(data))))
-    } finally {
-      chat.dispose()
-      await fs.rm(root, { recursive: true, force: true })
-    }
-  })
-
-  test("an ordinary chat with agent mode off still gets Feedback TODOs", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-feedback-agent-off-"))
-    const context = makeContext({}, { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: roleProvider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider })
-    const repository = new TodoRepository(path.join(root, "todos.sqlite"))
-    const emitted: Array<{ event: string; data: unknown }> = []
-    const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(emitted), undefined, undefined, repository)
-    try {
-      await chat.completion([{ role: USER, content: "Fix the parser." }], [], "off", "agent-off-chat")
-      await feedbackPlanner(chat).pending()
-      const changed = emitted.filter(({ event }) => event === TODO_EVENT_NAME.changed).map(({ data }) => data as { conversationId: string; items: unknown[] })
-      assert.ok(changed.some((snapshot) => snapshot.conversationId === "agent-off-chat" && snapshot.items.length === 3))
-      const chatRequest = model.requests.find((request) => !/track \(boolean\)/.test(String(request.messages[0]?.content ?? "")))
-      assert.ok(chatRequest, "the chat turn reached the model")
-      assert.ok(String(chatRequest.messages[0]?.content ?? "").includes("twinny_active_intent_task"), "the first model call already sees the plan")
-    } finally {
-      chat.dispose()
-      await fs.rm(root, { recursive: true, force: true })
-    }
-  })
-
-  test("a compiled execution prompt still starts Feedback and the first chat request sees the plan", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-feedback-compiled-"))
-    const context = makeContext({}, { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: roleProvider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider })
-    const repository = new TodoRepository(path.join(root, "todos.sqlite"))
-    const emitted: Array<{ event: string; data: unknown }> = []
-    const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(emitted), undefined, undefined, repository)
-    try {
-      await chat.completion([{ role: USER, content: "fix parser", prompt: "Refined execution prompt: fix the parser and add a regression test." }], [], "off", "compiled-chat")
-      await feedbackPlanner(chat).pending()
-      const changed = emitted.filter(({ event }) => event === TODO_EVENT_NAME.changed).map(({ data }) => data as { conversationId: string; items: unknown[] })
-      assert.ok(changed.some((snapshot) => snapshot.conversationId === "compiled-chat" && snapshot.items.length > 0), "compiled prompts create TODOs")
-      const chatRequest = model.requests.find((request) => !/track \(boolean\)/.test(String(request.messages[0]?.content ?? "")))
-      assert.ok(String(chatRequest?.messages[0]?.content ?? "").includes("twinny_active_intent_task"), "the first model call already sees the plan")
-    } finally {
-      chat.dispose()
-      await fs.rm(root, { recursive: true, force: true })
-    }
-  })
-
-  test("Feedback disabled plans nothing and calls no provider", async () => {
-    await setSetting(FEEDBACK_ENABLED_KEY, false)
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-feedback-off-"))
-    const context = makeContext()
-    const repository = new TodoRepository(path.join(root, "todos.sqlite"))
-    const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(), undefined, undefined, repository)
-    try {
-      assert.equal((await feedbackPlanner(chat).start({ projectFingerprint: "p", conversationId: "c", writer: "c" }, "Fix it.")).status, "disabled")
-      assert.deepEqual(model.requests, [])
-    } finally {
-      chat.dispose()
-      await fs.rm(root, { recursive: true, force: true })
-    }
-  })
-
-  test("a Feedback provider error is visible and does not masquerade as an empty plan", async () => {
-    model.failWith = Object.assign(new Error("401 Unauthorized"), { status: 401 })
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-feedback-auth-"))
-    const context = makeContext()
-    const repository = new TodoRepository(path.join(root, "todos.sqlite"))
-    const emitted: Array<{ event: string; data: unknown }> = []
-    const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(emitted), undefined, undefined, repository)
-    try {
-      const outcome = await feedbackPlanner(chat).start({ projectFingerprint: "p", conversationId: "auth", writer: "auth" }, "Fix it.")
-      assert.equal(outcome.status, "failed")
-      assert.match(outcome.error ?? "", /Feedback \(Scripted feedback\)/)
-      assert.ok(emitted.some(({ event }) => event === EVENT_NAME.twinnyNotification))
-      assert.equal(model.requests.length, 1, "no retry loop")
     } finally {
       chat.dispose()
       await fs.rm(root, { recursive: true, force: true })

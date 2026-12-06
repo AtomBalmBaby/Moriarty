@@ -64,6 +64,13 @@ const SEARCH_PROGRAMS = new Set(["grep", "rg"])
 const UNMANAGED_BACKGROUND = new Set(["nohup", "disown"])
 const FILTER_PROGRAMS = new Set(["awk", "perl", "jq", "tr", "sort", "uniq", "cut", "xargs"])
 
+const effectivePolicyMode = (mode: NativeToolPreference): "off" | "recommend" | "enforce" => {
+  if (mode === "disabled") return "off"
+  if (mode === "advisory") return "recommend"
+  if (mode === "strict") return "enforce"
+  return mode
+}
+
 /** Splits on shell operators without pretending to be a full shell grammar. */
 const tokenize = (command: string): { tokens: string[]; structure: string[] } => {
   const tokens: string[] = []
@@ -175,7 +182,7 @@ export class CommandPolicy {
 
   /** The decision for one call. It never changes what will run; it only says whether to run it here. */
   async evaluate(request: ExecutionRequest): Promise<PolicyOutcome> {
-    const mode = this.ports.config.nativeToolPreference
+    const mode = effectivePolicyMode(this.ports.config.nativeToolPreference)
     const parsed = parseSimpleCommands(request.command)
     const patterns: PolicyPattern[] = []
     const advisories: string[] = []
@@ -215,13 +222,15 @@ export class CommandPolicy {
       patterns.push({ id: equivalence.id, action: "refuse", detail: equivalence.detail })
       if (mode === "enforce") {
         return {
-          scope: request.scope, command: request.command, disposition: "soft_refuse", executed: false,
+          scope: request.scope, command: request.command,
+          disposition: "soft_refuse", executed: false,
           confidence: "high", reason: `A native tool answers this equivalently: ${equivalence.tool} with ${JSON.stringify(equivalence.args)}. The command was not run and nothing was changed.`,
           suggestedTool: equivalence.tool, suggestedArgs: equivalence.args, patterns, advisories
         }
       }
       return {
-        scope: request.scope, command: request.command, disposition: "allow", executed: false,
+        scope: request.scope, command: request.command,
+        disposition: "allow", executed: false,
         confidence: "high", patterns, advisories: [...advisories, `Native tool ${equivalence.tool} with ${JSON.stringify(equivalence.args)} would answer this without a shell.`]
       }
     }
@@ -231,7 +240,8 @@ export class CommandPolicy {
       if (refusing.length > 0) {
         const background = refusing.find((pattern) => pattern.id === "unmanaged_background")
         return {
-          scope: request.scope, command: request.command, disposition: "soft_refuse", executed: false, confidence: "medium",
+          scope: request.scope, command: request.command,
+          disposition: "soft_refuse", executed: false, confidence: "medium",
           reason: `${refusing.map((pattern) => `${pattern.id}: ${pattern.detail}`).join("; ")}. Nothing ran and nothing changed.${background ? " Use the managed background mode, which returns an execution ID that can be polled, read and cancelled." : ""}`,
           ...(background ? { suggestedTool: "run_command", suggestedArgs: { command: request.command, mode: "background" } } : {}),
           patterns, advisories

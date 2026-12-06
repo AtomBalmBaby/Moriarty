@@ -8,6 +8,7 @@ import {
   ServerPayloadOf,
   VoidPayloadEvent
 } from "../../common/messaging/protocol"
+import { webviewDebugLog } from "../debug"
 
 export type Unsubscribe = () => void
 
@@ -44,6 +45,7 @@ class WebviewBridge {
   public emit<K extends VoidPayloadEvent>(type: K): void
   public emit<K extends ClientEventName>(type: K, payload: PayloadOf<K>): void
   public emit(type: string, payload?: unknown): void {
+    webviewDebugLog(`[Webview] message.emit type=${type}`)
     this._vscode.postMessage({ type, data: payload } satisfies Envelope)
   }
 
@@ -64,10 +66,12 @@ class WebviewBridge {
   ): Promise<ReplyOf<K>>
   public request(type: string, payload?: unknown, options?: { timeoutMs?: number }): Promise<unknown> {
     const id = `${type}:${this._nextId++}`
+    webviewDebugLog(`[Webview] message.request type=${type} id=${id}`)
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this._pending.delete(id)
+        webviewDebugLog(`[Webview] message.timeout type=${type} id=${id}`)
         reject(new Error(`Timed out waiting for a reply to "${type}"`))
       }, options?.timeoutMs ?? REQUEST_TIMEOUT_MS)
 
@@ -94,12 +98,14 @@ class WebviewBridge {
   private _receive = (event: MessageEvent): void => {
     const message: unknown = event.data
     if (!isEnvelope(message)) return
+    webviewDebugLog(`[Webview] message.receive type=${message.type}`)
 
     if (message.id) {
       const pending = this._pending.get(message.id)
       if (pending) {
         this._pending.delete(message.id)
         clearTimeout(pending.timer)
+        webviewDebugLog(`[Webview] message.reply type=${message.type} id=${message.id}`)
         if (message.error) pending.reject(new Error(message.error))
         else pending.resolve(message.data)
         return

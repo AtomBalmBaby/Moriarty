@@ -4,6 +4,15 @@ import esbuild from "esbuild"
 import { copy } from "esbuild-plugin-copy";
 import fs from "node:fs"
 import path from "node:path"
+import { execFileSync } from "node:child_process"
+
+const gitRevision = (() => {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+  } catch {
+    return "unknown"
+  }
+})()
 
 const lanceGlibcCheck = {
   name: "lancedb-glibc-check",
@@ -30,6 +39,9 @@ const lanceGlibcCheck = {
   const extensionConfig = {
     bundle: true,
     entryPoints: ["src/index.ts", "src/extension/embeddings/rerank-worker.ts"],
+    define: {
+      __TWINNY_BUILD_REVISION__: JSON.stringify(gitRevision)
+    },
     external: ["vscode", "esbuild", "./xhr-sync-worker.js", "sodium-native", "udx-native", "b4a", "better-sqlite3"],
     format: "cjs",
     outdir: "out",
@@ -143,19 +155,31 @@ const lanceGlibcCheck = {
     plugins: [],
   }
 
+  const labConfig = {
+    bundle: true,
+    external: ["vscode"],
+    entryPoints: ["src/webview/lab.tsx"],
+    outfile: "out/lab.js",
+    sourcemap: true,
+    plugins: [],
+  }
+
   const flags = process.argv.slice(2);
 
   if (flags.includes("--watch")) {
     const ctx = await esbuild.context(webConfig);
+    const labCtx = await esbuild.context(labConfig);
     const ectx = await esbuild.context(extensionConfig);
     const nctx = await esbuild.context(nodeConfig);
     const sctx = await esbuild.context(serverConfig);
     await ctx.watch();
+    await labCtx.watch();
     await ectx.watch();
     await nctx.watch();
     await sctx.watch();
   } else {
     await esbuild.build(webConfig);
+    await esbuild.build(labConfig);
     await esbuild.build(extensionConfig);
     await esbuild.build(nodeConfig);
     await esbuild.build(serverConfig);

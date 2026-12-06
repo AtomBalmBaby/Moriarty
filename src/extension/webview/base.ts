@@ -10,7 +10,7 @@ import {
   TWINNY_COMMAND_NAME,
   WORKSPACE_STORAGE_KEY
 } from "../../common/constants"
-import { FEEDBACK_ENABLED_KEY, isFeedbackEnabled, isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/feedback-settings"
+import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/feedback-settings"
 import { logger, redact } from "../../common/logger"
 import {
   ContextValue,
@@ -18,6 +18,7 @@ import {
   PromptInstructionsRequest,
   PromptInstructionsResponse
 } from "../../common/messaging/protocol"
+import { SelectionDeduper } from "../../common/messaging/selection"
 import {
   AnyContextItem,
   Conversation,
@@ -75,6 +76,7 @@ export const openEditorDocument = (absolutePath: string): { text: string; versio
 }
 
 export class BaseProvider {
+  private readonly _selectionDeduper = new SelectionDeduper()
   private _workspaceIndex: WorkspaceIndex | undefined
   private _embeddingService: EmbeddingService | undefined
   private _fileTreeProvider: FileTreeProvider
@@ -171,6 +173,7 @@ export class BaseProvider {
   }
 
   public dispose() {
+    this._selectionDeduper.reset()
     this.bridge?.dispose()
     this.bridge = undefined
     this._p2pBridge?.dispose()
@@ -376,21 +379,6 @@ export class BaseProvider {
         await this._todoRepository.renewRequirement(this.todoScope(conversationId), itemId, requestId)
         return this.emitTodoSnapshot(conversationId)
       },
-      [TODO_EVENT_NAME.setAssessmentReaction]: async ({ conversationId, assessmentId, reaction, requestId }) => {
-        await this._todoRepository.setAssessmentReaction(this.todoScope(conversationId), assessmentId, reaction, requestId)
-        return this.emitTodoSnapshot(conversationId)
-      },
-      [TODO_EVENT_NAME.evaluateItem]: async ({ conversationId, itemId }) => {
-        const snapshot = await this.chat?.evaluateTodoTask(this.todoScope(conversationId), itemId)
-        if (!snapshot) throw new Error("The feedback evaluator is unavailable")
-        this.bridge?.emit(TODO_EVENT_NAME.changed, snapshot)
-        return snapshot
-      },
-      [TODO_EVENT_NAME.retryFeedback]: async ({ conversationId }) => {
-        const outcome = await this.chat?.retryFeedback(conversationId)
-        if (!outcome) throw new Error("The feedback planner is unavailable")
-        return { status: outcome.status }
-      },
       [EVENT_NAME.twinnyCompilePrompt]: async (request) =>
         this.chat
           ? this.chat.compilePrompt(request)
@@ -493,23 +481,44 @@ export class BaseProvider {
         bridge.emit(EVENT_NAME.twinnySendTheme, getTheme())
       }),
       vscode.window.onDidChangeTextEditorSelection((event) => {
-        bridge.emit(
-          EVENT_NAME.twinnyTextSelection,
-          event.textEditor.document.getText(event.selections[0])
-        )
+        const text = event.textEditor.document.getText(event.selections[0])
+        const selections = event.selections.map((selection) => ({
+          anchor: {
+            line: selection.anchor.line,
+            character: selection.anchor.character
+          },
+          active: {
+            line: selection.active.line,
+            character: selection.active.character
+          }
+        }))
+        if (this._selectionDeduper.unchanged(
+          event.textEditor.document.uri.toString(),
+          selections,
+          text
+        )) return
+        bridge.emit(EVENT_NAME.twinnyTextSelection, text)
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
         // Edits made in VS Code's Settings reach the composer without a reload.
-        for (const key of [PROMPT_COMPILER_ENABLED_KEY, FEEDBACK_ENABLED_KEY]) {
+        if (event.affectsConfiguration("twinny.debug.webview")) {
+          const value = vscode.workspace.getConfiguration("twinny").get<boolean>("debug.webview", false)
+          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "debug.webview", value })
+        }
+        for (const key of [PROMPT_COMPILER_ENABLED_KEY]) {
           if (!event.affectsConfiguration("twinny." + key)) continue
           const configuration = vscode.workspace.getConfiguration("twinny")
-          const value = key === PROMPT_COMPILER_ENABLED_KEY ? isPromptCompilerEnabled(configuration) : isFeedbackEnabled(configuration)
+          const value = isPromptCompilerEnabled(configuration)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
         }
         for (const key of ["prefillProgressFillColor", "prefillProgressFillOpacity"]) {
           if (!event.affectsConfiguration("twinny." + key)) continue
           const value = vscode.workspace.getConfiguration("twinny").get(key)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
+        }
+        if (event.affectsConfiguration("twinny.reasoningMaxHeight")) {
+          const value = vscode.workspace.getConfiguration("twinny").get<number>("reasoningMaxHeight", 300)
+          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "reasoningMaxHeight", value })
         }
         if (event.affectsConfiguration("twinny.agents")) {
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {

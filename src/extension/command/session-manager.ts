@@ -48,7 +48,7 @@ export class ManagedSessionManager {
     await previous
     try {
     const matching = await this.list(spec.scope)
-    if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency) {
+    if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency && !spec.temporary) {
       throw new Error("Experimental session concurrency is disabled")
     }
     const implicit = matching.find(session =>
@@ -75,6 +75,7 @@ export class ManagedSessionManager {
       cwd: path.resolve(cwd),
       state: "initializing",
       shell: spec.shell,
+      temporary: spec.temporary,
       createdAt: now,
       updatedAt: now
     }

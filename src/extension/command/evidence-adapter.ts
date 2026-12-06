@@ -350,7 +350,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
       executionId: input.executionId, invocationId: input.invocationId, sessionId: input.sessionId,
       ...(input.batchId === undefined ? {} : { batchId: input.batchId }),
       ...(input.commandSequence === undefined ? {} : { commandSequence: input.commandSequence }),
-      scope: input.scope, command: input.command, cwd: input.cwd, captureMode: input.captureMode,
+      scope: input.scope, command: input.command,
+      cwd: input.cwd, captureMode: input.captureMode,
       state: "accepted", launched: false, startedAt: input.startedAt ?? this.now(), events: [], seenKeys: new Set(), streams: new Map(),
       inputEvents: [], failures: [], ownershipObservationIds: [], finalized: false
     }

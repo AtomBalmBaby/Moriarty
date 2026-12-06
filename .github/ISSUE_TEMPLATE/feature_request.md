@@ -1,11 +1,14 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
+about: Suggest an idea for Moriarty
 title: ''
 labels: ''
 assignees: ''
 
 ---
+
+Please search the existing Moriarty issues before submitting:
+https://github.com/AtomBalmBaby/Moriarty/issues
 
 **Is your feature request related to a problem? Please describe.**
 A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]

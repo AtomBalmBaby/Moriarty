@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { EVENT_NAME } from "../../common/constants"
 import { bridge, useServerEvent } from "../messaging"
@@ -12,11 +12,16 @@ import { bridge, useServerEvent } from "../messaging"
  */
 export const useSelection = (onSelect?: () => void) => {
   const [selection, setSelection] = useState("")
+  const lastSelection = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     let cancelled = false
     bridge.request(EVENT_NAME.twinnyTextSelection).then((text) => {
-      if (!cancelled) setSelection(text?.trim() || "")
+      if (!cancelled) {
+        const next = text?.trim() || ""
+        lastSelection.current = next
+        setSelection(next)
+      }
     })
     return () => {
       cancelled = true
@@ -24,7 +29,10 @@ export const useSelection = (onSelect?: () => void) => {
   }, [])
 
   useServerEvent(EVENT_NAME.twinnyTextSelection, (text) => {
-    setSelection(text?.trim() || "")
+    const next = text?.trim() || ""
+    if (lastSelection.current === next) return
+    lastSelection.current = next
+    setSelection(next)
     onSelect?.()
   })
 

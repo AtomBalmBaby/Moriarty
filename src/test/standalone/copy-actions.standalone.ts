@@ -131,14 +131,38 @@ test("one live operation status renders prefill and all fallback operations", ()
 
   const status = source("src/webview/live-operation-status.tsx")
   assert.match(status, /LiveOperationStatusData/)
+  assert.match(status, /brainFallback/)
   assert.match(status, /role="progressbar"/)
   assert.match(status, /backgroundColor: config\.fillColor/)
   assert.match(status, /opacity: config\.fillOpacity/)
+  assert.doesNotMatch(status, /progressPercentage\).*toFixed/)
 
   const styles = source("src/webview/styles/live-operation-status.module.css")
   assert.match(styles, /\.progressBar\s*\{[^}]*height: 18px;/)
   assert.match(styles, /\.progressFill\s*\{[^}]*transition: width 240ms ease-out;/)
   assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
+  assert.match(styles, /\.prefillIcon/)
+  assert.match(styles, /\.thinkingIcon/)
+  assert.match(styles, /\.brainFallback/)
+
+  const chat = source("src/webview/chat.tsx")
+  assert.doesNotMatch(chat, /agentGlyph/)
+  assert.doesNotMatch(chat, /AGENT_GLYPHS/)
+  assert.doesNotMatch(chat, /glyphState/)
+
+  const chatStyles = source("src/webview/styles/chat.module.css")
+  assert.doesNotMatch(chatStyles, /\.agentGlyph/)
+
+  const reasoning = source("src/webview/reasoning-block.tsx")
+  assert.match(reasoning, /\{!active &&/)
+  assert.match(reasoning, /reasoningActiveBody/)
+
+  const startup = source("src/index.ts")
+  assert.match(startup, /__TWINNY_BUILD_REVISION__/)
+  assert.match(startup, /build=/)
+  const build = source("scripts/build.mjs")
+  assert.match(build, /gitRevision/)
+  assert.match(build, /__TWINNY_BUILD_REVISION__/)
 })
 
 test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {
@@ -151,7 +175,7 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(loop, /chunk\.content && !chunk\.toolCalls\?\.length/)
 
   const status = source("src/common/inference-progress.ts")
-  assert.match(status, /Creating tool call: \$\{snapshot\.toolCallName\}/)
+  assert.match(status, /toolActivityDescription\(snapshot\.toolCallName/)
   assert.doesNotMatch(status, /name: "Tool call"/)
 
   const toolSteps = source("src/extension/chat/tool-steps.ts")
@@ -159,7 +183,7 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(toolSteps, /matching.*shift/)
 
   const details = source("src/webview/tool-steps.tsx")
-  assert.match(details, /Creating tool call: \$\{step\.preparation\.toolName\}/)
+  assert.match(details, /toolActivityDescription/)
   assert.match(details, /data-tool-status=\{step\.status\}/)
   assert.match(details, /data-tool-id=\{step\.id\}/)
 })

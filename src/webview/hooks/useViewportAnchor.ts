@@ -1,282 +1,264 @@
-import { createElement, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { type Components, type VirtuosoHandle } from "react-virtuoso"
+import { useCallback, useEffect, useRef, useState } from "react"
 
+import { geometryOf } from "../scroll-geometry"
+import { scrollInstrumentation, type ScrollOrigin } from "../scroll-instrumentation"
 import {
   anchorResponse,
+  anchorRowTarget,
+  conversationScrollTarget,
   followingViewport,
   followLatest,
+  isAtTail,
+  lockLatest,
+  lockedScrollTarget,
   scrollAway,
-  shouldFollow,
-  type ViewportAnchor,
-  viewportIsAtBottom
+  unlockLatest,
+  type ViewportAnchor
 } from "../viewport-anchor"
 
-const ITEM_LIST = "[data-testid=\"virtuoso-item-list\"]"
-const BOTTOM_THRESHOLD = 20
-
-const isNearBottom = (scroller: HTMLElement) =>
-  viewportIsAtBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight, BOTTOM_THRESHOLD)
-
-const liveStatusRowIndex = (scroller: HTMLElement): number | undefined => {
-  const status = scroller.querySelector<HTMLElement>("[data-live-operation-id]")
-  const row = status?.closest<HTMLElement>("[data-index]")
-  const index = row?.dataset.index
-  return index !== undefined && /^\d+$/.test(index) ? Number(index) : undefined
-}
-
-const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"])
-const SCROLL_KEYS = new Set([...SCROLL_UP_KEYS, "ArrowDown", "PageDown", "End", " "])
+const LIVE_STATUS_SELECTOR = "[data-live-operation-id]"
+const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"])
+const MANUAL_SCROLL_KEYS = new Set([
+  "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "
+])
 
 /**
- * Keeps the live status attached to the bottom of the transcript while
- * following. Manual scrolling suspends this behavior until the user returns
- * to the bottom or presses Jump to latest.
+ * The one path that moves the conversation view.
+ *
+ * Virtuoso is the authority for what is rendered and measured; this hook is the
+ * authority for where the view sits. It reads the geometry once per frame from
+ * what is actually laid out, decides with a single rule, and writes the scroll
+ * position itself - no second observer, no timer loop, no request that another
+ * part of the transcript should move instead.
+ *
+ * Following is the reader's state, not a consequence of scrolling: only the
+ * reader's own input suspends it, and it resumes when they come back to the
+ * live tail or ask for it. A movement this hook made is never read back as the
+ * reader's doing.
  */
-export function useViewportAnchor<Item>(virtuosoRef: RefObject<VirtuosoHandle>) {
+export function useViewportAnchor() {
   const stateRef = useRef<ViewportAnchor>(followingViewport)
   const [following, setFollowing] = useState(true)
+  const [locked, setLocked] = useState(false)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
+
   const scrollerRef = useRef<HTMLElement | null>(null)
-  const spacerRef = useRef<HTMLDivElement | null>(null)
-  const observerRef = useRef<ResizeObserver | null>(null)
-  const contentHeightRef = useRef(0)
+  const anchorRowRef = useRef(0)
+  const pendingOriginRef = useRef<ScrollOrigin | null>(null)
   const frameRef = useRef<number | null>(null)
-  const programmaticRef = useRef(false)
-  const programmaticFrameRef = useRef<number | null>(null)
-  const userScrollRef = useRef(false)
-  const lastScrollKeyRef = useRef("")
+  /** The position this authority last wrote, so its own movement is not mistaken for the reader's. */
+  const writtenToRef = useRef<number | null>(null)
 
   const commit = useCallback((next: ViewportAnchor) => {
     stateRef.current = next
     setFollowing(next.following)
+    setLocked(next.locked === true)
   }, [])
 
-  const markProgrammatic = useCallback(() => {
-    programmaticRef.current = true
-    if (programmaticFrameRef.current !== null) cancelAnimationFrame(programmaticFrameRef.current)
-    programmaticFrameRef.current = requestAnimationFrame(() => {
-      programmaticFrameRef.current = requestAnimationFrame(() => {
-        programmaticFrameRef.current = null
-        programmaticRef.current = false
-      })
-    })
-  }, [])
+  /**
+   * What the decision is about, resolved when the frame runs rather than when
+   * it was asked for, so it measures what is actually on screen.
+   */
+  const subjectFor = (origin: ScrollOrigin, scrollerElement: HTMLElement): Element | null =>
+    origin === "operation-anchor"
+      ? scrollerElement.querySelector(`[data-index="${anchorRowRef.current}"]`)
+      : scrollerElement.querySelector(LIVE_STATUS_SELECTOR)
 
-  const scrollToLiveStatus = useCallback(() => {
+  const apply = useCallback((origin: ScrollOrigin) => {
+    const scrollerElement = scrollerRef.current
+    if (!scrollerElement) return
+
+    // A reader who has gone up to read history keeps their place; nothing here moves them.
     if (!stateRef.current.following) return
+
+    const subject = subjectFor(origin, scrollerElement)
+    const geometry = geometryOf(scrollerElement, subject)
+    const target = stateRef.current.locked
+      ? lockedScrollTarget(geometry)
+      : origin === "operation-anchor" && subject
+        ? anchorRowTarget(geometry, subject.getBoundingClientRect().top)
+        : conversationScrollTarget(geometry)
+
+    const applied = target !== geometry.scrollPosition
+    if (!applied) return
+    scrollInstrumentation.record({
+      path: "conversation",
+      origin,
+      following: true,
+      geometry,
+      positionBefore: geometry.scrollPosition,
+      target,
+      applied
+    })
+
+    writtenToRef.current = target
+    scrollerElement.scrollTop = target
+    let stableFrames = 0
+    const settle = () => {
+      if (!stateRef.current.following) {
+        writtenToRef.current = null
+        return
+      }
+      const freshGeometry = geometryOf(scrollerElement, subjectFor(origin, scrollerElement))
+      const freshSubject = subjectFor(origin, scrollerElement)
+      const freshTarget = stateRef.current.locked
+        ? lockedScrollTarget(freshGeometry)
+        : origin === "operation-anchor" && freshSubject
+          ? anchorRowTarget(freshGeometry, freshSubject.getBoundingClientRect().top)
+          : conversationScrollTarget(freshGeometry)
+      if (scrollerElement.scrollTop !== freshTarget) {
+        stableFrames = 0
+        writtenToRef.current = freshTarget
+        scrollerElement.scrollTop = freshTarget
+      } else {
+        stableFrames++
+      }
+      if (stableFrames >= 2) {
+        writtenToRef.current = null
+        return
+      }
+      requestAnimationFrame(settle)
+    }
+    requestAnimationFrame(settle)
+  }, [subjectFor])
+
+  /** One decision per frame, however many measurements asked for it. */
+  const requestApply = useCallback((origin: ScrollOrigin) => {
+    pendingOriginRef.current = origin
     if (frameRef.current !== null) return
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null
-      if (!stateRef.current.following) return
-      const scrollerElement = scrollerRef.current
-      if (!scrollerElement) return
-      const liveStatus = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
-      const liveRow = liveStatus?.closest<HTMLElement>("[data-index]")
-      const measurementKey = [
-        scrollerElement.scrollHeight,
-        scrollerElement.clientHeight,
-        liveStatus?.getAttribute("data-live-operation-id") ?? "none",
-        liveRow?.dataset.index ?? "none"
-      ].join("|")
-      if (liveRow) {
-        const scrollerRect = scrollerElement.getBoundingClientRect()
-        const liveRect = liveRow.getBoundingClientRect()
-        if (
-          liveRect.bottom <= scrollerRect.bottom + 1 &&
-          liveRect.top >= scrollerRect.top - 1
-        ) {
-          lastScrollKeyRef.current = measurementKey
-          return
-        }
-      } else if (lastScrollKeyRef.current === measurementKey) {
-        return
-      }
-      lastScrollKeyRef.current = measurementKey
-      markProgrammatic()
-      const index = scrollerElement ? liveStatusRowIndex(scrollerElement) : undefined
-      if (index !== undefined) {
-        virtuosoRef.current?.scrollToIndex({
-          index,
-          align: "end",
-          behavior: "auto"
-        })
-      } else {
-        virtuosoRef.current?.scrollTo({
-          top: Infinity,
-          behavior: "auto"
-        })
-      }
+      apply(pendingOriginRef.current ?? origin)
+      pendingOriginRef.current = null
     })
-  }, [markProgrammatic, virtuosoRef])
+  }, [apply])
 
   useEffect(() => {
     if (!scroller) return
 
-    const onKey = (event: KeyboardEvent) => {
-      if (!SCROLL_KEYS.has(event.key)) return
-      userScrollRef.current = true
-      if (SCROLL_UP_KEYS.has(event.key)) {
-        commit(scrollAway(stateRef.current))
-      } else if (isNearBottom(scroller)) {
-        commit(followLatest(stateRef.current))
-      }
-      requestAnimationFrame(() => { userScrollRef.current = false })
-    }
+    // Browser scroll anchoring is a second hand on the same position; the view has one.
+    scroller.style.overflowAnchor = "none"
+    scroller.style.paddingBottom = "8px"
 
     const onScroll = () => {
-      if (!programmaticRef.current) {
-        if (isNearBottom(scroller)) {
-          commit(followLatest(stateRef.current))
-        } else if (userScrollRef.current) {
-          commit(scrollAway(stateRef.current))
-        }
+      const position = scroller.scrollTop
+      if (writtenToRef.current !== null) {
+        if (writtenToRef.current === position) writtenToRef.current = null
+        return
       }
+      if (stateRef.current.locked) {
+        commit(scrollAway(stateRef.current))
+        return
+      }
+      const geometry = geometryOf(scroller, subjectFor("user-scroll", scroller))
+      commit(isAtTail(geometry.scrollPosition, geometry.maxScrollPosition)
+        ? followLatest(stateRef.current)
+        : scrollAway(stateRef.current))
     }
 
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY === 0) return
-      userScrollRef.current = true
-      if (event.deltaY < 0) {
+      writtenToRef.current = null
+      if (stateRef.current.locked) {
         commit(scrollAway(stateRef.current))
-      } else if (isNearBottom(scroller)) {
-        commit(followLatest(stateRef.current))
+        return
       }
-      requestAnimationFrame(() => { userScrollRef.current = false })
+      commit(event.deltaY < 0 ? scrollAway(stateRef.current) : followLatest(stateRef.current))
     }
 
-    const onDrag = () => {
-      userScrollRef.current = true
-      requestAnimationFrame(() => { userScrollRef.current = false })
+    // Manual keys unlock a temporary bottom lock; outside that state only upward
+    // keys suspend following, while downward movement is read by the scroll event.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (MANUAL_SCROLL_KEYS.has(event.key)) writtenToRef.current = null
+      if (stateRef.current.locked && MANUAL_SCROLL_KEYS.has(event.key)) {
+        commit(scrollAway(stateRef.current))
+        return
+      }
+      if (!UP_KEYS.has(event.key)) return
+      commit(scrollAway(stateRef.current))
     }
 
-    const observer = new ResizeObserver(() => {
-      const spacerHeight = spacerRef.current?.offsetHeight ?? 0
-      const height = scroller.scrollHeight - spacerHeight
-      if (stateRef.current.following) scrollToLiveStatus()
-      if (
-        shouldFollow(stateRef.current, contentHeightRef.current, height, scroller.clientHeight)
-      ) {
-        scrollToLiveStatus()
-      } else if (
-        stateRef.current.following &&
-        height < contentHeightRef.current &&
-        isNearBottom(scroller)
-      ) {
-        scrollToLiveStatus()
-      }
-      contentHeightRef.current = height
-    })
-    observerRef.current = observer
-    observer.observe(scroller)
+    const onResize = () => requestApply("viewport-resize")
 
-    const list = scroller.querySelector<HTMLElement>(ITEM_LIST)
-    if (list) observer.observe(list)
-    const status = scroller.querySelector<HTMLElement>("[data-live-operation-id]")
-    const liveRow = status?.closest<HTMLElement>("[data-index]")
-    if (liveRow) observer.observe(liveRow)
-
-    scroller.addEventListener("wheel", onWheel, { passive: true })
-    scroller.addEventListener("touchmove", onDrag, { passive: true })
-    scroller.addEventListener("pointerdown", onDrag)
-    scroller.addEventListener("keydown", onKey)
-    scroller.addEventListener("scroll", onScroll, { passive: true })
+    scroller.addEventListener("scroll", onScroll)
+    scroller.addEventListener("wheel", onWheel)
+    scroller.addEventListener("keydown", onKeyDown)
+    window.addEventListener("resize", onResize)
 
     return () => {
-      observer.disconnect()
-      observerRef.current = null
-      scroller.removeEventListener("wheel", onWheel)
-      scroller.removeEventListener("touchmove", onDrag)
-      scroller.removeEventListener("pointerdown", onDrag)
-      scroller.removeEventListener("keydown", onKey)
       scroller.removeEventListener("scroll", onScroll)
+      scroller.removeEventListener("wheel", onWheel)
+      scroller.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("resize", onResize)
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
       frameRef.current = null
-      if (programmaticFrameRef.current !== null) cancelAnimationFrame(programmaticFrameRef.current)
-      programmaticFrameRef.current = null
-      programmaticRef.current = false
+      pendingOriginRef.current = null
     }
-  }, [scroller, commit, scrollToLiveStatus])
+  }, [commit, requestApply, scroller, subjectFor])
 
-  const observeLiveLayout = useCallback(() => {
-    const scrollerElement = scrollerRef.current
-    if (!scrollerElement || !observerRef.current) return
-    const list = scrollerElement.querySelector<HTMLElement>(ITEM_LIST)
-    if (list) observerRef.current.observe(list)
-    const status = scrollerElement.querySelector<HTMLElement>("[data-live-operation-id]")
-    const liveRow = status?.closest<HTMLElement>("[data-index]")
-    if (liveRow) observerRef.current.observe(liveRow)
-  }, [])
-
+  /**
+   * The surface the view is written on. Virtuoso reports either an element or the
+   * window, and only one of them can actually move; the authority writes to the
+   * surface that responds, not to whichever node it was handed.
+   */
   const attachScroller = useCallback((element: HTMLElement | Window | null) => {
-    const next = element instanceof HTMLElement ? element : null
+    const next = element instanceof HTMLElement ? element : (document.scrollingElement as HTMLElement | null)
     scrollerRef.current = next
     setScroller(next)
   }, [])
 
-  const attachSpacer = useCallback((element: HTMLDivElement | null) => {
-    spacerRef.current = element
-    if (element) element.style.height = "0px"
+  const setLayout = useCallback((_rowCount: number, anchorRow: number) => {
+    anchorRowRef.current = anchorRow
   }, [])
 
-  const components = useMemo<Components<Item>>(
-    () => ({
-      Footer: () => createElement("div", { ref: attachSpacer, "aria-hidden": "true" })
-    }),
-    [attachSpacer]
-  )
-
-  const setLayout = useCallback(
-    (rowCount: number, anchorRow: number) => {
-      void rowCount
-      void anchorRow
-      observeLiveLayout()
-      requestAnimationFrame(() => scrollToLiveStatus())
-    },
-    [observeLiveLayout, scrollToLiveStatus]
-  )
-
-  const anchorOperation = useCallback(
-    (key: string) => {
-      const next = anchorResponse(stateRef.current, key)
-      if (next === stateRef.current) return
-      commit(next)
-      markProgrammatic()
-      requestAnimationFrame(() => {
-        observeLiveLayout()
-        scrollToLiveStatus()
-        requestAnimationFrame(() => scrollToLiveStatus())
-      })
-    },
-    [commit, markProgrammatic, observeLiveLayout, scrollToLiveStatus]
-  )
-
-  const scrolledAway = useCallback(() => commit(scrollAway(stateRef.current)), [commit])
-
-  const resume = useCallback(() => commit(followLatest(stateRef.current)), [commit])
+  /** A new response is anchored to its top edge once; after that the view follows only when content would leave. */
+  const anchorOperation = useCallback((key: string) => {
+    const next = anchorResponse(stateRef.current, key)
+    if (next === stateRef.current) return
+    commit(next)
+    requestApply("operation-anchor")
+  }, [commit, requestApply])
 
   const jumpToLatest = useCallback(() => {
-    resume()
-    lastScrollKeyRef.current = ""
-    markProgrammatic()
-    requestAnimationFrame(() => {
-      scrollToLiveStatus()
-      requestAnimationFrame(() => scrollToLiveStatus())
-    })
-  }, [markProgrammatic, resume, scrollToLiveStatus])
+    commit(followLatest(stateRef.current))
+    requestApply("jump-to-latest")
+  }, [commit, requestApply])
 
-  const reset = useCallback(() => {
-    commit(followingViewport)
+  const lockScroll = useCallback(() => {
+    commit(lockLatest(stateRef.current))
+    requestApply("scroll-lock")
+  }, [commit, requestApply])
+  const unlockScroll = useCallback(() => {
+    commit(unlockLatest(stateRef.current))
   }, [commit])
+  const resume = useCallback(() => commit(followLatest(stateRef.current)), [commit])
+  const scrolledAway = useCallback(() => commit(scrollAway(stateRef.current)), [commit])
+  const reset = useCallback(() => commit(followingViewport), [commit])
+
+  /** Measurements come from Virtuoso itself; they are not a second observer. */
+  const onTotalListHeightChanged = useCallback(() => {
+    if (!stateRef.current.following) return
+    requestApply("conversation-measurement")
+  }, [requestApply])
+
+  const onRangeChanged = useCallback(() => {
+    if (!stateRef.current.following) return
+    requestApply("conversation-measurement")
+  }, [requestApply])
 
   return {
     following,
-    components,
     scrollerRef: attachScroller,
     setLayout,
     anchorOperation,
     scrolledAway,
     resume,
     jumpToLatest,
-    reset
+    reset,
+    locked,
+    lockScroll,
+    unlockScroll,
+    onTotalListHeightChanged,
+    onRangeChanged
   }
 }

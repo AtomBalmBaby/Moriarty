@@ -1,23 +1,17 @@
-## CONTRIBUTING
+# Contributing to Moriarty
 
-1. Clone this repository:
+Clone the Moriarty repository and install its dependencies:
 
-```
-git clone https://github.com/rjmacarthy/twinny.git
-```
-
-2. Navigate to the cloned directory:
-
-```
-cd twinny
+```sh
+git clone https://github.com/AtomBalmBaby/Moriarty.git
+cd Moriarty
+npm ci
 ```
 
-3. Install the necessary dependencies:
+Open the checkout in VS Code or VSCodium and use the configured extension development launch profile (F5).
 
-```
-npm install
-```
+For build and verification commands, see the [README](README.md). Use the existing test harness and appropriate focused tests for your changes.
 
-4. Start the plugin in development mode by pressing `F5` within Visual Studio Code.
+Discuss substantial changes in the [Moriarty repository](https://github.com/AtomBalmBaby/Moriarty/issues) before implementation. Target the branch appropriate to the work in coordination with the maintainers.
 
-Contributions are welcome please open an issue describing your changes and open a pull request to the `development` branch when ready.
+Preserve existing copyright and license notices. Moriarty is distributed under the [MIT license](LICENSE).

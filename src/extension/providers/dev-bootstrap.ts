@@ -4,6 +4,7 @@ import { resolve } from "path"
 import { messageOf } from "../../common/errors"
 import { logger } from "../../common/logger"
 import {
+  isChatGPTPlanProvider,
   isProviderLike,
   normalizeProvider,
   validateProvider
@@ -111,6 +112,7 @@ export const isProviderReachable = async (
   provider: TwinnyProvider,
   timeoutMs = 5000
 ): Promise<void> => {
+  if (isChatGPTPlanProvider(provider.provider)) return
   try {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)

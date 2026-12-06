@@ -12,7 +12,7 @@ import type {
   ManagedCommandScope
 } from "../../common/managed-command-contract"
 import { type ChildProcessTransport,LinuxPersistentShellTransport } from "../../extension/command/child-process-transport"
-import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension/command/managed-execution"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
@@ -1387,6 +1387,57 @@ test("cancelSession cannot overwrite failed session state", async () => {
     assert.equal(session?.state, "failed")
     assert.equal(session?.activeExecutionId, undefined)
   } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("an occupied implicit session yields an independent temporary session instead of refusing", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-default-recovery-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const busy = await engine.start({
+      invocationId: "inv-occupied" as ExecutionRequest["invocationId"], scope,
+      command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
+      executionTimeoutMs: 3000, authorization
+    })
+    const independent = await engine.start({
+      invocationId: "inv-independent" as ExecutionRequest["invocationId"], scope,
+      command: "printf independent", mode: "foreground", toolCallWaitMs: 1000,
+      executionTimeoutMs: 3000, authorization
+    })
+    assert.notEqual(independent.sessionId, busy.sessionId)
+    assert.equal((await engine.status(independent.executionId)).state, "exited")
+    await engine.cancel(busy.executionId)
+  } finally {
+    for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("an explicit occupied session reports structured identity through ManagedSessionBusyError", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-explicit-busy-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    const busy = await engine.start({
+      invocationId: "inv-explicit-busy" as ExecutionRequest["invocationId"], scope,
+      command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
+      executionTimeoutMs: 3000, authorization
+    })
+    await assert.rejects(
+      () => engine.start({
+        invocationId: "inv-explicit-retry" as ExecutionRequest["invocationId"], scope,
+        sessionId: busy.sessionId, command: "printf duplicate",
+        mode: "foreground", toolCallWaitMs: 1000, executionTimeoutMs: 3000, authorization
+      }),
+      (error: unknown) => error instanceof ManagedSessionBusyError &&
+        error.sessionId === busy.sessionId &&
+        error.executionId === busy.executionId
+    )
+    await engine.cancel(busy.executionId)
+  } finally {
+    for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

@@ -60,6 +60,17 @@ export const EVENT_NAME = {
   twinnySetTab: "twinny-set-tab",
   twinnySetWorkspaceContext: "twinny-set-workspace-context",
   twinnySidebarReady: "twinny-sidebar-ready",
+  twinnyUiLabReady: "twinny-ui-lab-ready",
+  twinnyUiLabGetHistory: "twinny-ui-lab-get-history",
+  twinnyUiLabGetHistoryConversation: "twinny-ui-lab-get-history-conversation",
+  twinnyUiLabGetReplayFixtures: "twinny-ui-lab-get-replay-fixtures",
+  twinnyUiLabGetReplayFixture: "twinny-ui-lab-get-replay-fixture",
+  twinnyUiLabGetUnfiltered: "twinny-ui-lab-get-unfiltered",
+  twinnyUiLabSetObservationFilter: "twinny-ui-lab-set-observation-filter",
+  twinnyUiLabGetObservationMetrics: "twinny-ui-lab-get-observation-metrics",
+  twinnyUiLabExportRecording: "twinny-ui-lab-export-recording",
+  twinnyUiLabCopyRecording: "twinny-ui-lab-copy-recording",
+  twinnyUiLabImportRecording: "twinny-ui-lab-import-recording",
   twinnyStopGeneration: "twinny-stop-generation",
   twinnySymbolSearch: "twinny-symbol-search",
   twinnyTextSelection: "twinny-text-selection",
@@ -82,11 +93,7 @@ export const TODO_EVENT_NAME = {
   updateItem: "twinny.todo.update-item",
   completeItem: "twinny.todo.complete-item",
   renewRequirement: "twinny.todo.renew-requirement",
-  evaluateItem: "twinny.todo.evaluate-item",
-  setAssessmentReaction: "twinny.todo.set-assessment-reaction",
-  retryFeedback: "twinny.todo.retry-feedback",
-  changed: "twinny.todo.changed",
-  feedbackStatus: "twinny.todo.feedback-status"
+  changed: "twinny.todo.changed"
 } as const
 
 export const CONVERSATION_EVENT_NAME = {

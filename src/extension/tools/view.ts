@@ -15,6 +15,7 @@ import fs from "fs"
 import ignore, { Ignore } from "ignore"
 import path from "path"
 
+import { sourceLines } from "../../common/source-lines"
 import { isIndexablePath, looksBinary } from "../embeddings/indexable"
 
 import { canonicalPath, GrantScope, isFilesystemRoot, isWithin } from "./access-grants"
@@ -31,11 +32,8 @@ export const clip = (line: string) =>
 export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
-/** A file's lines as the tools number them: no carriage returns, and no empty line for the final newline. */
-export const linesOf = (text: string): string[] => {
-  const unix = text.replace(/\r\n/g, "\n")
-  return unix === "" ? [] : unix.replace(/\n$/, "").split("\n")
-}
+/** A file's lines as every source-reading and editing operation numbers them. */
+export const linesOf = sourceLines
 
 /** Whether anything is at `file`, a link that leads nowhere included. */
 const present = (file: string) => {
@@ -327,10 +325,20 @@ export class WorkspaceView {
     if (!external && (!rel || rel.startsWith("..") || path.isAbsolute(rel))) {
       throw new ToolInputError(`${cleaned} is outside the workspace.`)
     }
-    // Anything at the path counts, a link that leads nowhere included:
-    // writing the new file would follow it, wherever it points.
     if (present(absolute)) {
-      throw new ToolInputError(`${cleaned} already exists; read it, then use edit_lines to change it.`)
+      let stat: fs.Stats
+      try {
+        stat = fs.statSync(absolute)
+      } catch {
+        throw new ToolInputError(`${cleaned} already exists and is not a regular file.`)
+      }
+      if (stat.isDirectory()) {
+        throw new ToolInputError(`${cleaned} is a directory, not a file.`)
+      }
+      if (!stat.isFile()) {
+        throw new ToolInputError(`${cleaned} already exists and is not a regular file.`)
+      }
+      return this.resolve(relative, "file")
     }
     let parent = path.dirname(absolute)
     while (!present(parent)) parent = path.dirname(parent)

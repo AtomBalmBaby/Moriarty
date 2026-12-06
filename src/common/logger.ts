@@ -11,7 +11,7 @@
  */
 import type * as VsCode from "vscode"
 
-import { SecretShield } from "./secret-shield"
+import { redactSecrets } from "./secret-shield"
 
 /**
  * The gateway CLI shares the inference adapters, and so this logger, with
@@ -49,16 +49,7 @@ const headlessSink = (): LogSink => ({
 /** Text a prompt or reply is cut to in the log. */
 const MAX_BLOCK_CHARS = 8000
 
-/** Keys and headers that must never reach the log. */
-const SECRET_KEY = /("?(?:api[_-]?key|authorization|token|secret|password)"?\s*[:=]\s*)("?)(?!Bearer\b)[^"\s,}&]+/gi
-const BEARER = /Bearer\s+[A-Za-z0-9._~+/=-]+/g
-
-export const redact = (text: string): string =>
-  new SecretShield().redact(
-    text
-    .replace(BEARER, "Bearer ***")
-    .replace(SECRET_KEY, (_, key: string, quote: string) => `${key}${quote}***`)
-  )
+export const redact = redactSecrets
 
 const describe = (error: unknown): string => {
   if (error instanceof Error) {

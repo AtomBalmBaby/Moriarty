@@ -131,6 +131,7 @@ export const htmlToMarkdown = (html: string): string => {
 }
 
 const STATUS_LABEL: Record<ToolStepView["status"], string> = {
+  preparing: "preparing tool call when exported",
   running: "still running when exported",
   waiting: "waiting for approval when exported, not run",
   done: "succeeded",

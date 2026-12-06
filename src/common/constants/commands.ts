@@ -28,6 +28,7 @@ export const TWINNY_COMMAND_NAME = {
   revokeFileAccess: "twinny.revokeFileAccess",
   recoverEditOperations: "twinny.recoverEditOperations",
   openPanelChat: "twinny.openPanelChat",
+  openUiLab: "twinny.openUiLab",
   openChat: "twinny.openChat",
   openTeamPlugins: "twinny.openTeamPlugins",
   refactor: "twinny.refactor",

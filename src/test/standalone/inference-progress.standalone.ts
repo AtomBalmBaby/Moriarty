@@ -12,7 +12,7 @@ import { getThinkingMessage } from "../../common/text"
 import type { TwinnyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { GenerationTracker } from "../../extension/generations"
-import { buildStreamingRequest, fluencyChat } from "../../extension/inference/adapters/fluency"
+import { buildStreamingRequest, firstSerializedDifference, fluencyChat } from "../../extension/inference/adapters/fluency"
 import {
   effectivePrefillProgress,
   inferenceProgressSignature,
@@ -398,14 +398,17 @@ test("prefill to generation is a phase transition with progress", () => {
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "transition" }, () => now)
   now = 1000
-  tracker.applyPromptProgress({ processed: 100, total: 100, cached: 0, timeMs: 1000 })
+  tracker.applyPromptProgress({ processed: 100, total: 100, cached: 0, timeMs: 1000, processingRate: 348.5 })
   assert.equal(tracker.snapshot().phase, "prefilling")
+  assert.equal(tracker.snapshot().processingRate, 348.5)
   now = 2000
   tracker.fallbackActivity("reasoning")
   assert.equal(tracker.snapshot().phase, "thinking")
+  assert.equal(tracker.snapshot().processingRate, undefined)
   now = 3000
   tracker.fallbackActivity("response")
   assert.equal(tracker.snapshot().phase, "generating-response")
+  assert.equal(tracker.snapshot().processingRate, undefined)
 })
 
 test("cached prompt accounting subtracts the provider-reported reuse prefix", () => {
@@ -438,7 +441,7 @@ test("chat status formats provider prefill without inventing unknown totals", ()
     telemetryFresh: true,
     completion: "active"
   }, 2000)
-  assert.equal(status, "Prefill 47.4% · 5,632 / 11,877 tokens · 307.9 tok/s · ETA 21s")
+  assert.equal(status, "Prefill · 5,632 / 11,877 · 307.9 t/s · ETA 21s")
 
   const unknown = formatInferenceProgressStatus({
     phase: "waiting-for-telemetry",
@@ -505,7 +508,7 @@ test("unified live status maps real telemetry and omits unavailable fields", () 
     completion: "active"
   })
   assert.equal(toolCall.kind, "tool-call-generation")
-  assert.equal(toolCall.name, "Creating tool call: create_file")
+  assert.equal(toolCall.name, "Preparing new file")
   assert.equal(toolCall.icon, "codicon-tools")
   assert.equal(toolCall.currentTokens, 2066)
   assert.equal(toolCall.processingRate, 14.8)
@@ -564,6 +567,47 @@ test("ETA uses stable seconds, minutes and hours instead of coarse upward estima
   assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 1 }, 2000), /ETA 15m/)
   assert.match(formatInferenceProgressStatus({ ...snapshot, processedPromptTokens: 950, totalPromptTokens: 1000, processingRate: 1 }, 2000), /ETA 50s/)
   assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 0.2 }, 2000), /ETA 1h 15m/)
+})
+
+test("provider-bound serialization identifies the exact message or request field that differs", () => {
+  const previous = {
+    messages: [
+      { role: "system", content: "Stable instructions" },
+      { role: "user", content: "Read a.ts" },
+      { role: "assistant", content: "", reasoning_content: "Inspecting", tool_calls: [{ id: "call-1", function: { name: "read_file", arguments: "{\"path\":\"a.ts\"}" } }] },
+      { role: "tool", tool_call_id: "call-1", content: "whole result" }
+    ],
+    tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }],
+    strata_prefix: { messages: 4 }
+  }
+  const messageChanged = {
+    ...previous,
+    messages: [...previous.messages.slice(0, 3), { role: "tool", tool_call_id: "call-1", content: "changed result" }]
+  }
+  assert.deepEqual(firstSerializedDifference(previous, messageChanged), {
+    field: "messages[3].content",
+    messageIndex: 3,
+    role: "tool",
+    unchangedPrefix: 3
+  })
+
+  const metadataChanged = {
+    ...previous,
+    strata_prefix: { messages: 5 }
+  }
+  assert.equal(firstSerializedDifference(previous, metadataChanged).field, "strata_prefix")
+  assert.equal(firstSerializedDifference(previous, metadataChanged).unchangedPrefix, 4)
+
+  const appended = {
+    ...previous,
+    messages: [...previous.messages, { role: "assistant", content: "done" }]
+  }
+  assert.deepEqual(firstSerializedDifference(previous, appended), {
+    field: "messages[4]",
+    messageIndex: 4,
+    role: "assistant",
+    unchangedPrefix: 4
+  })
 })
 
 test("processing rate uses each prompt interval instead of the cumulative average", () => {

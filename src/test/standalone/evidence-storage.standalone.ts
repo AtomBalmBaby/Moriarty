@@ -11,8 +11,10 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
+import { registerProviderCredential } from "../../common/secret-shield"
 import { isRecordableToolResult, recordToolResult, toolObservationInput } from "../../extension/chat/tool-evidence"
 import { createPolicySource, describeEffectivePolicy, readEvidenceStoragePolicy } from "../../extension/todos/evidence-config"
+import { redactEvidence } from "../../extension/todos/evidence"
 import { type CapturedResult, type EvidenceStream, MAX_INDEXED_LINES, ProjectEvidenceStore, type StoredOutcome, storedOutcomeForObservation } from "../../extension/todos/evidence-store"
 import { createDocumentSource } from "../../extension/todos/project-config"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -143,7 +145,7 @@ test("a failed call records its typed arguments, status, timing and structured e
     const storedArguments = (withSqlite(project.databasePath, (database) => database.prepare("SELECT arguments_json FROM todo_tool_observations WHERE id = ?").get(observation.id)) as { arguments_json: string }).arguments_json
     const capture = input.capture!
     assert.deepEqual(capture.args, call.args, "the store keeps the typed arguments as they were sent")
-    // The row is the presentation copy Feedback and lookup already read; it disagrees with the capture in the documented way.
+    // The row is the presentation copy existing consumers read; it disagrees with the capture in the documented way.
     assert.deepEqual(JSON.parse(storedArguments) as Record<string, unknown>, { path: "src/a.ts" }, "the presentation copy stays what existing consumers read")
     const errorRow = (withSqlite(project.databasePath, (database) => database.prepare("SELECT error_code FROM todo_tool_observations WHERE id = ?").get(observation.id)) as { error_code: string | null }).error_code
     assert.equal(errorRow, "refused_before_execution")
@@ -470,16 +472,35 @@ test("two different files with the same content share one blob and keep two obse
   })
 })
 
+test("registered provider credentials are excluded under presentation-only policy", async () => {
+  await withProject("stage1-provider-credential-", async (project) => {
+    const credential = "provider-live-token-AbCdEfGh123456789"
+    registerProviderCredential(credential)
+    const config = path.join(project.root, ".twinny", "config.json")
+    fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { redactionMode: "presentation_only" } } }))
+    const outcome = await project.store.record(
+      capturedOf("provider-credential", [{ stream: "stdout", bytes: Buffer.from(`Authorization: Bearer ${credential}`, "utf8") }]),
+      { projectId: project.projectId }
+    )
+    const stream = outcome.streams[0]
+    assert.equal(stream.redaction, "excluded_by_policy")
+    assert.equal(stream.blobId, undefined)
+    assert.equal(stream.bytePreservation, "excluded")
+    assert.equal(stream.gapReason, "redaction")
+  })
+})
+
 test("redaction that would change bytes is not presented as lossless", async () => {
   await withProject("stage1-redaction-view-", async (project) => {
     const original = Buffer.from("apiKey: \"sk-ant-abcdefghijklmnopqrstuvwx\",", "utf8")
     const view = Buffer.from("apiKey: \"[REDACTED]\",", "utf8")
+    assert.equal(redactEvidence(view.toString("utf8")), view.toString("utf8"))
     const claimedRedacted = await project.store.record(capturedOf("redacted-bytes", [{ stream: "payload", bytes: view }], { capture: { originalBytes: original.length, capturedBytes: view.length, storedBytes: view.length, redaction: "applied", encoding: "utf8" } }), { projectId: project.projectId })
     assert.equal(claimedRedacted.streams[0].bytePreservation, "normalized", "bytes that were changed cannot be reported as the bytes as produced")
     assert.equal(claimedRedacted.streams[0].redaction, "applied")
     const keptWhole = await project.store.record(capturedOf("raw-bytes", [{ stream: "payload", bytes: original }]), { projectId: project.projectId })
     assert.equal(keptWhole.streams[0].bytePreservation, "lossless")
-    assert.equal(keptWhole.streams[0].redaction, "none", "the presentation copy is where redaction belongs")
+    assert.equal(keptWhole.streams[0].redaction, "none", "the presentation copy is where ordinary redaction belongs")
   })
 })
 

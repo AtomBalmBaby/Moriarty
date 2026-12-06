@@ -6,9 +6,9 @@
 import type { TokenJS } from "fluency.js"
 import * as assert from "node:assert"
 import * as fs from "node:fs"
+import * as path from "node:path"
 import * as http from "node:http"
 import { AddressInfo } from "node:net"
-import * as path from "node:path"
 import { test } from "node:test"
 
 import { logger } from "../../common/logger"
@@ -57,6 +57,30 @@ const conversation = [
   { role: "system", content: "Be brief." },
   { role: "user", content: "Hi" }
 ] as ChatCompletionMessage[]
+
+test("chat context settings are declared under their runtime keys with window scope", () => {
+  const packagePath = path.resolve(__dirname, "../../../package.json")
+  const manifest = JSON.parse(fs.readFileSync(packagePath, "utf8")) as {
+    contributes: { configuration: { properties: Record<string, unknown> } }
+  }
+  const properties = manifest.contributes.configuration.properties
+  const window = properties["twinny.chatContextWindow"] as {
+    default: unknown
+    scope: unknown
+    type: unknown
+  }
+  const fallback = properties["twinny.chatContextFallback"] as {
+    default: unknown
+    scope: unknown
+    type: unknown
+  }
+  assert.deepStrictEqual(window.default, "Auto")
+  assert.deepStrictEqual(window.type, ["string", "number"])
+  assert.strictEqual(window.scope, "window")
+  assert.strictEqual(fallback.default, 65536)
+  assert.strictEqual(fallback.type, "number")
+  assert.strictEqual(fallback.scope, "window")
+})
 
 test("OpenAI-style servers are asked to count a streamed request; others are not sent the option", () => {
   for (const kind of ["ollama", "lmstudio", "llamacpp", "litellm", "openai-compatible", "openai"]) {

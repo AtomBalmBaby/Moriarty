@@ -112,10 +112,8 @@ suite("managed-command VS Code integration", function () {
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
     const settings = vscode.workspace.getConfiguration("twinny")
     const previousCommands = settings.inspect<string>("chatToolsCommands")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")
     try {
       await settings.update("chatToolsCommands", "allow", vscode.ConfigurationTarget.Global)
-      await settings.update("feedback.enabled", false, vscode.ConfigurationTarget.Global)
       await chat.completion(
         [{ role: "user", content: "Launch a background command, do useful work, wait for it, and process completion." }],
         [],
@@ -138,9 +136,6 @@ suite("managed-command VS Code integration", function () {
       chat.dispose()
       if (previousCommands) {
         await settings.update("chatToolsCommands", previousCommands.globalValue, vscode.ConfigurationTarget.Global)
-      }
-      if (previousFeedback) {
-        await settings.update("feedback.enabled", previousFeedback.globalValue, vscode.ConfigurationTarget.Global)
       }
       fs.rmSync(cwd, { recursive: true, force: true })
     }

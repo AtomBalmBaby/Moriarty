@@ -176,9 +176,7 @@ async function main() {
   }
 
   const settings = {
-    "twinny.feedback.enabled": false,
     "twinny.projectHome": projectHomeDir,
-    "twinny.chatToolsFeedbackEvaluatorEnabled": false,
     "twinny.chatToolsIntentCompilerEnabled": false,
     "twinny.promptCompiler.enabled": false,
     "twinny.agents.startupSelection": "off",
@@ -348,6 +346,8 @@ async function main() {
         `--user-data-dir=${userDataDir}`,
         `--extensions-dir=${extensionsDir}`,
         "--disable-extensions",
+        "--disable-gpu",
+        "--ozone-platform=x11",
         "--disable-workspace-trust",
         "--skip-welcome",
         "--skip-release-notes",

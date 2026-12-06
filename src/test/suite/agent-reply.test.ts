@@ -19,15 +19,13 @@ import { ACTIVE_CHAT_PROVIDER_STORAGE_KEY, ACTIVE_CONVERSATION_STORAGE_KEY, ACTI
 import { CONTINUE_PROMPT } from "../../common/messaging/chat-continuation"
 import { ChatCompletionMessage, ReplyChangesView, TodoListSnapshot, ToolStepView, TwinnyProvider } from "../../common/types"
 import { AgentRegistry } from "../../extension/agents/registry"
-import { CHILD_TODO_PROTOCOL, FEEDBACK_PLAN_ATTEMPTS } from "../../extension/chat/feedback-planner"
 import { Chat } from "../../extension/chat/index"
 import { createSafeEditCheckpoints, type EditCommandRunner, openDocumentText, openDocumentVersion } from "../../extension/chat/tool-sinks"
+import type { HostEventStore } from "../../extension/command/completion-delivery"
 import { GenerationTracker } from "../../extension/generations"
 import { ChatRequest, InferenceError, InferenceProvider, providerRegistry } from "../../extension/inference"
 import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { commandDigest, observedSourceReferences } from "../../extension/todos/evidence"
-import { createPolicySource } from "../../extension/todos/evidence-config"
-import { todoReviewSystemPrompt } from "../../extension/todos/feedback"
 import { PROJECT_TODO_DATABASE_NAME, PROJECT_TODO_DIRECTORY } from "../../extension/todos/project-home"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository, trustedTodoPanelApproval, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
@@ -119,19 +117,6 @@ const openWorkspace = async (root: string): Promise<() => Promise<void>> => {
   }
 }
 
-const setFeedbackEnabled = async (settings: vscode.WorkspaceConfiguration, value: boolean) => {
-  await settings.update("feedback.enabled", value, vscode.ConfigurationTarget.Global)
-  await settings.update("feedback.enabled", value, vscode.ConfigurationTarget.Workspace)
-}
-
-const restoreFeedbackEnabled = async (
-  settings: vscode.WorkspaceConfiguration,
-  previous: { globalValue?: boolean; workspaceValue?: boolean }
-) => {
-  await settings.update("feedback.enabled", previous.globalValue, vscode.ConfigurationTarget.Global)
-  await settings.update("feedback.enabled", previous.workspaceValue, vscode.ConfigurationTarget.Workspace)
-}
-
 const fakeWebview = () => {
   let listener: ((message: unknown) => void) | undefined
   const sent: unknown[] = []
@@ -151,91 +136,6 @@ const fakeWebview = () => {
 }
 
 /** A promise the test resolves once the event it waits for has happened. */
-const deferred = () => {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => (resolve = done))
-  return { promise, resolve }
-}
-
-const revisionVerdict = (taskId: string) => JSON.stringify({
-  schemaVersion: 1,
-  taskId,
-  decision: "revise",
-  criteria: [{ criterionId: "criterion-1", status: "failed", evidenceRefs: [] }],
-  problems: ["No source changes were made."],
-  correctiveInstructions: ["Make the requested change."],
-  explanation: "The requested implementation is not present.",
-  scores: { completion: 0, correctness: 0, alignment: 0 }
-})
-
-/**
- * A chat with one Feedback-planned task on the real repository. Both
- * providers are scripted, and `onMessage` sees each host message as it is sent.
- */
-const feedbackRig = async (
-  name: string,
-  agent: ScriptedModel,
-  evaluator: ScriptedModel,
-  criterion: string,
-  onMessage?: (message: { type: string; data?: unknown }) => void
-) => {
-  const settings = vscode.workspace.getConfiguration("twinny")
-  const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
-  await setFeedbackEnabled(settings, true)
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), `twinny-${name}-`))
-  const agentId = `${name}-agent`
-  const evaluatorId = `${name}-evaluator`
-  providerRegistry.register(agentId, { id: agentId, create: () => agent })
-  providerRegistry.register(evaluatorId, { id: evaluatorId, create: () => evaluator })
-  const stored: Record<string, unknown> = {
-    [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: { ...provider, id: agentId, provider: agentId },
-    [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: { ...provider, id: evaluatorId, provider: evaluatorId, type: "intent" }
-  }
-  const context = {
-    extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-    globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
-    globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
-    workspaceState: { get: () => undefined, update: async () => undefined },
-    subscriptions: []
-  } as unknown as vscode.ExtensionContext
-  const repository = new TodoRepository(path.join(directory, "todos.sqlite"))
-  const goal = "Make the requested change to the cancellation fixture."
-  const scope = {
-    projectFingerprint: PROJECT_FINGERPRINT,
-    conversationId: name,
-    writer: name
-  }
-  const plan = {
-    planId: `${name}-plan`,
-    version: 1 as const,
-    revision: 1,
-    goal,
-    constraints: ["Change only the fixture."],
-    tasks: [{ id: `${name}-task`, title: "Make the requested change", description: "Change the cancellation fixture.", criteria: [{ id: "criterion-1", description: criterion, verification: { kind: "semantic_review" } }], dependencies: [] as string[] }]
-  }
-  await repository.synchronizeIntentPlan(scope, plan, { prompt: goal, plan })
-  const webview = fakeWebview()
-  const bridge = new ExtensionBridge({
-    ...webview,
-    postMessage: (payload: unknown) => {
-      webview.postMessage(payload)
-      onMessage?.(payload as { type: string; data?: unknown })
-    }
-  } as unknown as vscode.Webview)
-  const chat = new Chat(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
-  return {
-    chat,
-    repository,
-    scope,
-    goal,
-    dispose: async () => {
-      chat.dispose()
-      fs.rmSync(directory, { recursive: true, force: true })
-      await restoreFeedbackEnabled(settings, previousFeedback)
-    }
-  }
-}
-
 suite("Agent reply, end to end", function () {
   this.timeout(60000)
 
@@ -246,7 +146,7 @@ suite("Agent reply, end to end", function () {
       "Created the TODO."
     ])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
-    // Feedback is on by default and plans every send; the planner answers that the request needs no new plan.
+    // The native plan already covers the ordinary send; no duplicate task is created.
     const planner = new ScriptedModel([JSON.stringify({ track: false, plan: null })])
     providerRegistry.register("scripted-planner", { id: "scripted-planner", create: () => planner })
     const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
@@ -276,20 +176,25 @@ suite("Agent reply, end to end", function () {
     }
   })
 
-  test("chat remains responsive and does not invoke review when automatic feedback is disabled", async () => {
-    const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
-    await setFeedbackEnabled(settings, false)
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-feedback-disabled-"))
-    const chatModel = new ScriptedModel(["The chat is still working."])
-    const evaluatorModel = new ScriptedModel(["{ malformed }"])
-    providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => chatModel })
-    providerRegistry.register("scripted-reviewer", { id: "scripted-reviewer", create: () => evaluatorModel })
-    const evaluatorProvider: TwinnyProvider = { ...provider, id: "scripted-reviewer", provider: "scripted-reviewer", type: "intent" }
-    const stored: Record<string, unknown> = {
-      [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: evaluatorProvider
+  test("production Chat cold start reuses the lazy repository database for host events", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-cold-chat-"))
+    const databasePath = path.join(directory, "todos.sqlite")
+    const seed = new TodoRepository(databasePath)
+    await seed.initialize()
+    const seedScope = {
+      projectFingerprint: PROJECT_FINGERPRINT,
+      conversationId: "cold-start-seed",
+      writer: "cold-start-seed"
     }
+    await seed.createItem(seedScope, { title: "Existing database content" }, "cold-start-seed")
+    seed.close()
+
+    const model = new ScriptedModel(["Cold start completed."])
+    providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
+    const planner = new ScriptedModel([JSON.stringify({ track: false, plan: null })])
+    providerRegistry.register("scripted-planner", { id: "scripted-planner", create: () => planner })
+    const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
+    const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: plannerProvider }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
       globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
@@ -297,34 +202,41 @@ suite("Agent reply, end to end", function () {
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
     } as unknown as vscode.ExtensionContext
-    const repository = new TodoRepository(path.join(directory, "todos.sqlite"))
-    const scope = { projectFingerprint: PROJECT_FINGERPRINT, conversationId: "feedback-disabled-chat", writer: "feedback-disabled-chat" }
-    const plan = { planId: "feedback-disabled-plan", version: 1 as const, revision: 1, goal: "Verify one task", constraints: [], tasks: [
-      { id: "review-me", title: "Review me", description: "A task to remain in review", criteria: [{ id: "criterion-1", description: "Source inspected", verification: { kind: "semantic_review" } }], dependencies: [] as string[] }
-    ] }
-    const item = (await repository.synchronizeIntentPlan(scope, plan, { prompt: "Verify one task" })).items[0]
-    await repository.updateItem(scope, { itemId: item.id, expectedVersion: item.version, patch: { status: "completed" }, actor: "model", requestId: "feedback-disabled-claim" })
-    const chat = new Chat(new GenerationTracker(), undefined, context, new ExtensionBridge(fakeWebview() as unknown as vscode.Webview), undefined, undefined, repository)
+    const bridge = new ExtensionBridge(fakeWebview() as unknown as vscode.Webview)
+    const repository = new TodoRepository(async () => databasePath)
+    assert.equal(repository.databasePath(), "", "the lazy database path is unresolved before initialization")
+
+    const chat = new Chat(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
     try {
-      await chat.completion([{ role: "user", content: "Keep chatting." }], [], "off", scope.conversationId)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      assert.equal(chatModel.requests.length, 1)
-      assert.equal(evaluatorModel.requests.length, 0)
-      assert.equal((await repository.getList(scope)).items[0].status, "in_review")
+      await repository.initialize()
+      await chat.completion([{ role: "user", content: "Run the cold-start chat." }], [], "off", "cold-start-chat")
+
+      const hostStore = (chat as unknown as { _hostEventStore: HostEventStore })._hostEventStore
+      const hostEvents = await hostStore.pending({
+        projectId: PROJECT_FINGERPRINT,
+        conversationId: "cold-start-chat",
+        ownerId: "cold-start-chat",
+        workspaceRoots: [directory],
+        securityContextId: "cold-start-chat"
+      })
+      assert.deepStrictEqual(hostEvents, [])
+
+      const snapshot = await repository.getList(seedScope)
+      assert.ok(snapshot.items.some((item) => item.title === "Existing database content"), "the existing database content survived cold start")
     } finally {
       chat.dispose()
+      bridge.dispose()
+      repository.close()
       fs.rmSync(directory, { recursive: true, force: true })
-      await restoreFeedbackEnabled(settings, previousFeedback)
     }
   })
 
   test("the implementing chat receives only its bounded active intent-task projection", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-task-context-"))
     const model = new ScriptedModel(["Done.", "Done.", "Done."])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
-    // Each Feedback-enabled turn plans with the same answer; the planning prompt never consumes the scripted queue.
+    // The scripted intent provider remains isolated from the agent request queue.
     const planner = new ScriptedModel([], JSON.stringify({ track: false, plan: null }))
     providerRegistry.register("scripted-task-planner", { id: "scripted-task-planner", create: () => planner })
     const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-task-planner", provider: "scripted-task-planner", type: "intent" }
@@ -356,13 +268,11 @@ suite("Agent reply, end to end", function () {
     await repository.synchronizeIntentPlan(scope, plan, { prompt: "Implement the feature", plan })
     const chat = new Chat(new GenerationTracker(), undefined, context, new ExtensionBridge(fakeWebview() as unknown as vscode.Webview), undefined, undefined, repository)
     try {
-      await setFeedbackEnabled(settings, false)
       await chat.completion([{ role: "user", content: "Implement it." }], [], "off", scope.conversationId)
       const disabledSystem = String(model.requests[0].messages[0]?.content ?? "")
       assert.doesNotMatch(disabledSystem, /twinny_active_intent_task/)
 
-      // Feedback, not the Prompt Compiler, decides whether the active task is projected.
-      await setFeedbackEnabled(settings, true)
+      // Native TODO state decides whether the active task is projected.
       await chat.completion([{ role: "user", content: "Continue implementing it." }], [], "off", scope.conversationId)
       const enabledSystem = String(model.requests[1].messages[0]?.content ?? "")
       const taskProjection = enabledSystem.slice(enabledSystem.indexOf("Active task from Twinny's native TODO plan"))
@@ -388,14 +298,12 @@ suite("Agent reply, end to end", function () {
       assert.doesNotMatch(revisedSystem, /The active task acceptance criterion is visible to the model\./)
     } finally {
       chat.dispose()
-      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(directory, { recursive: true, force: true })
     }
   })
 
   test("Continue resumes the existing task plan: same plan ID, TODO IDs and goal, and no planning request", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-continue-plan-"))
     const model = new ScriptedModel(["Done.", "Done.", "Done."])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
@@ -432,7 +340,6 @@ suite("Agent reply, end to end", function () {
     // The reply a paused turn leaves behind, as the webview sends it back.
     const paused = { role: "assistant", content: "Partly done.", meta: { task: { state: "paused" } } } as unknown as ChatCompletionMessage
     try {
-      await setFeedbackEnabled(settings, true)
       await chat.completion([{ role: "user", content: "Implement it." }], [], "off", scope.conversationId)
       const planningRequests = () => planner.requests.filter((request) => /track \(boolean\)/.test(String(request.messages[0]?.content ?? ""))).length
       const plannerCalls = planningRequests()
@@ -455,15 +362,12 @@ suite("Agent reply, end to end", function () {
       assert.equal(planningRequests(), plannerCalls + 1, "a typed continue in an unrelated chat is an ordinary request and is planned")
     } finally {
       chat.dispose()
-      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(directory, { recursive: true, force: true })
     }
   })
 
   test("an incomplete implementation report automatically dispatches a corrective turn", async () => {
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
-    await setFeedbackEnabled(settings, true)
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-reconcile-continuation-"))
     const chatModel = new ScriptedModel(["Implementation report: all requested work is complete.", "I will now inspect and implement the requested changes."])
     const criterion = "The existing TODO panel is updated."
@@ -528,95 +432,6 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       fs.rmSync(directory, { recursive: true, force: true })
-      await restoreFeedbackEnabled(settings, previousFeedback)
-    }
-  })
-
-  test("stopping during Feedback verification starts no continuation, and the late verdict cannot restart the reply", async () => {
-    const criterion = "The requested change is made."
-    const agent = new ScriptedModel(["Implementation report: the change is made.", "A continuation that must not run."])
-    const verificationStarted = deferred()
-    const releaseVerdict = deferred()
-    const evaluator = new ScriptedModel([revisionVerdict("cancel-verification-task")], JSON.stringify({ track: false }), async (request) => {
-      if (String(request.messages[0]?.content ?? "") === todoReviewSystemPrompt) {
-        verificationStarted.resolve()
-        await releaseVerdict.promise
-      }
-    })
-    const rig = await feedbackRig("cancel-verification", agent, evaluator, criterion)
-    try {
-      const turn = rig.chat.completion([{ role: "user", content: rig.goal }], [], "off", rig.scope.conversationId)
-      await verificationStarted.promise
-      rig.chat.abort()
-      const requestsAtStop = agent.requests.length
-      releaseVerdict.resolve()
-      await turn
-      assert.equal(requestsAtStop, 1, "only the first implementing request had started")
-      assert.equal(agent.requests.length, requestsAtStop, "no request may start after Stop")
-      const items = (await rig.repository.getList({ ...rig.scope, includeCompleted: true })).items
-      assert.equal(items.filter((item) => item.status === "completed").length, 0, "a late verdict must not complete the task")
-    } finally {
-      await rig.dispose()
-    }
-  })
-
-  test("stopping at a scheduled continuation starts no corrective turn", async () => {
-    const criterion = "The requested change is made."
-    const agent = new ScriptedModel(["Implementation report: the change is made.", "A continuation that must not run."])
-    const evaluator = new ScriptedModel([revisionVerdict("cancel-continuation-task")], JSON.stringify({ track: false }))
-    const rig = await feedbackRig("cancel-continuation", agent, evaluator, criterion, (message) => {
-      // The continuation announces itself just before its request; Stop lands in that gap.
-      const continuation = (message.data as { continuation?: number } | undefined)?.continuation ?? 0
-      if (message.type === EVENT_NAME.twinnyOnLoading && continuation > 0) rig.chat.abort()
-    })
-    try {
-      await rig.chat.completion([{ role: "user", content: rig.goal }], [], "off", rig.scope.conversationId)
-      assert.equal(agent.requests.length, 1, "Stop in the continuation gap must prevent the corrective request")
-      assert.equal(evaluator.requests.filter((request) => String(request.messages[0]?.content ?? "") === todoReviewSystemPrompt).length, 1, "the revise verdict was reached before the gap")
-    } finally {
-      await rig.dispose()
-    }
-  })
-
-  test("stopping while a child TODO proposal awaits Feedback creates no child and starts no further step", async () => {
-    const criterion = "The requested change is made."
-    const accepted = JSON.stringify({ decision: "accepted", item_id: null, title: null, details: null, parent_id: null, instruction: "Proceed with the child." })
-    const reviewStarted = deferred()
-    const releaseReview = deferred()
-    const evaluator = new ScriptedModel([accepted], JSON.stringify({ track: false }), async (request) => {
-      if (String(request.messages[0]?.content ?? "") === CHILD_TODO_PROTOCOL) {
-        reviewStarted.resolve()
-        await releaseReview.promise
-      }
-    })
-    const replies: string[] = []
-    const agent = new ScriptedModel(replies)
-    const rig = await feedbackRig("cancel-child", agent, evaluator, criterion)
-    try {
-      // todo_parent_id names the repository item id, which is generated when the plan is synchronized.
-      const parent = (await rig.repository.getList({ ...rig.scope, includeCompleted: true })).items.find((item) => item.title === "Make the requested change")
-      assert.ok(parent, "the plan task must be a TODO item")
-      replies.push(
-        call("twinny_todo_create", {
-          todo_parent_id: parent.id,
-          title: "Handle the empty state",
-          details: "Cover the empty fixture.",
-          reason: "The change needs the empty case.",
-          request_id: "cancel-child-1"
-        }),
-        "A step that must not run."
-      )
-      const turn = rig.chat.completion([{ role: "user", content: rig.goal }], [], "off", rig.scope.conversationId)
-      await reviewStarted.promise
-      rig.chat.abort()
-      const requestsAtStop = agent.requests.length
-      releaseReview.resolve()
-      await turn
-      assert.equal(agent.requests.length, requestsAtStop, "no further step may start after Stop")
-      const items = (await rig.repository.getList({ ...rig.scope, includeCompleted: true })).items
-      assert.ok(!items.some((item) => item.title === "Handle the empty state"), "a late acceptance must not create the child")
-    } finally {
-      await rig.dispose()
     }
   })
 
@@ -654,8 +469,6 @@ suite("Agent reply, end to end", function () {
     fs.writeFileSync(file, "export const TodoPanel = () => <div />\n")
     const closeWorkspace = await openWorkspace(root)
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
-    await setFeedbackEnabled(settings, true)
     const criterion = "The existing TODO panel remains and is updated."
     const review = (decision: "revise" | "blocked") => JSON.stringify({
       schemaVersion: 1,
@@ -671,7 +484,7 @@ suite("Agent reply, end to end", function () {
       call("delete_file", { path: "src/webview/todo-panel.tsx" }),
       "The attempted deletion was rejected; I will continue safely."
     ])
-    // Feedback plans for every ordinary send; the existing plan already covers this request.
+    // The existing native plan already covers this request.
     const evaluatorModel = new ScriptedModel([JSON.stringify({ track: false, plan: null }), review("revise"), review("blocked")])
     const agentProvider = { ...provider, id: "destructive-recovery-agent", provider: "destructive-recovery-agent" }
     const evaluatorProvider: TwinnyProvider = { ...provider, id: "destructive-recovery-evaluator", provider: "destructive-recovery-evaluator", type: "intent" }
@@ -710,7 +523,7 @@ suite("Agent reply, end to end", function () {
     try {
       await chat.completion([{ role: "user", content: goal }], [], "default", scope.conversationId)
       assert.equal(fs.readFileSync(file, "utf8"), "export const TodoPanel = () => <div />\n")
-      assert.equal(evaluatorModel.requests.length, 3, "one Feedback plan request and two reviews")
+      assert.equal(evaluatorModel.requests.length, 3, "the evaluator records planning and review requests")
       assert.match(JSON.stringify(evaluatorModel.requests[0].messages), /Existing TODO plan/)
       assert.ok(agentModel.requests.length >= 3, "the delete call, its result, and an automatic corrective turn must reach the implementing provider")
       assert.match(JSON.stringify(agentModel.requests[1].messages.at(-1)?.content), /Not deleted:.*conflicts/i)
@@ -720,7 +533,6 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       await closeWorkspace()
-      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
@@ -1171,9 +983,6 @@ suite("Agent reply, end to end", function () {
     for (let i = 0; i < 101; i++) fs.writeFileSync(path.join(root, `a${i}.ts`), `line ${i}\n`)
     const settings = vscode.workspace.getConfiguration("twinny")
     const previousSteps = settings.inspect<number>("chatToolsMaxSteps")?.globalValue
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
-    // Feedback off: the native TODO tools path is taken by the conversation's own scope, and nothing else speaks through the bridge.
-    await setFeedbackEnabled(settings, false)
     const model = new ScriptedModel([
       ...Array.from({ length: 101 }, (_, i) => call("read_file", { path: `a${i}.ts` })),
       "Read them all.",
@@ -1215,7 +1024,6 @@ suite("Agent reply, end to end", function () {
     } finally {
       chat.dispose()
       await settings.update("chatToolsMaxSteps", previousSteps, vscode.ConfigurationTarget.Global)
-      await restoreFeedbackEnabled(settings, previousFeedback)
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
@@ -1229,7 +1037,6 @@ suite("Agent reply, end to end", function () {
     const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousBaseMode = settings.inspect("chatBaseInstructionsMode")?.globalValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
     const model = new ScriptedModel(["Done.", "Done.", "Done.", "Done."])
     const providerKind = "llamacpp"
     const previousAdapter = providerRegistry.get(providerKind)
@@ -1262,7 +1069,6 @@ suite("Agent reply, end to end", function () {
     }
 
     try {
-      await setFeedbackEnabled(settings, false)
       await settings.update("agents", undefined, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await settings.update("agents", {
@@ -1295,7 +1101,6 @@ suite("Agent reply, end to end", function () {
       assert.match(notice ?? "", /Available alternatives: .*read_file/)
     } finally {
       chat.dispose()
-      await restoreFeedbackEnabled(settings, previousFeedback)
       await settings.update("agents", previousWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", previousAgents, vscode.ConfigurationTarget.Global)
       await settings.update("chatBaseInstructionsMode", previousBaseMode, vscode.ConfigurationTarget.Global)
@@ -1344,7 +1149,6 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
     const previousAgents = settings.inspect("agents")?.globalValue
     const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled") ?? {}
 
     const writeProfile = (frontmatter: string) => {
       fs.writeFileSync(profilePath, `---\nname: Plan\n${frontmatter}user-invocable: true\n---\n\nPlan the requested audit.\n`)
@@ -1374,7 +1178,6 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
       bridgeMessages.map(({ data }) => String(data ?? "")).filter((message) => message.includes("Ignored the agent profile's tool restrictions"))
 
     try {
-      await setFeedbackEnabled(settings, false)
       await settings.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", {}, vscode.ConfigurationTarget.Global)
 
@@ -1447,7 +1250,6 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
       assert.strictEqual((settings.inspect("agents")?.workspaceValue as { ignoreAgentToolRestrictions?: boolean } | undefined)?.ignoreAgentToolRestrictions, false)
     } finally {
       chat.dispose()
-      await restoreFeedbackEnabled(settings, previousFeedback)
       await settings.update("agents", previousWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await settings.update("agents", previousAgents, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsMcpServers", previousMcpServers, vscode.ConfigurationTarget.Global)
@@ -1596,9 +1398,6 @@ suite("Read-file acceptance, production controller", function () {
     const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-acceptance-storage-"))
     const closeWorkspace = await openWorkspace(root)
     const settings = vscode.workspace.getConfiguration("twinny")
-    const previousFeedback = settings.inspect<boolean>("feedback.enabled")
-    await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Global)
-    await settings.update("feedback.enabled", true, vscode.ConfigurationTarget.Workspace)
     try {
       await run({
         root,
@@ -1607,8 +1406,6 @@ suite("Read-file acceptance, production controller", function () {
         projectFingerprint: PROJECT_FINGERPRINT
       })
     } finally {
-      await settings.update("feedback.enabled", previousFeedback?.globalValue, vscode.ConfigurationTarget.Global)
-      await settings.update("feedback.enabled", previousFeedback?.workspaceValue, vscode.ConfigurationTarget.Workspace)
       await closeWorkspace()
       fs.rmSync(root, { recursive: true, force: true })
       fs.rmSync(storage, { recursive: true, force: true })
@@ -2109,7 +1906,7 @@ suite("Read-file acceptance, production controller", function () {
       const scope = { projectFingerprint: workspace.projectFingerprint, conversationId, writer: conversationId }
       const sample = sampleImplementerStart(workspace, conversationId, investigateTitle)
       // Item IDs exist only after planning, so the submission replies are filled in from the repository on the first request.
-      // Feedback reconciles the lookup at turn end, which unblocks the investigation, so the answer comes after a second submission.
+      // Host reconciliation completes the lookup before the final answer.
       const replies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", "", `read_file is implemented in ${file}, lines ${seed.start} to ${seed.end}, fingerprint ${seed.fingerprint}.`]
       let repository: TodoRepository | undefined
       let submitted = false
@@ -2142,7 +1939,7 @@ suite("Read-file acceptance, production controller", function () {
         assert.equal(observedAfter[tool] ?? 0, observedBefore[tool] ?? 0, `${tool} must not execute again`)
       }
       assert.equal(turn.agent.requests.length, 4, "lookup submission, answer that ends the first pass, investigation submission, final answer")
-      assert.equal(await statusOf(turn, lookupTitle), "completed", "the submitted lookup is reconciled by Feedback")
+      assert.equal(await statusOf(turn, lookupTitle), "completed", "the submitted lookup is reconciled by the host")
       assert.equal(await statusOf(turn, investigateTitle), "completed", "the investigation is reconciled once its dependency is complete")
       const reply = turn.reply ?? ""
       assert.ok(reply.includes(file) && reply.includes(`lines ${seed.start} to ${seed.end}`) && reply.includes(seed.fingerprint), "the delivered answer carries the exact current values")
@@ -2204,32 +2001,6 @@ suite("Read-file acceptance, production controller", function () {
       const stopped = turn.posted.find((message) => message.type === EVENT_NAME.twinnyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
       assert.ok(stopped, "the stop is visible")
       assert.ok(JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
-    }, { [file]: source })
-  })
-
-  test("repeated unchanged Feedback rejection stops on the no-progress budget, however often the model claims completion", async () => {
-    const file = "src/extension/tools/workspace.ts"
-    const { source } = repositoryDeclaration(file)
-    await withWorkspace(async (workspace) => {
-      const turn = await runTurn(workspace, {
-        conversationId: "unchanged-rejection",
-        message: mycroftRequest,
-        planReply: readFilePlanReply("unchanged-rejection-plan", "source", file),
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          "The implementation is complete.",
-          "The implementation is complete.",
-          "The implementation is complete.",
-          "The implementation is complete.",
-          "The implementation is complete."
-        ]
-      })
-
-      assert.notEqual(await statusOf(turn, investigateTitle), "completed")
-      assert.equal((await observationCounts(workspace)).read_file ?? 0, 0, "no evidence is produced")
-      assert.ok(turn.agent.requests.length <= 5, "version churn and completion claims do not extend the turn")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.twinnyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
-      assert.ok(stopped && JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
     }, { [file]: source })
   })
 
@@ -2399,31 +2170,6 @@ suite("Read-file acceptance, production controller", function () {
     }, { [file]: source })
   })
 
-  test("a planner that keeps returning invalid contracts stops at the planning budget with the exact diagnostic and changes nothing", async () => {
-    await withWorkspace(async (workspace) => {
-      const before = treeOf(workspace.root)
-      const invalid = (identity: string | undefined) => withIdentity(readFilePlanReply("read-file-plan-exhausted"), "declared", identity)
-      const plans = [invalid(undefined), invalid("implementation"), invalid("tool")]
-      assert.equal(plans.length, FEEDBACK_PLAN_ATTEMPTS, "the script covers every planning attempt in the budget")
-
-      const turn = await runTurn(workspace, {
-        conversationId: "read-file-exhausted-plan",
-        planReply: plans,
-        replies: []
-      })
-
-      assert.equal(planningRequests(turn.evaluator).length, FEEDBACK_PLAN_ATTEMPTS, "planning stops at its own budget")
-      const exact = "plan.tasks[1].criteria[1].verification.identity must be registered_tool or implementation_symbol when given; received \"tool\"."
-      assert.ok(JSON.stringify(turn.posted).includes(JSON.stringify(exact).slice(1, -1)), "the unresolved exact diagnostic is shown to the user")
-      assert.ok(!turn.reply?.startsWith(CONTINUATION_PREFIX), "a planning failure does not auto-continue")
-      assert.equal(turn.agent.requests.length, 0, "no implementer request starts")
-      assert.deepEqual(await turn.repository.listAcceptedEvidence(turn.scope), [])
-      const { items } = await turn.repository.getList({ ...turn.scope, includeCompleted: true })
-      assert.equal(items.filter((item) => item.status === "completed").length, 0, "nothing is marked complete")
-      assert.deepEqual(await observationCounts(workspace), {}, "no tool runs")
-      assert.deepEqual(treeOf(workspace.root), before, "no file is mutated")
-    })
-  })
 
   test("a retryable provider parser failure resumes the same task without another user message", async () => {
     const fingerprint = await contentHash(toolsSource)

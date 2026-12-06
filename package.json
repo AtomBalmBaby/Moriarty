@@ -82,6 +82,7 @@
     "onCommand:twinny.revokeFileAccess",
     "onCommand:twinny.recoverEditOperations",
     "onCommand:twinny.openPanelChat",
+    "onCommand:twinny.openUiLab",
     "onCommand:twinny.openChat",
     "onCommand:twinny.openTeamPlugins",
     "onCommand:twinny.refactor",
@@ -339,6 +340,12 @@
         "icon": "$(screen-full)"
       },
       {
+        "command": "twinny.openUiLab",
+        "shortTitle": "Open Moriarty UI Lab",
+        "title": "Moriarty: Open UI Lab",
+        "icon": "$(beaker)"
+      },
+      {
         "command": "twinny.exportConversation",
         "title": "Twinny - Open conversation as Markdown",
         "icon": "$(markdown)"
@@ -493,6 +500,18 @@
     "configuration": {
       "title": "twinny",
       "properties": {
+        "moriarty.playground.autoload": {
+          "order": 0,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Automatically opens the Moriarty UI Bench at extension startup."
+        },
+        "moriarty.debug.playground.import": {
+          "order": 1,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Writes Moriarty UI Bench recording import diagnostics to the extension log."
+        },
         "twinny.enabled": {
           "order": 0,
           "type": "boolean",
@@ -552,6 +571,12 @@
           "default": true,
           "markdownDescription": "When `true`, Twinny will automatically suggest completions. You can still manually trigger completions using the default shortcut (`Alt+\\`)."
         },
+        "twinny.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
+        "twinny.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
+        "twinny.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
+        "twinny.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Operation lifecycle events that trigger notifications." },
+        "twinny.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
+        "twinny.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Lifecycle events selected for desktop notifications." },
         "twinny.contentHash.algorithm": {
           "type": "string",
           "enum": ["xxh64", "xxh3_128", "sha256"],
@@ -573,15 +598,42 @@
           "default": false,
           "markdownDescription": "Enable detailed debug diagnostics for WorkspaceIndex synchronization operations."
         },
+        "twinny.debug.webview": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Enable routine Twinny webview payload and message diagnostics. Errors and warnings remain visible."
+        },
         "twinny.debug.agent": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable Moriarty agent lifecycle diagnostic tracing."
         },
+        "twinny.debug.memoryPayloads": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Emit periodic grouped byte-count aggregates for Moriarty conversation and webview payload diagnostics. Payload contents are never logged."
+        },
+        "twinny.debug.memoryPayloadIntervalMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000,
+          "default": 30000,
+          "markdownDescription": "Reporting interval in milliseconds for grouped webview payload aggregate statistics."
+        },
+        "twinny.debug.memoryPayloadTrace": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Log one trace-level byte count for each webview payload. Payload contents are never logged."
+        },
         "twinny.debug.prompts": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable complete Moriarty prompt and provider request payload tracing."
+        },
+        "twinny.debug.promptContinuity": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable lightweight provider-bound prompt continuity fingerprints, prefix changes and cache-reuse metrics. Complete prompts are not included."
         },
         "twinny.debug.thinking": {
           "type": "boolean",
@@ -592,6 +644,11 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable complete native and MCP tool invocation and result tracing."
+        },
+        "twinny.debug.nativeEditing": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Trace native edit_lines document, editor, tab, transaction, save, verification and completion stages."
         },
         "twinny.debug.transport": {
           "type": "boolean",
@@ -918,24 +975,6 @@
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Chat Base Instructions is set to Custom Markdown File."
         },
-        "twinny.feedback.enabled": {
-          "order": 20,
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Enable **Feedback**: Twinny plans TODOs from your agent requests, tracks task progress and tool evidence, independently evaluates completed work and reconciles what remains. Works with ordinary and compiled prompts alike and never depends on the Prompt Compiler. Replaces `#twinny.chatToolsFeedbackEvaluatorEnabled#`."
-        },
-        "twinny.feedback.provider": {
-          "order": 20,
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Provider used by Feedback for TODO planning and evaluation, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for **Feedback** in the providers panel. An unknown provider is reported as an error; Twinny never switches to another provider on its own."
-        },
-        "twinny.feedback.model": {
-          "order": 20,
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Model used by Feedback. Leave empty to use the model configured on the Feedback provider."
-        },
         "twinny.promptCompiler.enabled": {
           "order": 20,
           "type": "boolean",
@@ -946,7 +985,7 @@
           "order": 20,
           "type": "string",
           "default": "",
-          "markdownDescription": "Provider used by the Prompt Compiler, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for **Feedback** in the providers panel. Compiler failures never affect Feedback or TODOs."
+          "markdownDescription": "Provider used by the Prompt Compiler, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for Prompt Compiler. Compiler failures never affect TODOs."
         },
         "twinny.promptCompiler.model": {
           "order": 20,
@@ -986,11 +1025,6 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Prompt Compiler base instructions are set to `custom`."
-        },
-        "twinny.chatToolsFeedbackEvaluatorEnabled": {
-          "type": "boolean",
-          "default": true,
-          "markdownDeprecationMessage": "Replaced by `#twinny.feedback.enabled#`. An explicitly set value is still honoured until the new setting is set."
         },
         "twinny.chatToolsIntentCompilerEnabled": {
           "type": "boolean",
@@ -1034,7 +1068,7 @@
           "default": 12,
           "minimum": 1,
           "maximum": 20,
-          "markdownDescription": "Maximum Feedback reconciliation and automatic continuation turns for one agent task."
+          "markdownDescription": "Maximum automatic continuation turns for one agent task."
         },
         "twinny.chatToolsReconciliationMaxNoProgressTurns": {
           "order": 23,
@@ -1060,6 +1094,22 @@
           "maximum": 2000,
           "markdownDescription": "Cumulative new errors threshold used with a single-edit increase of at least eight errors."
         },
+        "twinny.chatToolsCheckpointsEnabled": {
+          "order": 26,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Create bounded safe-edit checkpoints for automatic rollback and recovery. Disabling checkpoints permits authorized edits but removes checkpoint-based Undo for this chat.",
+          "scope": "machine"
+        },
+        "twinny.chatToolsCheckpointStorageBytes": {
+          "order": 27,
+          "type": "number",
+          "default": 5242880,
+          "minimum": 65536,
+          "maximum": 67108864,
+          "markdownDescription": "Maximum metadata storage budget for active safe-edit checkpoints, in bytes. Oldest eligible checkpoints are reclaimed automatically.",
+          "scope": "machine"
+        },
         "twinny.chatToolsEdits": {
           "order": 20,
           "type": "string",
@@ -1073,6 +1123,13 @@
           ],
           "default": "apply",
           "markdownDescription": "What happens when the chat model changes a file (with `#twinny.chatTools#` on).",
+          "scope": "machine"
+        },
+        "twinny.chatToolsFirstDeletionAutoAllow": {
+          "order": 20,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Permit the first successful deletion of each authorized project file without prompting. Recreation does not reset deletion history; later deletions ask for approval.",
           "scope": "machine"
         },
         "twinny.chatToolsAllowedPaths": {
@@ -1226,14 +1283,14 @@
           "default": 65536,
           "minimum": 1,
           "markdownDescription": "The context size, in tokens, to plan chat requests for when no server confirms the model's context (with `#twinny.chatContextWindow#` on Auto). It is an assumption, not a confirmed capacity, and the chat says so with a warning.",
-          "scope": "machine"
+          "scope": "window"
         },
         "twinny.chatContextWindow": {
           "order": 19,
           "type": ["string", "number"],
           "default": "Auto",
           "markdownDescription": "The context size, in tokens, for chat requests. `Auto` asks the provider's server for the model's context, and uses the smallest size it confirms. A number sets the size yourself and is used as given, which is useful for testing small windows. Agent work needs 65536 tokens; a smaller size is reported with a warning.",
-          "scope": "machine"
+          "scope": "window"
         },
         "twinny.chatContextAutoPruning": {
           "order": 19,
@@ -1293,6 +1350,15 @@
           "minimum": 0,
           "markdownDescription": "How long a model request may observe no confirmed inference progress, in seconds, before it is stopped as stalled. It counts prompt, reasoning, generation and tool-call progress, not keepalives or unchanged telemetry. `0` turns this limit off. Positive integers have no extension-imposed upper limit.",
           "scope": "machine"
+        },
+        "twinny.reasoningMaxHeight": {
+          "order": 24,
+          "type": "integer",
+          "default": 300,
+          "minimum": 100,
+          "maximum": 2000,
+          "markdownDescription": "Maximum height in pixels for expanded model reasoning panels. Long reasoning streams remain vertically scrollable within this height.",
+          "scope": "window"
         },
         "twinny.chatInferenceMaxOutputTokens": {
           "order": 23,
@@ -1453,7 +1519,7 @@
     "test:list": "node ./scripts/test-harness.mjs --list",
     "test:status": "node ./scripts/test-harness.mjs --status",
     "test:cancel": "node ./scripts/test-harness.mjs --cancel",
-    "vscode:package": "npm run build && npm exec vsce -- package --allow-missing-repository",
+    "vscode:package": "npm run build && npm exec vsce -- package --allow-missing-repository --out moriarty.vsix",
     "vscode:prepublish": "npm run package",
     "vscode:publish": "npm exec vsce publish",
     "watch-tests": "tsc -p . -w --outDir out",

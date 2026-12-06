@@ -289,6 +289,46 @@
   opacity: 0;
 }
 
+.reasoningScroll {
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--vscode-editorWidget-border, var(--tw-rule));
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background, var(--tw-surface));
+  color: var(--vscode-editor-foreground, var(--tw-fg));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) var(--vscode-editorWidget-background, var(--tw-surface));
+}
+
+.reasoningActiveBody {
+  margin-top: 0;
+}
+
+.reasoningScroll::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.reasoningScroll::-webkit-scrollbar-track {
+  background: var(--vscode-editorWidget-background, var(--tw-surface));
+}
+
+.reasoningScroll::-webkit-scrollbar-thumb {
+  min-height: 24px;
+  background: var(--vscode-scrollbarSlider-background);
+  border: 3px solid var(--vscode-editorWidget-background, var(--tw-surface));
+  border-radius: 5px;
+}
+
+.reasoningScroll::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
 .reasoningText {
   white-space: pre-wrap;
 }

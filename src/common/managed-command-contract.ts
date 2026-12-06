@@ -35,6 +35,9 @@ export type NativeToolPreference =
   | "off"
   | "recommend"
   | "enforce"
+  | "disabled"
+  | "advisory"
+  | "strict"
 
 export type MutationConcurrency =
   | "serialize_mutating"
@@ -100,6 +103,7 @@ export interface ShellSessionSpec {
   env?: Readonly<Record<string, string>>
   shell?: string
   name?: string
+  temporary?: boolean
   allowExperimentalConcurrency?: boolean
 }
 
@@ -109,6 +113,7 @@ export interface ShellSessionRecord {
   cwd: string
   state: ManagedSessionState
   shell?: string
+  temporary?: boolean
   activeExecutionId?: ExecutionId
   createdAt: string
   updatedAt: string
@@ -130,6 +135,7 @@ export interface ExecutionRequest {
   command: string
   cwd?: string
   env?: Readonly<Record<string, string>>
+  temporary?: boolean
   mode: "foreground" | "background"
   executionTimeoutMs?: number
   toolCallWaitMs?: number
@@ -184,6 +190,7 @@ export interface OutputChunk {
   byteOffset: number
   byteLength: number
   bytes: Uint8Array
+  text?: string
   receivedAt: string
 }
 

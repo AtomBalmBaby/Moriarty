@@ -1,3 +1,4 @@
+import { toolActivityDescription } from "./tool-activity"
 import type { InferenceProgressView, LiveOperationStatusData } from "./types"
 
 export interface EffectivePrefillProgress {
@@ -67,14 +68,13 @@ export const formatInferenceProgressStatus = (
 ): string => {
   if (snapshot.phase === "prefilling") {
     const prefill = effectivePrefillProgress(snapshot)
-    const parts: string[] =
-      prefill.total > 0
-        ? [`Prefill ${prefill.percentage.toFixed(1)}%`]
-        : ["Prefill"]
+    const parts: string[] = ["Prefill"]
     const processed = countLabel(prefill.processed)
     const total = countLabel(prefill.total)
-    if (processed && total) parts.push(`${processed} / ${total} tokens`)
-    const rate = rateLabel(snapshot.processingRate)
+    if (processed && total) parts.push(`${processed} / ${total}`)
+    const rate = snapshot.processingRate && snapshot.processingRate > 0
+      ? `${snapshot.processingRate.toFixed(1)} t/s`
+      : undefined
     if (rate) parts.push(rate)
     if (prefill.total > prefill.processed && snapshot.processingRate) {
       const eta = etaLabel((prefill.total - prefill.processed) / snapshot.processingRate)
@@ -105,8 +105,8 @@ export const formatInferenceProgressStatus = (
   if (snapshot.phase === "generating-tool-call") {
     const parts = [
       snapshot.toolCallName
-        ? `Creating tool call: ${snapshot.toolCallName}`
-        : "Creating tool call"
+        ? toolActivityDescription(snapshot.toolCallName, undefined, "preparation")
+        : "Preparing tool call"
     ]
     const tokens = countLabel(snapshot.toolCallTokens)
     if (tokens) parts.push(`${tokens} tokens`)
@@ -283,8 +283,8 @@ export const liveOperationStatusFromInference = (
       ...base,
       kind: "tool-call-generation",
       name: snapshot.toolCallName
-        ? `Creating tool call: ${snapshot.toolCallName}`
-        : "Creating tool call",
+        ? toolActivityDescription(snapshot.toolCallName, undefined, "preparation")
+        : "Preparing tool call",
       ...(countLabel(snapshot.toolCallTokens)
         ? { currentTokens: snapshot.toolCallTokens }
         : {}),
