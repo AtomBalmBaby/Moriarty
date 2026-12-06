@@ -41,6 +41,13 @@ test("git arguments: read-only subcommands only, and settings cannot run program
   assert.deepStrictEqual(readOnlyGitArgs("branch -a"), ["branch", "-a"])
   assert.deepStrictEqual(readOnlyGitArgs("log -C -n 2"), ["log", "--no-ext-diff", "--no-textconv", "-C", "-n", "2"], "copy detection is a plain diff option")
   assert.deepStrictEqual(readOnlyGitArgs("shortlog -sn"), ["shortlog", "-sn", "HEAD"], "without a revision shortlog would wait on standard input")
+  assert.deepStrictEqual(readOnlyGitArgs("git remote -v"), ["remote", "-v"])
+  assert.deepStrictEqual(readOnlyGitArgs("git remote get-url origin"), ["remote", "get-url", "origin"])
+  assert.deepStrictEqual(readOnlyGitArgs("git tag --list"), ["tag", "--list"])
+  assert.deepStrictEqual(readOnlyGitArgs("git config --get user.name"), ["config", "--get", "user.name"])
+  assert.deepStrictEqual(readOnlyGitArgs("git for-each-ref --format=%(refname)"), ["for-each-ref", "--format=%(refname)"])
+  assert.deepStrictEqual(readOnlyGitArgs("log -p --no-prefix"), ["log", "--no-ext-diff", "--no-textconv", "-p", "--no-prefix"])
+  assert.deepStrictEqual(readOnlyGitArgs("diff --relative --stat"), ["diff", "--no-ext-diff", "--no-textconv", "--relative", "--stat"])
   for (const bad of [
     "push",
     "commit -m x",
@@ -49,10 +56,16 @@ test("git arguments: read-only subcommands only, and settings cannot run program
     "-c core.pager=evil log",
     "branch new-thing",
     "branch -D main",
+    "remote add upstream https://example.invalid/up.git",
+    "tag -d v1",
+    "config --unset user.name",
+    "stash push -m test",
+    "worktree add ../other",
+    "submodule update",
+    "notes add -m test",
     "diff --ext-diff",
     "diff --no-index /etc/passwd /dev/null",
     "blame --contents /etc/passwd README.md",
-    "log -p --no-prefix",
     "log --oneline | head -5",
     "status > out.txt"
   ]) {

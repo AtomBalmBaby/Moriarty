@@ -49,6 +49,8 @@ export interface ImageAttachment {
 
 export type ChatCompletionMessage = ChatCompletionMessageParam & {
   id?: string
+  /** Logical live operation identity; presentation-only and absent on stored legacy replies. */
+  operationId?: string
   /** The user's original wording, kept distinct from the executed prompt when refinement is accepted. */
   originalPrompt?: string
   /** Hidden reasoning a backend streams alongside the answer; kept for the next request only. */
@@ -114,6 +116,8 @@ export interface ReasoningRoundView {
   text: string
   /** Finished normally; an interrupted round has no completed duration. */
   complete: boolean
+  /** When this round started; used only for the live operation timer. */
+  startedAtMs?: number
   /** Only when both ends of the round were seen. */
   durationMs?: number
   /** How much of the reply's text was written when the round opened; see `ToolStepView.at`. */
@@ -131,6 +135,8 @@ export interface FileChangeView {
   removed: number
   /** Put back as it was before the reply. */
   undone?: boolean
+  /** Accepted as the reply's change; kept visible for comparison and evidence. */
+  accepted?: boolean
   /** No copy was kept (binary, or too large), so it cannot be undone from the chat. */
   noUndo?: boolean
 }
@@ -243,7 +249,12 @@ export interface ToolCallPreparationView {
   toolName: string
   toolCallTokens?: number
   processingRate?: number
+  /** Partially or fully streamed native argument text, kept for inspection. */
+  arguments?: string
 }
+
+/** Presentation severity for a completed tool result; it does not replace failed/execution lifecycle state. */
+export type ToolResultSeverity = "success" | "warning" | "error"
 
 /** One tool call as the chat shows it: collapsed to a line, open to what went in and came out. */
 export interface ToolStepView {
@@ -258,6 +269,8 @@ export interface ToolStepView {
   output?: string
   /** Structured lifecycle metadata for the observation the model received. */
   integrity?: ToolResultIntegrity
+  /** Reusable presentation severity: warnings are incomplete or uncertain, while errors remain genuine failures. */
+  severity?: ToolResultSeverity
   /** The recorded observation this step's result is an account of, when the host recorded one or a retrieval answered from one. */
   observationId?: string
   /** Characters of the output that were cut before being kept; the full output was never stored. */
@@ -265,11 +278,13 @@ export interface ToolStepView {
   /** Characters of the arguments (all of them together) that were cut before being kept. */
   argsOmitted?: number
   /** `stopped`: the reply was stopped while the tool was running or waiting. */
-  status: "running" | "waiting" | "done" | "failed" | "skipped" | "stopped"
+  status: "preparing" | "running" | "waiting" | "done" | "failed" | "skipped" | "stopped"
   /** For a step waiting on the user: the command that would run, or the change that would be made. */
   command?: string
   /** What the user is asked to approve: a shell command, or a change with no diff to review (a rename, a delete). */
   approval?: "command" | "change"
+  /** Stable tool-step identity for deduplicating an approval notification. */
+  approvalRequestId?: string
   /** Destructive change authorization key, when approval is for a change rather than a shell command. */
   operation?: "remove" | "move" | "rename" | "delete-recreate"
   resource?: string
@@ -285,6 +300,9 @@ export interface ToolStepView {
    * Missing on activity saved before this was kept.
    */
   order?: number
+  /** Authoritative lifecycle timestamps for the unified live-operation presentation. */
+  startedAtMs?: number
+  endedAtMs?: number
   /** A running command the user can stop on its own, leaving the reply to carry on. */
   stoppable?: boolean
   /** A waiting command that cannot be set to always run: the team asks for every command. */
@@ -362,6 +380,8 @@ export interface LiveOperationStatusData {
   icon: string
   name: string
   description?: string
+  startedAtMs?: number
+  endedAtMs?: number
   elapsedMs?: number
   currentTokens?: number
   totalTokens?: number
@@ -369,6 +389,7 @@ export interface LiveOperationStatusData {
   progressPercentage?: number
   estimatedTimeRemainingMs?: number
   additionalStatus?: readonly string[]
+  details?: string
 }
 
 /** Live inference status sent to the chat. Historical reply metadata never uses this shape. */
@@ -377,6 +398,9 @@ export interface InferenceProgressView {
   providerId?: string
   modelId?: string
   slotId?: string
+  startedAtMs?: number
+  elapsedMs?: number
+  endedAtMs?: number
   phase: InferencePhase
   processedPromptTokens?: number
   totalPromptTokens?: number
@@ -386,6 +410,7 @@ export interface InferenceProgressView {
   toolCallTokens?: number
   toolCallName?: string
   toolCallNames?: readonly string[]
+  toolCallPreparations?: readonly { id: string; name: string; arguments: string }[]
   processingRate?: number
   lastConfirmedProgressMs: number
   lastProviderCommunicationMs: number

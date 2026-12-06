@@ -13,7 +13,7 @@
  */
 import { ChildProcess, execFile, spawn } from "child_process"
 import { randomUUID } from "crypto"
-import { existsSync, readFileSync } from "fs"
+import { existsSync, readFileSync, statSync } from "fs"
 import path from "path"
 import {
   commands,
@@ -39,9 +39,14 @@ import {
   TWINNY_COMMAND_NAME
 } from "../../common/constants"
 import { logger } from "../../common/logger"
-import { EditorVisibility, revealEditor, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
+import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { CompletedDelivery } from "../command/completion-delivery"
+import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import { ManagedCommandPolicyRejection, ManagedExecutionEngine, ManagedSessionBusyError } from "../command/managed-execution"
+import { EditorVisibility, nativeEditDebugSnapshot, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
 import { type ChatEditMode, type ChatEditOutcome, preauthorizedNow } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
+import { ABSENT_STATE_DIGEST } from "../git/ownership"
 import { stripAnsi, tailOutput } from "../terminal/output"
 import { editDigest } from "../todos/repository"
 import type { EditOperationInput } from "../todos/types"
@@ -99,8 +104,8 @@ const replacedText = ({ startLine, endLine, text }: Replacement, before: string)
   return [...lines.slice(0, startLine), ...(text ? text.split("\n") : []), ...lines.slice(endLine + 1)].join("\n")
 }
 
-/** The precondition digest of a create: the file does not exist yet. It is not hex, so no content digest can equal it. */
-export const ABSENT_DIGEST = "absent"
+/** The precondition digest of a create: the file does not exist yet, the state the ownership index names for an absent path. It is not hex, so no content digest can equal it. */
+export const ABSENT_DIGEST = ABSENT_STATE_DIGEST
 
 /** Whether the target still holds the state the operation was recorded against; an unreadable target does not. */
 const holdsPrecondition = async (target: { file: string; preDigest: string }): Promise<boolean> => {
@@ -116,6 +121,23 @@ export interface EditSafetyOptions {
   goal?: string
   runEditCommand?: EditCommandRunner
   recordEditOperation?: EditOperationLedger
+  recordSuccessfulDeletion?(file: string): Promise<void> | void
+  recordSuccessfulAutomaticDeletion?(file: string): Promise<void> | void
+  firstDeletionAutoAllow?(): boolean
+  authorizeDeletion?(
+    file: string,
+    context: {
+      gitRecoverable: boolean
+      gitStatus: "recoverable" | "unrecoverable" | "not-checked"
+      independentReason?: string
+    }
+  ): {
+    authorized: boolean
+    automaticDeletion?: boolean
+    approvalReason?: string
+  }
+  /** Records what this call wrote to a path, so the save the editor reports afterwards is read as the agent's own contribution. Approval permitted the change; it did not make it. */
+  markAgentWrite?(file: string, digest: string): void
   checkpoints?: SafeEditCheckpoints
   errorSpikeThreshold?: number
   cumulativeErrorThreshold?: number
@@ -130,7 +152,10 @@ export interface EditSafetyOptions {
   reconcileMutations?(files: string[]): void
 }
 
-export const createSafeEditCheckpoints = (storageUri: Uri): SafeEditCheckpoints => {
+export const createSafeEditCheckpoints = (
+  storageUri: Uri,
+  options: { enabled?: boolean; maxBytes?: number } = {}
+): SafeEditCheckpoints => {
   const metadataUri = Uri.joinPath(storageUri, "active-execution-edit-checkpoint.json")
   const readSnapshot = async (file: string): Promise<string | null | undefined> => {
     const document = workspace.textDocuments.find((entry) => entry.uri.scheme === "file" && entry.uri.fsPath === file)
@@ -200,7 +225,9 @@ export const createSafeEditCheckpoints = (storageUri: Uri): SafeEditCheckpoints 
     },
     persist: async (files) => {
       const data = Buffer.from(JSON.stringify({ version: 1, files }), "utf8")
-      if (data.length > 5 * 1024 * 1024) throw new Error("Safe edit recovery metadata exceeded its storage limit.")
+      if (options.maxBytes !== undefined && data.length > options.maxBytes) {
+        throw new Error("Safe edit recovery metadata exceeded its storage limit.")
+      }
       await workspace.fs.createDirectory(storageUri)
       await workspace.fs.writeFile(metadataUri, data)
     },
@@ -228,7 +255,7 @@ const SEARCH_CHARS = 8000
 export type ApproveChange = (
   detail: string,
   approval: "command" | "change",
-  options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string }
+  options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string; forceApproval?: boolean }
 ) => Promise<boolean>
 
 /** A file as the editor has it when it is open there, unsaved changes included. */
@@ -521,7 +548,10 @@ export const editorEdits = (
     // was incorrect or that it should be rolled back. Commit the successful
     // authorized transaction so later checkpoints reflect valid intermediate edits.
     await safety.checkpoints?.commit([file])
-    return outcome
+    const unavailable = safety.checkpoints?.unavailableReason(file)
+    return unavailable
+      ? { ...outcome, message: `${outcome.message} Checkpoint-based Undo is unavailable: ${unavailable}` }
+      : outcome
   }
   const runCommand: EditCommandRunner = safety.runEditCommand ?? ((command, ...args) => commands.executeCommand(command, ...args))
   type PendingEdit = { id: string; ticket?: EditOperationTicket; file: string; preDigest: string }
@@ -559,6 +589,7 @@ export const editorEdits = (
       return (await workspace.openTextDocument(Uri.file(file))).getText()
     },
     async editLines(file, request, save, write) {
+      nativeEditDebugSnapshot("native_edit_lines_enter", file, { save, visibility }, visibility)
       const denied = blocked(file)
       if (denied) return { ...denied, error: lineEditFailure("permission_denied", denied.message) }
       const refused = outsideRefusal(outsideWrites("edit", [file]), write)
@@ -581,7 +612,7 @@ export const editorEdits = (
         if (error instanceof LineEditError) {
           if (error.detail.code === "stale_hash" || error.detail.code === "hash_mismatch") {
             const text = document.getText()
-            const totalLines = text.length ? text.split(/\r\n|\r|\n/).length : 0
+            const totalLines = linesOf(text).length
             const lines = request.edits
               ? (Array.isArray(request.edits) ? request.edits : []) as Array<Record<string, unknown>>
               : []
@@ -613,7 +644,7 @@ export const editorEdits = (
             ok: false,
             message: error.message,
             error: lineEditFailure(error.detail.code, error.detail.message, error.detail.current_hash, {
-              total_lines: document.lineCount,
+              total_lines: linesOf(document.getText()).length,
               mutation_occurred: false
             })
           }
@@ -628,13 +659,6 @@ export const editorEdits = (
       }
       const deniedAfterApproval = blocked(file)
       if (deniedAfterApproval) return { ...deniedAfterApproval, error: lineEditFailure("permission_denied", deniedAfterApproval.message) }
-      try {
-        await revealEditor(document, visibility)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        const failure = lineEditFailure("document_unavailable", message)
-        return { ok: false, message: failure.message, error: failure }
-      }
       await safety.checkpoints?.capture([file])
       const span = changedSpan(patches)
       const changed = { start: document.positionAt(span.start).line, end: document.positionAt(span.end).line + span.added }
@@ -647,6 +671,7 @@ export const editorEdits = (
       let command: EditOutcome | undefined
       let checked: EditOutcome
       try {
+        nativeEditDebugSnapshot("diagnostic_acquisition_before", file, { requestedSave: save, visibility }, visibility)
         const outcome = await withNewErrors(view, file, "apply", changed, () => held(async () => {
           await changes?.touch(file)
           return (await runCommand<ChatEditOutcome>(
@@ -655,18 +680,25 @@ export const editorEdits = (
         }), async () => { await safety.checkpoints?.markChanged([file]) })
         command = outcome
         checked = await checkedOutcome(file, outcome)
+        nativeEditDebugSnapshot("diagnostic_acquisition_after", file, { outcomeOk: outcome.ok, checkedOk: checked.ok, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
         // The saved file is what the index sees, including a checkpoint that restored it.
         if (command.ok && !command.pending && command.persisted !== false) checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
         await settleEdit(pending, command, checked)
       } finally {
         editOperationsInFlight.delete(pending.id)
       }
-      if (!checked.ok) return checked
+      if (!checked.ok) {
+        nativeEditDebugSnapshot("final_tool_completion", file, { ok: false, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
+        return checked
+      }
       const hash = await contentHash(document.getText())
       if (hash !== checked.contentHash) {
         const error = lineEditFailure("application_failed", "The document changed while diagnostics were checked. Reread it before another edit.", hash)
         return { ok: false, message: error.message, error }
       }
+      if (checked.ok && checked.postSave !== "conflicted" && checked.postSave !== "unresolved")
+        safety.markAgentWrite?.(file, hash)
+      nativeEditDebugSnapshot("final_tool_completion", file, { ok: true, contentHash: hash, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
       return { ...checked, contentHash: hash }
     },
     async edit(file, replacement, write) {
@@ -679,8 +711,9 @@ export const editorEdits = (
       let command: EditOutcome | undefined
       let checked: EditOutcome
       try {
+        const before = (await workspace.openTextDocument(Uri.file(file))).getText()
+        // What the agent proposed to write stays its own contribution; being approved or accepted does not make the user the author.
         if (modeFor(file) === "apply") {
-          const before = (await workspace.openTextDocument(Uri.file(file))).getText()
           const begun = await beginEdit(file, before, replacedText(replacement, before))
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
@@ -707,17 +740,80 @@ export const editorEdits = (
       return checked
     },
     async create(file, content, write, invocationId) {
+      nativeEditDebugSnapshot("native_create_enter", file, { mode: modeFor(file), length: content.length, existing: existsSync(file) }, visibility)
       const denied = blocked(file)
       if (denied) return denied
       const refused = outsideRefusal(outsideWrites("create", [file]), write)
       if (refused) return { ok: false, message: `Not created: ${refused}` }
-      if (modeFor(file) === "apply" && existsSync(file)) {
-        const saved = savedFileText(file)
+      if (existsSync(file)) {
+        if (statSync(file).isDirectory()) {
+          return { ok: false, message: `Not created: ${view.relative(file)} is a directory.` }
+        }
+        nativeEditDebugSnapshot("create_existing_acquisition_before", file, { mode: modeFor(file) }, visibility)
+        const document = await workspace.openTextDocument(Uri.file(file))
+        nativeEditDebugSnapshot("create_existing_acquisition_after", file, { mode: modeFor(file), documentVersion: document.version, dirty: document.isDirty }, visibility)
+        const before = document.getText()
+        if (before === content) {
+          nativeEditDebugSnapshot("create_existing_noop", file, { mode: modeFor(file) }, visibility)
+          const hash = await contentHash(before)
+          return {
+            ok: true,
+            message: "File was not created. Existing file contents have been replaced instead.",
+            contentHash: hash,
+            contentSource: "buffer",
+            persisted: !document.isDirty,
+            postSave: "applied_exactly",
+            requestedEdits: "verified",
+            intendedHash: hash,
+            sourceVersion: "unchanged",
+            previousSourceVersion: "superseded",
+            finalText: before,
+            totalLines: linesOf(before).length,
+            createStatus: "replaced_noop",
+            operationId: invocationId
+          }
+        }
+        if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
+        let pending: PendingEdit | undefined
+        if (modeFor(file) === "apply") {
+          const begun = await beginEdit(file, before, content)
+          if ("refused" in begun) return { ok: false, message: begun.refused }
+          pending = begun
+        }
+        nativeEditDebugSnapshot("create_existing_replacement_before", file, { mode: modeFor(file) }, visibility)
+        const outcome = await withNewErrors(view, file, modeFor(file), { start: 0, end: document.lineCount - 1 }, () =>
+          held(async () => {
+            if (modeFor(file) === "apply") await changes?.touch(file)
+            return (await runCommand<ChatEditOutcome>(
+              TWINNY_COMMAND_NAME.chatFileEdit,
+              {
+                file,
+                startLine: 0,
+                endLine: Math.max(0, document.lineCount - 1),
+                original: before,
+                text: content
+              },
+              modeFor(file),
+              write
+            )) ?? { ok: false, message: "Not changed: the editor did not answer." }
+          }),
+          async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
+        )
+        let checked = await checkedOutcome(file, outcome)
+        nativeEditDebugSnapshot("create_existing_replacement_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
+        if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
+          checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
+        }
+        await settleEdit(pending, outcome, checked)
+        if (!checked.ok) return checked
+        nativeEditDebugSnapshot("create_existing_final_verification", file, { ok: checked.ok, postSave: checked.postSave, createStatus: checked.createStatus, persisted: checked.persisted, contentHash: checked.contentHash, message: checked.message }, visibility)
         return {
-          ok: false,
-          message: "Not created: " + view.relative(file) + " already exists.",
-          createStatus: "already_exists",
-          ...(saved !== undefined ? { contentHash: await contentHash(saved), contentSource: "disk" as const, persisted: true, finalText: saved, totalLines: linesOf(saved).length } : {})
+          ...checked,
+          message: "File was not created. Existing file contents have been replaced instead.",
+          createStatus: checked.postSave === "applied_and_transformed"
+            ? "replaced_and_transformed"
+            : "replaced",
+          operationId: invocationId
         }
       }
       if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
@@ -728,6 +824,8 @@ export const editorEdits = (
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
         }
+        nativeEditDebugSnapshot("create_initial_creation_before", file, { mode: modeFor(file) }, visibility)
+        nativeEditDebugSnapshot("create_diagnostic_acquisition_before", file, { mode: modeFor(file) }, visibility)
         const outcome = await withNewErrors(view, file, modeFor(file), undefined, () =>
           held(async () => {
             if (modeFor(file) === "apply") await changes?.touch(file)
@@ -743,6 +841,8 @@ export const editorEdits = (
           async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
         )
         let checked = await checkedOutcome(file, outcome)
+        nativeEditDebugSnapshot("create_diagnostic_acquisition_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
+        nativeEditDebugSnapshot("create_initial_creation_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
         if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
           // The saved file is what the index sees, and the hash the model is given is read back from it.
           checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
@@ -751,6 +851,9 @@ export const editorEdits = (
             const finalHash = await contentHash(saved)
             const intendedHash = await contentHash(content)
             const transformed = saved !== content
+            // Attribute the verified final disk snapshot, not just the intended bytes. Formatting/import sorting
+            // is agent-caused only because this host observed the successful edit and read back this exact save.
+            safety.markAgentWrite?.(file, finalHash)
             checked = {
               ...checked,
               contentHash: finalHash,
@@ -789,6 +892,7 @@ export const editorEdits = (
         } else {
           await settleEdit(pending, outcome, checked)
         }
+        nativeEditDebugSnapshot("create_final_verification", file, { ok: checked.ok, postSave: checked.postSave, createStatus: checked.createStatus, persisted: checked.persisted, contentHash: checked.contentHash, message: checked.message }, visibility)
         return checked
       } finally {
         if (pending) editOperationsInFlight.delete(pending.id)
@@ -804,8 +908,34 @@ export const editorEdits = (
       const conflict = safety.goal ? forbiddenDeleteReason(safety.goal, relative) : undefined
       if (conflict) return { ok: false, message: `Not deleted: ${conflict}` }
       const lost = mode === "apply" && !isProtected(file) && !(await recoverableFromGit(file))
-      if ((mode === "review" || isProtected(file) || lost) && !(await approve(`delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`, "change", { operation: "remove", resource: file }))) {
+      const independentReason = mode === "review"
+        ? "review mode requires approval"
+        : isProtected(file)
+          ? "the file is in a protected workspace path"
+          : lost
+            ? "Git cannot currently recover this file"
+            : undefined
+      const decision = safety.authorizeDeletion
+        ? safety.authorizeDeletion(file, {
+            gitRecoverable: !lost,
+            gitStatus: lost ? "unrecoverable" : "recoverable",
+            independentReason
+          })
+        : {
+            authorized: !(
+              mode === "review"
+              || isProtected(file)
+              || lost
+            ),
+            approvalReason: undefined
+          }
+      if (!decision.authorized) {
+        const detail = decision.approvalReason
+          ? `delete ${relative}\n${decision.approvalReason}`
+          : `delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`
+        if (!(await approve(detail, "change", { operation: "remove", resource: file, forceApproval: !!independentReason }))) {
         return { ok: false, message: "The user chose not to delete it." }
+        }
       }
       return held(async () => {
         const claimed = outsideRefusal(removal, write, true)
@@ -817,7 +947,13 @@ export const editorEdits = (
         const applied = await workspace.applyEdit(edit)
         if (applied) await safety.checkpoints?.markChanged([file])
         if (!applied) return { ok: false, message: `The editor refused to delete ${relative}.` }
-        return await refreshed(view, safety, [{ path: file, kind: "delete" }], { ok: true, message: `Deleted ${relative}.` })
+        const checked = await refreshed(view, safety, [{ path: file, kind: "delete" }], { ok: true, message: `Deleted ${relative}.` })
+        if (checked.ok) {
+          if (decision.authorized && decision.automaticDeletion) {
+            await safety.recordSuccessfulAutomaticDeletion?.(file)
+          }
+        }
+        return checked
       })
     },
     async move(from, to, write) {
@@ -833,6 +969,7 @@ export const editorEdits = (
       return held(async () => {
         const claimed = outsideRefusal(relocation, write, true)
         if (claimed) return { ok: false, message: `Not moved: ${claimed}` }
+        safety.markAgentWrite?.(to, editDigest(savedFileText(from) ?? ""))
         await safety.checkpoints?.capture([from, to])
         await changes?.touch(from)
         await changes?.touch(to)
@@ -1373,6 +1510,8 @@ export const terminalCommands = (
     changes?: Pick<ReplyChanges, "touchWith" | "hold">
     visible?: (file: string) => boolean
     ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
+
+    hostDelivery?: () => CompletedDelivery | undefined
   } = {}
 ): CommandSink => ({
   get mode() {
@@ -1427,6 +1566,208 @@ export const terminalCommands = (
       if (before && options.changes) {
         await options.changes.hold(keepCommandChanges(before, cwd, command, options.changes, options.visible, options.ownership))
       }
+    }
+  }
+})
+
+/**
+ * The production managed-command sink: one persistent engine/session boundary,
+ * authoritative completion and independent stdout/stderr capture.
+ */
+export const managedTerminalCommands = (
+  mode: (command: string) => "ask" | "allow",
+  engine: () => Promise<ManagedExecutionEngine>,
+  config: () => Promise<ManagedCommandConfig>,
+  scope: () => ManagedCommandScope,
+  authorization: () => AuthorizationSnapshot,
+  approve: (command: string) => Promise<boolean> = askInNotification,
+  options: {
+    place?: ChatCommandPlace
+    onOutput?: (output: string) => void
+    onStart?: (stop: () => void) => void
+    lifetime?: AbortSignal
+    changes?: Pick<ReplyChanges, "touchWith" | "hold">
+    visible?: (file: string) => boolean
+    ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
+    evidence?: () => CommandEvidenceAdapter | undefined
+    hostDelivery?: () => CompletedDelivery | undefined
+    onTerminalFinalized?: (record: EngineExecutionRecord) => void | Promise<void>
+  } = {}
+): CommandSink => ({
+  get mode() { return mode("") },
+  async run(command, signal, runOptions) {
+    if (mode(command) === "ask" && !(await approve(command))) {
+      return { ran: false, output: "" }
+    }
+    if (signal?.aborted) return { ran: false, output: "" }
+    const managedEngine = await engine()
+    const managedConfig = await config()
+    const currentScope = scope()
+    const ticket = authorization()
+    const evidence = options.evidence?.()
+    const lifecycleEvents = new Map<ExecutionId, ExecutionLifecycleEvent[]>()
+    const finalizations = new Map<ExecutionId, Promise<EvidenceExecutionRecord | undefined>>()
+    const executionIdentity: { id?: ExecutionId } = {}
+    let unsubscribeEvidence: (() => void) | undefined
+    const terminalTypes = new Set(["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"])
+
+    const finalizeTerminal = (record: EngineExecutionRecord): Promise<EvidenceExecutionRecord | undefined> => {
+      const existing = finalizations.get(record.executionId)
+      if (existing) return existing
+      const promise = (async () => {
+        const page = await managedEngine.readOutput(record.executionId)
+        const capturedBytes = {
+          stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
+          stderr: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).length,
+          terminal: 0
+        }
+        const evidenceRecord = await evidence?.finalize(record.executionId, {
+          execution: record,
+          evidenceRefs: [],
+          capture: {
+            originalBytes: capturedBytes.stdout + capturedBytes.stderr,
+            capturedBytes: capturedBytes.stdout + capturedBytes.stderr,
+            storedBytes: 0,
+            redaction: "none",
+            encoding: "bytes"
+          },
+          capturedComplete: record.capturedComplete
+        })
+        if (evidenceRecord) {
+          const host = options.hostDelivery?.()
+          if (host) {
+            try {
+              await host.notify({
+                executionId: record.executionId,
+                sessionId: record.sessionId,
+                scope: record.scope,
+                type: record.state as ExecutionLifecycleEvent["type"],
+                sequence: Number.MAX_SAFE_INTEGER,
+                at: new Date().toISOString(),
+                exitCode: record.exitCode,
+                signal: record.signal,
+                terminationReason: record.terminationReason
+              }, evidenceRecord)
+            } catch (error) {
+              logger.error(`Managed command completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
+        }
+        await options.onTerminalFinalized?.(record)
+        unsubscribeEvidence?.()
+        return evidenceRecord
+      })()
+      finalizations.set(record.executionId, promise)
+      return promise
+    }
+
+    if (evidence) {
+      unsubscribeEvidence = managedEngine.subscribe((event) => {
+        if (!executionIdentity.id) {
+          if (terminalTypes.has(event.type)) {
+            const events = lifecycleEvents.get(event.executionId) ?? []
+            events.push(event)
+            lifecycleEvents.set(event.executionId, events)
+          }
+          return
+        }
+        if (event.executionId !== executionIdentity.id) return
+        void evidence.recordLifecycle(event)
+        if (terminalTypes.has(event.type)) {
+          void managedEngine.status(event.executionId).then(finalizeTerminal)
+        }
+      })
+    }
+
+    let execution: EngineExecutionRecord
+    try {
+      execution = await managedEngine.start({
+        invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
+        scope: currentScope,
+        ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
+        ...(runOptions?.cwd ? { cwd: runOptions.cwd } : {}),
+        ...(runOptions?.temporary ? { temporary: true } : {}),
+        command,
+        mode: runOptions?.mode === "background" ? "background" : "foreground",
+        toolCallWaitMs: managedConfig.toolCallWaitMs,
+        executionTimeoutMs: managedConfig.executionTimeoutMs,
+        authorization: ticket
+      })
+    } catch (error) {
+      if (error instanceof ManagedCommandPolicyRejection) {
+        return {
+          ran: true,
+          output: "",
+          rejected: {
+            reason: error.outcome.reason ?? "The command was rejected and nothing ran.",
+            ...(error.outcome.suggestedTool ? { suggestedTool: error.outcome.suggestedTool } : {}),
+            ...(error.outcome.suggestedArgs ? { suggestedArgs: error.outcome.suggestedArgs } : {})
+          }
+        }
+      }
+      if (error instanceof ManagedSessionBusyError) {
+        return {
+          ran: true,
+          busy: {
+            sessionId: error.sessionId,
+            executionId: error.executionId
+          },
+          output: ""
+        }
+      }
+      throw error
+    }
+    executionIdentity.id = execution.executionId
+    if (evidence) {
+      await evidence.recordStarted(execution)
+      for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+        void evidence.recordLifecycle(missed)
+        if (terminalTypes.has(missed.type)) void managedEngine.status(execution.executionId).then(finalizeTerminal)
+      }
+    }
+    let stoppedByUser = false
+    const stop = () => {
+      stoppedByUser = true
+      void managedEngine.cancel(execution.executionId)
+    }
+    options.onStart?.(stop)
+    signal?.addEventListener("abort", stop, { once: true })
+    options.lifetime?.addEventListener("abort", stop, { once: true })
+    let settled = execution
+    if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) {
+      await managedEngine.wait({
+        invocationId: settled.invocationId,
+        scope: settled.scope,
+        executionIds: [settled.executionId],
+        condition: "one",
+        hostWaitTimeoutMs: managedConfig.hostWaitTimeoutMs
+      })
+      settled = await managedEngine.status(settled.executionId)
+    }
+    const page = await managedEngine.readOutput(settled.executionId)
+    const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
+    const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
+    if (evidence && runOptions?.mode !== "background") {
+      await finalizeTerminal(settled)
+    }
+    const timedOut = settled.state === "timed_out"
+      ? "stopped"
+      : settled.state === "running" || runOptions?.mode === "background"
+        ? "running"
+        : undefined
+    const output = [stdout, stderr].filter(Boolean).join(stderr && stdout ? "\n" : "")
+    options.onOutput?.(stripAnsi(output))
+    return {
+      ran: true,
+      executionId: settled.executionId,
+      sessionId: settled.sessionId,
+      cwd: settled.cwd,
+      output,
+      exitCode: settled.exitCode,
+      timedOut,
+      stoppedByUser,
+      streams: stdout || stderr ? { stdout: stdout || undefined, stderr: stderr || undefined } : undefined,
+      captureMode: settled.captureMode
     }
   }
 })

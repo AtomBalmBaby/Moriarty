@@ -1,5 +1,8 @@
 import assert from "assert"
+import fs from "node:fs"
 import Module from "module"
+import os from "node:os"
+import path from "node:path"
 import test from "node:test"
 
 import type { Conversation } from "../../common/types"
@@ -108,4 +111,66 @@ test("saving the active conversation refreshes the active record and emits it", 
   assert.equal(active().messages.length, 2)
   assert.equal(saved()["conv-a"].messages.length, 2)
   assert.ok(emitted.some((event) => (event.payload as Conversation)?.id === "conv-a"))
+})
+
+test("startup with no active conversation emits no active record and clears stale state", () => {
+  const { history, emitted, active } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
+  history.resetConversation()
+  assert.equal(active(), undefined)
+  assert.ok(emitted.some((event) =>
+    event.name === "twinny.set-active-conversation" && event.payload === undefined
+  ))
+})
+
+test("startup restoration emits the stored active conversation once", () => {
+  const stored = conversation("conv-a", "Restored")
+  const { history, active, emitted } = harness({ "conv-a": stored }, "conv-a")
+  history.getActiveConversation()
+  assert.equal(active()?.id, "conv-a")
+  assert.equal(
+    emitted.filter((event) =>
+      event.name === "twinny.set-active-conversation" &&
+      (event.payload as Conversation)?.id === "conv-a"
+    ).length,
+    1
+  )
+})
+
+test("large conversation history migrates to global storage and leaves globalState empty", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-conversations-"))
+  const stored = conversation("conv-disk", "Disk")
+  const state = new Map<string, unknown>([
+    ["twinny.conversations", { "conv-disk": stored }],
+    ["twinny.active-conversation", stored]
+  ])
+  const context = {
+    globalStorageUri: { fsPath: root },
+    globalState: {
+      get: (key: string) => state.get(key),
+      update: async (key: string, value: unknown) => {
+        state.set(key, value)
+      }
+    }
+  }
+  const bridge = { handleAll() { return this }, emit() {} }
+  const chat = {
+    replying: false,
+    discardReply() {},
+    generateSimpleCompletion: async () => "Updated conversation",
+    hydrateConversationChanges: (value: Conversation | undefined) => value
+  }
+  const history = new ConversationHistory(context as never, bridge as never, chat as never)
+
+  assert.equal(history.getConversations()?.["conv-disk"].id, "conv-disk")
+  assert.equal(fs.existsSync(path.join(root, "conversations.json")), true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(state.get("twinny.conversations"), undefined)
+
+  await history.saveConversation(conversation("conv-disk", "Updated", [
+    message("user", "q"),
+    message("assistant", "a")
+  ]))
+  const disk = JSON.parse(fs.readFileSync(path.join(root, "conversations.json"), "utf8")) as Record<string, Conversation>
+  assert.equal(disk["conv-disk"].messages.length, 2)
+  fs.rmSync(root, { recursive: true, force: true })
 })

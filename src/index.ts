@@ -75,6 +75,7 @@ import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmPr
 import { delayExecution } from "./extension/utils"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
+import { UiLabProvider, shouldAutoloadMoriartyUiLab } from "./extension/webview/lab"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
 
 /**
@@ -205,12 +206,14 @@ const describeProvider = (provider: TwinnyProvider | undefined) =>
     : "none"
 
 /** What a bug report needs first: version, editor, and which models are wired up. */
+declare const __TWINNY_BUILD_REVISION__: string | undefined
+
 const logStartup = (context: ExtensionContext, startedAt: number) => {
   const version = context.extension.packageJSON.version
   const read = (key: string) => context.globalState.get<TwinnyProvider>(key)
   logger.info(
     `Twinny ${version} ready in ${formatMs(Date.now() - startedAt)} · ` +
-      `VS Code ${vscode.version} · ${os.platform()} ${os.release()}`
+      `VS Code ${vscode.version} · ${os.platform()} ${os.release()} · build=${typeof __TWINNY_BUILD_REVISION__ === "string" ? __TWINNY_BUILD_REVISION__.slice(0, 12) : "unknown"}`
   )
   logger.info(`  extension:   ${context.extensionPath} · mode=${context.extensionMode} · entry=${context.extension.packageJSON.main}`)
   logger.info(`  completions: ${describeProvider(read(ACTIVE_FIM_PROVIDER_STORAGE_KEY))}`)
@@ -328,6 +331,10 @@ async function activateInner(context: ExtensionContext) {
     teamPlugins,
     workspaceSearchIndex
   )
+  const uiLabProvider = new UiLabProvider(context)
+  if (shouldAutoloadMoriartyUiLab()) {
+    void Promise.resolve().then(() => uiLabProvider.createOrShow())
+  }
 
   const workspaceIndex = await WorkspaceIndex.open(context)
   if (workspaceIndex) context.subscriptions.push(workspaceIndex)
@@ -662,6 +669,9 @@ async function activateInner(context: ExtensionContext) {
     commands.registerCommand(TWINNY_COMMAND_NAME.openPanelChat, () => {
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
+    }),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => {
+      uiLabProvider.createOrShow()
     }),
     // From the editor (no arguments), or the explorer (clicked uri plus the
     // whole multi-selection as the second argument).

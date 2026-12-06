@@ -34,10 +34,11 @@ import { looksLikeCredentialValue, SecretShield } from "../../common/secret-shie
 import { GitAnswer, MAX_COMMAND_CHANGES, RepositoryLocation, repositoryOf } from "../chat/command-snapshot"
 import { readState } from "../chat/reply-changes"
 import type { SourceEvent } from "../todos/dependency-index"
-import type { GitDurableBackend, GitTaskRestrictions, StoredGitOperation } from "../todos/types"
+import type { EditOperationRecord, GitDurableBackend, GitTaskRestrictions, RetainedObservationEvidence, StoredGitOperation } from "../todos/types"
 import { isWithin } from "../tools/access-grants"
 import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
+import { fingerprintContent } from "../tools/fingerprint"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
 import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
@@ -50,6 +51,12 @@ import type { GitOwnershipIndex, GitOwnershipStore, OwnershipClass, OwnershipCon
 import { GIT_CAPABILITIES_OF_MODE, type GitCapability } from "./policy"
 import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitCandidate, GitCommitReading, GitOperationRecord, GitPreparedReading, GitPushReading, GitPushRecord, GitRecoveredReading, GitRunRefusal, gitSourceEventFor, GitTransactionState, GitTransactionStore, operationIdOf, operationKeyOf, pathsOfGitOperation, PUSH_TRANSITIONS, pushFingerprint, PushReconciliation, ranRefusal, reconcileCommit, reconcilePush, StagedEntry } from "./transaction"
 
+/** Read-only project-wide mutation evidence used by Git preparation. It never replays or re-runs mutations. */
+export interface PersistentGitEvidence {
+  observationsForPath(path: string): Promise<readonly RetainedObservationEvidence[]>
+  successfulEdits(): Promise<readonly EditOperationRecord[]>
+  recordedLinks(path: string): readonly { from: string; to: string }[]
+}
 
 /** A read stays capped the way the read-only tool always capped it. */
 export const MAX_GIT_OUTPUT = 10_000
@@ -122,6 +129,10 @@ export type GitRefusalCode =
   | "git_push_branch_not_on_remote"
   | "git_push_interrupted"
   | "git_auth_environment_missing"
+  | "git_branch_name_invalid"
+  | "git_branch_exists"
+  | "git_worktree_dirty"
+  | "git_branch_not_authorized"
 /** Which shared tool code a Git condition reports under, so existing consumers read the same class; undefined when only the Git condition can be named.
  */
 export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined => {
@@ -137,11 +148,11 @@ export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined =>
 
 /** The typed operations the same `git` tool answers for. Stage 3 runs the ones that read; Stage 4 stages,
  * commits and recovers; Stage 5 sends to a destination and settles an answer that was lost by reading what the ref holds. */
-export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover"
+export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover" | "create_branch" | "switch_branch"
 
-export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover"]
+export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
 /** The operations this stage runs; the rest are named and refused before anything runs. */
-export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover"]
+export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
 
 export const READ_ONLY_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "recover"]
 
@@ -170,6 +181,12 @@ export interface GitStagingCall {
   hunks?: readonly { path: string; patch: string }[]
   message?: string
   operationId?: string
+  /** User/host authorization to include this exact path scope regardless of conversation or ownership attribution. */
+  explicitChoice?: boolean
+  /** User-facing alias for explicitly adopting existing working-tree changes. */
+  includeExisting?: boolean
+  /** User-facing alias for explicitly adopting existing working-tree changes. */
+  adoptExisting?: boolean
   /** Which way this commit names its author, as §9 reads it. A model cannot name one. */
   attributionMode?: "automatic" | "preserve-human" | "explicit"
   /** An empty commit is refused unless the call says so outright. */
@@ -238,6 +255,15 @@ const permissionBasis = (mode: GitWorkflowMode): string => `git.workflow.mode=${
 const restrictionNote = (restrictions: GitTaskRestrictions | undefined): string => `${restrictions?.noCommit === true ? "; this task does not allow a commit" : ""}${restrictions?.noPush === true ? "; this task does not allow a push" : ""}`
 
 
+export interface GitBranchReading {
+  kind: "git_branch_created" | "git_branch_switched"
+  succeeded: true
+  branch: string
+  previousBranch: string | null
+  head: string
+  basis: string
+}
+
 /** A status reading, as §7.2 shapes it. */
 export interface GitStatusReading {
   kind: "git_status"
@@ -304,6 +330,8 @@ export interface GitServiceOptions {
   /** Stage 2's stores, when the host has them for this project. */
   baselines?: GitBaselineStore
   ownership?: GitOwnershipStore
+  /** Project-wide successful mutation evidence, supplied by the host from TodoRepository. */
+  persistentEvidence?: PersistentGitEvidence
   /** Stage 4's transaction store. Stage 6 makes it durable; nothing here opens a database. */
   transactions?: GitTransactionStore
   /** The conversation the call belongs to, as the host knows it. Never read from a prompt or from a model argument. */
@@ -355,6 +383,10 @@ export interface GitExecutionService {
   commit(operationId: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitCommitReading | GitRunRefusal>
   /** Stage 5: sends one commit to the destination the effective config names, with no force option, and settles a lost answer from what the ref holds. */
   push(call: GitPushCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitPushReading | GitRunRefusal>
+  /** Creates a local branch ref without switching to it. */
+  createBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
+  /** Switches a local branch without force and refuses a dirty working tree or index. */
+  switchBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
   /** The ref a remote holds for a destination branch, as it was read. A failed read is named as a failed read. */
   remoteRef(top: string, remote: string, branch: string, signal?: AbortSignal): Promise<{ ok: boolean; sha: string | null; read: string }>
   /** Reads what an interrupted operation came to, from repository state, and never runs anything itself. */
@@ -445,6 +477,23 @@ export const GIT_TERMINAL_STATES: readonly GitTransactionState[] = ["succeeded",
 export const createGitExecutionService = (options: GitServiceOptions): GitExecutionService => {
   const view = options.view
   const prefixes = new Map<string, Promise<string>>()
+  const configuredGitConfig = new Map<string, Promise<Record<string, string>>>()
+
+  const gitConfigFor = (top: string): Promise<Record<string, string>> => {
+    const existing = configuredGitConfig.get(top)
+    if (existing) return existing
+    const reading = (async () => {
+      if (options.gitConfig !== undefined) return options.gitConfig
+      const name = await runGit(top, ["config", "--get", "user.name"])
+      const email = await runGit(top, ["config", "--get", "user.email"])
+      return {
+        ...(name.ok ? { "user.name": name.stdout.toString("utf8").trim() } : {}),
+        ...(email.ok ? { "user.email": email.stdout.toString("utf8").trim() } : {})
+      }
+    })()
+    configuredGitConfig.set(top, reading)
+    return reading
+  }
 
   const runGit = async (top: string, args: string[], signal?: AbortSignal, childEnv?: Record<string, string>, timeoutMs?: number): Promise<GitRunAnswer> =>
     new Promise<GitRunAnswer>((resolveAnswer) => {
@@ -556,6 +605,17 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
   const refuseBareArguments = async (args: string[], signal?: AbortSignal): Promise<string | undefined> => {
     const [subcommand, ...rest] = args
+    for (const arg of rest) {
+      if (arg === "--no-prefix" ||
+          arg === "--relative" || arg.startsWith("--relative=") ||
+          arg === "--rel" || arg.startsWith("--rel=") ||
+          arg === "--ignored" || arg.startsWith("--ignored=") ||
+          arg === "--ext-diff" || arg === "--textconv" ||
+          arg === "--contents" || arg.startsWith("--contents=") ||
+          arg === "--no-index") {
+        return `${arg} is not allowed in git here.`
+      }
+    }
     const split = rest.indexOf("--")
     for (const arg of split === -1 ? rest : rest.slice(0, split)) {
       if (arg.startsWith("-") || /^[^:]*:/.test(arg)) continue
@@ -755,10 +815,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     ? { commitSha: record.commitSha ?? null, parents: record.headBefore === null ? [] : [record.headBefore], tree: record.alternateTree, files: record.entries.map((entry) => ({ path: entry.path, ...(entry.digest === undefined ? {} : { digest: entry.digest }) })), message: record.message }
     : { commitSha: record.commitSha, destination: `${record.remote}/${record.branch}`, setUpstream: record.setUpstream, force: record.force, expectedRemoteSha: record.expectedRemoteSha, actualRemoteSha: record.actualRemoteSha ?? null }
 
-  /** The observation the host recorded for this call, when it has one. Nothing here invents an id. */
-  const recordedObservationId = (record: GitOperationRecord): string | undefined =>
-    options.observations === undefined || options.conversationId === undefined ? undefined : options.observations({ name: "git", args: { operation: record.kind, operationId: record.id } })
-
   /** Stage 6 keeps this conversation's session row: what the baseline read, recorded once and kept as it was. */
   const persistSession = async (): Promise<string | undefined> => {
     const durable = options.durable
@@ -786,7 +842,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (durable === undefined) return undefined
     const sessionId = await persistSession()
     if (sessionId === undefined) return undefined
-    const observationId = recordedObservationId(record)
     return durable.recordOperation({
       id: record.id,
       sessionId,
@@ -800,8 +855,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       state: record.state,
       repositoryTop: record.repositoryTop,
       request: { ...request, ...(record.invocationId === "" ? {} : { callInvocationId: record.invocationId }) },
-      result: resultOfRecord(record),
-      ...(observationId === undefined ? {} : { observationId })
+      result: resultOfRecord(record)
     })
   }
 
@@ -822,6 +876,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const persistOwnership = async (record: GitOperationRecord): Promise<void> => {
     const durable = options.durable
     if (durable === undefined || record.kind !== "commit") return
+    const sessionId = await persistSession()
+    if (sessionId === undefined) return
     const reading = options.conversationId === undefined ? undefined : options.ownership?.for(options.conversationId)
     if (reading === undefined || "code" in reading) return
     for (const entry of record.entries) {
@@ -829,7 +885,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       if (fact === undefined) continue
       await durable.recordOwnership({
         id: `${record.id}:${entry.path}`,
-        sessionId: reading.sessionId,
+        sessionId,
         operationId: record.id,
         path: entry.path,
         ownership: fact.ownership,
@@ -883,12 +939,172 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
   }
 
+  /** Reconcile a successful commit through a temporary copy of the operator's original index.
+   * The live index is replaced only after a complete check and a Git-compatible lock publish. */
+  const reconcileRealIndexAfterCommit = async (
+    gitDir: string,
+    preparedDigest: string,
+    snapshotPath: string,
+    repositoryTop: string,
+    headBefore: string | null,
+    commitSha: string,
+    entries: StagedEntry[],
+    signal?: AbortSignal
+  ): Promise<{ reconciled: true; digest: string } | { reconciled: false; digest: string; reason: "concurrent_index_change" | "inspection_failed" | "reconciliation_failed" | "reconciliation_unresolved" }> => {
+    const digest = await indexDigestOf(gitDir)
+    if (digest !== preparedDigest)
+      return { reconciled: false, digest, reason: "concurrent_index_change" }
+    const indexPath = path.join(gitDir, "index")
+    const tempIndex = path.join(gitDir, `index.twinny-reconcile-${process.pid}-${Date.now()}`)
+    const lockPath = `${indexPath}.lock`
+    let lockOwned = false
+    try {
+      if (!fs.existsSync(snapshotPath)) {
+        fs.writeFileSync(tempIndex, "")
+        const empty = await runGit(repositoryTop, ["read-tree", "--empty"], signal, { GIT_INDEX_FILE: tempIndex })
+        if (!empty.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+      } else {
+        fs.copyFileSync(snapshotPath, tempIndex)
+      }
+
+      const snapshotEntries = await entriesOfIndex(repositoryTop, tempIndex, signal)
+      if (snapshotEntries === undefined) return { reconciled: false, digest, reason: "inspection_failed" }
+      const snapshotByPath = new Map(snapshotEntries.map((entry) => [entry.path, entry]))
+      const beforeEntries = await entriesOfTree(repositoryTop, headBefore ?? EMPTY_TREE, signal)
+      if (beforeEntries === undefined) return { reconciled: false, digest, reason: "inspection_failed" }
+      const beforeByPath = new Map(beforeEntries.map((entry) => [entry.path, entry]))
+      const commitEntries = await entriesOfTree(repositoryTop, commitSha, signal)
+      if (commitEntries === undefined) return { reconciled: false, digest, reason: "inspection_failed" }
+      const commitByPath = new Map(commitEntries.map((entry) => [entry.path, entry]))
+      const snapshotHasChanges = snapshotEntries.some((snapshot) => {
+        const before = beforeByPath.get(snapshot.path)
+        return before === undefined ||
+          snapshot.mode !== before.mode ||
+          snapshot.blob !== before.blob
+      }) || [...beforeByPath.keys()].some((file) => snapshotByPath.get(file) === undefined)
+
+      if (!snapshotHasChanges) {
+        for (const entry of entries) {
+          if (entry.source === "index") continue
+          const committed = commitByPath.get(entry.path)
+          if (committed === undefined) {
+            const removed = await runGit(repositoryTop, ["update-index", "--force-remove", "--", entry.path], signal, { GIT_INDEX_FILE: tempIndex })
+            if (!removed.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+          } else {
+            const updated = await runGit(
+              repositoryTop,
+              ["update-index", "--add", "--cacheinfo", `${committed.mode},${committed.blob},${entry.path}`],
+              signal,
+              { GIT_INDEX_FILE: tempIndex }
+            )
+            if (!updated.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+          }
+        }
+      } else {
+        let needsMerge = false
+        for (const entry of entries) {
+          if (entry.source === "index") continue
+          const snapshot = snapshotByPath.get(entry.path)
+          const before = beforeByPath.get(entry.path)
+          const selectedChanged =
+            !(snapshot === undefined && before === undefined ||
+              snapshot !== undefined && before !== undefined &&
+              snapshot.mode === before.mode && snapshot.blob === before.blob)
+          if (selectedChanged) needsMerge = true
+        }
+        if (needsMerge) {
+          const snapshotTree = await runGit(repositoryTop, ["write-tree"], signal, { GIT_INDEX_FILE: tempIndex })
+          if (!snapshotTree.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+          const snapshotTreeSha = snapshotTree.stdout.toString("utf8").trim()
+          const baseTree = headBefore ?? EMPTY_TREE
+          const snapshotCommit = await runGit(
+            repositoryTop,
+            ["commit-tree", snapshotTreeSha, "-p", baseTree],
+            signal,
+            {
+              GIT_AUTHOR_NAME: "Twinny reconciliation",
+              GIT_AUTHOR_EMAIL: "reconciliation@twinny.invalid",
+              GIT_COMMITTER_NAME: "Twinny reconciliation",
+              GIT_COMMITTER_EMAIL: "reconciliation@twinny.invalid"
+            }
+          )
+          if (!snapshotCommit.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+          const snapshotCommitSha = snapshotCommit.stdout.toString("utf8").trim()
+          const merged = await runGit(repositoryTop, ["merge-tree", "--write-tree", snapshotCommitSha, commitSha], signal)
+          if (merged.exitCode !== 0) return { reconciled: false, digest, reason: "reconciliation_unresolved" }
+          const mergedTree = merged.stdout.toString("utf8").trim().split("\n")[0]
+          if (!/^[0-9a-f]{40,64}$/.test(mergedTree)) return { reconciled: false, digest, reason: "reconciliation_failed" }
+          fs.rmSync(tempIndex, { force: true })
+          fs.writeFileSync(tempIndex, "")
+          const empty = await runGit(repositoryTop, ["read-tree", "--empty"], signal, { GIT_INDEX_FILE: tempIndex })
+          if (!empty.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+          const populated = await runGit(repositoryTop, ["read-tree", mergedTree], signal, { GIT_INDEX_FILE: tempIndex })
+          if (!populated.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+        } else {
+          for (const entry of entries) {
+            if (entry.source === "index") continue
+            const snapshot = snapshotByPath.get(entry.path)
+            const before = beforeByPath.get(entry.path)
+            const committed = commitByPath.get(entry.path)
+            const unchanged =
+              snapshot === undefined && before === undefined ||
+              snapshot !== undefined && before !== undefined &&
+              snapshot.mode === before.mode && snapshot.blob === before.blob
+            if (!unchanged) continue
+            if (committed === undefined) {
+              const removed = await runGit(repositoryTop, ["update-index", "--force-remove", "--", entry.path], signal, { GIT_INDEX_FILE: tempIndex })
+              if (!removed.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+            } else {
+              const updated = await runGit(
+                repositoryTop,
+                ["update-index", "--add", "--cacheinfo", `${committed.mode},${committed.blob},${entry.path}`],
+                signal,
+                { GIT_INDEX_FILE: tempIndex }
+              )
+              if (!updated.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }
+            }
+          }
+        }
+      }
+
+
+      // No live index bytes are changed until every temporary update succeeds
+      // and the live index still matches the authoritative preparation digest.
+      if (await indexDigestOf(gitDir) !== preparedDigest)
+        return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "concurrent_index_change" }
+      if (fs.existsSync(lockPath))
+        return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "reconciliation_failed" }
+      let lock: number
+      try {
+        lock = fs.openSync(lockPath, "wx")
+        lockOwned = true
+        fs.closeSync(lock)
+      } catch {
+        return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "reconciliation_failed" }
+      }
+      fs.copyFileSync(tempIndex, lockPath)
+      if (await indexDigestOf(gitDir) !== preparedDigest) {
+        fs.rmSync(lockPath, { force: true })
+        lockOwned = false
+        return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "concurrent_index_change" }
+      }
+      fs.renameSync(lockPath, indexPath)
+      lockOwned = false
+    } catch {
+      if (lockOwned) fs.rmSync(lockPath, { force: true })
+      return { reconciled: false, digest: await indexDigestOf(gitDir), reason: "reconciliation_failed" }
+    } finally {
+      fs.rmSync(tempIndex, { force: true })
+    }
+    return { reconciled: true, digest: await indexDigestOf(gitDir) }
+  }
+
   /** One entry as `ls-files -s -z` names it: mode, blob, stage and path, stage 0 only. */
   interface IndexEntry { path: string; mode: string; blob: string }
 
-  const entriesOfIndex = async (top: string, indexFile: string | undefined, signal?: AbortSignal): Promise<IndexEntry[]> => {
+  const entriesOfIndex = async (top: string, indexFile: string | undefined, signal?: AbortSignal): Promise<IndexEntry[] | undefined> => {
     const listed = await runGit(top, ["ls-files", "-s", "-z"], signal, indexFile === undefined ? undefined : { GIT_INDEX_FILE: indexFile })
-    if (!listed.ok) return []
+    if (!listed.ok) return undefined
     const entries: IndexEntry[] = []
     for (const field of listed.stdout.toString("utf8").split("\0")) {
       if (!field) continue
@@ -897,6 +1113,25 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const parts = head.split(" ")
       if (!named || parts.length !== 3 || parts[2] !== "0") continue
       entries.push({ path: tidyGitPath(named), mode: parts[0], blob: parts[1] })
+    }
+    return entries
+  }
+
+  interface TreeEntry { path: string; mode: string; blob: string }
+
+  const entriesOfTree = async (top: string, tree: string, signal?: AbortSignal): Promise<TreeEntry[] | undefined> => {
+    const listed = await runGit(top, ["ls-tree", "-r", "-z", tree], signal)
+    if (!listed.ok) return undefined
+    const entries: TreeEntry[] = []
+    for (const field of listed.stdout.toString("utf8").split("\0")) {
+      if (!field) continue
+      const tab = field.indexOf("\t")
+      if (tab < 0) continue
+      const head = field.slice(0, tab)
+      const named = field.slice(tab + 1)
+      const parts = head.split(" ")
+      if (!named || parts.length !== 3) continue
+      entries.push({ path: tidyGitPath(named), mode: parts[0], blob: parts[2] })
     }
     return entries
   }
@@ -1040,10 +1275,70 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   const stageSelected = async (repository: RepositoryLocation, named: string[], patches: { path: string; patch: string }[], call: GitStagingCall, permission: CommitPermission, info?: GitCallInfo, signal?: AbortSignal): Promise<GitPreparedReading | GitRunRefusal> => {
     const read = options.conversationId ? options.ownership?.for(options.conversationId) : undefined
     const index: GitOwnershipIndex | undefined = read === undefined || "code" in read ? undefined : read
+    const explicitlyAuthorized =
+      options.policy?.explicitChoice === true ||
+      call.explicitChoice === true ||
+      call.includeExisting === true ||
+      call.adoptExisting === true
     const status = await runGit(repository.top, ["status", "--porcelain=v1", "-z"], signal)
     if (!status.ok) return refuse("git_read_failed", "Staging refused: git could not read the repository", `git status --porcelain=v1 -z failed in ${repository.top}. Nothing was staged.`)
+    if (index !== undefined && options.persistentEvidence !== undefined) {
+      const mutationTools = new Set(["create_file", "edit_lines", "edit_file", "replace_text", "move_file", "rename_symbol"])
+      for (const relative of named) {
+        const absolute = path.join(repository.top, ...relative.split("/"))
+        if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) continue
+        const text = fs.readFileSync(absolute, "utf8")
+        const authoritativeFingerprint = await fingerprintContent(text)
+        const authoritativeEditDigest = contentDigest(text)
+        const edits = await options.persistentEvidence.successfulEdits()
+        const editMatch = edits.find((edit) => tidyGitPath(edit.target) === relative && edit.postDigest === authoritativeEditDigest)
+        let observationMatch: RetainedObservationEvidence | undefined
+        const observations = await options.persistentEvidence.observationsForPath(relative)
+        for (const observation of observations) {
+          if (observation.failed || !mutationTools.has(observation.toolName)) continue
+          const args = observation.arguments
+          const exactIdentity =
+            args.path === relative ||
+            args.to === relative ||
+            (observation.toolName === "move_file" && args.from === relative)
+          if (!exactIdentity) continue
+          const sourceIdentity =
+            args.path === relative ||
+            args.to === relative ||
+            options.persistentEvidence.recordedLinks(relative).some((link) => link.to === relative && args.from === link.from)
+          if (!sourceIdentity) continue
+          if (observation.sources.some((source) =>
+            source.contentHash === authoritativeFingerprint ||
+            source.contentHash === authoritativeEditDigest
+          )) {
+            observationMatch = observation
+            break
+          }
+        }
+        if (editMatch !== undefined || observationMatch !== undefined) {
+          index.note({
+            conversationId: options.conversationId ?? "project-persistent",
+            path: relative,
+            provenance: "native_edit",
+            postDigest: authoritativeEditDigest,
+            ...(observationMatch === undefined ? {} : { sourceObservationId: observationMatch.observationId })
+          })
+        }
+      }
+    }
     const changed = new Map<string, { code: string; from?: string }>()
     for (const record of parsePorcelain(status.stdout)) changed.set(tidyGitPath(record.path), record)
+
+    const renameStatus = await runGit(repository.top, ["diff", "--cached", "--name-status", "-M", "HEAD"], signal)
+    const stagedRenames = new Map<string, string>()
+    if (renameStatus.ok) {
+      for (const line of renameStatus.stdout.toString("utf8").split("\n")) {
+        const parts = line.split("\t")
+        if (/^R/.test(parts[0] ?? "") && parts[1] && parts[2]) {
+          stagedRenames.set(tidyGitPath(parts[2]), tidyGitPath(parts[1]))
+        }
+      }
+    }
 
     const decisions: StageDecision[] = []
     const clean: string[] = []
@@ -1051,6 +1346,16 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       // A patch is taken from the evidence the call named, whether or not the working tree still shows the change.
       const patch = patches.find((hunk) => hunk.path === relative)
       if (patch !== undefined) {
+        if (explicitlyAuthorized) {
+          decisions.push({
+            path: relative,
+            kind: "patch",
+            source: "patch",
+            basis: "explicitly selected patch; ownership was not used to override the user's exact commit scope",
+            explicit: true
+          })
+          continue
+        }
         if (index === undefined) return refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A hunk is only taken where the host's own evidence proves this session made the change.")
         const split = index.splitFor(relative)
         if (!("allowed" in split)) return split
@@ -1058,27 +1363,87 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         for (const hunk of split.hunks)
           if (hunk.digest !== undefined && hunk.digest !== added)
             return refuse("git_hunk_patch_mismatch", `Staging refused: the patch for ${relative} does not add what the host proved`, `The host measured ${hunk.digest.slice(0, 12)}… and this patch adds ${added.slice(0, 12)}…. Nothing was staged.`)
-        decisions.push({ path: relative, kind: "patch", source: "patch", basis: `verified hunk patch (${split.hunks.length} hunk${split.hunks.length === 1 ? "" : "s"}); the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence}` })
+        decisions.push({
+          path: relative,
+          kind: "patch",
+          source: "patch",
+          basis: split.hunks.length
+            ? `verified hunk patch (${split.hunks.length} hunk${split.hunks.length === 1 ? "" : "s"}); the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence}`
+            : `whole-file ownership patch; the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence} and the supplied patch is checked against the real diff`
+        })
         continue
       }
       const record = changed.get(relative)
-      if (record === undefined) { clean.push(relative); continue }
+      if (record === undefined && stagedRenames.has(relative)) {
+        const source = stagedRenames.get(relative)!
+        if (explicitlyAuthorized) {
+          decisions.push({ path: relative, kind: "whole", source: "working", basis: `explicit whole-file choice adopted the pre-existing rename: ${source} -> ${relative}`, explicit: true })
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the pre-existing rename: ${source} -> ${relative}`, explicit: true })
+          continue
+        }
+        const destinationClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(relative)
+        if (!("allowed" in destinationClaim)) return destinationClaim
+        const sourceClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
+        if (!("allowed" in sourceClaim)) return sourceClaim
+        decisions.push({ path: relative, kind: "whole", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
+        decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
+        continue
+      }
+      if (record === undefined) {
+        if (explicitlyAuthorized && fs.existsSync(path.join(repository.top, ...relative.split("/")))) {
+          const present = fs.existsSync(path.join(repository.top, ...relative.split("/")))
+          decisions.push({
+            path: relative,
+            kind: present ? "whole" : "remove",
+            source: "working",
+            basis: "explicit whole-file choice adopted an existing untracked or previously unclassified file",
+            explicit: true
+          })
+          continue
+        }
+        clean.push(relative)
+        continue
+      }
       const claim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${relative}`, "Nothing here can say who owns this change; a whole file is only taken when the host proved it as this session's work.") : index.claimFor(relative)
       if (!("allowed" in claim)) {
-        if (options.policy?.explicitChoice) {
+        if (explicitlyAuthorized) {
           decisions.push({ path: relative, kind: "whole", source: "working", basis: `explicit whole-file choice the host stated for this call; ${relative} is ${claim.code === "git_mixed_ownership" ? "mixed" : "not proven as this session's work"}`, explicit: true })
           continue
         }
         return claim
       }
       const present = fs.existsSync(path.join(repository.top, ...relative.split("/")))
-      decisions.push({ path: relative, kind: present ? "whole" : "remove", source: "working", basis: `the host proved ${relative} as ${claim.change.ownership}/${claim.change.confidence}${present ? "" : ", recorded as its removal"}` })
+      decisions.push({
+        path: relative,
+        kind: present ? "whole" : "remove",
+        source: "working",
+        basis: `the host proved ${relative} as ${claim.change.ownership}/${claim.change.confidence}${present ? "" : ", recorded as its removal"}`,
+        ...(explicitlyAuthorized ? { explicit: true } : {})
+      })
       // A rename is a pair: the name it became is taken, and the name it was is recorded as removed only where the host proved both sides.
       if (record.from !== undefined) {
         const source = tidyGitPath(record.from)
+        if (explicitlyAuthorized) {
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the rename: ${source} -> ${relative}`, explicit: true })
+          continue
+        }
         const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
         if (!("allowed" in pairClaim)) return pairClaim
         decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
+      } else if (present && (record.code.charAt(0) === "A" || record.code.charAt(1) === "A")) {
+        const deleted = [...changed.entries()]
+          .filter(([deletedPath, change]) => change.code.includes("D") && deletedPath !== relative && !fs.existsSync(path.join(repository.top, ...deletedPath.split("/"))))
+          .map(([deletedPath]) => deletedPath)
+        if (deleted.length === 1) {
+          const source = deleted[0]
+          if (explicitlyAuthorized) {
+            decisions.push({ path: source, kind: "remove", source: "working", basis: `explicit whole-file choice adopted the rename: ${source} -> ${relative}`, explicit: true })
+            continue
+          }
+          const pairClaim = index === undefined ? refuse("git_ownership_unknown", `Staging refused: no host fact for ${source}`, "A rename pair is only recorded where the host proved both sides of it.") : index.claimFor(source)
+          if (!("allowed" in pairClaim)) return pairClaim
+          decisions.push({ path: source, kind: "remove", source: "working", basis: `the rename pair the host proved: ${source} -> ${relative}` })
+        }
       }
     }
     // A scope that prepared nothing is an empty commit: refused unless the call said so outright.
@@ -1091,14 +1456,21 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const operationId = operationIdOf(call.operationId)
     const root = scratchRoot()
     const indexFile = path.join(root, `index-${operationId}`)
+    const realIndexSnapshot = path.join(root, `real-index-${operationId}`)
     const preparedRealIndex = await indexDigestOf(repository.gitDir)
     try {
-      fs.copyFileSync(path.join(repository.gitDir, "index"), indexFile)
+      fs.copyFileSync(path.join(repository.gitDir, "index"), realIndexSnapshot)
     } catch {
       // A repository with no index file yet starts the copy empty; that is a state, not a failure.
     }
 
     const runEnv = await runEnvFor()
+    fs.writeFileSync(indexFile, "")
+    const headForPrivate = await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)
+    const privateBase = headForPrivate.ok
+      ? await runGit(repository.top, ["read-tree", headForPrivate.stdout.toString("utf8").trim()], signal, { GIT_INDEX_FILE: indexFile })
+      : await runGit(repository.top, ["read-tree", "--empty"], signal, { GIT_INDEX_FILE: indexFile })
+    if (!privateBase.ok) return ranRefusal("git_staging_failed", "Staging refused: the private index could not be based on HEAD", "Nothing was committed and the real index was never touched.")
     for (const decision of decisions) {
       if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Staging stopped: this call was interrupted", `The private copy at ${indexFile} is left as it stands and nothing was committed. Read the state before anything else is claimed.`)
       const env = { GIT_INDEX_FILE: indexFile, ...runEnv }
@@ -1124,6 +1496,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     const before = await entriesOfIndex(repository.top, undefined, signal)
     const after = await entriesOfIndex(repository.top, indexFile, signal)
+    if (before === undefined || after === undefined)
+      return ranRefusal("git_staging_failed", "Staging refused: the private or real index could not be inspected", "No commit was prepared because Git could not read an exact index entry list.")
     const heldByPath = new Map(before.map((entry) => [entry.path, entry]))
     const chosen = new Map(decisions.map((decision) => [decision.path, decision]))
     const entries: StagedEntry[] = []
@@ -1168,11 +1542,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return { path: entry.path, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }
     })
     const agentWork = decisions.some((decision) => decision.source === "patch" || !decision.explicit)
+    const gitConfig = await gitConfigFor(repository.top)
     const answer = resolveCommitAttribution({
       config: permission.effective.config,
       origin: permission.effective.origins["identity.email"],
-      ...(options.gitConfig === undefined ? {} : { gitConfig: options.gitConfig }),
+      gitConfig,
       ...(options.hostInstruction === undefined ? {} : { hostInstruction: options.hostInstruction }),
+      explicitChoice: explicitlyAuthorized,
       agentWork,
       scope
     })
@@ -1197,6 +1573,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       headBefore: head,
       branchBefore: branchRead.ok ? branchRead.stdout.toString("utf8").trim() : null,
       realIndexDigest: preparedRealIndex,
+      realIndexSnapshot,
       entries,
       selectedDiffSha256: digestOfScope(entries.filter((entry) => entry.source !== "index")),
       alternateTree: tree,
@@ -1221,38 +1598,43 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       empty: tree === parentTree,
       realIndexPreserved: preserved === preparedRealIndex,
       requiresCommitApproval: permission.capability === "approval-required",
-      entries: entries.map((entry) => ({ path: entry.path, source: entry.source, basis: entry.basis })),
+      entries: entries.map((entry) => ({ path: entry.path, source: entry.source, basis: entry.basis, ...(entry.explicit === true ? { explicit: true } : {}) })),
       basis: `${permission.basis}; prepared in the private copy ${indexFile}`
     }
   }
 
-  /** The names a commit made, as its own record gives them. */
-  const namesOfCommit = async (top: string, sha: string, signal?: AbortSignal): Promise<string[]> => {
-    const read = await runGit(top, ["diff-tree", "-r", "--no-commit-id", "--name-status", "-z", sha], signal)
-    if (!read.ok) return []
-    const fields = read.stdout.toString("utf8").split("\0").filter((field) => field !== "")
-    const names: string[] = []
-    for (let i = 0; i < fields.length; i++) {
-      const record = fields[i]
-      const status = record.split("\t")[0]
-      if (!/^[ACDMRTUV]/.test(status)) continue
-      // With -z the status letter and each path are their own fields: "A", path, then for a rename the name it came from and the name it became.
-      if (record.includes("\t")) {
-        const parts = record.split("\t")
-        if (/^[RC]/.test(status)) { names.push(tidyGitPath(parts[2] ?? parts[1] ?? "")); continue }
-        names.push(tidyGitPath(parts[1] ?? ""))
-        continue
-      }
-      const first = fields[i + 1] ?? ""
-      if (/^[RC]/.test(status)) { names.push(tidyGitPath(fields[i + 2] ?? first)); i += 2; continue }
-      names.push(tidyGitPath(first))
-      i++
-    }
-    return names.sort((a, b) => a.localeCompare(b))
-  }
-
   /** What recovery proved, whichever side of the reconciliation it came from. */
   const proofOf = (outcome: { provedBy?: string; reason?: string }): string => outcome.provedBy ?? outcome.reason ?? ""
+  const namesOfCommit = async (
+    top: string,
+    sha: string,
+    parent: string | null,
+    _entries: readonly StagedEntry[],
+    _snapshotPath: string,
+    signal?: AbortSignal
+  ): Promise<string[]> => {
+    if (parent === null) {
+      const listed = await runGit(top, ["ls-tree", "-r", "--name-only", "-z", sha], signal)
+      if (!listed.ok) return []
+      return listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== "").sort((a, b) => a.localeCompare(b))
+    }
+    const listed = await runGit(top, ["diff-tree", "-r", "--no-commit-id", "--name-only", "-z", parent, sha], signal)
+    if (!listed.ok) return []
+    return [...new Set(listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== ""))]
+      .sort((a, b) => a.localeCompare(b))
+  }
+  const reconciliationNote = (reconciliation: Awaited<ReturnType<typeof reconcileRealIndexAfterCommit>> | undefined): string =>
+    reconciliation?.reconciled === true
+      ? "real index reconciliation succeeded"
+      : reconciliation?.reason === "concurrent_index_change"
+        ? "real index reconciliation unresolved: the live index changed concurrently"
+        : reconciliation?.reason === "inspection_failed"
+          ? "real index reconciliation unresolved: Git tree or index inspection failed"
+          : reconciliation?.reason === "reconciliation_failed"
+            ? "real index reconciliation failed"
+            : reconciliation?.reason === "reconciliation_unresolved"
+              ? "real index reconciliation unresolved: staged, committed and working states conflict"
+            : "real index reconciliation unresolved: no successful commit was proved"
   /** The ref a remote holds for a destination branch, as it was read. A failed read is named as a failed read, never as a result. */
   const remoteRef = async (top: string, remote: string, branch: string, signal?: AbortSignal): Promise<{ ok: boolean; sha: string | null; read: string }> => {
     const read = await runGit(top, ["ls-remote", "--", remote, `refs/heads/${branch}`], signal, undefined, options.pushTimeoutMs ?? GIT_PUSH_TIMEOUT_MS)
@@ -1370,19 +1752,15 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     // The destination is what the effective config names, with a host-derived restriction above it. A call cannot choose a remote or a branch.
     const destination = permission.effective.config.destination
     const policyDestination = options.policy?.destination
-    const remote = (policyDestination?.remote ?? destination.remote ?? "").trim()
-    if (remote === "") return refuse("git_destination_not_authorized", "Send refused: no destination remote is configured", "Nothing was sent. Set git.destination.remote, or name the remote the host granted.")
+    const namedRemote = (call.remote ?? "").trim()
+    const namedBranch = (call.branch ?? "").trim()
+    const remote = (namedRemote || policyDestination?.remote || destination.remote || "").trim()
+    if (remote === "") return refuse("git_destination_not_authorized", "Send refused: no destination remote is configured", "Nothing was sent. Set git.destination.remote or name a configured remote explicitly.")
     if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/@]*:[^/@]*@/.test(remote))
       return refuse("git_destination_not_authorized", `Send refused: ${sanitizeRemoteForDisplay(remote)} carries a login in its URL`, "Nothing was sent. A remote here names a place, not a credential; use a credential helper or an environment reference.")
     const configuredBranch = (policyDestination?.branch ?? destination.branch ?? "current").trim()
-    const namedRemote = (call.remote ?? "").trim()
-    if (namedRemote !== "" && namedRemote !== remote)
-      return refuse("git_destination_not_authorized", `Send refused: ${sanitizeRemoteForDisplay(namedRemote)} is not the destination this project names`, `The effective destination is ${sanitizeRemoteForDisplay(remote)}. A call cannot choose a remote; only host-derived policy sits above it.`)
-    const namedBranch = (call.branch ?? "").trim()
-    if (namedBranch !== "" && configuredBranch !== "current" && namedBranch !== configuredBranch)
-      return refuse("git_destination_not_authorized", `Send refused: ${namedBranch} is not the branch this project names`, `The effective destination is ${sanitizeRemoteForDisplay(remote)}/${configuredBranch}. A call cannot choose a branch.`)
     const here = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
-    const branch = configuredBranch === "current" ? (here.ok ? here.output.trim() : "") : configuredBranch
+    const branch = namedBranch !== "" ? namedBranch : (configuredBranch === "current" ? (here.ok ? here.output.trim() : "") : configuredBranch)
     if (branch === "") return refuse("git_push_no_branch", "Send refused: there is no branch to publish to", "A detached HEAD has no name here, and nothing was sent. Name the destination branch in the project config.")
     const setUpstream = destination.setUpstream
     if (call.setUpstream !== undefined && call.setUpstream !== setUpstream)
@@ -1459,8 +1837,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     if (before.ok && before.sha === sha)
       return pushReadingOf(authorized, permission, `${before.read}; nothing was sent because the ref already held this commit`)
-    if (before.ok && before.sha === null)
-      return refuse("git_push_branch_not_on_remote", `Send refused: ${sanitizeRemoteForDisplay(remote)} has no branch named ${branch}`, "Nothing was sent. This stage only sends to a branch the remote already has; creating one is a separate, explicit permission.")
     if (signal?.aborted) return ranRefusal("git_push_interrupted", "Send stopped: this call was interrupted", "Nothing was sent; read what the ref holds before anything else is claimed.")
     return sendPush(record, permission, info, signal)
  }
@@ -1488,7 +1864,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
 
     // One conversation may read another's operation; it cannot replay or re-own it.
-    if (record.conversationId !== undefined && options.conversationId !== undefined && record.conversationId !== options.conversationId)
+    const explicitlyScoped = record.entries.some((entry) => entry.explicit === true) || options.policy?.explicitChoice === true
+    if (record.conversationId !== undefined && options.conversationId !== undefined && record.conversationId !== options.conversationId && !explicitlyScoped)
       return refuse("git_commit_not_prepared", `Commit refused: ${record.id} belongs to another conversation`, "A conversation may inspect a project operation; it cannot replay or re-own one it did not prepare.")
 
     const approvedFor = path.resolve(view.root)
@@ -1517,8 +1894,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return refuse("git_real_index_changed", "Commit refused: the real index changed after this operation prepared", `The digest prepared was ${record.realIndexDigest.slice(0, 12)}… and is now ${realIndex.slice(0, 12)}…. Nothing was committed; the scope has to be prepared again.`)
 
     const held = await entriesOfIndex(repository.top, record.scratchIndex, signal)
+    if (held === undefined)
+      return ranRefusal("git_staging_failed", "Commit refused: the prepared private index could not be inspected", "Nothing was committed and no live index changed.")
     const heldByPath = new Map(held.map((entry) => [entry.path, entry]))
     for (const entry of record.entries) {
+      if (entry.source === "index") continue
       if (entry.digest !== undefined) {
         const now = await digestOf(repository.top, entry.path)
         if (now !== entry.digest)
@@ -1535,7 +1915,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         if (entry.source === "index") continue
         const fact = reading.change(entry.path)
         if (fact === undefined && entry.explicit !== true) return refuse("git_authorship_not_proven", `Commit refused: nothing here proves ${entry.path} as this session's work`, "A commit that cannot say who made the change it records is not made. Nothing was committed.")
-        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice)
+        if (fact !== undefined && fact.ownership !== "agent" && entry.source !== "patch" && !options.policy?.explicitChoice && entry.explicit !== true)
           return refuse("git_mixed_ownership", `Commit refused: ${entry.path} no longer reads as this session's own work`, `The index now reports it as ${fact.ownership}/${fact.confidence}. Nothing was committed.`)
       }
     if (signal?.aborted) return ranRefusal("git_commit_interrupted", "Commit stopped: this call was interrupted", "Nothing was written. Read what the repository holds before anything else is claimed.")
@@ -1566,11 +1946,16 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     if (!updated.ok) {
       // The response is ambiguous: read what the repository actually holds before anything is claimed.
       const outcome = reconcileCommit(running, head, await logCandidates(repository.top, signal))
+      const reconciliation = outcome.state === "succeeded"
+        ? await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
+        : undefined
       const settled = await move(running.id, outcome.state, running.invocationId, `git update-ref failed in ${repository.top}; ${proofOf(outcome)}`, { sha })
       if ("code" in settled) return settled
-      return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}` }
+      return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}; ${reconciliationNote(reconciliation)}` }
     }
-    const files = await namesOfCommit(repository.top, sha, signal)
+    const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
+    const files = new Set(await namesOfCommit(repository.top, sha, running.headBefore, running.entries, running.realIndexSnapshot, signal))
+    const fileNames = [...files].sort((a, b) => a.localeCompare(b))
     await persistOwnership(running)
     // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).
     await recordSourceEvents(running, false)
@@ -1589,9 +1974,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         committer: running.attribution.committer,
         coAuthors: running.attribution.coAuthors,
         message,
-        files
+        files: fileNames
       },
-      basis: `${permission.basis}; ${describeCommitAttribution(running.attribution)}`
+      basis: `${permission.basis}; ${describeCommitAttribution(running.attribution)}; ${reconciliationNote(reconciliation)}`
     }
   }
 
@@ -1630,6 +2015,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     // A prepared operation that never ran has nothing to settle; it stays as it was.
     if (record.state === "prepared")
       return { kind: "git_recovered", succeeded: true, operationId: record.id, state: "prepared", inspected, reason: proofOf(outcome) }
+    const reconciliation = outcome.state === "succeeded"
+      ? await reconcileRealIndexAfterCommit(repository.gitDir, record.realIndexDigest, record.realIndexSnapshot, repository.top, record.headBefore, outcome.commit.sha, record.entries, signal)
+      : undefined
     const settled = await move(record.id, outcome.state, record.invocationId, proofOf(outcome))
     if ("code" in settled) return { code: settled.code, executed: false, summary: settled.summary, output: settled.output }
     return {
@@ -1639,7 +2027,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       state: settled.state,
       inspected,
       ...(outcome.state === "succeeded" ? { commit: { sha: outcome.commit.sha, parents: outcome.commit.parents, tree: outcome.commit.tree } } : {}),
-      reason: proofOf(outcome)
+      reason: `${proofOf(outcome)}; ${reconciliationNote(reconciliation)}`
     }
   }
 
@@ -1660,5 +2048,70 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     return { kind: "git_recovered", succeeded: true, operationId: settled.id, state: settled.state, inspected: `the private index copy ${record.scratchIndex} was removed; nothing was committed; read for call ${info?.executionId ?? "unnamed"}`, reason: `cancelled: ${reason}` }
   }
 
-  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, remoteRef, recover, cancelCommit }
+  const validateBranch = async (top: string, branch: string, signal?: AbortSignal): Promise<GitRefusal | undefined> => {
+    const name = branch.trim()
+    if (name === "" || name.startsWith("-"))
+      return refuse("git_branch_name_invalid", "Branch refused: invalid branch name", "Name one local branch without a leading dash or whitespace.")
+    const checked = await runGit(top, ["check-ref-format", "--branch", name], signal)
+    if (!checked.ok)
+      return refuse("git_branch_name_invalid", "Branch refused: invalid branch name", "Git rejected the branch name as invalid.")
+    return undefined
+  }
+
+  const createBranch = async (branch: string, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRefusal> => {
+    const name = branch.trim()
+    const repository = await resolveRepository(options.view.root, signal)
+    if ("code" in repository) return repository
+    const invalid = await validateBranch(repository.top, name, signal)
+    if (invalid) return invalid
+    const request = { kind: "create_branch" as const, absolute: path.resolve(repository.top), branch: name }
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+      return refuse("git_branch_not_authorized", "Branch refused: no authorization covers this call", "The approval must name this repository and branch.")
+    const before = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
+    const previousBranch = before.ok ? before.stdout.toString("utf8").trim() : null
+    const created = await runGit(repository.top, ["branch", "--", name], signal)
+    if (!created.ok)
+      return refuse("git_branch_exists", "Branch refused: the branch could not be created", "Git left the repository unchanged; the name may already exist.")
+    const head = await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)
+    return {
+      kind: "git_branch_created",
+      succeeded: true,
+      branch: name,
+      previousBranch,
+      head: head.ok ? head.stdout.toString("utf8").trim() : "",
+      basis: `created local branch ${name}; HEAD was not switched`
+    }
+  }
+
+  const switchBranch = async (branch: string, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRefusal> => {
+    const name = branch.trim()
+    const repository = await resolveRepository(options.view.root, signal)
+    if ("code" in repository) return repository
+    const invalid = await validateBranch(repository.top, name, signal)
+    if (invalid) return invalid
+    const request = { kind: "switch_branch" as const, absolute: path.resolve(repository.top), branch: name }
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+      return refuse("git_branch_not_authorized", "Branch refused: no authorization covers this call", "The approval must name this repository and branch.")
+    const status = await runGit(repository.top, ["status", "--porcelain", "--untracked-files=all"], signal)
+    if (!status.ok)
+      return refuse("git_worktree_dirty", "Switch refused: repository state could not be checked safely", "No branch was changed.")
+    if (status.stdout.toString("utf8").trim() !== "")
+      return refuse("git_worktree_dirty", "Switch refused: the working tree or index is not clean", "Commit, stash or otherwise settle changes before switching; no force option is used.")
+    const before = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
+    const previousBranch = before.ok ? before.stdout.toString("utf8").trim() : null
+    const switched = await runGit(repository.top, ["switch", "--", name], signal)
+    if (!switched.ok)
+      return refuse("git_branch_name_invalid", "Switch refused: Git could not switch safely", "The branch may not exist or the repository could not switch it without rewriting work.")
+    const head = await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)
+    return {
+      kind: "git_branch_switched",
+      succeeded: true,
+      branch: name,
+      previousBranch,
+      head: head.ok ? head.stdout.toString("utf8").trim() : "",
+      basis: `switched local branch from ${previousBranch ?? "detached HEAD"} to ${name}`
+    }
+  }
+
+  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, createBranch, switchBranch, remoteRef, recover, cancelCommit }
 }

@@ -14,6 +14,7 @@ import {
   ComposerOperationPhase,
   continuablePausedIndex,
   isPausedReply,
+  loadingOperationLifecycle,
   reduceComposerOperation,
   resumePausedReply,
   stopPausedReply
@@ -28,7 +29,7 @@ const replay = (events: ComposerOperationEvent[]) => {
   })
 }
 
-test("Pause stays through Feedback, replies, and continuations until the terminal event", () => {
+test("Pause stays through replies and continuations until the terminal event", () => {
   const trace = replay([
     { type: "started" },
     { type: "started" },
@@ -82,6 +83,15 @@ test("a reply message alone never returns the composer to Send", () => {
   // Per-request replies are not operation events, so they cannot change the phase.
   const phase = reduceComposerOperation("running", { type: "started" })
   assert.equal(composerIsBusy(phase), true)
+})
+
+test("a loading event without an operation id preserves the active operation start", () => {
+  const preserved = loadingOperationLifecycle("op-1", 1000, undefined, 9000)
+  assert.deepEqual(preserved, { operationId: "op-1", startedAtMs: 1000, isNewOperation: false })
+  const repeated = loadingOperationLifecycle("op-1", 1000, "op-1", 12_000)
+  assert.deepEqual(repeated, { operationId: "op-1", startedAtMs: 1000, isNewOperation: false })
+  const replacement = loadingOperationLifecycle("op-1", 1000, "op-2", 15_000)
+  assert.deepEqual(replacement, { operationId: "op-2", startedAtMs: 15_000, isNewOperation: true })
 })
 
 const pausedReply = (): ChatCompletionMessage[] => [
@@ -215,6 +225,7 @@ const startWebview = async () => {
     window,
     document: window.document,
     navigator: window.navigator,
+    localStorage: window.localStorage,
     MessageEvent: window.MessageEvent,
     MouseEvent: window.MouseEvent,
     HTMLElement: window.HTMLElement,
@@ -358,7 +369,7 @@ const postedChats = (): { type: string; data?: unknown; id?: string }[] =>
 
 const hasText = (document: Document, text: string): boolean => document.body.textContent?.includes(text) ?? false
 
-test("the Pause button stays visible through Feedback review and automatic continuation", async () => {
+test("the Pause button stays visible through review and automatic continuation", async () => {
   outbound.length = 0
   const chat = await mountChat()
   try {
@@ -367,7 +378,7 @@ test("the Pause button stays visible through Feedback review and automatic conti
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0 })
     assert.equal(visibleButton(chat.document), "pause")
 
-    // The first request has replied; the host is still working (Feedback review, then the next request).
+    // The first request has replied; the host is still working before the next request.
     await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "First request" })
     assert.equal(visibleButton(chat.document), "pause")
 
@@ -991,7 +1002,6 @@ test("streamed reasoning opens while thinking and collapses when the answer begi
 
     assert.ok(hasText(chat.document, "Weighing options carefully"), "the active reasoning is visible while streaming")
     assert.equal(reasoningSections(chat.document)[0]?.getAttribute("data-reasoning-state"), "active")
-    assert.ok(reasoningHeader(chat.document, "Thinking"), "the active block is labelled Thinking")
 
     await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "The answer" })
     assert.equal(hasText(chat.document, "Weighing options carefully"), false, "completed reasoning collapses")

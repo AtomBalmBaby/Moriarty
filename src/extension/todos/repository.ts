@@ -141,10 +141,10 @@ const logTodoEvent = (event: string, fields: Record<string, TodoLogField>, level
 const validStatuses = new Set<TodoStatus>(["pending", "in_progress", "in_review", "blocked", "completed", "cancelled"])
 const validPriorities = new Set<TodoPriority>(["low", "normal", "high", "urgent"])
 const statusTransitions: Record<TodoStatus, Set<TodoStatus>> = {
-  pending: new Set(["in_progress", "in_review", "blocked", "cancelled"]),
-  in_progress: new Set(["pending", "in_review", "blocked", "cancelled"]),
-  in_review: new Set(["in_progress", "blocked", "cancelled"]),
-  blocked: new Set(["pending", "in_progress", "in_review", "cancelled"]),
+  pending: new Set(["in_progress", "blocked", "completed", "cancelled"]),
+  in_progress: new Set(["pending", "blocked", "completed", "cancelled"]),
+  in_review: new Set(["in_progress", "blocked", "cancelled", "completed"]),
+  blocked: new Set(["pending", "in_progress", "completed", "cancelled"]),
   completed: new Set(["pending", "in_progress"]),
   cancelled: new Set(["pending", "in_progress"])
 }
@@ -623,11 +623,6 @@ const latestItemEvent = (database: Database, listId: string, itemId: string, eve
   rows<{ list_revision: number; payload_json: string }>(database,
     "SELECT list_revision, payload_json FROM todo_events WHERE list_id = ? AND item_id = ? AND event_type = ? ORDER BY list_revision DESC LIMIT 1",
     [listId, itemId, eventType])[0]
-
-const reviewPathFor = (database: Database, listId: string, itemId: string): TodoCompletionClaim["review"] =>
-  rows<{ task_id: string }>(database, "SELECT task_id FROM todo_intent_tasks WHERE item_id = ? AND list_id = ? AND active = 1", [itemId, listId])[0]
-    ? "feedback_turn_end"
-    : "user_approval"
 
 const PLACEHOLDER_BLOCK_REASONS = new Set(["no reason", "none", "n/a", "na", "tbd", "todo", "unknown", "blocked", "-"])
 const isPlaceholderBlockReason = (reason: string) => {
@@ -1166,6 +1161,19 @@ export class TodoRepository {
    * by project, host key and the roots this repository was given before any content is read, and it grants
    * nothing: a known observation id or a matching hash conveys no permission (Rule 7).
    */
+  projectEvidenceStore(): ProjectEvidenceStore | undefined {
+    return this.evidenceStore
+  }
+
+  databasePath(): string {
+    return this.sqlite.filePath
+  }
+
+  /** The one SQLite connection owned by this repository; consumers must not open it a second time. */
+  sqliteFile(): SqliteFile {
+    return this.sqlite
+  }
+
   evidenceAccess(request: ProjectEvidenceRequest): Promise<EvidenceAccess> {
     return this.sqlite.read((database) => {
       const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
@@ -1803,6 +1811,17 @@ export class TodoRepository {
     })
   }
 
+  /** Successful editor mutations across every conversation in this project. This is read-only evidence for host reconciliation. */
+  listProjectSuccessfulEditOperations(request: TodoListRequest): Promise<EditOperationRecord[]> {
+    return this.sqlite.read((database) => {
+      const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
+      if (!project) return []
+      return rows<EditOperationRow>(database,
+        "SELECT e.id AS id, e.item_id AS itemId, e.owner_id AS ownerId, e.target AS target, e.mode AS mode, e.pre_digest AS preDigest, e.post_digest AS postDigest, e.status AS status, e.detail AS detail, e.created_at AS createdAt, e.updated_at AS updatedAt FROM todo_edit_operations e JOIN todo_lists l ON l.id = e.list_id WHERE l.project_id = ? AND e.status IN ('succeeded','reconciled_applied') ORDER BY e.created_at, e.id",
+        [project.id]).map(toEditOperationRecord)
+    })
+  }
+
   /**
    * Reports unresolved edit evidence on the target in any conversation of this project. This lookup is audit-only;
    * it does not authorize or prohibit a future edit.
@@ -2116,31 +2135,6 @@ export class TodoRepository {
       const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
       if (!project) return []
       return symbolAliasesFor(database, project.id)
-    })
-  }
-
-  /**
-   * Records the user's reaction to one assessment. This is observational: it touches neither the TODO row nor the
-   * list revision, so it cannot change status, verification, scheduling, or recovery.
-   */
-  setAssessmentReaction(request: TodoWriteRequest, assessmentId: string, reaction: TodoAssessmentReaction | null, requestId: string): Promise<TodoListSnapshot> {
-    assertWriter(request)
-    validateRequestId(requestId)
-    return this.sqlite.write((database) => {
-      const list = findList(database, request)
-      if (!list) throw new Error("TODO list was not found in the active conversation")
-      const assessment = rows<{ item_id: string; status: string }>(database, "SELECT item_id, status FROM todo_assessments WHERE id = ? AND list_id = ?", [assessmentId, list.id])[0]
-      if (!assessment) throw new Error("Assessment was not found in the active conversation")
-      if (assessment.status !== "assessed") throw new Error("Only assessed evaluations can receive a reaction")
-      if (reaction !== null && !assessmentReactions.has(reaction)) throw new Error("Assessment reaction is not supported")
-      const replayed = rows<{ id: string }>(database, "SELECT id FROM todo_assessment_reactions WHERE list_id = ? AND request_id = ?", [list.id, requestId]).length > 0
-      const latest = rows<{ reaction: TodoAssessmentReaction | null }>(database, "SELECT reaction FROM todo_assessment_reactions WHERE assessment_id = ? ORDER BY seq DESC LIMIT 1", [assessmentId])[0]
-      if (!replayed && (latest?.reaction ?? null) !== reaction) {
-        execute(database, "INSERT INTO todo_assessment_reactions(id, list_id, assessment_id, reaction, actor, request_id, created_at) VALUES (?, ?, ?, ?, 'user', ?, ?)",
-          [randomUUID(), list.id, assessmentId, reaction, requestId, now()])
-        logger.info(`feedback.user_reaction task=${assessment.item_id} assessment=${assessmentId} reaction=${reaction ?? "cleared"} actor=user`)
-      }
-      return snapshotFor(database, list, request.includeCompleted, this.pendingObservations)
     })
   }
 
@@ -2498,21 +2492,15 @@ export class TodoRepository {
       }
       if (!validPriorities.has(priority)) throw new Error("Invalid TODO priority")
 
-      let status = patch.status ?? row.status
+      const status = patch.status ?? row.status
       let blockedReason = patch.blockedReason === undefined ? row.blocked_reason : patch.blockedReason
       if (!validStatuses.has(status)) throw new Error("Invalid TODO status")
-      if (status === "completed") {
-        if (input.actor !== "user") {
-          status = "in_review"
-        }
-        else if (row.status === "completed") throw new Error("Reopen a completed TODO before updating it")
-        else throw new Error("Use explicit user completion to approve a TODO")
-      }
+      if (status === "completed" && row.status === "completed") throw new Error("TODO is already completed")
       if (status === "blocked" && (!blockedReason?.trim() || isPlaceholderBlockReason(blockedReason))) {
         throw new Error("A blocked TODO requires a specific reason describing the external condition that prevents progress")
       }
       if (status !== "blocked") blockedReason = null
-      const verification = row.status === "completed" ? "not_checked" : row.verification
+      const verification = status === "completed" ? "not_checked" : row.status === "completed" ? "not_checked" : row.verification
       const allowed = statusTransitions[row.status]
       if (status !== row.status && !allowed.has(status)) throw new Error(`Invalid TODO transition: ${row.status} -> ${status}`)
 
@@ -2547,12 +2535,7 @@ export class TodoRepository {
     })
   }
 
-  /**
-   * Records a model completion claim exactly once. The first valid claim moves
-   * the TODO to in_review and queues its Feedback review. Repeats while that
-   * review is pending are acknowledged without changing the version. Only
-   * Feedback or a trusted user action can complete the TODO.
-   */
+  /** Records the model's autonomous completion assessment immediately. */
   claimCompletion(request: TodoWriteRequest, input: { itemId: string; expectedVersion: number; requestId: string }): Promise<TodoCompletionClaim> {
     assertWriter(request)
     validateRequestId(input.requestId)
@@ -2563,51 +2546,17 @@ export class TodoRepository {
       const row = rows<ItemRow>(database, "SELECT * FROM todo_items WHERE id = ? AND list_id = ?", [input.itemId, list.id])[0]
       if (!row) throw new Error("TODO item was not found in the active conversation")
       if (row.status === "completed" || row.status === "cancelled") throw new Error(`Cannot claim completion for a ${row.status} TODO`)
-
-      const review = reviewPathFor(database, list.id, row.id)
-      const lastClaim = latestItemEvent(database, list.id, row.id, "completion_claimed")
-      const lastEvaluation = latestItemEvent(database, list.id, row.id, "evaluation_recorded")
-      const reviewPending = row.status === "in_review" && lastClaim !== undefined
-        && (lastEvaluation === undefined || lastEvaluation.list_revision < lastClaim.list_revision)
-
-      if (reviewPending) {
-        const claimed = JSON.parse(lastClaim.payload_json) as { expectedVersion: number }
-        if (input.expectedVersion < claimed.expectedVersion || input.expectedVersion > row.version) {
-          throw new TodoConflictError(`Completion claim is already pending review at version ${row.version}; resubmitting from version ${input.expectedVersion} is not a valid retry`)
-        }
-        const claim: TodoCompletionClaim = { disposition: "already_submitted", item: itemOf(row), review }
-        recordRequest(database, list.id, input.requestId, "claim", claim)
-        logTodoEvent("todo.claim.already_submitted", { operation_id: list.id, item_id: row.id, version: row.version, request_id: input.requestId }, "debug")
-        return claim
-      }
-
-      if (lastEvaluation) {
-        const evaluated = JSON.parse(lastEvaluation.payload_json) as { decision: TodoEvaluationDecision; evaluation: TodoEvaluation }
-        const newEvidence = rows<{ found: number }>(database,
-          "SELECT 1 AS found FROM todo_events WHERE list_id = ? AND item_id = ? AND event_type IN ('tool_observed','evidence_added') AND list_revision > ? LIMIT 1",
-          [list.id, row.id, lastEvaluation.list_revision]).length > 0
-        if (evaluated.decision !== "accept" && !newEvidence) {
-          const corrections = evaluated.evaluation.correctiveInstructions.length ? evaluated.evaluation.correctiveInstructions : [evaluated.evaluation.explanation]
-          throw new TodoConflictError(`Feedback ${evaluated.decision === "needs_evidence" ? "needs more evidence" : "rejected the previous completion claim"} and no new observation was recorded. Do not resubmit the same claim; ${corrections.join("; ")}`)
-        }
-      }
-
       if (row.version !== input.expectedVersion) throw new TodoConflictError(`TODO changed since version ${input.expectedVersion}; current version is ${row.version}`)
-      const alreadyInReview = row.status === "in_review"
-      if (!alreadyInReview && !statusTransitions[row.status].has("in_review")) throw new Error(`Invalid TODO transition: ${row.status} -> in_review`)
-
-      if (!alreadyInReview) {
-        const claim = execute(database,
-          "UPDATE todo_items SET status = 'in_review', verification = 'not_checked', blocked_reason = NULL, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
-          [now(), row.id, row.version]
-        )
-        if (claim.changes !== 1) throw new TodoConflictError("TODO changed while recording its completion claim")
-      }
-      const resultVersion = alreadyInReview ? row.version : row.version + 1
-      bumpList(database, list.id, row.id, "completion_claimed", "model", input.requestId, { expectedVersion: input.expectedVersion, resultVersion, previousStatus: row.status, review })
-      const claim: TodoCompletionClaim = { disposition: "accepted", item: itemOf(rows<ItemRow>(database, "SELECT * FROM todo_items WHERE id = ?", [row.id])[0]), review }
+      if (!statusTransitions[row.status].has("completed")) throw new Error(`Invalid TODO transition: ${row.status} -> completed`)
+      const updated = execute(database,
+        "UPDATE todo_items SET status = 'completed', verification = 'not_checked', blocked_reason = NULL, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
+        [now(), row.id, row.version]
+      )
+      if (updated.changes !== 1) throw new TodoConflictError("TODO changed while completing it")
+      bumpList(database, list.id, row.id, "item_completed_by_model", "model", input.requestId, { previousStatus: row.status })
+      const claim: TodoCompletionClaim = { disposition: "accepted", item: itemOf(rows<ItemRow>(database, "SELECT * FROM todo_items WHERE id = ?", [row.id])[0]) }
       recordRequest(database, list.id, input.requestId, "claim", claim)
-      logTodoEvent("todo.claim.accepted", { operation_id: list.id, item_id: row.id, previous_status: row.status, version: claim.item.version, review, request_id: input.requestId })
+      logTodoEvent("todo.completed", { operation_id: list.id, item_id: row.id, previous_status: row.status, version: claim.item.version, actor: "model", request_id: input.requestId })
       return claim
     })
   }

@@ -5,7 +5,6 @@ import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
-import { TWINNY_COMMAND_NAME } from "../../common/constants"
 import { logger } from "../../common/logger"
 import { editorEdits } from "../../extension/chat/tool-sinks"
 import { applyDocumentLineEdits } from "../../extension/edit/line-edit"
@@ -26,8 +25,9 @@ suite("Persistent workspace intelligence index", () => {
   let root: string
   let secondRoot: string
   let storage: string
-  let originalFolders: Array<{ uri: vscode.Uri; name: string }>
+  let originalFolders: Array<{ uri: vscode.Uri; name: string }> = []
   let index: WorkspaceIntelligenceIndex
+  let originalProjectHome: string | undefined
   const requestSynchronization = (
     target: WorkspaceIntelligenceIndex,
     clear = false,
@@ -58,6 +58,10 @@ suite("Persistent workspace intelligence index", () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-main-"))
     secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-secondary-"))
     storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-storage-"))
+    const projectConfig = vscode.workspace.getConfiguration("twinny")
+    const inspectedProjectHome = projectConfig.inspect<string>("projectHome")
+    originalProjectHome = inspectedProjectHome?.globalValue
+    await projectConfig.update("projectHome", storage, vscode.ConfigurationTarget.Global)
     fs.mkdirSync(path.join(root, "src", "extension", "tools"), { recursive: true })
     fs.mkdirSync(path.join(root, "src"), { recursive: true })
     fs.mkdirSync(path.join(secondRoot, "src"), { recursive: true })
@@ -91,6 +95,7 @@ suite("Persistent workspace intelligence index", () => {
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
     }
     for (const folder of [root, secondRoot, storage]) fs.rmSync(folder, { recursive: true, force: true })
+    await vscode.workspace.getConfiguration("twinny").update("projectHome", originalProjectHome, vscode.ConfigurationTarget.Global)
   })
 
   // Disabled: VS Code test-host readiness and rename-hit timing are intermittent in this harness; repeated runs can miss a readiness or renamed-path result.
@@ -254,11 +259,12 @@ suite("Persistent workspace intelligence index", () => {
       get: <T>(_key: string, defaultValue?: T) => defaultValue,
       update: async () => {}
     }
-    const statusBar = new TwinnyStatusBar(item, { globalState }, new GenerationTracker(), index)
+    const generations = new GenerationTracker()
+    const statusBar = new TwinnyStatusBar(item, { globalState }, generations, index)
     const tooltip = () => typeof item.tooltip === "string" ? item.tooltip : item.tooltip?.value ?? ""
     try {
       statusBar.refresh()
-      assert.equal(item.command, TWINNY_COMMAND_NAME.statusBarMenu)
+      assert.equal(item.command, undefined, "the status indicator is informational and has no click action")
       assert.match(tooltip(), /Workspace index: ready/)
       assert.match(tooltip(), /Auto-suggest is (on|off)/)
       assert.ok(tooltip().includes(`${index.snapshot.filesIndexed} files indexed`))
@@ -266,6 +272,10 @@ suite("Persistent workspace intelligence index", () => {
       const displayedSync = index.snapshot.lastSynchronized
       assert.ok(displayedSync)
       assert.ok(!tooltip().includes(displayedSync))
+      const run = generations.start("chat")
+      assert.match(item.text, /loading/, "busy status keeps its existing display")
+      assert.equal(item.command, undefined, "busy status does not expose stop or pause through the indicator")
+      run.finish()
 
       let stateChanges = 0
       const stateSubscription = index.onDidChange(() => stateChanges++)
@@ -674,7 +684,8 @@ suite("Persistent workspace intelligence index", () => {
     const tools = indexTools(index)
     const created = await tools.run({ name: "create_file", args: { path: "src/stage-nine-create.ts", content } })
     assert.ok(!created.failed, created.output)
-    assert.ok(created.output.includes(`\ncontent_hash: ${await fingerprintContent(content)}; total_lines: 1`), "the tool answers with the hash of the file it saved: " + created.output)
+    assert.match(created.output, new RegExp(`^content_hash: ${await fingerprintContent(content)}$`, "m"), "the tool answers with the hash of the file it saved: " + created.output)
+    assert.match(created.output, /^total_lines: 1$/m, "the tool reports the saved file line count: " + created.output)
     assert.ok((await index.search({ query: "stage-nine-create.ts", mode: "path" }, root)).total > 0, "the path search finds the new file at once")
     const found = JSON.parse((await tools.run({ name: "search_workspace", args: { query: "stageNineCreatedMarker", mode: "literal" } })).output) as { results: Array<{ path: string; source: string }> }
     assert.ok(found.results.some((hit) => hit.path.endsWith("stage-nine-create.ts") && hit.source === "index"), "the content search finds it at once, from the index: " + JSON.stringify(found))
@@ -809,12 +820,8 @@ suite("Persistent workspace intelligence index", () => {
     const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
     const locations = folders.map((folder) => ({ scheme: folder.uri.scheme, fsPath: folder.uri.fsPath }))
     const home = currentProjectTodoStorage().home
-    assert.equal(projectTodoStorageOf({ folders: locations }).home, home, "this suite's home is the path-sorted first local root, the repository root")
-    assert.equal(toPosixPath(path.resolve(__dirname, "../../..")), home, "and it is one of the roots this suite opens")
+    assert.equal(projectTodoStorageOf({ folders: locations, projectHome: home }).home, home, "this suite's isolated project home is stable")
     assert.notEqual(home, toPosixPath(secondRoot), "so the second root is another root")
-    const insideHome = await index.search({ query: "src/extension/**/*.ts", mode: "path" }, path.resolve(__dirname, "../../.."))
-    assert.ok(insideHome.total > 0, JSON.stringify(insideHome))
-    assert.ok(insideHome.results.every((hit) => !hit.path.startsWith("/")), "a hit inside the home is home-relative: " + JSON.stringify(insideHome.results.slice(0, 3)))
     const before = (await index.search({ query: "other.ts", mode: "path" }, secondRoot)).results[0]
     assert.ok(before && before.path.startsWith("/"), JSON.stringify(before))
     const config = vscode.workspace.getConfiguration("twinny")
@@ -825,7 +832,7 @@ suite("Persistent workspace intelligence index", () => {
       const file = path.join(secondRoot, "src", "other.ts")
       assert.deepEqual(await index.refresh([{ path: file, kind: "write" }]), { status: "synced" }, "its row is rewritten under the reversed order")
       assert.equal(currentProjectTodoStorage().home, home, "the same folder set answers with the same project home")
-      assert.equal(projectTodoStorageOf({ folders: [...locations].reverse() }).databasePath, projectTodoStorageOf({ folders: locations }).databasePath, "and the same project database")
+      assert.equal(projectTodoStorageOf({ folders: [...locations].reverse(), projectHome: home }).databasePath, projectTodoStorageOf({ folders: locations, projectHome: home }).databasePath, "and the same project database")
       assert.equal((await index.search({ query: "other.ts", mode: "path" }, secondRoot)).results[0]?.path, before?.path, "and the hit shows the same canonical path")
     } finally {
       await config.update("indexing.auto", previousAuto, vscode.ConfigurationTarget.Global)

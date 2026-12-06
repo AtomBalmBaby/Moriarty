@@ -231,6 +231,7 @@ export const normalizeReasoningEffort = (
       ? effort as TwinnyProvider["reasoningEffort"]
       : undefined
   }
+  if (providerName === API_PROVIDERS.Qvac) return undefined
   if (providerName === API_PROVIDERS.OpenAICompatible) {
     if (effort === "high") return "xhigh"
     return ["low", "medium", "xhigh"].includes(effort)

@@ -1,0 +1,192 @@
+import type { ToolStepView } from "./types"
+
+export interface ToolActivityDescription {
+  preparation: string
+  execution: string
+}
+
+const parseArgs = (args?: Record<string, string>): Record<string, unknown> => {
+  if (!args) return {}
+  const raw = args.arguments ?? args.raw
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+    } catch {
+      return args
+    }
+  }
+  return args
+}
+
+const text = (args: Record<string, unknown>, names: readonly string[]): string | undefined => {
+  for (const name of names) {
+    const value = args[name]
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+const filename = (args: Record<string, unknown>): string | undefined =>
+  text(args, ["path", "filename", "file", "from", "to"])
+
+const command = (args: Record<string, unknown>): string | undefined =>
+  text(args, ["command", "commands"])
+
+const target = (args: Record<string, unknown>): string | undefined =>
+  text(args, ["pattern", "query", "target", "symbol", "repository", "session_id", "execution_id"])
+
+const catalogue: Record<string, (args: Record<string, unknown>) => ToolActivityDescription> = {
+  read_file: (args) => ({
+    preparation: filename(args) ? `Preparing file read: ${filename(args)}` : "Preparing file read",
+    execution: filename(args) ? `Reading ${filename(args)}` : "Reading file"
+  }),
+  edit_lines: (args) => ({
+    preparation: filename(args) ? `Preparing edit to ${filename(args)}` : "Preparing edit",
+    execution: filename(args) ? `Editing ${filename(args)}` : "Editing file"
+  }),
+  replace_text: (args) => ({
+    preparation: filename(args) ? `Preparing replacement in ${filename(args)}` : "Preparing replacement",
+    execution: filename(args) ? `Updating ${filename(args)}` : "Updating file"
+  }),
+  edit_file: (args) => ({
+    preparation: filename(args) ? `Preparing edit to ${filename(args)}` : "Preparing edit",
+    execution: filename(args) ? `Editing ${filename(args)}` : "Editing file"
+  }),
+  create_file: (args) => ({
+    preparation: filename(args) ? `Preparing new file: ${filename(args)}` : "Preparing new file",
+    execution: filename(args) ? `Creating ${filename(args)}` : "Creating file"
+  }),
+  run_command: (args) => ({
+    preparation: command(args) ? `Preparing command: ${command(args)}` : "Preparing command",
+    execution: command(args) ? `Running ${command(args)}` : "Running command"
+  }),
+  run_command_wait: () => ({
+    preparation: "Preparing command wait",
+    execution: "Waiting for command"
+  }),
+  run_command_read_output: () => ({
+    preparation: "Preparing output retrieval",
+    execution: "Reading command output"
+  }),
+  run_command_status: () => ({
+    preparation: "Preparing command status",
+    execution: "Checking command status"
+  }),
+  run_command_cancel: () => ({
+    preparation: "Preparing command cancellation",
+    execution: "Cancelling command"
+  }),
+  run_command_batch: (args) => ({
+    preparation: "Preparing command batch",
+    execution: command(args) ? `Running command batch: ${command(args)}` : "Running command batch"
+  }),
+  run_command_session: (args) => ({
+    preparation: "Preparing shell session",
+    execution: target(args) ? `Managing shell session ${target(args)}` : "Managing shell session"
+  }),
+  grep: (args) => ({
+    preparation: target(args) ? `Preparing search: ${target(args)}` : "Preparing search",
+    execution: target(args) ? `Searching workspace: ${target(args)}` : "Searching workspace"
+  }),
+  find_files: (args) => ({
+    preparation: target(args) ? `Preparing file search: ${target(args)}` : "Preparing file search",
+    execution: target(args) ? `Finding files: ${target(args)}` : "Finding files"
+  }),
+  search_code: (args) => ({
+    preparation: target(args) ? `Preparing code search: ${target(args)}` : "Preparing code search",
+    execution: target(args) ? `Searching code: ${target(args)}` : "Searching code"
+  }),
+  query_evidence: (args) => ({
+    preparation: target(args) ? `Preparing evidence query: ${target(args)}` : "Preparing evidence query",
+    execution: target(args) ? `Retrieving evidence: ${target(args)}` : "Retrieving evidence"
+  }),
+  resolve_current_evidence: (args) => ({
+    preparation: target(args) ? `Preparing source resolution: ${target(args)}` : "Preparing source resolution",
+    execution: target(args) ? `Resolving source: ${target(args)}` : "Resolving current source"
+  }),
+  twinny_todo_update: () => ({
+    preparation: "Preparing task update",
+    execution: "Updating tasks"
+  }),
+  twinny_todo_create: () => ({
+    preparation: "Preparing task",
+    execution: "Creating task"
+  }),
+  twinny_todo_list: () => ({
+    preparation: "Preparing task list",
+    execution: "Listing tasks"
+  }),
+  twinny_todo_get: () => ({
+    preparation: "Preparing task lookup",
+    execution: "Retrieving task"
+  }),
+  twinny_evidence_lookup: (args) => ({
+    preparation: target(args) ? `Preparing evidence lookup: ${target(args)}` : "Preparing evidence lookup",
+    execution: target(args) ? `Looking up evidence: ${target(args)}` : "Looking up evidence"
+  }),
+  twinny_todo_evidence: () => ({
+    preparation: "Preparing task evidence",
+    execution: "Recording task evidence"
+  }),
+  list_dir: (args) => ({
+    preparation: filename(args) ? `Preparing directory listing: ${filename(args)}` : "Preparing directory listing",
+    execution: filename(args) ? `Listing ${filename(args)}` : "Listing workspace"
+  }),
+  find_symbol: (args) => ({
+    preparation: target(args) ? `Preparing symbol lookup: ${target(args)}` : "Preparing symbol lookup",
+    execution: target(args) ? `Finding symbol ${target(args)}` : "Finding symbol"
+  }),
+  find_references: (args) => ({
+    preparation: target(args) ? `Preparing reference search: ${target(args)}` : "Preparing reference search",
+    execution: target(args) ? `Finding references to ${target(args)}` : "Finding references"
+  }),
+  go_to_definition: (args) => ({
+    preparation: target(args) ? `Preparing definition lookup: ${target(args)}` : "Preparing definition lookup",
+    execution: target(args) ? `Opening definition for ${target(args)}` : "Opening definition"
+  }),
+  diagnostics: (args) => ({
+    preparation: filename(args) ? `Preparing diagnostics: ${filename(args)}` : "Preparing diagnostics",
+    execution: filename(args) ? `Checking diagnostics in ${filename(args)}` : "Checking diagnostics"
+  }),
+  delete_file: (args) => ({
+    preparation: filename(args) ? `Preparing file deletion: ${filename(args)}` : "Preparing file deletion",
+    execution: filename(args) ? `Deleting ${filename(args)}` : "Deleting file"
+  }),
+  move_file: (args) => ({
+    preparation: filename(args) ? `Preparing file move: ${filename(args)}` : "Preparing file move",
+    execution: filename(args) ? `Moving ${filename(args)}` : "Moving file"
+  }),
+  search_workspace: (args) => ({
+    preparation: target(args) ? `Preparing workspace search: ${target(args)}` : "Preparing workspace search",
+    execution: target(args) ? `Searching workspace: ${target(args)}` : "Searching workspace"
+  }),
+  git: (args) => ({
+    preparation: target(args) ? `Preparing Git operation: ${target(args)}` : "Preparing Git operation",
+    execution: target(args) ? `Running Git operation: ${target(args)}` : "Running Git operation"
+  })
+}
+
+export const toolActivityDescription = (
+  name: string,
+  args?: Record<string, string>,
+  phase: "preparation" | "execution" = "execution"
+): string => {
+  const parsed = parseArgs(args)
+  const described = catalogue[name]?.(parsed)
+  if (described) return described[phase]
+  if (name.includes("__")) {
+    return phase === "preparation"
+      ? `Preparing ${name.replace(/__/g, " ")}`
+      : `Running ${name.replace(/__/g, " ")}`
+  }
+  return phase === "preparation"
+    ? `Preparing ${name}`
+    : `Running ${name}`
+}
+
+export const toolActivityFromStep = (
+  step: ToolStepView,
+  phase: "preparation" | "execution" = "execution"
+): string =>
+  toolActivityDescription(step.name, step.args, phase)

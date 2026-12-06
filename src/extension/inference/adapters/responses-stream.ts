@@ -9,7 +9,8 @@ export interface ResponsesEvent {
   type: string
   code?: string | null
   delta?: string
-  item?: { type: string; call_id?: string; name?: string; arguments?: string }
+  item_id?: string
+  item?: { type: string; id?: string; call_id?: string; name?: string; arguments?: string }
   response?: {
     status?: string
     incomplete_details?: { reason?: string } | null

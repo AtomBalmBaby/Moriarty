@@ -5,6 +5,8 @@
  */
 import type { TokenJS } from "fluency.js"
 import * as assert from "node:assert"
+import * as fs from "node:fs"
+import * as path from "node:path"
 import * as http from "node:http"
 import { AddressInfo } from "node:net"
 import { test } from "node:test"
@@ -55,6 +57,30 @@ const conversation = [
   { role: "user", content: "Hi" }
 ] as ChatCompletionMessage[]
 
+test("chat context settings are declared under their runtime keys with window scope", () => {
+  const packagePath = path.resolve(__dirname, "../../../package.json")
+  const manifest = JSON.parse(fs.readFileSync(packagePath, "utf8")) as {
+    contributes: { configuration: { properties: Record<string, unknown> } }
+  }
+  const properties = manifest.contributes.configuration.properties
+  const window = properties["twinny.chatContextWindow"] as {
+    default: unknown
+    scope: unknown
+    type: unknown
+  }
+  const fallback = properties["twinny.chatContextFallback"] as {
+    default: unknown
+    scope: unknown
+    type: unknown
+  }
+  assert.deepStrictEqual(window.default, "Auto")
+  assert.deepStrictEqual(window.type, ["string", "number"])
+  assert.strictEqual(window.scope, "window")
+  assert.strictEqual(fallback.default, 65536)
+  assert.strictEqual(fallback.type, "number")
+  assert.strictEqual(fallback.scope, "window")
+})
+
 test("OpenAI-style servers are asked to count a streamed request; others are not sent the option", () => {
   for (const kind of ["ollama", "lmstudio", "llamacpp", "litellm", "openai-compatible", "openai"]) {
     assert.deepStrictEqual(
@@ -68,7 +94,7 @@ test("OpenAI-style servers are asked to count a streamed request; others are not
   }
 })
 
-test("llama.cpp receives a reduced JSON Schema", () => {
+test("llama.cpp receives the supported JSON Schema constraints instead of losing them", () => {
   const schema = {
     type: "object",
     properties: {
@@ -86,18 +112,7 @@ test("llama.cpp receives a reduced JSON Schema", () => {
   const llamaRequest = buildStreamingRequest(provider("llamacpp"), conversation, { tools: [toolWithSchema] }) as unknown as {
     tools: Array<{ function: { parameters: Record<string, unknown> } }>
   }
-  assert.deepStrictEqual(llamaRequest.tools[0].function.parameters, {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "Task title" },
-      status: { type: "string", description: "Allowed values: pending, in_progress." },
-      expected_version: { type: "integer" },
-      due: {},
-      result: { type: "string", description: "Allowed values: observed, passed, failed." },
-      labels: { type: "array", items: { type: "string" } }
-    },
-    required: ["title", "expected_version"]
-  })
+  assert.deepStrictEqual(llamaRequest.tools[0].function.parameters, schema)
   const otherRequest = buildStreamingRequest(provider("openai-compatible"), conversation, { tools: [toolWithSchema] }) as unknown as {
     tools: Array<{ function: { parameters: Record<string, unknown> } }>
   }

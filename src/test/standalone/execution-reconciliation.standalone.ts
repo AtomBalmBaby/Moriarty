@@ -1,6 +1,7 @@
 import assert from "assert"
 import test from "node:test"
 
+import { ToolStepView } from "../../common/types"
 import {
   allIntentTasksComplete,
   classifyUnresolvedPlan,
@@ -12,6 +13,26 @@ import {
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { taskRequiresWorkspaceChanges } from "../../extension/todos/feedback"
 
+test("completed mutation warnings stay done and retain warning presentation severity", () => {
+  let latest: ToolStepView[] = []
+  const steps = new ToolSteps((list) => { latest = list })
+  steps.start({ id: "edit-1", name: "edit_lines", args: { path: "panel.tsx" } })
+  steps.finish({
+    id: "edit-1",
+    index: 0,
+    mode: "native",
+    name: "edit_lines",
+    summary: "edit_lines warning · save completed; requested edits are not fully verified",
+    output: "{\"ok\":true,\"save\":\"completed\",\"requested_edits\":\"partial\"}",
+    severity: "warning",
+    failed: undefined,
+    promptChars: 100
+  })
+  assert.equal(latest[0].status, "done")
+  assert.equal(latest[0].severity, "warning")
+  assert.match(latest[0].summary, /^edit_lines warning/)
+})
+
 test("tool steps are emitted when each call starts, before it finishes, and a review updates in place", () => {
   const sent: string[] = []
   const steps = new ToolSteps((list) => sent.push(list.map((step) => `${step.id}:${step.status}`).join(",")))
@@ -20,9 +41,9 @@ test("tool steps are emitted when each call starts, before it finishes, and a re
   assert.equal(sent[0], "t1:running", "a running call is visible before its result exists")
   steps.finish({ id: "t1", index: 0, mode: "native", output: "ok", failed: false, summary: "1 line of output" } as never)
   assert.equal(sent[sent.length - 1], "t1:done")
-  steps.review("feedback.review.p1", "Feedback reviewing `Edit`", "running")
-  steps.review("feedback.review.p1", "Feedback rejected `Edit`: needs evidence", "failed")
-  assert.equal(sent[sent.length - 1], "t1:done,feedback.review.p1:failed")
+  steps.review("review.p1", "Reviewing `Edit`", "running")
+  steps.review("review.p1", "Rejected `Edit`: needs evidence", "failed")
+  assert.equal(sent[sent.length - 1], "t1:done,review.p1:failed")
   assert.equal(steps.steps.length, 2, "the review entry is replaced, not duplicated")
 })
 

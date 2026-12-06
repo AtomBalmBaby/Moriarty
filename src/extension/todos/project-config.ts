@@ -12,6 +12,7 @@
  * are stored in the project file; a reference is resolved at execution time, and a resolved secret value
  * goes only to the process that needs it, never into a reading, an evidence row, a log or a tool result.
  */
+import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 
@@ -86,16 +87,28 @@ export const createDocumentSource = (projectHome: string): DocumentSource => {
     effective: async () => {
       const file = projectConfigPath(projectHome)
       let stampNow = "absent"
+      let reading: DocumentReading
       try {
         const stat = await fs.stat(file)
         if (stat.isDirectory()) return { state: "invalid", path: file, reason: "is a folder, not a config file; nothing was changed" }
-        stampNow = `${stat.size}:${stat.mtimeMs}`
+        const text = await fs.readFile(file, "utf8")
+        stampNow = `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`
+        if (last && stamp === stampNow) return last
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(text) as unknown
+        } catch (error) {
+          return { state: "invalid", path: file, reason: `is not JSON (${messageOf(error)}); correct it or remove it` }
+        }
+        if (!isRecord(parsed))
+          return { state: "invalid", path: file, reason: `must hold a JSON object, not ${Array.isArray(parsed) ? "an array" : String(parsed)}` }
+        reading = { state: "effective", reading: { path: file, source: "config.json", document: parsed } }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT")
           return { state: "invalid", path: file, reason: `could not be checked: ${messageOf(error)}` }
+        reading = { state: "effective", reading: { path: file, source: "defaults", document: {} } }
       }
       if (last && stamp === stampNow) return last
-      const reading = await readProjectConfigDocument(projectHome)
       last = reading
       stamp = stampNow
       return reading

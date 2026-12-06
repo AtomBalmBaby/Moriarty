@@ -72,11 +72,59 @@ test("rollback refuses to overwrite a concurrent user edit", async () => {
   assert.equal(adapter.files.get("panel.tsx"), "agent edit\n")
 })
 
-test("unknown, oversized, and missing checkpoint capacity rejects the mutation", async () => {
+test("unknown checkpoints keep refusing an unreadable mutation snapshot", async () => {
   const adapter = new MemoryAdapter()
   const checkpoints = new SafeEditCheckpoints(adapter)
   adapter.read = async () => undefined
   await assert.rejects(checkpoints.capture(["unreadable"]), /Cannot safely checkpoint/)
+})
+
+test("checkpoint storage exhaustion reclaims oldest and permits the edit", async () => {
+  const adapter = new MemoryAdapter()
+  adapter.files.set("a.ts", "aaaaaaaa")
+  adapter.files.set("b.ts", "bbbbbbbb")
+  const checkpoints = new SafeEditCheckpoints(adapter, { maxBytes: 12, maxFiles: 32, maxFileBytes: 1024 })
+  assert.equal((await checkpoints.capture(["a.ts"])).captured, true)
+  assert.equal((await checkpoints.capture(["b.ts"])).captured, true)
+  adapter.files.set("c.ts", "cccccccc")
+  const c = await checkpoints.capture(["c.ts"])
+  assert.equal(c.captured, true)
+  assert.equal(checkpoints.checkpointAvailable("a.ts"), false)
+  assert.equal(checkpoints.checkpointAvailable("b.ts"), false)
+  assert.equal(checkpoints.checkpointAvailable("c.ts"), true)
+})
+
+test("oversized and disabled checkpoints are unavailable without refusing edits", async () => {
+  const adapter = new MemoryAdapter()
+  adapter.files.set("large.ts", "x".repeat(2048))
+  const limited = new SafeEditCheckpoints(adapter, { maxFileBytes: 1024 })
+  const oversized = await limited.capture(["large.ts"])
+  assert.equal(oversized.captured, false)
+  assert.equal(limited.checkpointAvailable("large.ts"), false)
+  assert.match(limited.unavailableReason("large.ts") ?? "", /exceeds/)
+
+  const disabled = new SafeEditCheckpoints(adapter, { enabled: false })
+  const result = await disabled.capture(["large.ts"])
+  assert.equal(result.captured, false)
+  assert.equal(disabled.checkpointAvailable("large.ts"), false)
+  assert.match(disabled.unavailableReason("large.ts") ?? "", /disabled/)
+})
+
+test("repeated commits reclaim old checkpoints and Keep/Keep All release releases captured paths", async () => {
+  const adapter = new MemoryAdapter()
+  adapter.files.set("a.ts", "a0")
+  adapter.files.set("b.ts", "b0")
+  const checkpoints = new SafeEditCheckpoints(adapter, { maxBytes: 20, maxFileBytes: 1024 })
+  await checkpoints.capture(["a.ts", "b.ts"])
+  adapter.files.set("a.ts", "a1")
+  await checkpoints.commit(["a.ts"])
+  adapter.files.set("b.ts", "b1")
+  await checkpoints.commit(["b.ts"])
+  await checkpoints.release(["a.ts"])
+  assert.equal(checkpoints.checkpointAvailable("a.ts"), false)
+  assert.equal(checkpoints.checkpointAvailable("b.ts"), true)
+  await checkpoints.release()
+  assert.equal(checkpoints.checkpointAvailable("b.ts"), false)
 })
 
 test("newly created files are removed by a safe rollback", async () => {

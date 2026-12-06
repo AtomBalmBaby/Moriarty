@@ -116,6 +116,50 @@ const withRepository = async (files: Record<string, string>, run: (repo: Repo) =
 }
 
 
+test("native git remote inspection executes instead of being denied or redirected to run_command", async () => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+    gitRunIn(root, ["remote", "add", "origin", "https://example.invalid/repo.git"])
+    const tools = toolsFor(root)
+    const listed = await tools.run({ name: "git", args: { args: "remote -v" } })
+    assert.ok(!listed.failed, listed.output)
+    assert.match(listed.output, /origin/)
+    assert.match(listed.output, /https:\/\/example\.invalid\/repo\.git/)
+    assert.doesNotMatch(listed.output, /not allowed|run_command/)
+
+    const url = await tools.run({ name: "git", args: { args: "remote get-url origin" } })
+    assert.ok(!url.failed, url.output)
+    assert.match(url.output, /https:\/\/example\.invalid\/repo\.git/)
+  })
+})
+
+test("native git broad read-only inspection covers refs config trees and remote variants", async () => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+    gitRunIn(root, ["remote", "add", "origin", "https://example.invalid/repo.git"])
+    gitRunIn(root, ["tag", "v1.0"])
+    gitRunIn(root, ["config", "user.name", "Moriarty Test"])
+    const tools = toolsFor(root)
+    const cases: Array<[string, RegExp]> = [
+      ["remote -v", /origin/],
+      ["remote get-url origin", /https:\/\/example\.invalid\/repo\.git/],
+      ["branch --list", /master/],
+      ["tag --list", /v1\.0/],
+      ["config --get user.name", /Moriarty Test/],
+      ["for-each-ref --format=%(refname)", /refs\/heads\/master/],
+      ["rev-list --max-count=1 HEAD", /^[a-f0-9]{40}/m],
+      ["ls-tree -r --name-only HEAD", /a\.ts/],
+      ["ls-files", /a\.ts/],
+      ["show-ref --heads", /refs\/heads\/master/],
+      ["merge-base HEAD HEAD", /^[a-f0-9]{40}/m],
+      ["symbolic-ref HEAD", /refs\/heads\/master/]
+    ]
+    for (const [args, pattern] of cases) {
+      const result = await tools.run({ name: "git", args: { args } })
+      assert.ok(!result.failed, `${args}: ${result.output}`)
+      assert.match(result.output, pattern, args)
+    }
+  })
+})
+
 test("git status reports repository state", async () => {
   const home = projectHome("git-dispatch-status-")
   await withRepository({ ".gitignore": "dist/\n", "src/a.ts": "one\n", "src/b.ts": "two\n", "dist/out.js": "x\n" }, async ({ root, write }) => {
@@ -159,6 +203,34 @@ test("git status reports repository state", async () => {
     assert.equal(after.head, before.head, "no commit was made")
     assert.equal(JSON.stringify(dirty).includes(SECRET), false, "and the reading carries no credential value")
     noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("native branch create and switch preserve worktree safeguards", async () => {
+  const home = projectHome("git-dispatch-branches-")
+  await withRepository({ "a.ts": "one\n" }, async ({ root, write }) => {
+    const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } })
+    const created = await tools.run({ name: "git", args: { operation: "create_branch", branch: "maintenance/test" } })
+    assert.ok(!created.failed, created.output)
+    const createReading = JSON.parse(created.output) as { kind: string; branch: string }
+    assert.equal(createReading.kind, "git_branch_created")
+    assert.equal(createReading.branch, "maintenance/test")
+    assert.equal(gitRunIn(root, ["branch", "--show-current"]).trim(), "master")
+
+    write("a.ts", "dirty work\n")
+    const blocked = await tools.run({ name: "git", args: { operation: "switch_branch", branch: "maintenance/test" } })
+    assert.ok(blocked.failed, blocked.output)
+    assert.match(blocked.output, /not clean|worktree/i)
+
+    fs.writeFileSync(path.join(root, "a.ts"), "one\n")
+    gitRunIn(root, ["checkout", "--", "a.ts"])
+    const switched = await tools.run({ name: "git", args: { operation: "switch_branch", branch: "maintenance/test" } })
+    assert.ok(!switched.failed, switched.output)
+    const switchReading = JSON.parse(switched.output) as { kind: string; branch: string }
+    assert.equal(switchReading.kind, "git_branch_switched")
+    assert.equal(switchReading.branch, "maintenance/test")
+    assert.equal(gitRunIn(root, ["branch", "--show-current"]).trim(), "maintenance/test")
   })
   fs.rmSync(home, { recursive: true, force: true })
 })
@@ -793,7 +865,12 @@ test("a plain commit stays local when the settings say so, and no send is attemp
     const tools = toolsFor(view, { configSource: source, baselines, ownership, conversationId: "conversation-plain-commit", hostKey: HOST, access: preflight, decision: decide, policy: { approve: async (request) => { asked.push(request.kind); return false } } }, { gitCallDecision: decide })
     const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })
     assert.ok(!prepared.failed, prepared.output)
-    const operationId = (JSON.parse(prepared.output) as { operationId: string }).operationId
+    const visible = JSON.parse(prepared.output) as { operationId: string; selectedFiles: string[]; basis?: string; entries?: unknown[] }
+    const operationId = visible.operationId
+    assert.deepEqual(visible.selectedFiles, ["a.ts"])
+    assert.equal(visible.basis, undefined, "private scratch and detailed basis stay out of the model-visible payload")
+    assert.ok(Array.isArray(visible.entries), "selected entries remain available for approval and result recovery")
+    assert.ok(typeof prepared.rawOutput === "string" && prepared.rawOutput.includes("basis"), "authoritative evidence remains available in rawOutput")
     const committed = JSON.parse((await tools.run({ name: "git", args: { operation: "commit", operationId } })).output) as { kind: string; state: string; publish?: unknown }
     assert.equal(committed.kind, "git_commit")
     assert.equal(committed.state, "succeeded", "the commit the settings allowed ran")

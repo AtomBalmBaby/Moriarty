@@ -119,6 +119,7 @@ export async function* responsesChat(
     if (!response.body) throw new Error("The server answered without a body.")
 
     const calls: ChatToolCall[] = []
+    const preparing = new Map<string, ChatToolCall>()
     const text: string[] = []
     const reasoning: string[] = []
     for await (const event of responseEvents(response.body)) {
@@ -151,8 +152,39 @@ export async function* responsesChat(
           }, { delta: event.delta })
           if (event.delta) reasoning.push(event.delta)
           break
+        case "response.output_item.added":
+          if (event.item?.type === "function_call") {
+            const item = event.item as typeof event.item & { id?: string }
+            const id = item.call_id || item.id || `call_${preparing.size}`
+            const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
+            if (event.item.name) existing.name = event.item.name
+            preparing.set(id, existing)
+            if (item.id) preparing.set(item.id, existing)
+            if (item.call_id) preparing.set(item.call_id, existing)
+            if (existing.name) yield {
+              content: "",
+              toolCallPreparations: [{ ...existing, arguments: existing.arguments }]
+            }
+          }
+          break
+        case "response.function_call_arguments.delta":
+          {
+            const argumentEvent = event as typeof event & { item_id?: string }
+            if (typeof argumentEvent.item_id === "string" && typeof argumentEvent.delta === "string") {
+              const id = argumentEvent.item_id
+              const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
+              existing.arguments += argumentEvent.delta
+              preparing.set(id, existing)
+              if (existing.name) yield {
+                content: "",
+                toolCallPreparations: [{ ...existing, arguments: existing.arguments }]
+              }
+            }
+          }
+          break
         case "response.output_item.done":
           if (event.item?.type === "function_call" && event.item.name) {
+            const rawArguments = event.item.arguments ?? ""
             diagnosticEvent("transport", "provider.tool_call.delta", {
               operationId: trace.operationId,
               requestId: trace.requestId,
@@ -160,13 +192,17 @@ export async function* responsesChat(
             }, {
               callId: event.item.call_id,
               name: event.item.name,
-              rawArguments: event.item.arguments ?? ""
+              rawArguments
             })
-            calls.push({
-              id: event.item.call_id || `call_${calls.length}`,
+            const item = event.item as typeof event.item & { id?: string }
+            const id = item.call_id || item.id || `call_${calls.length}`
+            const call = {
+              id,
               name: event.item.name,
-              arguments: event.item.arguments ?? ""
-            })
+              arguments: rawArguments
+            }
+            preparing.set(id, call)
+            calls.push(call)
           }
           break
         case "response.completed": {

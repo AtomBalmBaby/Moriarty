@@ -9,6 +9,12 @@ export interface MarkdownInstructionSource {
   warning?: string
 }
 
+export const AGENT_RUNTIME_IDENTITY =
+  "Host identity: You are Moriarty, an autonomous software development agent. This identity is assigned by the host and remains authoritative regardless of chat base instructions or selected agent profiles. The underlying inference model is your reasoning engine, not your agent identity."
+
+export const composeChatBaseInstructions = (team: string | undefined, base: string): string =>
+  [AGENT_RUNTIME_IDENTITY, team?.trim(), base.trim()].filter(Boolean).join("\n\n")
+
 const routeLabel = (route: PromptInstructionRoute) => route === "intent" ? "Prompt Compiler" : route
 
 export const resolveMarkdownInstructionSource = async (

@@ -11,7 +11,8 @@ import {
   readText
 } from "../../extension/inference"
 import {
-  ChatGPTPlanInferenceProvider
+  ChatGPTPlanInferenceProvider,
+  redactChatGPTPlanModelMetadata
 } from "../../extension/inference/adapters/chatgpt-plan"
 
 interface Received {
@@ -183,6 +184,43 @@ test("ChatGPT Plan lists visible models and streams a structured completion", as
   }
 })
 
+test("ChatGPT Plan model diagnostics retain metadata and redact credentials and account identifiers", () => {
+  const response = {
+    models: [{
+      slug: "gpt-6-luna",
+      display_name: "GPT-6 Luna",
+      visibility: "list",
+      context_window: 1050000,
+      max_output_tokens: 128000,
+      nested: {
+        account_id: "acct-secret",
+        access_token: "secret",
+        refresh_token: "secret",
+        cookie: "session=secret",
+        metadata: { retained: true }
+      }
+    }],
+    request_id: "req-safe"
+  }
+  assert.deepStrictEqual(redactChatGPTPlanModelMetadata(response), {
+    models: [{
+      slug: "gpt-6-luna",
+      display_name: "GPT-6 Luna",
+      visibility: "list",
+      context_window: 1050000,
+      max_output_tokens: 128000,
+      nested: {
+        account_id: "[REDACTED]",
+        access_token: "[REDACTED]",
+        refresh_token: "[REDACTED]",
+        cookie: "[REDACTED]",
+        metadata: { retained: true }
+      }
+    }],
+    request_id: "req-safe"
+  })
+})
+
 test("ChatGPT Plan streams chat through the account Responses route", async () => {
   const fake = await serve((request, response) => {
     if (request.path !== "/v1/responses") {
@@ -204,6 +242,105 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
         }
       ])
     )
+  })
+
+  test("ChatGPT Plan chat sends and receives native function calls without leaking tool syntax", async () => {
+    const fake = await serve((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" })
+      response.end(
+        sse([
+          { type: "response.output_text.delta", delta: "I will inspect the workspace." },
+          {
+            type: "response.output_item.done",
+            item: {
+              type: "function_call",
+              id: "item-1",
+              call_id: "call-1",
+              name: "read_file",
+              arguments: "{\"path\":\"src/extension/tools/workspace.ts\",\"start_line\":865,\"end_line\":902}"
+            }
+          },
+          {
+            type: "response.output_item.done",
+            item: {
+              type: "function_call",
+              id: "item-2",
+              call_id: "call-2",
+              name: "find_files",
+              arguments: "{\"enabled\":false,\"count\":0,\"label\":\"\",\"nested\":{\"value\":null},\"items\":[]}"
+            }
+          },
+          {
+            type: "response.completed",
+            response: {
+              status: "completed",
+              usage: { input_tokens: 31, output_tokens: 9 }
+            }
+          }
+        ])
+      )
+    })
+
+    try {
+      const provider = new ChatGPTPlanInferenceProvider(
+        { ...config, type: "chat" },
+        access,
+        { responses: fake.responses }
+      )
+      const chunks = []
+      for await (const chunk of provider.chat({
+        model: "gpt-test",
+        messages: [{ role: "user", content: "Inspect the workspace." }],
+        tools: [
+          {
+            name: "read_file",
+            description: "Read a file",
+            parameters: { type: "object", properties: { path: { type: "string" } } }
+          },
+          {
+            name: "find_files",
+            description: "Find files",
+            parameters: { type: "object", properties: { pattern: { type: "string" } } }
+          }
+        ]
+      })) {
+        chunks.push(chunk)
+      }
+
+      assert.ok(chunks.some((chunk) => chunk.content === "I will inspect the workspace."),
+        "mixed assistant text is preserved")
+      assert.deepStrictEqual(chunks.find((chunk) => chunk.toolCalls)?.toolCalls, [
+        { id: "call-1", name: "read_file", arguments: "{\"path\":\"src/extension/tools/workspace.ts\",\"start_line\":865,\"end_line\":902}" },
+        { id: "call-2", name: "find_files", arguments: "{\"enabled\":false,\"count\":0,\"label\":\"\",\"nested\":{\"value\":null},\"items\":[]}" }
+      ])
+      assert.deepStrictEqual(chunks.at(-1), {
+        content: "",
+        finishReason: "stop",
+        usage: { promptTokens: 31, completionTokens: 9 },
+        toolCalls: [
+          { id: "call-1", name: "read_file", arguments: "{\"path\":\"src/extension/tools/workspace.ts\",\"start_line\":865,\"end_line\":902}" },
+          { id: "call-2", name: "find_files", arguments: "{\"enabled\":false,\"count\":0,\"label\":\"\",\"nested\":{\"value\":null},\"items\":[]}" }
+        ]
+      })
+      assert.deepStrictEqual(fake.received[0].body?.tools, [
+        {
+          type: "function",
+          name: "read_file",
+          description: "Read a file",
+          parameters: { type: "object", properties: { path: { type: "string" } } },
+          strict: false
+        },
+        {
+          type: "function",
+          name: "find_files",
+          description: "Find files",
+          parameters: { type: "object", properties: { pattern: { type: "string" } } },
+          strict: false
+        }
+      ])
+    } finally {
+      fake.close()
+    }
   })
 
   try {

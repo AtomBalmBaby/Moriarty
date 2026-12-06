@@ -45,6 +45,44 @@ export const reduceComposerOperation = (
 /** Only running work is busy: a paused task leaves the composer usable and the chevron still. */
 export const composerIsBusy = (phase: ComposerOperationPhase): boolean => phase === "running"
 
+export const loadingOperationLifecycle = (
+  activeOperationId: string | undefined,
+  startedAtMs: number | undefined,
+  announcedOperationId: string | undefined,
+  now: number
+): {
+  operationId: string | undefined
+  startedAtMs: number
+  isNewOperation: boolean
+} => {
+  if (announcedOperationId !== undefined) {
+    if (announcedOperationId === activeOperationId) {
+      return {
+        operationId: activeOperationId,
+        startedAtMs: startedAtMs ?? now,
+        isNewOperation: false
+      }
+    }
+    return {
+      operationId: announcedOperationId,
+      startedAtMs: now,
+      isNewOperation: true
+    }
+  }
+  if (activeOperationId !== undefined) {
+    return {
+      operationId: activeOperationId,
+      startedAtMs: startedAtMs ?? now,
+      isNewOperation: false
+    }
+  }
+  return {
+    operationId: undefined,
+    startedAtMs: now,
+    isNewOperation: true
+  }
+}
+
 type ReplyMessage = { role?: string; meta?: ReplyMeta }
 
 /**

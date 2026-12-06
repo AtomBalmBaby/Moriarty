@@ -16,6 +16,7 @@
  */
 import path from "path"
 
+import { sourceLineCount } from "../../common/source-lines"
 import { diagnosticEvent } from "../diagnostics"
 
 import type { AccessOutcome, AccessTarget } from "./access-preflight"
@@ -124,7 +125,7 @@ export interface ResolveRequest {
   signal?: AbortSignal
 }
 
-const refuse = (tool: string, code: ToolErrorDetail["code"], message: string, extra: { required_argument?: string; candidates?: string[]; recovery?: string; current_hash?: string } = {}): ResolvedTarget =>
+const refuse = (tool: string, code: ToolErrorDetail["code"], message: string, extra: { required_argument?: string; candidates?: string[]; recovery?: string; current_hash?: string; current_text?: string; total_lines?: number } = {}): ResolvedTarget =>
   ({ ok: false, detail: argumentFailure(code, `${tool}: ${message}`, extra) })
 
 /**
@@ -173,10 +174,10 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const started = Date.now()
   const hash = normalizeFingerprint(request.args.expected_hash)
   const named = typeof request.args.path === "string" ? request.args.path.trim() : ""
-  if (!named && !hash)
-    return refuse(request.tool, "missing_target", "name the file with path, or send a content fingerprint from read_file as expected_hash.", {
-      required_argument: "path",
-      recovery: "Send path, or an expected_hash that names one current file."
+  if (request.args.expected_hash === undefined || request.args.expected_hash === null)
+    return refuse(request.tool, "missing_target", "expected_hash is mandatory; supply the whole-file fingerprint from read_file.", {
+      required_argument: "expected_hash",
+      recovery: "Read the file with read_file to obtain content_hash, then send that value as expected_hash."
     })
   if (request.args.expected_hash !== undefined && request.args.expected_hash !== null && !hash)
     return refuse(request.tool, "invalid_hash", "expected_hash is not a content fingerprint this tool can check.", {
@@ -217,7 +218,9 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
         return refuse(request.tool, "stale_hash", `${options.view.relative(absolute)} is not the content this call was sent with; nothing was changed.`, {
           required_argument: "path",
           recovery: "Read the file again to get its current fingerprint, then edit that.",
-          current_hash: await fingerprintContent(text)
+          current_hash: await fingerprintContent(text),
+          current_text: text,
+          total_lines: sourceLineCount(text)
         })
     }
     return { ok: true, path: options.view.relative(absolute), absolute, via: "path", fingerprint: hash ?? "", cost: report(request, { source: "none", proven: true, candidates: 0, verified: 0, scanned: 0, ms: Date.now() - started }) }
@@ -227,6 +230,11 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const verified: string[] = []
   let scanned = 0
   for (const absolute of found.paths) {
+    if (request.kind === "write") {
+      const relative = options.view.relative(absolute)
+      if (relative === ".gitignore" || relative === ".git/info/exclude" ||
+          options.view.blocked(relative) || options.view.ignored(relative)) continue
+    }
     const text = await options.view.text(absolute)
     if (text === undefined) continue
     scanned += 1
@@ -284,7 +292,8 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   if (text === undefined || !(await sameFingerprint(text)))
     return refuse(request.tool, "stale_hash", `${relative} changed while this call was resolving it; nothing was changed.`, {
       required_argument: "path",
-      recovery: "Read it again to get its current fingerprint."
+      recovery: "Read it again to get its current fingerprint.",
+      ...(text !== undefined ? { current_text: text, total_lines: sourceLineCount(text), current_hash: await fingerprintContent(text) } : {})
     })
   return { ok: true, path: relative, absolute, via: "hash", fingerprint: hash!, ...(write ? { write } : {}), cost: { ...cost, verified: Math.max(cost.verified, 1) } }
 }

@@ -1,0 +1,8 @@
+#!/bin/bash
+
+TARGET="${1:-$HOME/source/moriarty-week49.vsix}"
+
+npm run build
+npx @vscode/vsce package \
+    --allow-missing-repository \
+    --out "$TARGET"

@@ -12,7 +12,8 @@ import styles from "./styles/reply-changes.module.css"
 /** Past this many files the list starts folded, the totals still shown. */
 const OPEN_UP_TO = 6
 
-const undoable = (file: FileChangeView) => !file.undone && !file.noUndo
+const unaccepted = (file: FileChangeView) => !file.accepted && !file.undone
+const undoable = (file: FileChangeView) => unaccepted(file) && !file.noUndo
 
 const Counts = ({ added, removed }: { added: number; removed: number }) => (
   <span className={styles.counts}>
@@ -43,14 +44,30 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
     { added: 0, removed: 0 }
   )
   const left = changes.files.filter(undoable)
+  const remaining = changes.files.filter(unaccepted)
   // Every file that could be put back has been.
   const allUndone = changes.files.some((file) => file.undone) && changes.files.every((file) => file.undone || file.noUndo)
+  const allAccepted = changes.files.length > 0 && changes.files.every((file) => file.accepted)
 
   const undo = async (paths?: string[]) => {
     if (busy) return
     setBusy(true)
     try {
       const answer = await bridge.request(EVENT_NAME.twinnyUndoChanges, { id: changes.id, ...(paths ? { paths } : {}) })
+      if (answer?.view) onUpdate?.(answer.view)
+      if (answer?.error) onError?.(answer.error)
+    } catch (error) {
+      onError?.(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const keep = async (paths?: string[]) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const answer = await bridge.request(EVENT_NAME.twinnyAcceptChanges, { id: changes.id, ...(paths ? { paths } : {}) })
       if (answer?.view) onUpdate?.(answer.view)
       if (answer?.error) onError?.(answer.error)
     } catch (error) {
@@ -67,19 +84,33 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
           <span className={styles.title}>{t("changes-files", { count: changes.files.length })}</span>
           <Counts {...totals} />
           {allUndone && <span className={styles.state}>{t("changes-undone")}</span>}
+          {allAccepted && <span className={styles.state}>{t("changes-accepted")}</span>}
           <span className={cx("codicon", open ? "codicon-chevron-down" : "codicon-chevron-right", styles.disclosureChevron)} aria-hidden="true" />
         </button>
-        {left.length > 1 && (
-          <button
-            type="button"
-            className={styles.action}
-            disabled={busy}
-            onClick={() => void undo()}
-            title={t("changes-undo-all-title")}
-          >
-            <span className="codicon codicon-discard" aria-hidden="true" />
-            {t("changes-undo-all")}
-          </button>
+        {remaining.length > 1 && (
+          <span className={styles.groupActions}>
+            <button
+              type="button"
+              className={styles.action}
+              disabled={busy}
+              onClick={() => void keep()}
+              title={t("changes-keep-all-title")}
+            >
+              {t("changes-keep-all")}
+            </button>
+            {left.length > 1 && (
+              <button
+                type="button"
+                className={styles.action}
+                disabled={busy}
+                onClick={() => void undo()}
+                title={t("changes-undo-all-title")}
+              >
+                <span className="codicon codicon-discard" aria-hidden="true" />
+                {t("changes-undo-all")}
+              </button>
+            )}
+          </span>
         )}
       </div>
       {open && (
@@ -96,22 +127,46 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
               </button>
               {file.status !== "modified" && <span className={styles.status}>{t(`changes-${file.status}`)}</span>}
               <Counts added={file.added} removed={file.removed} />
-              {file.undone ? (
+              {file.accepted ? (
+                <span className={styles.state}>{t("changes-accepted")}</span>
+              ) : file.undone ? (
                 <span className={styles.state}>{t("changes-undone")}</span>
               ) : file.noUndo ? (
-                <span className={styles.state} title={t("changes-no-undo-title")}>
-                  {t("changes-no-undo")}
+                <span className={styles.actions}>
+                  <span className={styles.state} title={t("changes-no-undo-title")}>
+                    {t("changes-no-undo")}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.action}
+                    disabled={busy}
+                    onClick={() => void keep([file.path])}
+                    title={t("changes-keep-title", { path: file.path })}
+                  >
+                    {t("changes-keep")}
+                  </button>
                 </span>
               ) : (
-                <button
-                  type="button"
-                  className={styles.action}
-                  disabled={busy}
-                  onClick={() => void undo([file.path])}
-                  title={t("changes-undo-title", { path: file.path })}
-                >
-                  {t("changes-undo")}
-                </button>
+                <span className={styles.actions}>
+                  <button
+                    type="button"
+                    className={styles.action}
+                    disabled={busy}
+                    onClick={() => void keep([file.path])}
+                    title={t("changes-keep-title", { path: file.path })}
+                  >
+                    {t("changes-keep")}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.action}
+                    disabled={busy}
+                    onClick={() => void undo([file.path])}
+                    title={t("changes-undo-title", { path: file.path })}
+                  >
+                    {t("changes-undo")}
+                  </button>
+                </span>
               )}
             </li>
           ))}

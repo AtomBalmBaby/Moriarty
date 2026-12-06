@@ -1,6 +1,6 @@
 /**
  * Copy and save of the whole chat: the export is built from the chat's
- * messages, so long and continued runs, tool calls, feedback, TODO activity,
+ * messages, so long and continued runs, tool calls, TODO activity,
  * failures and unavailable output all reach the Markdown in order, and
  * clipboard or file failures are reported rather than lost.
  */
@@ -179,7 +179,7 @@ test("a reply followed by a stall message is exported as stalled, not as Complet
   const text = exportOf([
     user("add the TODO"),
     assistant("I updated the plan."),
-    assistant("Execution stopped: unresolved, Feedback-rejected.", {
+    assistant("Execution stopped: unresolved.", {
       meta: {
         execution: {
           outcome: "stalled",
@@ -290,39 +290,6 @@ test("a failed tool call is marked failed and counted in the status", () => {
   assert.match(text, /#### Tool: `run_command` \(failed\)/)
   assert.ok(text.includes("exit 1: boom"))
   assert.match(text, /2 tool steps failed\./)
-})
-
-test("feedback reviews carry their verdict and the rejection reason", () => {
-  const rejection =
-    "The change does not compile: missing import of Foo, see line 12."
-  const text = exportOf([
-    user("edit"),
-    assistant("Done.", {
-      toolSteps: [
-        step({
-          id: "feedback.review.1",
-          name: "feedback",
-          status: "failed",
-          summary: "Rejected",
-          output: rejection
-        }),
-        step({
-          id: "feedback.review.2",
-          name: "feedback",
-          status: "done",
-          summary: "Accepted",
-          output: "Looks good."
-        })
-      ]
-    })
-  ])
-  assert.match(text, /#### Feedback review: rejected/)
-  assert.ok(
-    text.includes(rejection),
-    "rejection reason must be exported in full"
-  )
-  assert.match(text, /#### Feedback review: accepted/)
-  assert.ok(text.includes("Looks good."))
 })
 
 test("TODO tool events are labelled as TODO activity and keep their arguments", () => {
@@ -469,42 +436,6 @@ test("user messages with image parts still export their text and count the image
   assert.ok(text.includes("look at this"))
 })
 
-test("a late feedback review joins the reply it reviewed, replacing a step with the same id", () => {
-  const reply = assistant("Result text.", {
-    toolSteps: [
-      step({
-        id: "feedback.review.1",
-        name: "feedback",
-        status: "running",
-        summary: "Reviewing"
-      })
-    ]
-  })
-  const merged = attachLateSteps(reply, [
-    step({
-      id: "feedback.review.1",
-      name: "feedback",
-      status: "failed",
-      output: "Missing tests."
-    }),
-    step({
-      id: "feedback.review.2",
-      name: "feedback",
-      status: "done",
-      output: "Fine."
-    })
-  ])
-  assert.equal(merged.toolSteps?.length, 2)
-  assert.equal(merged.toolSteps?.[0].status, "failed")
-  assert.equal(merged.toolSteps?.[0].output, "Missing tests.")
-  assert.equal(merged.toolSteps?.[1].id, "feedback.review.2")
-  assert.equal(merged.toolSteps?.[1].at, "Result text.".length)
-  const text = exportOf([user("x"), merged])
-  assert.match(text, /#### Feedback review: rejected/)
-  assert.match(text, /Missing tests\./)
-  assert.match(text, /#### Feedback review: accepted/)
-})
-
 test("late steps with nothing to add leave the reply unchanged", () => {
   const reply = assistant("same")
   assert.equal(attachLateSteps(reply, []), reply)
@@ -513,8 +444,8 @@ test("late steps with nothing to add leave the reply unchanged", () => {
 test("a late review keeps the order of its reply among later messages", () => {
   const merged = attachLateSteps(assistant("first reply"), [
     step({
-      id: "feedback.review.1",
-      name: "feedback",
+      id: "review.1",
+      name: "review",
       status: "done",
       output: "Accepted once."
     })
@@ -665,14 +596,6 @@ test("a tool's cut output and arguments carry their amounts into the export, not
   assert.ok(text.includes(`${step.argsOmitted} characters of arguments were cut`))
 })
 
-test("a feedback verdict cut short in its step keeps the whole verdict in the export", () => {
-  const steps = new ToolSteps(() => undefined)
-  const verdict = `Rejected. ${"Detail. ".repeat(200)}Final reason: tests missing.`
-  steps.review("feedback.review.9", "Rejected. Detail…", "failed", verdict)
-  const text = exportOf([user("x"), assistant("Done.", { toolSteps: steps.steps })])
-  assert.ok(text.includes("Final reason: tests missing."), "the end of the verdict must not be lost")
-  assert.match(text, /#### Feedback review: rejected/)
-})
 
 test("a Markdown message is exported as written: its structure and fences survive", () => {
   const markdown = "# Plan\n\n- **bold** and <u>under</u>\n\n```ts\nconst a = \"<b>\"\n```\n\n[docs](https://example.com)"

@@ -43,6 +43,9 @@ export type ContextSetting =
   | { mode: "override"; tokens: number }
   | { mode: "invalid"; value: string }
 
+export const CHAT_CONTEXT_WINDOW_SETTING = "chatContextWindow"
+export const CHAT_CONTEXT_FALLBACK_SETTING = "chatContextFallback"
+
 export interface ContextOptions {
   setting: unknown
   fallback: unknown

@@ -32,6 +32,7 @@ import {
   RoleSelection
 } from "../../common/feedback-settings"
 import { formatCount, logger, redact } from "../../common/logger"
+import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
 import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
 import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
@@ -52,6 +53,11 @@ import { composeAgentPrompt } from "../agents/prompt"
 import type { LoadedAgent } from "../agents/registry"
 import { AgentRegistry } from "../agents/registry"
 import { agentToolSelectionDiagnostic, projectTaskRelevantTools, resolveAgentToolSelection } from "../agents/tool-selection"
+import { CompletedDelivery, type HostEventStore,sqliteHostEventStore } from "../command/completion-delivery"
+import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CONFIG } from "../command/config"
+import { CommandEvidenceAdapter } from "../command/evidence-adapter"
+import { storeEvidenceWriter } from "../command/evidence-writer"
+import { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
 import type { EditorVisibility } from "../edit/line-edit"
 import type { ChatEditMode } from "../edit/service"
@@ -72,6 +78,8 @@ import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
 import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import {
+  CHAT_CONTEXT_FALLBACK_SETTING,
+  CHAT_CONTEXT_WINDOW_SETTING,
   contextCapacityOf,
   forgetContextWindows,
   knownContextCapacity,
@@ -96,6 +104,7 @@ import { toPosixPath } from "../todos/source-roots"
 import { SourceValidityBoundary } from "../todos/source-validity"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
+import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
@@ -117,12 +126,14 @@ import { getLanguage } from "../utils"
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
 import { ChatContextBuilder } from "./context"
 import { ContextEntry, formatContextEntries } from "./context-files"
-import { DestructiveApprovalStore } from "./destructive-approvals"
+import { type DeletionAuthorizationContext,DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
-import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, type FeedbackRetryOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
+import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
+import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
+import { notifyApprovalRequired, notifyOperationTerminal, OperationNotifier, operationNotificationConfig } from "./operation-notifications"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
 import {
   DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -130,9 +141,9 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "./reasoning-interruption"
-import { ChangeStore, ReplyChanges, viewOf } from "./reply-changes"
+import { ChangeStore, hydrateConversationChanges, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
-import { type RoleReply, type RoleResolution,structuredReply } from "./role-inference"
+import { type RoleReply, type RoleResolution, structuredReply } from "./role-inference"
 import { DiagnosticRegressionMonitor, SafeEditCheckpoints } from "./safe-edit-recovery"
 import { isRecordableToolResult, recordToolResult, reportRecordFailure, type ToolResultRecorder } from "./tool-evidence"
 import {
@@ -148,10 +159,10 @@ import {
   EditRecoveryNotice,
   indexSearch,
   isEditOperationInFlight,
+  managedTerminalCommands,
   normalCommand,
   openDocumentText,
-  openDocumentVersion,
-  terminalCommands
+  openDocumentVersion
 } from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
@@ -370,11 +381,17 @@ export class Chat extends Base {
   private readonly _contextUsage = new ContextUsageStore()
   private readonly _steps: ToolSteps
   /** The files outside the workspace the user has allowed: once and session in memory, always in global storage. */
+  private readonly _stepLimitOperations = new Set<string>()
   private readonly _accessStore: AccessStore
   private readonly _destructiveApprovals: DestructiveApprovalStore
+  private readonly _gitApprovals: GitApprovalStore
+  /** Repository identity captured by the original Git approval request, not inferred again when the webview answers it. */
+  private _pendingGitApprovalRequest?: GitOperationRequest
   private readonly _stopSubscription: { dispose(): void }
   /** What agent replies changed, kept so each can be compared or undone from the chat. */
   private _changes?: { store: ChangeStore; editor: ReplyChangesEditor }
+  /** The active recovery checkpoints for Keep/Keep All reclamation. */
+  private _safeEditCheckpoints?: SafeEditCheckpoints
   /** The MCP servers in the user's settings, running for this chat. */
   private readonly _mcp = new McpHost(
     () => this.config.get<Record<string, unknown>>("chatToolsMcpServers", {}),
@@ -396,6 +413,18 @@ export class Chat extends Base {
   private _evidencePreflightCheck: string | undefined
   /** Open operations (planning, replies, reviews, continuations); Stop stays available while any is open. */
   private readonly _lifecycle: OperationLifecycle
+  private readonly _operationNotifier = new OperationNotifier(
+    () => {
+      const settings = workspace.getConfiguration("twinny")
+      return operationNotificationConfig(
+        workspace.isTrusted,
+        settings,
+        window.state.focused,
+        !!workspace.workspaceFolders?.some((folder) => folder.uri.scheme !== "file")
+      )
+    },
+    logger
+  )
   private _lastInferenceProgressSignature?: string
   /** The last operation the user paused; its reply carries that as a continuable task. */
   private _interrupted?: string
@@ -429,7 +458,28 @@ export class Chat extends Base {
   private readonly _gitConfigSource: GitConfigSource
   private readonly _gitBaselines: GitBaselineStore
   private readonly _gitOwnership: GitOwnershipStore
-  private readonly _agentSavePaths = new Set<string>()
+  private _managedEngine?: ManagedExecutionEngine
+  private _managedConfigSource?: CommandConfigSource
+  private _managedEvidenceAdapter?: CommandEvidenceAdapter
+  private _managedEngineWaitSubscription?: () => void
+  private _hostEventStore?: HostEventStore
+  private _hostDelivery?: CompletedDelivery
+  private _hostEventInputs: string[] = []
+  private _lastDeliveredPlanContext: string | undefined
+  private _pendingHostEventIds: HostEventId[] = []
+  private _managedLifecycleState: AgentLifecycleState = "idle"
+  private readonly _managedWaitRegistrations = new Map<string, {
+    executionIds: readonly ExecutionId[]
+    condition: "one" | "any" | "all"
+    scope: ManagedCommandScope
+    operationId: string
+    authorization: AuthorizationSnapshot
+    lifecycle: AgentLifecycleState
+  }>()
+  private _managedWaitFinalization?: { executionIds: readonly ExecutionId[]; promise: Promise<void>; resolve: () => void }
+  /** What this chat's own tool calls wrote, keyed by path and conversation. Entries expire so an old
+   * operation cannot attribute a later human save merely because both happen to restore the same bytes. */
+  private readonly _agentOperationWrites = new Map<string, { conversationId: string; digest: string; expiresAt: number }>()
   /** The observations this chat recorded for a call, so a repeated call can name the one already recorded for it. */
   private readonly _recordedObservations = new Map<string, string>()
 
@@ -450,6 +500,19 @@ export class Chat extends Base {
     this._generations = generations
     this._extensionContext = extensionContext
     this._todoRepository = todoRepository
+    if (todoRepository) {
+      this._hostEventStore = sqliteHostEventStore(todoRepository.sqliteFile())
+      this._hostDelivery = new CompletedDelivery({
+        store: this._hostEventStore,
+        evidenceFinalized: async (executionId) => {
+          const record = await this._managedEvidence()?.retrieve(executionId as never)
+          return {
+            finalized: !!record?.observationId && !!record.status && !["accepted", "queued", "starting", "running"].includes(record.status),
+            reason: record?.reason
+          }
+        }
+      })
+    }
     this._editCommands = editCommands
     this._editOwnerId = editOwnerId
     this._promptInstructions = new PromptInstructionResolver(extensionContext)
@@ -460,23 +523,41 @@ export class Chat extends Base {
     // Stage 4's wiring point: an event names what an operation reported. The index records it for a path this
     // project already recorded as a source; it decides no state, and a path outside the roots names nothing.
     workspaceSearch?.observeSourceEvents?.((event) => this.recordSourceEvent(event))
+    this._sourceEventSubscriptions.push(workspace.onDidChangeTextDocument((event) => {
+      if (event.document.uri.scheme !== "file") return
+      const absolute = path.normalize(event.document.uri.fsPath)
+      const entry = this._agentOperationWrites.get(absolute)
+      if (!entry) return
+      if (entry.conversationId !== this._activeConversationId || contentDigest(event.document.getText()) !== entry.digest)
+        this._agentOperationWrites.delete(absolute)
+    }))
     this._sourceEventSubscriptions.push(workspace.onDidSaveTextDocument((document) => {
       if (document.uri.scheme !== "file") return
       const absolute = path.normalize(document.uri.fsPath)
       this.recordSourceEvent({ path: toPosixPath(absolute), reason: "source_modified", origin: "editor_save" })
-      if (this._agentSavePaths.has(absolute)) {
-        this._agentSavePaths.delete(absolute)
-        return
-      }
       const conversationId = this._activeConversationId
       if (!conversationId) return
       const reading = this._gitOwnership.for(conversationId)
       if ("code" in reading) return
-      reading.note(factFromSourceSave(absolute, conversationId, contentDigest(document.getText())))
+      // Who wrote what the editor saved. What the agent's own tool call wrote stays its contribution even when
+      // it ran only because the user approved it; a save that did not write what the agent wrote is the user's,
+      // and the decision itself records nothing.
+      const saved = contentDigest(document.getText())
+      const entry = this._agentOperationWrites.get(absolute)
+      const agentSave = entry !== undefined &&
+        entry.conversationId === conversationId &&
+        entry.digest === saved &&
+        entry.expiresAt > Date.now()
+      if (entry !== undefined && (!agentSave || entry.expiresAt <= Date.now()))
+        this._agentOperationWrites.delete(absolute)
+      const cause = agentSave ? "agent_operation" : "user"
+      reading.note(factFromSourceSave(absolute, conversationId, saved, {}, cause))
     }))
     this._accessStore = new AccessStore(extensionContext.globalState, currentAccessHostKey())
     const gitHome = this.gitProjectHome()
     this._gitConfigSource = createGitConfigSource(gitHome, this.gitPreferences())
+    this._managedConfigSource = createCommandConfigSource(gitHome)
+    this._managedEngine = new ManagedExecutionEngine({ config: DEFAULT_COMMAND_CONFIG })
     this._gitBaselines = createGitBaselineStore(this._gitConfigSource, { hostKey: currentAccessHostKey() })
     this._gitOwnership = createGitOwnershipStore(this._gitBaselines)
     this._destructiveApprovals = new DestructiveApprovalStore(
@@ -487,9 +568,27 @@ export class Chat extends Base {
         } catch {
           return ""
         }
-      }
+      },
+      () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true),
+      () => this._activeConversationId ?? "extension-session"
+    )
+    this._gitApprovals = new GitApprovalStore(
+      extensionContext.globalState,
+      () => {
+        try {
+          return currentProjectTodoStorage().home
+        } catch {
+          return ""
+        }
+      },
+      () => this._activeConversationId ?? "chat"
     )
     this._steps = new ToolSteps((steps) => {
+      for (const step of steps) {
+        if (step.status !== "waiting" || !step.approvalRequestId) continue
+        const operationId = this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId
+        if (operationId) notifyApprovalRequired(this._operationNotifier, operationId, step.approvalRequestId, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown")
+      }
       const last = steps[steps.length - 1]
       logger.debug(`[ToolSteps] emit count=${steps.length} last=${last ? `${last.id}:${last.status}` : "none"} at=${Date.now()}`)
       bridge.emit(EVENT_NAME.twinnyToolSteps, steps)
@@ -503,7 +602,6 @@ export class Chat extends Base {
       resolve: () => this.roleResolution("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny"))),
       repository: () => this._todoRepository,
       onSnapshot: (snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot),
-      onStatus: (status) => this._bridge.emit(TODO_EVENT_NAME.feedbackStatus, status),
       onFailure: (message) => this._bridge.emit(EVENT_NAME.twinnyNotification, message)
     })
     this._childReviewer = new ChildTodoReviewer({
@@ -523,12 +621,18 @@ export class Chat extends Base {
         this._lastInferenceProgressSignature = undefined
         this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
       },
-      (operationId, outcome) => this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
-        operationId,
-        cancelled: outcome === "cancelled" || this._generation.cancelled,
-        ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
-        ...(operationId !== undefined && this._interrupted === operationId ? { paused: true } : {})
-      }),
+      (operationId, outcome) => {
+        const paused = this._interrupted === operationId
+        this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
+          operationId,
+          cancelled: outcome === "cancelled" || this._generation.cancelled,
+          ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
+          ...(paused ? { paused: true } : {})
+        })
+        const stepLimit = this._stepLimitOperations.has(operationId)
+        notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit })
+        this._stepLimitOperations.delete(operationId)
+      },
       (event, operationId, detail) => {
         logger.debug(`[Operation] ${event} operation=${operationId} conversation=${this._activeConversationId ?? "-"}${detail ? " " + detail : ""}`)
         diagnosticEvent("agent", event, {
@@ -646,6 +750,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   public pause = (operationId?: string) => {
     const current = this._lifecycle.operationId
     if (!current || (operationId !== undefined && operationId !== current)) return
+    this._managedLifecycleState = "paused"
+    this.clearManagedWaitRegistrations("stop")
+    if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "paused")
     this.interrupt()
   }
 
@@ -664,6 +771,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** Stop every chat request, including background titles and draft hints. */
   public abortAll = () => {
+    this._managedLifecycleState = "stopped"
+    this.clearManagedWaitRegistrations("stop")
+    if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "stopped")
     this.abort()
     this._promptCompiler.cancelAll("host")
     this._suggestion?.abort()
@@ -673,9 +783,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /**
    * Run, Always run or Skip, on a command waiting in the tool steps.
    * Always run keeps that exact command, to run unasked from then on.
+   * Answering records no contribution: it says what the user permitted, not who wrote the file.
    */
   public answerToolApproval(id: string, run: boolean, always = false, project = false) {
     const step = this._steps.steps.find((s) => s.id === id)
+    if (run && step?.name === "git" && typeof step.args?.operation === "string") {
+      const kind = step.args.operation
+      if (kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") {
+        const lifetime = project ? "project" : always ? "session" : undefined
+        const repository = this._pendingGitApprovalRequest?.absolute
+        if (lifetime && repository) void this._gitApprovals.add(kind, repository, lifetime)
+      }
+    }
     if (run && step?.approval === "change" && step.operation && step.resource) {
       if (always) void this._destructiveApprovals.add(step.operation, step.resource, "session")
       if (project) void this._destructiveApprovals.add(step.operation, step.resource, "project")
@@ -717,7 +836,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * while its context was still being gathered (then it never starts).
    */
   public discardReply() {
+    this._managedLifecycleState = "closed"
+    this.clearManagedWaitRegistrations("conversation_closed")
     if (!this.replying) return
+    if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "closed")
     this._steps.discard()
     this._generation.discard()
   }
@@ -745,6 +867,28 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return this.changes().editor.undo(id, paths)
   }
 
+  /** Accept a reply's changed files without changing workspace or Git state. */
+  public acceptChanges(id: string, paths?: string[]) {
+    const answer = this.changes().editor.accept(id, paths)
+    if (!answer.error) {
+      const record = this.changes().store.load(id)
+      if (record) {
+        const selected = record.files
+          .filter(file => !file.undone && (!paths || paths.includes(file.path)))
+          .map(file => path.join(record.root, ...file.path.split("/")))
+        void this._safeEditCheckpoints?.release(selected)
+      } else if (!paths) {
+        void this._safeEditCheckpoints?.release()
+      }
+    }
+    return answer
+  }
+
+  /** Refresh serialized historical summaries from their persistent change records. */
+  public hydrateConversationChanges(conversation: Conversation | undefined) {
+    return conversation ? hydrateConversationChanges(conversation, this.changes().store) : undefined
+  }
+
   /** The stop button on a running command: ends it, and the reply carries on. */
   public stopToolStep(id: string) {
     this._steps.stop(id)
@@ -757,6 +901,114 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The messages on offer, handed to the model now and shown in the steps where it read them. */
+  private async offerManagedHostEvents(operationId: string, step: number, resumedTurn: boolean): Promise<void> {
+    if (!this._hostDelivery) return
+    const scope = this._managedCommandScope()
+    const inputs = await this._hostDelivery.offerAtStepBoundary(scope, operationId, { step, resumedTurn })
+    this._hostEventInputs = inputs
+      .filter((input) => input.kind === "host_event")
+      .map((input) => input.kind === "host_event" ? `[host_event] ${input.eventId}: ${input.event.type === "command.completed" ? `execution ${input.event.executionId} ended as ${input.event.state}` : `output available for execution ${input.event.executionId}`}` : "")
+      .filter(Boolean)
+    this._pendingHostEventIds = inputs
+      .filter((input) => input.kind === "host_event")
+      .map((input) => input.kind === "host_event" ? input.eventId : "" as HostEventId)
+      .filter(Boolean) as HostEventId[]
+  }
+
+  private clearManagedWaitRegistrations(reason: "timeout" | "cancellation" | "stop" | "disposal" | "conversation_closed", executionIds?: readonly ExecutionId[]): void {
+    if (this._managedWaitFinalization &&
+        (!executionIds || this._managedWaitFinalization.executionIds.some((id) => executionIds.includes(id)))) {
+      this._managedWaitFinalization.resolve()
+      this._managedWaitFinalization = undefined
+    }
+    for (const [key, registration] of this._managedWaitRegistrations) {
+      if (executionIds && !registration.executionIds.some((id) => executionIds.includes(id))) continue
+      logger.debug(`[ManagedWait] removed wait registration reason=${reason} operation=${registration.operationId} executions=${registration.executionIds.join(",")}`)
+      this._managedWaitRegistrations.delete(key)
+    }
+  }
+
+  private async resumeManagedWaits(executionId: ExecutionId, scope: ManagedCommandScope): Promise<void> {
+    for (const [key, registration] of this._managedWaitRegistrations) {
+      if (registration.scope.projectId !== scope.projectId ||
+          registration.scope.conversationId !== scope.conversationId ||
+          !registration.executionIds.includes(executionId)) continue
+      if (this._managedLifecycleState !== "active") continue
+      if (registration.authorization.scope.conversationId !== this._activeConversationId) continue
+      this._managedWaitRegistrations.delete(key)
+      if (this._managedWaitFinalization?.executionIds.some((id) => registration.executionIds.includes(id))) {
+        this._managedWaitFinalization.resolve()
+        this._managedWaitFinalization = undefined
+      }
+      await this.offerManagedHostEvents(registration.operationId, 1, false)
+      logger.debug(`[ManagedWait] resumed authorized wait operation=${registration.operationId} execution=${executionId}`)
+    }
+  }
+
+  private async managedRequestContext(): Promise<string | undefined> {
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    const host = this._hostEventInputs
+    this._hostEventInputs = []
+    const plan = await this.planRequestContext()
+    let planUpdate: string | undefined
+    const normalizedPlan = plan?.trim()
+    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) {
+      planUpdate = `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${normalizedPlan}`
+      this._lastDeliveredPlanContext = normalizedPlan
+    } else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) {
+      planUpdate = "[current_plan]\nAuthoritative current plan: no active plan state."
+      this._lastDeliveredPlanContext = undefined
+    }
+    return [planUpdate, ...host.map((entry) => `[managed_host_event]\n${entry}`)]
+      .filter((entry): entry is string => !!entry?.trim())
+      .join("\n\n") || undefined
+  }
+
+  private async waitForManagedEvidence(executionIds: readonly ExecutionId[]): Promise<void> {
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      const records = await Promise.all(executionIds.map((executionId) => this._managedEvidence()?.retrieve(executionId)))
+      const evidenceReady = records.every((record) => !!record?.observationId && !!record.status && record.status !== "accepted" && record.status !== "queued" && record.status !== "starting" && record.status !== "running")
+      const envelopes = this._hostDelivery ? await this._hostDelivery.replay(this._managedCommandScope()) : []
+      const deliveryReady = executionIds.every((executionId) => envelopes.some((envelope) => envelope.event.executionId === executionId))
+      if (evidenceReady && deliveryReady) return
+      if (evidenceReady && !deliveryReady && this._hostDelivery && this._managedEngine) {
+        for (let index = 0; index < executionIds.length; index++) {
+          const executionId = executionIds[index]
+          const record = await this._managedEngine.status(executionId)
+          const evidenceRecord = records[index]
+          if (!evidenceRecord) continue
+          try {
+            await this._hostDelivery.notify({
+              executionId,
+              sessionId: record.sessionId,
+              scope: record.scope,
+              type: record.state as never,
+              sequence: Number.MAX_SAFE_INTEGER,
+              at: new Date().toISOString(),
+              exitCode: record.exitCode,
+              signal: record.signal,
+              terminationReason: record.terminationReason
+            }, evidenceRecord)
+          } catch (error) {
+            logger.error(`Managed wait completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
+
+  private async markManagedHostEventsDelivered(operationId: string): Promise<void> {
+    if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
+    await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
+  }
+
+  private async acknowledgeManagedHostEvents(): Promise<void> {
+    if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
+    await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
+    this._pendingHostEventIds = []
+  }
+
   private takeSteering(): string[] {
     const taken = this._steering
     this._steering = []
@@ -764,11 +1016,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       this._steps.said(id, text)
       logger.info(`Chat tools · the user's message reached the model mid-reply (${formatCount(text.length)} chars)`)
     }
-    return taken.map(({ text }) => text)
+    const host = this._hostEventInputs
+    this._hostEventInputs = []
+    return [...taken.map(({ text }) => text), ...host]
   }
 
   public dispose() {
+    this._managedLifecycleState = "closed"
+    this.clearManagedWaitRegistrations("disposal")
     this.abortAll()
+    this._managedEngineWaitSubscription?.()
     if (this._editOwnerHeartbeat) clearInterval(this._editOwnerHeartbeat)
     if (this._reasoningInterruptionHeartbeat) clearInterval(this._reasoningInterruptionHeartbeat)
     super.dispose()
@@ -830,6 +1087,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   public resetConversation() {
     this._conversation = []
+    this._managedLifecycleState = "idle"
+    this.clearManagedWaitRegistrations("conversation_closed")
     this._feedbackPlanner.cancel("conversation-changed")
     this._feedbackGate.clear()
   }
@@ -911,12 +1170,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return text || undefined
   }
 
-  /** Options for the native TODO tools: Feedback reviews child proposals only when Feedback is on. */
+  /** Options for the native TODO tools and evidence access. */
   private todoToolOptions(): TodoToolOptions {
     return {
-      review: isFeedbackEnabled(workspace.getConfiguration("twinny"))
-        ? (proposal, context, signal) => this._childReviewer.review(proposal, context, signal)
-        : undefined,
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
       executionId: this._activeExecution?.executionId
@@ -937,7 +1193,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (!provider) return { error: `${role} provider "${selection.provider}" is not configured. Choose an existing provider ID or label, or clear the setting.` }
     } else {
       provider = this.getIntentProvider()
-      if (!provider) return { error: `${role} has no provider. Select a Feedback provider in Twinny's providers panel or set the ${role === "Feedback" ? "twinny.feedback.provider" : "twinny.promptCompiler.provider"} setting.` }
+      if (!provider) return { error: `${role} has no provider. Set the ${role === "Feedback" ? "provider" : "twinny.promptCompiler.provider"} setting.` }
     }
     return { provider: selection.model ? { ...provider, modelName: selection.model } : provider }
   }
@@ -1046,7 +1302,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     conversationId?: string,
     continuation?: ChatContinuation
   ): Promise<string | undefined> {
+    if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
     this._activeConversationId = conversationId
+    if (!conversationId) this._lastDeliveredPlanContext = undefined
+    this._managedLifecycleState = conversationId ? "active" : "idle"
+    if (conversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "active")
+    if (conversationId) await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 0, true)
     this._evidencePreflight = undefined
     this._evidencePreflightCheck = undefined
     /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
@@ -1436,6 +1697,58 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return !currentTeamPolicy()?.agent?.off && isAgentSelectionEnabled(this._requestAgentSelection)
   }
 
+  private async _managedCommandConfig(): Promise<ManagedCommandConfig> {
+    const reading = await this._managedConfigSource?.effective()
+    return reading?.state === "effective" ? reading.reading.config : { ...DEFAULT_COMMAND_CONFIG }
+  }
+
+  private async _managedCommandEngine(): Promise<ManagedExecutionEngine> {
+    const config = await this._managedCommandConfig()
+    if (!this._managedEngine) this._managedEngine = new ManagedExecutionEngine({ config })
+    if (!this._managedEngineWaitSubscription) {
+      this._managedEngineWaitSubscription = this._managedEngine.subscribe((event) => {
+        if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) return
+        // Completion facts are not authority for resumption until evidence finalization
+        // reports the terminal boundary through managedTerminalCommands.
+      })
+    }
+    return this._managedEngine
+  }
+
+  private _managedCommandScope(): ManagedCommandScope {
+    const root = this.workspaceRoot() || os.tmpdir()
+    return {
+      projectId: PROJECT_FINGERPRINT,
+      conversationId: this._activeConversationId ?? "conversation",
+      ownerId: currentAccessHostKey(),
+      securityContextId: currentAccessHostKey(),
+      workspaceRoots: [root]
+    }
+  }
+
+  private _managedEvidence(): CommandEvidenceAdapter | undefined {
+    if (this._managedEvidenceAdapter) return this._managedEvidenceAdapter
+    const store = this._todoRepository?.projectEvidenceStore()
+    if (!store) return undefined
+    this._managedEvidenceAdapter = new CommandEvidenceAdapter({
+      writer: storeEvidenceWriter(store),
+      storeScope: () => ({ projectId: PROJECT_FINGERPRINT }),
+      toolName: "run_command"
+    })
+    return this._managedEvidenceAdapter
+  }
+
+  private _managedAuthorization(): AuthorizationSnapshot {
+    const scope = this._managedCommandScope()
+    return {
+      ticketId: randomUUID(),
+      scope,
+      mode: "allow",
+      workspaceRoots: scope.workspaceRoots,
+      grantedAt: new Date().toISOString()
+    }
+  }
+
   private _activeProviderIdentity(): { provider?: string; model?: string } {
     const provider = this.getProvider()
     return provider
@@ -1575,11 +1888,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return this._todoRepository!.getList(scope)
   }
 
-  /** Re-runs Feedback planning for the held message after a failure; the turn starts only once that plan is synchronized. */
-  public async retryFeedback(conversationId: string): Promise<FeedbackRetryOutcome> {
-    return this._feedbackGate.retry(conversationId)
-  }
-
   /** Records the outgoing tool definitions as a trusted host observation, only when they change for the active TODO. */
   public updateConfig() {
     super.updateConfig()
@@ -1589,8 +1897,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   private contextOptions() {
     return {
-      setting: this.config.get("chatContextWindow", "Auto"),
-      fallback: this.config.get("chatContextFallback", FALLBACK_CONTEXT_TOKENS)
+      setting: this.config.get(CHAT_CONTEXT_WINDOW_SETTING, "Auto"),
+      fallback: this.config.get(CHAT_CONTEXT_FALLBACK_SETTING, FALLBACK_CONTEXT_TOKENS)
     }
   }
 
@@ -1664,6 +1972,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (progress.toolCallPreparations?.length) {
+          for (const call of progress.toolCallPreparations) {
+            this._steps.prepare(call.name, undefined, undefined, call.arguments, call.id)
+          }
+        }
         if (progress.phase === "generating-tool-call") {
           const names = progress.toolCallNames?.length
             ? progress.toolCallNames
@@ -2299,10 +2612,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** The existing approval path, asked separately for each typed request. What was answered for a commit covers no send, and neither covers force. */
   private approveGitRequest(request: GitOperationRequest): Promise<boolean> {
+    const kind = request.kind
+    if ((kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") &&
+      this._gitApprovals.allows(kind, request.absolute)) {
+      return Promise.resolve(true)
+    }
+    this._pendingGitApprovalRequest = request
     const detail = request.kind === "push"
       ? `git push to ${request.remote || "the configured remote"}/${request.branch || "the current branch"}`
       : `git ${request.kind} in ${request.absolute}`
-    return this._steps.approve(detail, "change")
+    return this._steps.approve(detail, "change").finally(() => {
+      if (this._pendingGitApprovalRequest === request) this._pendingGitApprovalRequest = undefined
+    })
   }
   /** Stage 6's durable store for this conversation, when the host has a project to write to. */
   private gitDurableStore(): GitDurableBackend | undefined {
@@ -2321,6 +2642,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private gitOptionsFor(): Omit<GitServiceOptions, "view"> {
     const durable = this.gitDurableStore()
     const conversationId = this._activeConversationId
+    const repository = this._todoRepository
+    const evidenceScope = repository && conversationId ? this.activeTodoScope() : undefined
     return {
       configSource: this._gitConfigSource,
       baselines: this._gitBaselines,
@@ -2329,6 +2652,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       hostKey: currentAccessHostKey(),
       projectKey: PROJECT_FINGERPRINT,
       ...(durable === undefined ? {} : { durable }),
+      ...(repository === undefined || evidenceScope === undefined ? {} : {
+        persistentEvidence: {
+          observationsForPath: (path: string) => repository.projectObservations(evidenceScope, { path, limit: 200 }),
+          successfulEdits: () => repository.listProjectSuccessfulEditOperations(evidenceScope),
+          recordedLinks: (path: string) => repository.dependencyIndex().recordedLinks(path)
+        }
+      }),
       decision: () => this.gitCallDecision(),
       observations: (call) => this._recordedObservations.get(`${call.name}:${JSON.stringify(call.args)}`),
       policy: {
@@ -2355,6 +2685,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
 
+  /** Records what one of this chat's own tool calls wrote to a path, so the save the editor reports afterwards is read as the agent's contribution rather than the user's.
+   * An approval or a denial is not recorded here: it permitted a change, it did not make one.
+   */
+  private markAgentWrite(file: string, digest: string): void {
+    const conversationId = this._activeConversationId
+    if (!conversationId) return
+    this._agentOperationWrites.set(path.normalize(file), {
+      conversationId,
+      digest,
+      expiresAt: Date.now() + 30 * 60 * 1000
+    })
+  }
+
   /**
    * Records each edit before the editor is asked for it, with the active task when there is one. Historical operation
    * states are evidence only and never gate a new edit. Without a conversation scope and a TODO store, the edit is
@@ -2370,12 +2713,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return async (operation) => {
       const root = this.workspaceRoot()
       const absolute = root ? path.join(root, operation.target) : undefined
-      if (absolute) this._agentSavePaths.add(path.normalize(absolute))
+      // The edit is the agent's own write, so the save the editor reports for it afterwards is read as the agent's contribution.
+      if (absolute) this.markAgentWrite(absolute, operation.postDigest)
       const active = await repository.getActiveIntentContext(scope)
       await repository.beginEditOperation(scope, { ...operation, itemId: active?.task.id, ownerId: this._editOwnerId })
       return {
         settle: async (status, detail) => {
-          if (absolute) this._agentSavePaths.delete(path.normalize(absolute))
           if (!(await repository.settleEditOperation(scope, operation.id, status, detail))) {
             logger.info("Edit operation " + operation.id + " was already settled by reconciliation.")
           }
@@ -2667,7 +3010,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     let tracked: ReplyChanges | undefined
     let changed: ReplyChangesView | undefined
     let recoveryNotice: EditRecoveryNotice | undefined
-    const activeCheckpoints = checkpoints ?? (view ? createSafeEditCheckpoints(this._extensionContext.globalStorageUri) : undefined)
+    const checkpointBytes = clampNumericSetting(
+      this.config.get<number>("chatToolsCheckpointStorageBytes", 5 * 1024 * 1024),
+      64 * 1024,
+      64 * 1024 * 1024,
+      5 * 1024 * 1024
+    )
+    const activeCheckpoints = checkpoints ?? (view
+      ? createSafeEditCheckpoints(this._extensionContext.globalStorageUri, {
+          enabled: this.config.get<boolean>("chatToolsCheckpointsEnabled", true),
+          maxBytes: checkpointBytes
+        })
+      : undefined)
+    this._safeEditCheckpoints = activeCheckpoints
     const usage: ToolLoopUsage = {}
     let outOfSteps = false
     const providerFailures: unknown[] = []
@@ -2688,7 +3043,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onUsage: (counted: ToolLoopUsage) => Object.assign(usage, counted),
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),
-      onOutOfSteps: () => (outOfSteps = true),
+      onOutOfSteps: () => {
+        outOfSteps = true
+        const id = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+        if (id) this._stepLimitOperations.add(id)
+      },
       onToolResult: async (call: ToolCall, result: ToolResult) => {
         // A declined command ran nothing, todo tools record their own results, and a retrieval is recorded by the
         // service as one access event: its text is not stored again as model-visible evidence content (§4.3).
@@ -2906,6 +3265,47 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     )
   }
 
+  private async abePolicyFor(provider: TwinnyProvider): Promise<AbePolicy> {
+    const base: AbePolicy = {
+      enabled: this.config.get<boolean>("experimentalAbeEnabled", false),
+      preferred: this.config.get<AbeProfile>("experimentalAbeProfile", "square"),
+      accepted: this.config.get<AbeProfile[]>("experimentalAbeAcceptedProfiles", ["square"])
+    }
+    const settingConfig = this.config.get<AbeProviderModelConfig>("experimentalAbeProviders", {})
+    let fileConfig: AbeProviderModelConfig | undefined
+    const root = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (root) {
+      try {
+        const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
+        fileConfig = JSON.parse(raw) as AbeProviderModelConfig
+      } catch {
+        // Missing or malformed project description files leave base settings intact.
+      }
+    }
+    const config = fileConfig
+      ? { ...settingConfig, ...fileConfig, providers: { ...settingConfig?.providers, ...fileConfig?.providers }, models: { ...settingConfig?.models, ...fileConfig?.models } }
+      : settingConfig
+    return resolveAbePolicy(base, config, provider.provider, provider.modelName)
+  }
+
+  private async abeInstructionFor(provider: TwinnyProvider): Promise<string> {
+    const policy = await this.abePolicyFor(provider)
+    if (!policy.enabled) return ""
+    let config = this.config.get<AbeProviderModelConfig>("experimentalAbeProviders", {})
+    const root = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (root) {
+      try {
+        const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
+        const fileConfig = JSON.parse(raw) as AbeProviderModelConfig
+        config = { ...config, ...fileConfig, providers: { ...config?.providers, ...fileConfig?.providers }, models: { ...config?.models, ...fileConfig?.models } }
+      } catch {
+        // Missing or malformed project description files leave settings intact.
+      }
+    }
+    const fallback = abeEncodingInstructions(policy)
+    return resolveAbeEncodingDescription(config, provider.provider, provider.modelName, policy.preferred, fallback)
+  }
+
   /**
    * The provider's client with the workspace's tools: reading and
    * searching (by meaning too, when there is an index), what the language
@@ -2932,8 +3332,82 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         logger.error(`Native TODO snapshot refresh failed: ${error}`)
       })
     }, this.todoToolOptions())
+    const root = this.workspaceRoot() || os.tmpdir()
+    const managedView = new WorkspaceView(root)
+    const team = currentTeamPolicy()?.agent
+    const managedConfig = await this._managedCommandConfig()
+    const managed = workspaceTools(managedView, [], {
+      commands: team?.commands === "off"
+        ? undefined
+        : managedTerminalCommands(
+            (command) => this.commandMode(team?.commands === "off" ? "off" : this.config.get<ChatCommandMode>("chatToolsCommands", "ask"), command),
+            () => this._managedCommandEngine(),
+            () => this._managedCommandConfig(),
+            () => this._managedCommandScope(),
+            () => this._managedAuthorization(),
+            (command) => this._steps.approve(command, "command", { always: !team?.commands }),
+            {
+              lifetime: this._lifetime.signal,
+              evidence: () => this._managedEvidence(),
+              hostDelivery: () => this._hostDelivery,
+              onTerminalFinalized: (record) => this.resumeManagedWaits(record.executionId, record.scope)
+            }
+          ),
+      managedCommands: this._managedEngine
+        ? {
+            engine: this._managedEngine,
+            config: managedConfig,
+            scope: () => this._managedCommandScope(),
+            authorization: () => this._managedAuthorization(),
+            onWait: (request) => {
+              const operationId = this._lifecycle.operationId ?? `op-${Date.now()}`
+              const scope = this._managedCommandScope()
+              const authorization = this._managedAuthorization()
+              let resolveWait: () => void = () => undefined
+              const waitPromise = new Promise<void>((resolve) => { resolveWait = resolve })
+              this._managedWaitFinalization = { executionIds: request.executionIds, promise: waitPromise, resolve: resolveWait }
+              this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
+                executionIds: request.executionIds,
+                condition: request.condition,
+                scope,
+                operationId,
+                authorization,
+                lifecycle: this._managedLifecycleState
+              })
+            },
+            onWaitSettled: async (request, result) => {
+              const key = `${request.executionIds.join(",")}:${request.condition}`
+              if (result.state !== "satisfied") {
+                this._managedWaitRegistrations.delete(key)
+                this.clearManagedWaitRegistrations(result.state === "wait_timeout" ? "timeout" : "cancellation", request.executionIds)
+                return
+              }
+              const registration = this._managedWaitRegistrations.get(key)
+              if (registration && this._managedLifecycleState === "active") {
+                await this.waitForManagedEvidence(request.executionIds)
+              }
+            },
+            onCancel: (executionIds) => this.clearManagedWaitRegistrations("cancellation", executionIds)
+          }
+        : undefined
+    })
+    const managedNames = new Set(["run_command", "run_command_status", "run_command_wait", "run_command_read_output", "run_command_cancel", "run_command_session", "run_command_batch"])
+    const combined: WorkspaceTools = {
+      ...available,
+      tools: [
+        ...available.tools,
+        ...managed.tools.filter((tool) => managedNames.has(tool.name))
+      ],
+      async run(call, context) {
+        const todoTool = available.tools.find((tool) => tool.name === call.name)
+        if (todoTool) return todoTool.run(call.args, context)
+        const managedTool = managed.tools.find((tool) => managedNames.has(tool.name) && tool.name === call.name)
+        if (managedTool) return managedTool.run(call.args, context)
+        return { output: `Unknown native managed or TODO tool: ${call.name}`, summary: "rejected an unknown native tool", failed: true }
+      }
+    }
     const reader = await this.evidenceAccessFor(scope)
-    const offered = reader ? withEvidenceTools(available, reader) : available
+    const offered = reader ? withEvidenceTools(combined, reader) : combined
     // TODO tools are always offered: agent profile tool restrictions must not hide task tracking.
     logger.debug(`[ToolTrace] outgoing=${offered.tools.length} native TODO tools: ${offered.tools.map((tool) => tool.name).join(", ")}`)
     hooks.onTools(offered)
@@ -2943,9 +3417,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       MAX_RESULT_CHARS,
       DEFAULT_RESULT_CHARS
     )
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      model: provider.modelName,
+      abe: await this.abePolicyFor(provider),
+      abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
@@ -2960,7 +3438,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       steering: () => this.takeSteering(),
-      requestContext: () => this.planRequestContext(),
+      requestContext: () => this.managedRequestContext(),
+      conversationId: () => conversationId,
+      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -2970,7 +3450,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
       onRequestPayload: this.fullRequestTrace(),
-      onRequestCounted: (step, breakdown, promptTokens) => this.observeCounted(conversationId, step, breakdown, promptTokens),
+      onRequestCounted: (step, breakdown, promptTokens) => {
+        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
+        this.observeCounted(conversationId, step, breakdown, promptTokens)
+      },
       onToolStart: (start) => this._steps.start(start),
       onToolResult: hooks.onToolResult,
       reuseStoredResult: reader ? storedResultAnswerer(reader) : undefined,
@@ -2981,7 +3464,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onTrim: (results, tokens) => logger.debug(`Chat TODO tools · trimmed ${results} older result${results === 1 ? "" : "s"} (now about ${formatCount(tokens)} tokens)`),
       onBudget: (entry) => logger.debug(`Chat TODO tools · ${describeResultBudget(entry)}`),
       onFallback: (reason) => logger.warn(`Chat TODO tools · provider fell back to text tool calls: ${reason}`),
-      onEnd: () => this._steps.settle()
+      onEnd: () => {
+        void this.acknowledgeManagedHostEvents()
+        this._steps.settle()
+      }
     })
   }
 
@@ -3049,14 +3535,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onCatastrophic,
       refreshIndex: this._workspaceSearch?.refresh?.bind(this._workspaceSearch),
       runEditCommand: this._editCommands,
-      recordEditOperation: this.editOperationLedger(this.activeTodoScope())
+      recordEditOperation: this.editOperationLedger(this.activeTodoScope()),
+      markAgentWrite: (file: string, digest: string) => this.markAgentWrite(file, digest),
+      recordSuccessfulAutomaticDeletion: (file: string) => this._destructiveApprovals.recordSuccessfulAutomaticDeletion(file),
+      firstDeletionAutoAllow: () => this.config.get<boolean>("chatToolsFirstDeletionAutoAllow", true),
+      authorizeDeletion: (file: string, context: DeletionAuthorizationContext) => this._destructiveApprovals.authorizeDeletion(file, context)
     }
     hooks.onChanges(changes)
     const approveChange = (
       detail: string,
       approval: "command" | "change",
-      options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string }
-    ) => options?.operation && options.resource && this._destructiveApprovals.allows(options.operation, options.resource)
+      options?: { operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string; forceApproval?: boolean }
+    ) => options?.operation && options.resource && !options.forceApproval && this._destructiveApprovals.hasExplicitApproval(options.operation, options.resource)
       ? Promise.resolve(true)
       : this._steps.approve(detail, approval, options)
     const search = this._search
@@ -3072,6 +3562,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       writer: this._activeConversationId
     } : undefined
     const reader = await this.evidenceAccessFor(todoScope)
+    const managedConfig = await this._managedCommandConfig()
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
@@ -3098,9 +3589,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       commands:
         commandMode === "off"
           ? undefined
-          : terminalCommands(
+          : managedTerminalCommands(
               (command) => this.commandMode(commandMode, command),
-              view.root,
+              () => this._managedCommandEngine(),
+              () => this._managedCommandConfig(),
+              () => this._managedCommandScope(),
+              () => this._managedAuthorization(),
               (command) => this._steps.approve(command, "command", { always: !team?.commands }),
               {
                 place: this.config.get<ChatCommandPlace>("chatToolsCommandsRunIn", "background"),
@@ -3116,9 +3610,51 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                   for (const fact of factsFromCommandSnapshot(before, after, changed, this._activeConversationId)) {
                     reading.note(fact)
                   }
-                }
+                },
+                evidence: () => this._managedEvidence(),
+                hostDelivery: () => this._hostDelivery,
+                onTerminalFinalized: (record) => this.resumeManagedWaits(record.executionId, record.scope)
               }
             ),
+      managedCommands: this._managedEngine
+        ? {
+            engine: this._managedEngine,
+            config: managedConfig,
+            scope: () => this._managedCommandScope(),
+            authorization: () => this._managedAuthorization(),
+            onWait: (request) => {
+              const operationId = this._lifecycle.operationId ?? `op-${Date.now()}`
+              const scope = this._managedCommandScope()
+              const authorization = this._managedAuthorization()
+              let resolveWait: () => void = () => undefined
+              const waitPromise = new Promise<void>((resolve) => { resolveWait = resolve })
+              this._managedWaitFinalization = { executionIds: request.executionIds, promise: waitPromise, resolve: resolveWait }
+              this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
+                executionIds: request.executionIds,
+                condition: request.condition,
+                scope,
+                operationId,
+                authorization,
+                lifecycle: this._managedLifecycleState
+              })
+            },
+            onWaitSettled: async (request, result) => {
+              const key = `${request.executionIds.join(",")}:${request.condition}`
+              if (result.state !== "satisfied") {
+                this._managedWaitRegistrations.delete(key)
+                this.clearManagedWaitRegistrations(result.state === "wait_timeout" ? "timeout" : "cancellation", request.executionIds)
+                return
+              }
+              const registration = this._managedWaitRegistrations.get(key)
+              if (registration && this._managedLifecycleState === "active") {
+                await this.waitForManagedEvidence(request.executionIds)
+              }
+            },
+            onCancel: (executionIds) => {
+              this.clearManagedWaitRegistrations("cancellation", executionIds)
+            }
+          }
+        : undefined,
       codeSearch: search?.available
         ? indexSearch(search, () =>
             Number(
@@ -3202,9 +3738,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     hooks.onTools(available)
 
+    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      model: provider.modelName,
+      abe: await this.abePolicyFor(provider),
+      abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
@@ -3219,7 +3759,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       steering: () => this.takeSteering(),
-      requestContext: () => this.planRequestContext(),
+      requestContext: () => this.managedRequestContext(),
+      conversationId: () => conversationId,
+      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -3229,7 +3771,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
       onRequestPayload: this.fullRequestTrace(),
-      onRequestCounted: (step, breakdown, promptTokens) => this.observeCounted(conversationId, step, breakdown, promptTokens),
+      onRequestCounted: (step, breakdown, promptTokens) => {
+        void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
+        this.observeCounted(conversationId, step, breakdown, promptTokens)
+      },
       onToolStart: (start) => this._steps.start(start),
       onToolResult: hooks.onToolResult,
       reuseStoredResult: reader ? storedResultAnswerer(reader) : undefined,
@@ -3251,7 +3796,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         ),
       // A step cut off by a stop or a failure is marked so before the
       // reply (and its steps) are saved.
-      onEnd: () => this._steps.settle()
+      onEnd: () => {
+        void this.acknowledgeManagedHostEvents()
+        this._steps.settle()
+      }
     })
   }
 

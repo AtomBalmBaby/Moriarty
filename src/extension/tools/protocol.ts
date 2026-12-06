@@ -16,6 +16,7 @@
  * those tags as special tokens leaves bare JSON at the end of the reply,
  * which is read as a call when it has both a name and arguments.
  */
+import { abeObjectEnd,AbePolicy, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import type { ToolArguments } from "./arguments"
 
 export interface ToolCall {
@@ -94,13 +95,14 @@ export const displayableLength = (text: string): number => {
  * object keeps its shape. A string that is JSON is read as JSON; nothing is
  * flattened into text and no field is dropped on the way to a handler.
  */
-const asArgs = (value: unknown): ToolArguments | undefined => {
+const asArgs = (value: unknown, abe: AbePolicy = DEFAULT_ABE_POLICY): ToolArguments | undefined => {
   if (typeof value === "string") {
-    try {
-      return asArgs(JSON.parse(value))
-    } catch {
-      return undefined
+    if (abe.enabled) {
+      const parsed = parseAbeDocument(value, abe)
+      if ("error" in parsed) return undefined
+      return asArgs(parsed.value, abe)
     }
+    try { return asArgs(JSON.parse(value), abe) } catch { return undefined }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   return Object.fromEntries(Object.entries(value as Record<string, unknown>))
@@ -221,8 +223,14 @@ export const repairJson = (text: string): string => {
         out += valid ? `\\${next}` : `\\\\${next}`
         i++
       } else if (char === "\"") {
-        inString = false
-        out += char
+        let next = i + 1
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text[next] === "," || text[next] === ":" || text[next] === "}" || text[next] === "]") {
+          inString = false
+          out += char
+        } else {
+          out += "\\\""
+        }
       } else if (char === "\n") out += "\\n"
       else if (char === "\r") out += "\\r"
       else if (char === "\t") out += "\\t"
@@ -253,29 +261,185 @@ export const repairJson = (text: string): string => {
   return out
 }
 
-/** `JSON.parse`, and again after `repairJson` when the strict form fails; the first error when neither reads it. */
-export const parseLenientJson = (text: string): { value: unknown } | { error: string } => {
+const duplicateJsonKeys = (text: string): string[] => {
+  const duplicates = new Set<string>()
+  const objectKeys: Array<Set<string>> = []
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === "\"") inString = false
+      continue
+    }
+    if (char === "\"") {
+      const start = i
+      i++
+      let key = ""
+      let closed = false
+      escaped = false
+      while (i < text.length) {
+        const value = text[i]
+        if (escaped) {
+          key += value
+          escaped = false
+        } else if (value === "\\") escaped = true
+        else if (value === "\"") {
+          closed = true
+          break
+        } else key += value
+        i++
+      }
+      if (!closed) break
+      let next = i + 1
+      while (next < text.length && /\s/.test(text[next])) next++
+      if (text[next] === ":" && objectKeys.length) {
+        let decoded = key
+        try {
+          decoded = String(JSON.parse(text.slice(start, i + 1)))
+        } catch {
+          // The repaired text scanner is also used after loose-JSON repair.
+        }
+        const keys = objectKeys[objectKeys.length - 1]
+        if (keys.has(decoded)) duplicates.add(decoded)
+        else keys.add(decoded)
+      }
+      continue
+    }
+    if (char === "{") objectKeys.push(new Set())
+    else if (char === "}") objectKeys.pop()
+  }
+  return [...duplicates]
+}
+
+/**
+ * Replaces one uniquely identifiable extra quote on an edit/tool property
+ * name, for example `"path""` -> `"path"`. This is deliberately limited:
+ * it refuses conflicting or ambiguous keys and does not alter string content.
+ */
+export const repairUniquePropertyQuote = (text: string, name: string): string => {
+  let valid = 0
+  let malformed = 0
+  let malformedAt = -1
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === "\"") inString = false
+      continue
+    }
+    if (char === "\"") {
+      if (text.startsWith(`"${name}""`, i)) {
+        let next = i + name.length + 3
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text[next] === ":") {
+          malformed++
+          malformedAt = i
+        }
+      }
+      const close = text.indexOf("\"", i + 1)
+      if (close !== -1) {
+        let next = close + 1
+        while (next < text.length && /\s/.test(text[next])) next++
+        if (text.slice(i + 1, close) === name && text[next] === ":") valid++
+        i = close
+        continue
+      }
+    }
+  }
+  if (valid === 0 && malformed === 1 && malformedAt >= 0) {
+    const start = malformedAt
+    const end = start + name.length + 3
+    return text.slice(0, start) + `"${name}"` + text.slice(end)
+  }
+  return text
+}
+
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value)
+
+/**
+ * A provider can decode a property name into `path"` even though it was
+ * serialized as an escaped standard JSON key. This accepts only the uniquely
+ * recoverable top-level argument key and refuses it when an unambiguous
+ * `path` property already exists or a wrapper contains conflicting variants.
+ */
+export const normalizeToolArgumentsForName = (name: string, args: unknown): { args: Record<string, unknown> } | { error: string } => {
+  if (!plainObject(args)) return { args: {} }
+  if (name !== "edit_lines") return { args }
+  if (Object.prototype.hasOwnProperty.call(args, "path\"")) {
+    if (Object.prototype.hasOwnProperty.call(args, "path")) {
+      return { error: "not valid JSON: Conflicting property names \"path\" and \"path\\\"\"." }
+    }
+    const copy = { ...args, path: args["path\""] } as Record<string, unknown>
+    delete copy["path\""]
+    return { args: copy }
+  }
+  return { args }
+}
+
+/** `JSON.parse`, with only documented loose-JSON and unique-property repairs. */
+export const parseLenientJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { value: unknown } | { error: string } => {
+  if (abe.enabled) {
+    const normalized = parseAbeDocument(text, abe)
+    if ("error" in normalized) return { error: normalized.error }
+    return { value: normalized.value }
+  }
   try {
-    return { value: JSON.parse(text) }
+    const strict = JSON.parse(text)
+    const duplicates = duplicateJsonKeys(text)
+    if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+    return { value: strict }
   } catch (error) {
     try {
-      return { value: JSON.parse(repairJson(text)) }
+      const repairedKey = repairUniquePropertyQuote(text, "path")
+      const repaired = repairJson(repairedKey)
+      const strict = JSON.parse(repaired)
+      const duplicates = duplicateJsonKeys(repaired)
+      if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+      return { value: strict }
     } catch {
       return { error: error instanceof Error ? error.message : String(error) }
     }
   }
 }
 
-const parseJsonCall = (body: string): ToolCall | { error: string; detail?: string } => {
+/** Strict native edit_lines parsing: standard JSON only, with duplicate-key rejection and no repair. */
+export const parseStrictJson = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { value: unknown } | { error: string } => {
+  if (abe.enabled) {
+    const normalized = parseAbeDocument(text, abe)
+    if ("error" in normalized) return { error: normalized.error }
+    return { value: normalized.value }
+  }
+  try {
+    const strict = JSON.parse(text)
+    const duplicates = duplicateJsonKeys(text)
+    if (duplicates.length) return { error: `Duplicate JSON object key${duplicates.length === 1 ? "" : "s"}: ${duplicates.join(", ")}` }
+    return { value: strict }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { error: message.includes("Conflicting property names") ? `Duplicate JSON object key: ${message}` : message }
+  }
+}
+
+const parseJsonCall = (body: string, abe: AbePolicy = DEFAULT_ABE_POLICY): ToolCall | { error: string; detail?: string } => {
   const json = body.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "")
-  const parsed = parseLenientJson(json)
+  const parsed = parseLenientJson(json, abe)
   if ("error" in parsed) {
     return parseCallSyntax(json) ?? { error: "the call was not valid JSON", detail: parsed.error }
   }
   const { name, arguments: args, parameters, args: short, input, params } = (parsed.value ?? {}) as Record<string, unknown>
   if (typeof name !== "string" || !name) return { error: "the call had no \"name\"" }
   // `arguments` as asked; the other keys are what other tool formats taught the model.
-  return { name, args: asArgs(args ?? parameters ?? short ?? input ?? params ?? {}) ?? {} }
+  const rawArgs = asArgs(args ?? parameters ?? short ?? input ?? params ?? {}, abe) ?? {}
+  const normalized = normalizeToolArgumentsForName(name, rawArgs)
+  if ("error" in normalized) return { error: normalized.error }
+  return { name, args: normalized.args }
 }
 
 /** A parsed call, or what is wrong with it, in the shape `FoundCall` keeps. */
@@ -293,7 +457,8 @@ const parseFunctionCall = (body: string): ToolCall | { error: string } => {
 }
 
 /** Where the JSON object starting at `start` ends, strings respected. */
-const objectEnd = (text: string, start: number): number | undefined => {
+const objectEnd = (text: string, start: number, abe: AbePolicy = DEFAULT_ABE_POLICY): number | undefined => {
+  if (abe.enabled) return abeObjectEnd(text, start, abe)
   let depth = 0
   let inString = false
   for (let i = start; i < text.length; i++) {
@@ -301,6 +466,10 @@ const objectEnd = (text: string, start: number): number | undefined => {
     if (inString) {
       if (char === "\\") i++
       else if (char === "\"") inString = false
+    } else if (char === "\"" && text[i - 1] === "\"" && /^\s*[:},]/.test(text.slice(i + 1))) {
+      // An extra quote immediately after a closing key quote does not open
+      // the next string. Keep the object boundary scanner usable before repair.
+      continue
     } else if (char === "\"") inString = true
     else if (char === "{") depth++
     else if (char === "}" && --depth === 0) return i + 1
@@ -309,15 +478,15 @@ const objectEnd = (text: string, start: number): number | undefined => {
 }
 
 /** A bare `{"name": …, "arguments": …}` closing the reply, left by servers that hide the call's tags. */
-const trailingJsonCall = (text: string): FoundCall | undefined => {
+const trailingJsonCall = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): FoundCall | undefined => {
   const trimmed = text.trimEnd()
   if (!trimmed.endsWith("}")) return undefined
   for (const match of [...trimmed.matchAll(/\{\s*"name"\s*:/g)].reverse()) {
     const start = match.index ?? 0
-    if (objectEnd(trimmed, start) !== trimmed.length) continue
+    if (objectEnd(trimmed, start, abe) !== trimmed.length) continue
     const body = trimmed.slice(start)
     if (!/"(arguments|parameters)"\s*:/.test(body)) return undefined
-    const call = parseJsonCall(body)
+    const call = parseJsonCall(body, abe)
     return "error" in call ? undefined : { start, end: trimmed.length, call }
   }
   return undefined
@@ -332,9 +501,9 @@ const trailingJsonCall = (text: string): FoundCall | undefined => {
  * marker: the arguments may quote one (a README with a fenced block, this
  * very protocol), and reading on past the object would only spend tokens.
  */
-export const findToolCall = (text: string, ended = false): FoundCall | undefined => {
+export const findToolCall = (text: string, ended = false, abe: AbePolicy = DEFAULT_ABE_POLICY): FoundCall | undefined => {
   const opener = firstOpener(text)
-  if (!opener) return ended ? trailingJsonCall(text) : undefined
+  if (!opener) return ended ? trailingJsonCall(text, abe) : undefined
   const closer = CLOSERS[opener.opener]
   const bodyStart = opener.index + opener.opener.length
   const body = text.slice(bodyStart)
@@ -342,13 +511,13 @@ export const findToolCall = (text: string, ended = false): FoundCall | undefined
 
   if (opener.opener !== "<function=" && body[leading] === "{") {
     const jsonStart = bodyStart + leading
-    const jsonEnd = objectEnd(text, jsonStart)
+    const jsonEnd = objectEnd(text, jsonStart, abe)
     if (jsonEnd === undefined) {
       if (!ended) return undefined
       return { start: opener.index, end: text.length, error: "the call was cut off before its JSON ended" }
     }
     const closing = text.slice(jsonEnd).match(/^\s*(?:```|<\/tool_call>)/)
-    const parsed = parseJsonCall(text.slice(jsonStart, jsonEnd))
+    const parsed = parseJsonCall(text.slice(jsonStart, jsonEnd), abe)
     const found = {
       start: opener.index,
       end: jsonEnd + (closing ? closing[0].length : 0),
@@ -363,7 +532,7 @@ export const findToolCall = (text: string, ended = false): FoundCall | undefined
   const inner = text.slice(opener.index, end)
   const parsed = inner.includes("<function=")
     ? parseFunctionCall(inner)
-    : parseJsonCall(inner.slice(opener.opener.length).replace(/(<\/tool_call>|```)$/, ""))
+    : parseJsonCall(inner.slice(opener.opener.length).replace(/(<\/tool_call>|```)$/, ""), abe)
   const found = { start: opener.index, end, ...(closeAt === -1 ? { unclosed: closer } : {}) }
   return { ...found, ...outcome(parsed) }
 }
@@ -373,6 +542,7 @@ export interface ToolParameter {
   description: string
   optional?: boolean
   type?: "string" | "integer" | "boolean" | "array" | "object"
+  schema?: Record<string, unknown>
 }
 
 export interface ToolSpec {
@@ -421,7 +591,7 @@ export const toolDefinition = (tool: ToolSpec) => ({
   parameters: tool.schema ?? {
     type: "object",
     properties: Object.fromEntries(
-      tool.parameters.map((p) => [p.name, { type: p.type ?? "string", description: p.description }])
+      tool.parameters.map((p) => [p.name, p.schema ?? { type: p.type ?? "string", description: p.description }])
     ),
     required: tool.parameters.filter((p) => !p.optional).map((p) => p.name)
   }
@@ -441,10 +611,10 @@ const GUIDANCE =
  * The system prompt section that offers the tools. With `native`, the
  * server describes them to the model and only the guidance is needed.
  */
-export const toolInstructions = (tools: ToolSpec[], orientation = "", native = false) => {
+export const toolInstructions = (tools: ToolSpec[], orientation = "", native = false, encodingInstruction = "") => {
   const guidance = tools.flatMap((tool) => (tool.guidance ? [tool.guidance] : []))
   return (native
-    ? [`${AGENT_PROMPT_MARKER} the tools you have.`, GUIDANCE, ...guidance, orientation]
+    ? [`${AGENT_PROMPT_MARKER} the tools you have.`, GUIDANCE, ...guidance, encodingInstruction, orientation]
     : [
         `${AGENT_PROMPT_MARKER} tools. To use one, write one call in exactly this form and then stop writing:`,
         "",
@@ -457,6 +627,7 @@ export const toolInstructions = (tools: ToolSpec[], orientation = "", native = f
         "",
         `${GUIDANCE} One call per message.`,
         ...guidance,
+        encodingInstruction,
         orientation
       ]
   )

@@ -65,6 +65,14 @@ export class ReplyChangesEditor {
     })
   }
 
+  /** Accept changes as a persistence-only operation; it never edits or saves files. */
+  accept(id: string, paths?: string[]): UndoAnswer {
+    const record = this._store.load(id)
+    if (!record) return { error: "twinny no longer keeps what this reply changed." }
+    const updated = this._store.markAccepted(id, paths)
+    return { view: updated ? viewOf(updated) : undefined }
+  }
+
   /**
    * Put `paths` (all of the reply's, by default) back as they were before
    * it. A file changed since the reply ended is put back only if the user
@@ -89,12 +97,11 @@ export class ReplyChangesEditor {
 
     const edit = new WorkspaceEdit()
     const saved: Uri[] = []
-    const removeAfter: Uri[] = []
     for (const step of steps) {
       const uri = Uri.file(step.absolute)
       const there = existsSync(step.absolute)
       if (step.restore === null) {
-        if (there) removeAfter.push(uri)
+        if (there) edit.deleteFile(uri, { ignoreIfNotExists: false })
       } else if (there) {
         const document = await workspace.openTextDocument(uri)
         edit.replace(uri, document.validateRange(new Range(0, 0, document.lineCount, 0)), step.restore)
@@ -104,14 +111,6 @@ export class ReplyChangesEditor {
       }
     }
     if (!(await workspace.applyEdit(edit))) return { error: "The editor refused to undo the changes." }
-    for (const uri of removeAfter) {
-      try {
-        await workspace.fs.delete(uri, { useTrash: false })
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        return { error: `Could not remove the file created by the reply: ${detail}` }
-      }
-    }
     for (const uri of saved) {
       const document = workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())
       if (document?.isDirty) await document.save()

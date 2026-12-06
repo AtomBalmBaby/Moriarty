@@ -11,7 +11,7 @@ import { Markdown as TiptapMarkdown } from "tiptap-markdown"
 import { v4 as uuidv4 } from "uuid"
 
 import type { AgentProfileSummary, AgentSelection } from "../common/agents"
-import { AGENT_GLYPHS, agentGlyphState, nextAgentSelection, withAgentSelection } from "../common/agents"
+import { nextAgentSelection, withAgentSelection } from "../common/agents"
 import { API_PROVIDERS, ASSISTANT, EVENT_NAME, TODO_EVENT_NAME, USER } from "../common/constants"
 import { exportEntireChat } from "../common/conversation-export"
 import { PROMPT_COMPILER_ENABLED_KEY } from "../common/feedback-settings"
@@ -31,7 +31,6 @@ import {
   MentionType,
   PrefillProgressConfig,
   ReplyChangesView,
-  TodoFeedbackStatus,
   TodoListSnapshot,
   ToolStepView,
   TwinnyProvider} from "../common/types"
@@ -56,6 +55,7 @@ import {
   ComposerOperationEvent,
   ComposerOperationPhase,
   isPausedReply,
+  loadingOperationLifecycle,
   reduceComposerOperation,
   resumePausedReply,
   stopPausedReply
@@ -63,6 +63,7 @@ import {
 import { EmptyChat } from "./empty-chat"
 import { GhostText } from "./ghost-text"
 import { createCustomImageExtension } from "./image-extension"
+import { transitionInferenceProgressOperation } from "./inference-progress-operation"
 import MessageItem from "./message-item"
 import { bridge, emit, useServerEvent } from "./messaging"
 import {
@@ -91,7 +92,6 @@ const COMPOSER_MIN_HEIGHT = 44
 const COMPOSER_HEIGHT_KEY = "twinny.composerHeight"
 const PROMPT_HISTORY_KEY = "twinny.promptHistory"
 const PROMPT_HISTORY_LIMIT = 50
-const CELEBRATION_MS = 3000
 /** Two presses of Esc this close together clear the draft. */
 const DOUBLE_ESCAPE_MS = 800
 /** Where a key belongs to whatever has focus, not to the chat. */
@@ -156,6 +156,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const operationPhaseRef = useRef<ComposerOperationPhase>("idle")
   /** The operation the host is running now; events from any other operation are stale. */
   const activeOperationIdRef = useRef<string | undefined>(undefined)
+  const activeOperationStartedAtRef = useRef<number | undefined>(undefined)
+  const activeOperationEndedAtRef = useRef<number | undefined>(undefined)
   /** Operations whose paused task was stopped for good: their late events change nothing. */
   const closedOperationsRef = useRef(new Set<string>())
   const isLoading = composerIsBusy(operationPhase)
@@ -192,7 +194,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
   completionRef.current = completion
   const replyText = () => getThinkingMessage(String(completionRef.current?.content ?? "")).message
   const { steps: toolSteps, clear: clearToolSteps, take: takeToolSteps } = useToolSteps(replyText)
-  const viewport = useViewportAnchor<ChatRow>(virtuosoRef)
+  const viewport = useViewportAnchor()
   const [agentProfiles, setAgentProfiles] = useState<AgentProfileSummary[]>([])
   const { conversation, conversationLoaded, saveLastConversation, setActiveConversation } = useConversationHistory()
   // The extension's live usage for this conversation, polled from memory. A restored
@@ -503,14 +505,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   const [continuation, setContinuation] = useState(0)
   const [todoSnapshot, setTodoSnapshot] = useState<TodoListSnapshot>()
-  const [feedbackState, setFeedbackState] = useState<TodoFeedbackStatus>()
-  const [celebration, setCelebration] = useState<"milestone" | "complete">()
-  const celebrationTimerRef = useRef<ReturnType<typeof setTimeout>>()
-  const progressRef = useRef<Pick<TodoListSnapshot, "id" | "conversationId" | "revision"> & { verified: number }>()
-
-  useEffect(() => () => {
-    clearTimeout(celebrationTimerRef.current)
-  }, [])
 
   const reasoningRounds = useReasoningRounds(replyText)
   const reasoning = useMemo<ReasoningView>(
@@ -520,23 +514,12 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   const acceptTodoSnapshot = (next: TodoListSnapshot) => {
     if (next.conversationId !== conversationIdRef.current) return
-    const previous = progressRef.current
-    if (isStaleTodoSnapshot(previous, next)) return
+    if (isStaleTodoSnapshot(undefined, next)) return
     setTodoSnapshot(next)
-    const live = next.items.filter((item) => item.status !== "cancelled")
-    const verified = live.filter((item) => item.verification === "passed").length
-    progressRef.current = { id: next.id, conversationId: next.conversationId, revision: next.revision, verified }
-    // The first snapshot of a conversation is a load, not a result.
-    if (!previous || previous.conversationId !== next.conversationId || verified <= previous.verified) return
-    const finished = live.length > 0 && live.every((item) => item.status === "completed" && item.verification === "passed")
-    setCelebration(finished ? "complete" : "milestone")
-    clearTimeout(celebrationTimerRef.current)
-    celebrationTimerRef.current = setTimeout(() => setCelebration(undefined), CELEBRATION_MS)
   }
 
   useEffect(() => {
     setTodoSnapshot(undefined)
-    setCelebration(undefined)
     const conversationId = conversation?.id
     if (!conversationId) return
     void bridge.request(TODO_EVENT_NAME.getList, { conversationId }).then((next) => {
@@ -545,10 +528,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
   }, [conversation?.id])
 
   useServerEvent(TODO_EVENT_NAME.changed, acceptTodoSnapshot)
-
-  useServerEvent(TODO_EVENT_NAME.feedbackStatus, (next) => {
-    if (next.conversationId === conversationIdRef.current) setFeedbackState(next)
-  })
 
   const handleAddMessage = (added: ChatCompletionMessage | undefined) => {
     // A reply message does not end the operation; the host's terminal event does.
@@ -626,19 +605,41 @@ export const Chat = (props: ChatProps): JSX.Element => {
       ? incoming.content
       : ""
     if (visible && visible !== previous) reasoningRounds.close(true)
+    if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) {
+      activeOperationEndedAtRef.current = Date.now()
+    }
     setCompletion(incoming)
   })
 
   useServerEvent(EVENT_NAME.twinnyOnLoading, (turn) => {
     if (typeof turn === "object" && turn.operationId && closedOperationsRef.current.has(turn.operationId)) return
     const operationId = typeof turn === "object" ? turn.operationId : undefined
-    // A continuation of the same operation keeps its reasoning; a new operation starts with none.
-    if (operationId === undefined || operationId !== activeOperationIdRef.current) reasoningRounds.clear()
+    const lifecycle = loadingOperationLifecycle(
+      activeOperationIdRef.current,
+      activeOperationStartedAtRef.current,
+      operationId,
+      Date.now()
+    )
+    if (lifecycle.isNewOperation) {
+      reasoningRounds.clear()
+      activeOperationStartedAtRef.current = lifecycle.startedAtMs
+      activeOperationEndedAtRef.current = undefined
+    } else {
+      activeOperationStartedAtRef.current = lifecycle.startedAtMs
+      activeOperationEndedAtRef.current = undefined
+    }
+    const transition = transitionInferenceProgressOperation(activeOperationIdRef.current, operationId, inferenceProgress)
+    const sameOperation = transition.sameOperation
+    activeOperationIdRef.current = transition.activeOperationId
+    if (!sameOperation) {
+      setInferenceProgress(undefined)
+    } else {
+      setInferenceProgress(transition.progress)
+    }
+    if (operationId) {
+      viewport.anchorOperation(operationId)
+    }
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
-    const sameOperation = operationId !== undefined && operationId === activeOperationIdRef.current
-    activeOperationIdRef.current = operationId
-    if (!sameOperation) setInferenceProgress(undefined)
-    if (operationId) viewport.anchorOperation(operationId)
     dispatchOperation({ type: "started" })
   })
 
@@ -653,6 +654,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
     updateQueue([])
     setMessages([])
     setCompletion(null)
+    activeOperationIdRef.current = undefined
+    activeOperationStartedAtRef.current = undefined
+    activeOperationEndedAtRef.current = undefined
     viewport.reset()
     clearSearchReport()
     clearToolSteps()
@@ -671,7 +675,15 @@ export const Chat = (props: ChatProps): JSX.Element => {
     // A terminal from an operation the webview is no longer tracking, or one whose task was stopped, changes nothing.
     if (stop?.operationId && closedOperationsRef.current.has(stop.operationId)) return
     if (stop?.operationId && activeOperationIdRef.current && stop.operationId !== activeOperationIdRef.current) return
-    activeOperationIdRef.current = undefined
+    if (stop?.paused === true) {
+      if (stop.operationId) activeOperationIdRef.current = stop.operationId
+      activeOperationEndedAtRef.current = undefined
+    } else {
+      if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) {
+        activeOperationEndedAtRef.current = Date.now()
+      }
+      activeOperationIdRef.current = undefined
+    }
     dispatchOperation({ type: "terminal", paused: stop?.paused === true })
     setInferenceProgress(undefined)
     // Reasoning that was cut short by a pause or cancel is not finished, and says so.
@@ -1402,7 +1414,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
   // Switching conversation shows its messages, including none for a new one.
   // Messages queued in the one left belong to it, and are not sent here.
   useEffect(() => {
-    if (conversation?.id) setMessages(conversation.messages || [])
+    if (conversation?.id) {
+      setMessages(conversation.messages || [])
+    } else if (conversationLoaded) {
+      setMessages([])
+    }
     if (queuedRef.current.length) updateQueue([])
     viewport.reset()
   }, [conversation?.id])
@@ -1708,31 +1724,15 @@ export const Chat = (props: ChatProps): JSX.Element => {
   )
 
   const currentTodo = todoSnapshot?.conversationId === conversation?.id ? todoSnapshot : undefined
-  const currentFeedback = feedbackState?.conversationId === conversation?.id ? feedbackState : undefined
-  const feedbackPlanning = currentFeedback?.state === "planning" || currentFeedback?.state === "retrying"
   const activeTask = currentTodo?.items.find((item) => item.status === "in_progress")?.title
-  const verifiedDone = currentTodo?.items.filter((item) => item.status === "completed").length ?? 0
-  const verifiedTotal = currentTodo?.items.length ?? 0
-  const lastToolStep = toolSteps[toolSteps.length - 1]
-  const glyphState = agentGlyphState({
-    enabled: agentSelection !== "off",
-    toolsRunning: toolSteps.some((step) => step.status === "running"),
-    toolsWaiting: toolSteps.some((step) => step.status === "waiting"),
-    toolFailed: isLoading && lastToolStep?.status === "failed",
-    feedbackPlanning,
-    feedbackFailed: currentFeedback?.state === "failed",
-    todoBlocked: !!currentTodo?.items.some((item) => item.status === "blocked"),
-    generating: isLoading,
-    celebration
-  })
   const typingActivity: TypingActivity = {
+    operationId: activeOperationIdRef.current,
+    startedAtMs: activeOperationStartedAtRef.current,
+    endedAtMs: activeOperationEndedAtRef.current,
     reasoning,
     continuation,
     activeTask,
-    inference: inferenceProgress,
-    feedbackPlanning,
-    status: AGENT_GLYPHS[glyphState],
-    verified: { done: verifiedDone, total: verifiedTotal }
+    inference: inferenceProgress
   }
 
   const chatRows = useMemo(
@@ -1831,22 +1831,27 @@ export const Chat = (props: ChatProps): JSX.Element => {
             <EmptyChat />
           ) : (
             <Virtuoso
-              style={{ height: "100%" }}
+              style={{ height: "100%", paddingBottom: "8px" }}
               ref={virtuosoRef}
               data={rows}
               computeItemKey={(_index, row) => row.key}
-              initialTopMostItemIndex={Math.max(0, rows.length - 1)}
               defaultItemHeight={120}
               itemContent={itemContent}
-              components={viewport.components}
               scrollerRef={viewport.scrollerRef}
+              totalListHeightChanged={viewport.onTotalListHeightChanged}
+              rangeChanged={viewport.onRangeChanged}
             />
           )}
         </div>
         {!!selection.length && (
           <Suggestions isDisabled={!!generatingRef.current || chatDisabled} />
         )}
-        <div className={styles.chatOptions}>
+        <div className={cx(styles.chatOptions, {
+          [styles.chatOptionsEmpty]:
+            viewport.following &&
+            !hint &&
+            !selection.length
+        })}>
           <div>
             {!viewport.following && messages.length > 0 && (
               <VSCodeButton
@@ -2007,7 +2012,6 @@ export const Chat = (props: ChatProps): JSX.Element => {
               <div className={styles.composerToolbar}>
               <div className={styles.modeSwitches}>
                 <div className={styles.agentPicker} ref={agentPickerRef} data-agent-picker>
-                  <span className={styles.agentGlyph} data-state={glyphState} title={AGENT_GLYPHS[glyphState].label} aria-hidden="true">{AGENT_GLYPHS[glyphState].glyph}</span>
                   <button
                     ref={agentPickerButtonRef}
                     type="button"
@@ -2143,6 +2147,20 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
               </div>
               <div className={styles.chatButtons}>
+                <VSCodeButton
+                  appearance="icon"
+                  role="button"
+                  onClick={() => viewport.locked ? viewport.unlockScroll() : viewport.lockScroll()}
+                  title={viewport.locked ? "Unlock scrolling" : "Lock scrolling"}
+                  aria-label={viewport.locked ? "Unlock scrolling" : "Lock scrolling"}
+                  aria-pressed={viewport.locked}
+                  data-scroll-lock-toggle
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`codicon ${viewport.locked ? "codicon-lock" : "codicon-unlock"}`}
+                  />
+                </VSCodeButton>
                 <VSCodeButton
                   appearance="icon"
                   role="button"

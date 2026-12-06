@@ -50,14 +50,13 @@ export class SidebarProvider extends BaseProvider {
   }
 
   public override registerWebView(webView: vscode.Webview) {
+    if (this.webView === webView) return
     this.resetSidebarReadyPromise()
     super.registerWebView(webView)
   }
 
   public resolveWebviewView(webviewView: vscode.WebviewView) {
     if (!this.context) return
-
-    this.resetSidebarReadyPromise()
 
     webviewView.webview.options = {
       enableScripts: true,

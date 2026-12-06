@@ -17,7 +17,7 @@ export const useConversationHistory = () => {
   })
   useServerEvent(CONVERSATION_EVENT_NAME.setActiveConversation, (active) => {
     setConversationLoaded(true)
-    if (active) setConversation(active)
+    setConversation(active)
   })
 
   const getConversations = () => emit(CONVERSATION_EVENT_NAME.getConversations)

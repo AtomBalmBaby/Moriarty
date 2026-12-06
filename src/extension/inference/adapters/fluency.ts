@@ -12,6 +12,7 @@ import {
 } from "fluency.js/dist/chat"
 
 import { API_PROVIDERS } from "../../../common/constants"
+import { logger } from "../../../common/logger"
 import {
   getProviderOrigin,
   isOpenAICompatibleProvider,
@@ -19,7 +20,7 @@ import {
   supportsReasoningEffort
 } from "../../../common/provider-validation"
 import { TwinnyProvider } from "../../../common/types"
-import { diagnosticEvent } from "../../diagnostics"
+import { diagnosticCategoryEnabled, diagnosticEvent } from "../../diagnostics"
 import {
   activeInferenceRequestSnapshot,
   createInferenceAttemptId,
@@ -152,54 +153,16 @@ type ChatParameters = Pick<
 const llamaCppSchema = (
   schema: Record<string, unknown>
 ): Record<string, unknown> => {
-  const compatible: Record<string, unknown> = {}
-  const type = schema.type
-  if (typeof type === "string") compatible.type = type
-  else if (Array.isArray(type)) {
-    const types = type.filter(
-      (value): value is string => typeof value === "string"
-    )
-    if (types.length === 1) compatible.type = types[0]
+  const clone = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(clone)
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, child]) => [key, clone(child)])
+      )
+    }
+    return value
   }
-  const description =
-    typeof schema.description === "string" ? schema.description : ""
-  const allowedValues = Array.isArray(schema.enum)
-    ? schema.enum.filter((value): value is string => typeof value === "string")
-    : []
-  const enumDescription = allowedValues.length
-    ? `Allowed values: ${allowedValues.join(", ")}.`
-    : ""
-  if (description || enumDescription)
-    compatible.description = [description, enumDescription]
-      .filter(Boolean)
-      .join(" ")
-  if (
-    schema.properties &&
-    typeof schema.properties === "object" &&
-    !Array.isArray(schema.properties)
-  ) {
-    compatible.properties = Object.fromEntries(
-      Object.entries(schema.properties).map(([name, property]) => [
-        name,
-        property && typeof property === "object" && !Array.isArray(property)
-          ? llamaCppSchema(property as Record<string, unknown>)
-          : {}
-      ])
-    )
-  }
-  if (Array.isArray(schema.required)) {
-    compatible.required = schema.required.filter(
-      (value): value is string => typeof value === "string"
-    )
-  }
-  if (
-    schema.items &&
-    typeof schema.items === "object" &&
-    !Array.isArray(schema.items)
-  ) {
-    compatible.items = llamaCppSchema(schema.items as Record<string, unknown>)
-  }
-  return compatible
+  return clone(schema) as Record<string, unknown>
 }
 
 const DEFAULT_SYSTEM_MESSAGE = "You are a helpful assistant."
@@ -341,6 +304,12 @@ const toolCallCollector = () => {
         .map((call, i) => ({ ...call, id: call.id || `call_${i}` }))
       calls.length = 0
       return done.length ? done : undefined
+    },
+    snapshot(): ChatToolCall[] | undefined {
+      const prepared = calls
+        .filter((call) => call?.name)
+        .map((call, i) => ({ ...call, id: call.id || `call_${i}` }))
+      return prepared.length ? prepared : undefined
     }
   }
 }
@@ -463,6 +432,7 @@ const llamaCppChat = async function* (
     const wireBody = Object.fromEntries(
       Object.entries(body).filter(([key]) => key !== "provider")
     )
+    reportSerializedProviderBoundary(attemptTrace, wireBody)
     try {
       const lines = streamJsonLines({
         url,
@@ -488,6 +458,7 @@ const llamaCppChat = async function* (
           | undefined
         const delta = choice?.delta
         toolCalls.add(delta?.tool_calls)
+        const toolCallPreparations = toolCalls.snapshot()
         const reasoning = reasoningOf(delta)
         const usage = usageFromResponse(part)
         const finishReason = finishReasonOf(choice?.finish_reason)
@@ -496,12 +467,13 @@ const llamaCppChat = async function* (
           ...(promptProgress ? { promptProgress } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(finishReason ? { finishReason } : {}),
-          ...(calls ? { toolCalls: calls } : {})
+          ...(calls ? { toolCalls: calls } : {}),
+          ...(toolCallPreparations ? { toolCallPreparations } : {})
         }
         if (usage) yield { content: delta?.content || "", usage, ...extras }
         else if (delta?.content) yield { content: delta.content, ...extras }
         else if (promptProgress) yield { content: "", ...extras }
-        else if (reasoning || finishReason) yield { content: "", ...extras }
+        else if (reasoning || finishReason || toolCallPreparations) yield { content: "", ...extras }
       }
       const unfinished = toolCalls.take()
       if (unfinished) yield { content: "", toolCalls: unfinished }
@@ -654,6 +626,131 @@ const withCacheBreakpoints = (messages: ChatMessage[]): ChatMessage[] => {
   )
 }
 
+const serializedBoundaryPrevious = new Map<string, unknown>()
+
+const serializedFingerprint = (value: unknown): string => {
+  const text = JSON.stringify(value)
+  let hash1 = 0x811c9dc5
+  let hash2 = 0x9e3779b9
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    hash1 = Math.imul(hash1 ^ code, 0x01000193)
+    hash2 = Math.imul(hash2 ^ code, 0x85ebca6b)
+  }
+  return `${(hash1 >>> 0).toString(16).padStart(8, "0")}${(hash2 >>> 0).toString(16).padStart(8, "0")}`
+}
+
+const serializedRecord = (body: unknown): Record<string, unknown> =>
+  body && typeof body === "object" && !Array.isArray(body)
+    ? body as Record<string, unknown>
+    : {}
+
+export const firstSerializedDifference = (previous: unknown, current: unknown):
+  { field?: string; messageIndex?: number; role?: string; unchangedPrefix: number } => {
+  const prior = serializedRecord(previous)
+  const next = serializedRecord(current)
+  const priorMessages = Array.isArray(prior.messages) ? prior.messages as unknown[] : []
+  const nextMessages = Array.isArray(next.messages) ? next.messages as unknown[] : []
+  let unchangedPrefix = 0
+  let messageIndex: number | undefined
+  let role: string | undefined
+  let field: string | undefined
+
+  const messageCount = Math.min(priorMessages.length, nextMessages.length)
+  for (let index = 0; index < messageCount; index++) {
+    const before = serializedRecord(priorMessages[index])
+    const after = serializedRecord(nextMessages[index])
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      messageIndex = index
+      role = typeof after.role === "string" ? after.role : typeof before.role === "string" ? before.role : undefined
+      const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      field = keys.find((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+      if (field) field = `messages[${index}].${field}`
+      break
+    }
+    unchangedPrefix = index + 1
+  }
+  if (messageIndex === undefined && priorMessages.length !== nextMessages.length) {
+    messageIndex = messageCount
+    const after = serializedRecord(nextMessages[messageCount])
+    const before = serializedRecord(priorMessages[messageCount])
+    role = typeof after.role === "string" ? after.role : typeof before.role === "string" ? before.role : undefined
+    field = `messages[${messageCount}]`
+  }
+
+  if (field === undefined) {
+    const keys = [...new Set([...Object.keys(prior), ...Object.keys(next)])]
+      .filter((key) => key !== "provider")
+    field = keys.find((key) => JSON.stringify(prior[key]) !== JSON.stringify(next[key]))
+  }
+  return { ...(field ? { field } : {}), ...(messageIndex !== undefined ? { messageIndex, role } : {}), unchangedPrefix }
+}
+
+const reportSerializedProviderBoundary = (
+  trace: { operationId: string; requestId: string; toolLoopStep?: number },
+  body: unknown
+): void => {
+  const wireBody = serializedRecord(body)
+  const { provider: _provider, ...serialized } = wireBody
+  void _provider
+  const current = JSON.parse(JSON.stringify(serialized)) as Record<string, unknown>
+  const previous = serializedBoundaryPrevious.get(trace.operationId)
+  const difference = previous === undefined
+    ? { field: undefined, messageIndex: undefined, role: undefined, unchangedPrefix: Array.isArray(current.messages) ? current.messages.length : 0 }
+    : firstSerializedDifference(previous, current)
+  const previousMessages = previous && Array.isArray(serializedRecord(previous).messages)
+    ? serializedRecord(previous).messages as unknown[]
+    : undefined
+  const currentMessages = Array.isArray(current.messages) ? current.messages as unknown[] : []
+  const appendOnly = previous !== undefined &&
+    previousMessages !== undefined &&
+    currentMessages.length >= previousMessages.length &&
+    previousMessages.every((message, index) => JSON.stringify(message) === JSON.stringify(currentMessages[index])) &&
+    firstSerializedDifference(previous, current).field === undefined
+  const data = {
+    providerBoundSerializedFingerprint: serializedFingerprint(current),
+    providerBoundPreviousFingerprint: previous === undefined ? undefined : serializedFingerprint(previous),
+    orderedMessagesFingerprint: serializedFingerprint(currentMessages),
+    toolDefinitionFingerprint: serializedFingerprint(current.tools ?? []),
+    requestMetadataFingerprint: serializedFingerprint(
+      Object.fromEntries(Object.entries(current).filter(([key]) => key !== "messages" && key !== "tools"))
+    ),
+    firstDifferingMessageIndex: difference.messageIndex,
+    firstDifferingRole: difference.role,
+    firstDifferingSerializedField: difference.field,
+    unchangedMessagePrefixLength: difference.unchangedPrefix,
+    appendOnly,
+    reconstructsExistingContent: previous !== undefined && !appendOnly,
+    distinction: "provider_bound_serialized_request"
+  }
+  if (diagnosticCategoryEnabled("prompts")) {
+    diagnosticEvent("prompts", "provider.prompt_continuity.serialized", {
+      operationId: trace.operationId,
+      requestId: trace.requestId,
+      step: trace.toolLoopStep
+    }, data)
+  }
+  if (diagnosticCategoryEnabled("prompts")) {
+    if (appendOnly || previous === undefined) {
+      logger.debug(
+        `[PromptContinuity] operation=${trace.operationId} request=${trace.requestId} step=${trace.toolLoopStep ?? 0} ` +
+        `appendOnly=${appendOnly ? "true" : "false"} unchangedMessages=${difference.unchangedPrefix} ` +
+        `firstDiff=${difference.field ?? "none"} fingerprint=${serializedFingerprint(current)}`
+      )
+    } else {
+      logger.debug(
+        `[PromptContinuity] operation=${trace.operationId} request=${trace.requestId} step=${trace.toolLoopStep ?? 0} ` +
+        `appendOnly=false reconstruct=true unchangedMessages=${difference.unchangedPrefix} ` +
+        `firstDiff=${difference.field ?? "none"} fingerprint=${serializedFingerprint(current)}`
+      )
+    }
+  }
+  if (serializedBoundaryPrevious.size >= 128) {
+    serializedBoundaryPrevious.delete(serializedBoundaryPrevious.keys().next().value as string)
+  }
+  serializedBoundaryPrevious.set(trace.operationId, current)
+}
+
 /**
  * Everything here is forwarded to the provider as-is, so it must carry only
  * real API parameters.
@@ -763,6 +860,9 @@ export async function* fluencyChat(
   const trace = createInferenceTrace(options?.trace)
   if (supportsStreaming(config)) {
     const body = buildStreamingRequest(config, messages, request)
+    reportSerializedProviderBoundary(trace, Object.fromEntries(
+      Object.entries(body).filter(([key]) => key !== "provider")
+    ))
     diagnosticEvent("prompts", "provider.boundary.request", {
       operationId: trace.operationId,
       requestId: trace.requestId,
@@ -947,6 +1047,7 @@ export async function* fluencyChat(
           (part.choices[0]?.delta as { tool_calls?: unknown } | undefined)
             ?.tool_calls
         )
+        const toolCallPreparations = toolCalls.snapshot()
         const reasoning = reasoningOf(part.choices[0]?.delta)
         const promptProgress = promptProgressOf(part)
         if (reasoning) diagnosticEvent("thinking", "provider.reasoning.delta", {
@@ -978,12 +1079,13 @@ export async function* fluencyChat(
           ...(promptProgress ? { promptProgress } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(finishReason ? { finishReason } : {}),
-          ...(calls ? { toolCalls: calls } : {})
+          ...(calls ? { toolCalls: calls } : {}),
+          ...(toolCallPreparations ? { toolCallPreparations } : {})
         }
         if (usage) yield { content: delta || "", usage, ...extras }
         else if (delta) yield { content: delta, ...extras }
         else if (promptProgress) yield { content: "", ...extras }
-        else if (reasoning || finishReason) yield { content: "", ...extras }
+        else if (reasoning || finishReason || toolCallPreparations) yield { content: "", ...extras }
       }
       // A server that ends the stream without a finish reason still made its calls.
       const unfinished = toolCalls.take()

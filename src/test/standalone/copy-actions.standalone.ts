@@ -3,6 +3,9 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import test from "node:test"
 
+import type { InferenceProgressView } from "../../common/types"
+import { transitionInferenceProgressOperation } from "../../webview/inference-progress-operation"
+
 const source = (file: string) =>
   fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
 
@@ -34,6 +37,17 @@ test("copy controls copy full content and never bubble their click", () => {
 
   const replyChanges = source("src/webview/reply-changes.tsx")
   assert.match(replyChanges, /styles\.disclosureChevron/)
+})
+
+test("keep and undo controls stay flexible in narrow change panels", () => {
+  const styles = source("src/webview/styles/reply-changes.module.css")
+  assert.match(styles, /\.head\s*\{[^}]*flex-wrap:\s*wrap;/)
+  assert.match(styles, /\.actions,[\s\S]*?margin-left:\s*auto;/)
+
+  const replyChanges = source("src/webview/reply-changes.tsx")
+  assert.match(replyChanges, /changes-keep-all/)
+  assert.match(replyChanges, /changes-keep/)
+  assert.match(replyChanges, /changes-undo/)
 })
 
 test("tool terminal and copy actions sit before a rightmost chevron", () => {
@@ -82,8 +96,25 @@ test("prefill bar settings are VS Code configuration keys", () => {
 
 test("later tool rounds preserve and emit prefill before fallback activity", () => {
   const chat = source("src/webview/chat.tsx")
-  assert.match(chat, /const sameOperation = operationId !== undefined && operationId === activeOperationIdRef\.current/)
-  assert.match(chat, /if \(!sameOperation\) setInferenceProgress\(undefined\)/)
+  assert.match(chat, /transitionInferenceProgressOperation\(activeOperationIdRef\.current, operationId, inferenceProgress\)/)
+  assert.match(chat, /setInferenceProgress\(transition\.progress\)/)
+
+  const progress = {
+    phase: "prefilling",
+    processedPromptTokens: 20,
+    totalPromptTokens: 40,
+    lastConfirmedProgressMs: 100,
+    lastProviderCommunicationMs: 100,
+    telemetryAvailable: true,
+    telemetryFresh: true,
+    completion: "active"
+  } satisfies InferenceProgressView
+  const same = transitionInferenceProgressOperation("op-a", "op-a", progress)
+  assert.equal(same.sameOperation, true)
+  assert.strictEqual(same.progress, progress, "later loading for the same operation preserves prefill progress")
+  const unrelated = transitionInferenceProgressOperation("op-a", "op-b", progress)
+  assert.equal(unrelated.sameOperation, false)
+  assert.equal(unrelated.progress, undefined, "a new operation resets progress")
 
   const loop = source("src/extension/tools/loop.ts")
   assert.match(loop, /if \(chunk\.promptProgress\)\s*\{[\s\S]*?emitProgress\(\)[\s\S]*?if \(typeof chunk\.reasoning/)
@@ -100,14 +131,38 @@ test("one live operation status renders prefill and all fallback operations", ()
 
   const status = source("src/webview/live-operation-status.tsx")
   assert.match(status, /LiveOperationStatusData/)
+  assert.match(status, /brainFallback/)
   assert.match(status, /role="progressbar"/)
   assert.match(status, /backgroundColor: config\.fillColor/)
   assert.match(status, /opacity: config\.fillOpacity/)
+  assert.doesNotMatch(status, /progressPercentage\).*toFixed/)
 
   const styles = source("src/webview/styles/live-operation-status.module.css")
   assert.match(styles, /\.progressBar\s*\{[^}]*height: 18px;/)
   assert.match(styles, /\.progressFill\s*\{[^}]*transition: width 240ms ease-out;/)
   assert.match(styles, /\.progressText\s*\{[^}]*text-shadow:/)
+  assert.match(styles, /\.prefillIcon/)
+  assert.match(styles, /\.thinkingIcon/)
+  assert.match(styles, /\.brainFallback/)
+
+  const chat = source("src/webview/chat.tsx")
+  assert.doesNotMatch(chat, /agentGlyph/)
+  assert.doesNotMatch(chat, /AGENT_GLYPHS/)
+  assert.doesNotMatch(chat, /glyphState/)
+
+  const chatStyles = source("src/webview/styles/chat.module.css")
+  assert.doesNotMatch(chatStyles, /\.agentGlyph/)
+
+  const reasoning = source("src/webview/reasoning-block.tsx")
+  assert.match(reasoning, /\{!active &&/)
+  assert.match(reasoning, /reasoningActiveBody/)
+
+  const startup = source("src/index.ts")
+  assert.match(startup, /__TWINNY_BUILD_REVISION__/)
+  assert.match(startup, /build=/)
+  const build = source("scripts/build.mjs")
+  assert.match(build, /gitRevision/)
+  assert.match(build, /__TWINNY_BUILD_REVISION__/)
 })
 
 test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {
@@ -120,7 +175,7 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(loop, /chunk\.content && !chunk\.toolCalls\?\.length/)
 
   const status = source("src/common/inference-progress.ts")
-  assert.match(status, /Creating tool call: \$\{snapshot\.toolCallName\}/)
+  assert.match(status, /toolActivityDescription\(snapshot\.toolCallName/)
   assert.doesNotMatch(status, /name: "Tool call"/)
 
   const toolSteps = source("src/extension/chat/tool-steps.ts")
@@ -128,7 +183,7 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(toolSteps, /matching.*shift/)
 
   const details = source("src/webview/tool-steps.tsx")
-  assert.match(details, /Creating tool call: \$\{step\.preparation\.toolName\}/)
+  assert.match(details, /toolActivityDescription/)
   assert.match(details, /data-tool-status=\{step\.status\}/)
   assert.match(details, /data-tool-id=\{step\.id\}/)
 })

@@ -82,6 +82,7 @@ export const diagnosticCategoriesEnabled = (): Set<DiagnosticCategory> => {
   for (const category of Object.keys(categorySetting) as DiagnosticCategory[]) {
     if (config.get<boolean>(categorySetting[category], false)) enabled.add(category)
   }
+  if (config.get<boolean>("debug.promptContinuity", false)) enabled.add("prompts")
   return enabled
 }
 

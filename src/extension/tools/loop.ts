@@ -46,6 +46,7 @@ import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
 
+import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
 import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
 import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "./context-breakdown"
@@ -58,7 +59,9 @@ import {
   findToolCall,
   FoundCall,
   nameArguments,
+  normalizeToolArgumentsForName,
   parseLenientJson,
+  parseStrictJson,
   ToolCall,
   toolDefinition,
   toolInstructions,
@@ -205,6 +208,7 @@ const NATIVE_TOOL_KINDS = new Set<string>([
       kind !== OPEN_AI_COMPATIBLE_PROVIDERS.Oobabooga
   ),
   API_PROVIDERS.OpenAI,
+  API_PROVIDERS.ChatGPTPlan,
   // A gateway passes tools on to its backend; one from before it could
   // refuses the field by name, and the loop carries on in text.
   API_PROVIDERS.TwinnyRemote
@@ -240,6 +244,8 @@ export interface ToolStep {
   observationId?: string
   /** The tool refused or the call went wrong (a bad path, a failing command). */
   failed?: boolean
+  /** Reusable presentation severity for completed results. */
+  severity?: ToolResult["severity"]
   /** Characters of conversation sent for the request that asked for this call. */
   promptChars: number
 }
@@ -261,6 +267,12 @@ export interface ToolLoopUsage {
 
 export interface ToolLoopOptions {
   mode?: ToolMode
+  /** Experimental shared ABE argument policy; JSON remains the default. */
+  abe?: AbePolicy
+  /** Effective model-facing ABE encoding instruction for this provider/model. */
+  abeInstruction?: string
+  /** Model name associated with this tool-loop request. */
+  model?: string
   /** The provider kind the calls go to; named in the log of a failed call. */
   provider?: string
   maxSteps?: number
@@ -274,6 +286,10 @@ export interface ToolLoopOptions {
    * as given. Unknown leaves the conversation untrimmed.
    */
   contextWindow?(): Promise<number | ContextCapacity | undefined> | number | ContextCapacity | undefined
+  /** Conversation identity for provider prompt-continuity diagnostics. */
+  conversationId?(): string | undefined
+  /** Emit lightweight message/tool fingerprints at the provider boundary. */
+  promptContinuityDiagnostics?: boolean
   /**
    * Whether the reply text carries a `> summary` line per call. On by
    * default; a host that shows the steps itself turns it off.
@@ -385,6 +401,29 @@ const charsOf = (messages: ChatMessage[]) =>
     0
   )
 
+const stableFingerprint = (value: unknown): string => {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  let hash1 = 0x811c9dc5
+  let hash2 = 0x9e3779b9
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    hash1 = Math.imul(hash1 ^ code, 0x01000193)
+    hash2 = Math.imul(hash2 ^ code, 0x85ebca6b)
+  }
+  return `${(hash1 >>> 0).toString(16).padStart(8, "0")}${(hash2 >>> 0).toString(16).padStart(8, "0")}`
+}
+
+export const promptContinuityFingerprint = (messages: ChatMessage[], tools: readonly unknown[]) =>
+  stableFingerprint({
+    messages: messages.map((message) => ({
+      role: message.role,
+      content: textOf(message.content),
+      tool_calls: callsOf(message),
+      tool_call_id: (message as { tool_call_id?: string }).tool_call_id
+    })),
+    tools
+  })
+
 /** The conversation with the tool section added to its system prompt. */
 const withToolPrompt = (messages: ChatMessage[], section: string): ChatMessage[] => {
   const [first, ...rest] = messages
@@ -407,12 +446,6 @@ const withClosingPrompt = (messages: ChatMessage[]): ChatMessage[] => {
     : [...messages, { role: USER, content: FINAL_ANSWER_PROMPT }]
 }
 
-/** The conversation with host state added to its system prompt for one request only. */
-const withRequestContext = (messages: ChatMessage[], context: string | undefined): ChatMessage[] => {
-  if (!context?.trim()) return messages
-  return withToolPrompt(messages, context)
-}
-
 const stepLine = (summary: string) => `> ${summary}\n\n`
 
 /** How messages the user sent mid-reply reach the model, in its next request. */
@@ -428,10 +461,10 @@ export const steeringMessage = (said: string[]) =>
  * calls are never run: the text before the first call, and each piece
  * of prose after one.
  */
-const withoutCalls = (text: string): { lead: string; after: string[] } => {
+const withoutCalls = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { lead: string; after: string[] } => {
   const pieces: string[] = []
   let rest = text
-  for (let found = findToolCall(rest, true); found; found = findToolCall(rest, true)) {
+  for (let found = findToolCall(rest, true, abe); found; found = findToolCall(rest, true, abe)) {
     pieces.push(rest.slice(0, found.start))
     rest = rest.slice(found.end)
   }
@@ -479,18 +512,29 @@ export const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((re
  * vLLM) passes on its slips too, and they are mended the same way as in
  * a text call.
  */
-const parseArguments = (call: ChatToolCall): ToolCall | { error: string; detail?: string } => {
-  if (!call.arguments.trim()) return { name: call.name, args: {} }
-  const parsed = parseLenientJson(call.arguments)
-  if ("error" in parsed) return { error: "the arguments were not valid JSON", detail: parsed.error }
+type ArgumentParseResult = (ToolCall & { encoding: AbeParseSuccess["encoding"] | "malformed"; profiles: AbeProfile[] }) | { error: string; detail?: string; encoding: AbeParseSuccess["encoding"] | "malformed"; profiles: AbeProfile[] }
+
+const parseArguments = (call: ChatToolCall, abe: AbePolicy = DEFAULT_ABE_POLICY): ArgumentParseResult => {
+  if (!call.arguments.trim()) return { name: call.name, args: {}, encoding: "json", profiles: [] }
+  const abeParsed = abe.enabled ? parseAbeDocument(call.arguments, abe) : undefined
+  const abeMetadata = abeParsed && "encoding" in abeParsed
+    ? { encoding: abeParsed.encoding, profiles: abeParsed.profiles }
+    : abe.enabled ? { encoding: "malformed" as const, profiles: [] } : { encoding: "json" as const, profiles: [] }
+  const parsed = call.name === "edit_lines"
+    ? parseStrictJson(call.arguments, abe)
+    : parseLenientJson(call.arguments, abe)
+  if ("error" in parsed) return { error: "the arguments were not valid JSON", detail: parsed.error, ...abeMetadata }
   const { value } = parsed
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "the arguments were not an object" }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "the arguments were not an object", ...abeMetadata }
+  const normalized = normalizeToolArgumentsForName(call.name, value)
+  if ("error" in normalized) return { error: "the arguments were not valid for the tool", detail: normalized.error, ...abeMetadata }
   return {
     name: call.name,
     // Every value keeps the type the model sent it with: a boolean stays a
     // boolean, a number a number, an array an array. A null is kept as null so
     // that an explicit null still reads differently from an absent field.
-    args: Object.fromEntries(Object.entries(value as Record<string, unknown>))
+    args: Object.fromEntries(Object.entries(normalized.args)),
+    ...abeMetadata
   }
 }
 
@@ -708,7 +752,9 @@ class ToolLoop {
 
   private prompt(request: ChatRequest) {
     const { tools, orientation, instructions } = this._workspace
-    this._sections = [toolInstructions(tools, orientation, this._mode === "native"), ...(instructions ? [instructionsSection(instructions)] : [])]
+    const abe = this._options.abe ?? DEFAULT_ABE_POLICY
+    const abeInstruction = abe.enabled ? this._options.abeInstruction ?? "" : ""
+    this._sections = [toolInstructions(tools, orientation, this._mode === "native", abeInstruction), ...(instructions ? [instructionsSection(instructions)] : [])]
     return withToolPrompt(request.messages, this._sections.join("\n\n"))
   }
 
@@ -716,13 +762,12 @@ class ToolLoop {
    * What the request is made of, in characters, from what is sent. The rows
    * add up to the characters `charsOf` counts for `sent`, plus the schemas.
    */
-  private measure(sent: ChatMessage[], context: string | undefined, closing: boolean, schemas: number) {
-    const contextApplied = !!context?.trim()
-    // The system prompt is trimmed at its end when context follows it.
+  private measure(sent: ChatMessage[], closing: boolean, schemas: number) {
+    // Dynamic state is appended to conversation history, never to this system section.
     const section = this._sections.join("\n\n")
-    const sectionChars = contextApplied ? section.trimEnd().length : section.length
+    const sectionChars = section.length
     const toolChars = Math.min(this._sections[0]?.length ?? 0, sectionChars)
-    const contextChars = contextApplied ? context!.length + 2 : 0
+    const contextChars = 0
     const systemChars = sent[0]?.role === SYSTEM ? textOf(sent[0].content).length : 0
 
     const base = this._messages[0]?.role === SYSTEM ? this._messages.slice(1) : this._messages
@@ -775,6 +820,11 @@ class ToolLoop {
     let requestSequence = 0
     let providerRetries = 0
     let preservedPrefixMessages = request.strataPrefix?.messages
+    let previousSent: ChatMessage[] | undefined
+    let previousPromptChars = 0
+    let previousToolFingerprint: string | undefined
+    let lastRequestContext: string | undefined
+    let reconstructionReason: string | undefined
     let interruptionContinuation = false
     const interruptionMonitor = new CooperativeReasoningMonitor(
       this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -808,7 +858,9 @@ class ToolLoop {
       const closing = last && !settled
 
       const context = await this._options.requestContext?.()
-      await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (context?.length ?? 0), step)
+      const nextContext = context?.trim()
+      const contextChanged = !!nextContext && nextContext !== lastRequestContext
+      await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (contextChanged ? nextContext!.length : 0), step)
       if (outer?.aborted) {
         inferenceEvent("request.cancelled_before_dispatch", {
           operation_id: operationId,
@@ -819,23 +871,74 @@ class ToolLoop {
         }, "warn")
         throw cancelled(outer.reason)
       }
-      const sent = withRequestContext(closing ? withClosingPrompt(this._messages) : this._messages, context)
+      if (nextContext) {
+        lastRequestContext = nextContext
+      }
+      if (contextChanged) reconstructionReason = undefined
+      if (contextChanged) this.keep({ role: USER, content: context!.trim() })
+      const sent = closing ? withClosingPrompt(this._messages) : this._messages
       if (
         step === 0 &&
         preservedPrefixMessages === undefined
       ) {
         preservedPrefixMessages = sent.length
       }
+      const requestId = `${operationId}-request-${++requestSequence}`
       const promptChars = charsOf(sent) + (tools ? definitionChars : 0)
-      const breakdown = this.measure(sent, context, closing, tools ? definitionChars : 0)
+      const breakdown = this.measure(sent, closing, tools ? definitionChars : 0)
       this._options.onRequest?.(promptChars, step, this._mode, this._estimator.tokens(promptChars), breakdown)
       this._options.onRequestPayload?.(step, { mode: this._mode, messages: sent, tools: tools ?? [] })
+      const currentToolFingerprint = stableFingerprint(tools ?? [])
+      if (this._options.promptContinuityDiagnostics) {
+        let firstDifferentMessage = previousSent
+          ? sent.findIndex((message, index) => {
+              const prior = previousSent![index]
+              return !prior || promptContinuityFingerprint([prior], []) !== promptContinuityFingerprint([message], [])
+            })
+          : 0
+        if (firstDifferentMessage < 0) firstDifferentMessage = Math.min(previousSent?.length ?? 0, sent.length)
+        const unchangedPrefix = firstDifferentMessage < 0 ? sent.length : firstDifferentMessage
+        const appendOnly = !!previousSent &&
+          sent.length >= previousSent.length &&
+          previousSent.every((message, index) => {
+            const current = sent[index]
+            return !!current && promptContinuityFingerprint([current], []) === promptContinuityFingerprint([message], [])
+          }) &&
+          previousToolFingerprint === currentToolFingerprint
+        let reason = reconstructionReason
+        if (closing) reason = "final-answer-closure"
+        if (this._flattened) reason = "context-compaction"
+        if (!previousSent) reason = "initial-request"
+        diagnosticEvent("prompts", "provider.prompt_continuity", {
+          conversationId: this._options.conversationId?.(),
+          operationId,
+          requestId,
+          step: step + 1
+        }, {
+          previousPromptChars,
+          currentPromptChars: promptChars,
+          previousPromptSizeTokens: previousPromptChars ? this._estimator.tokens(previousPromptChars) : undefined,
+          currentPromptSizeTokens: this._estimator.tokens(promptChars),
+          messageFingerprint: promptContinuityFingerprint(sent, tools ?? []),
+          previousMessageFingerprint: previousSent ? promptContinuityFingerprint(previousSent, tools ?? []) : undefined,
+          toolDefinitionFingerprint: currentToolFingerprint,
+          previousToolDefinitionFingerprint: previousToolFingerprint,
+          firstDifferentMessageIndex: previousSent ? firstDifferentMessage : undefined,
+          unchangedMessagePrefixLength: previousSent ? unchangedPrefix : sent.length,
+          appendOnly,
+          reconstructsExistingContent: previousSent ? !appendOnly : false,
+          intentionalReconstructionReason: reason,
+          distinction: "client_prompt_change"
+        })
+      }
+      previousSent = sent.map((message) => ({ ...message }))
+      previousPromptChars = promptChars
+      previousToolFingerprint = currentToolFingerprint
       const limitsBeforeRequest = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
       const configuredOutputBeforeRequest = limitsBeforeRequest.maxOutputTokens > 0 ? limitsBeforeRequest.maxOutputTokens : undefined
       const maxOutputTokensBeforeRequest = configuredOutputBeforeRequest && this._plan
         ? Math.min(configuredOutputBeforeRequest, Math.max(1, this._plan.effectiveOutputTokens))
         : configuredOutputBeforeRequest
-      const requestId = `${operationId}-request-${++requestSequence}`
       diagnosticEvent("prompts", "provider.request.effective", {
         operationId,
         requestId,
@@ -894,6 +997,8 @@ class ToolLoop {
       let finishReason: ChatFinishReason | undefined
       let promptTokens: number | undefined
       let completionTokens: number | undefined
+      let processedPromptTokens: number | undefined
+      let cachedPromptTokens: number | undefined
       const watch = monitor.timed
         ? setInterval(() => {
           const stop = monitor.exceeded()
@@ -933,6 +1038,8 @@ class ToolLoop {
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
           if (chunk.promptProgress) {
+            processedPromptTokens = chunk.promptProgress.processed
+            cachedPromptTokens = chunk.promptProgress.cache
             const progressChanged = monitor.progress(
               chunk.promptProgress.processed,
               chunk.promptProgress.total,
@@ -1033,7 +1140,7 @@ class ToolLoop {
           // Native mode reads text calls too: qwen3-coder sometimes writes its
           // own call syntax as prose, and Ollama passes it through untouched.
           if (!last) {
-            found = findToolCall(reply.text)
+            found = findToolCall(reply.text, false, this._options.abe ?? DEFAULT_ABE_POLICY)
             if (found) break
           }
           // A call's opening is held back in every case; on the last request
@@ -1188,6 +1295,21 @@ class ToolLoop {
 
       this.count(promptChars, promptTokens, completionTokens)
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
+      if (this._options.promptContinuityDiagnostics) {
+        diagnosticEvent("prompts", "provider.prompt_continuity.cache", {
+          conversationId: this._options.conversationId?.(),
+          operationId,
+          requestId,
+          step: step + 1
+        }, {
+          promptTokens,
+          processedPromptTokens,
+          cachedPromptTokens,
+          reusedPromptTokens: cachedPromptTokens,
+          cacheSource: cachedPromptTokens === undefined ? "provider_not_reported" : "provider_prompt_progress",
+          distinction: "provider_reported_cache_or_slot_metrics"
+        })
+      }
       diagnosticEvent("transport", "provider.response.summary", {
         operationId,
         requestId,
@@ -1217,7 +1339,7 @@ class ToolLoop {
       }
 
       const nativeCalls = native && !last ? this.nativeCalls(reply.toolCalls) : []
-      if (!nativeCalls.length) found ??= findToolCall(reply.text, true)
+      if (!nativeCalls.length) found ??= findToolCall(reply.text, true, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What the model wrote, before a text call is cut out of it for the
       // conversation: the prose ahead of the call is shown from this.
       const written = reply.text
@@ -1228,7 +1350,7 @@ class ToolLoop {
         // never shown, but what the model wrote after it is; anything else
         // held back was prose after all.
         if (last && found) {
-          const { lead, after } = withoutCalls(written.slice(reply.shown))
+          const { lead, after } = withoutCalls(written.slice(reply.shown), this._options.abe ?? DEFAULT_ABE_POLICY)
           if (lead) yield this.show(lead)
           for (const piece of after) yield this.show(`${gapAfter(this._shown)}${piece}`)
         } else if (written.length > reply.shown) {
@@ -1256,7 +1378,7 @@ class ToolLoop {
       // Whatever was held back in case it began a call is prose when the
       // calls came another way (natively), and so is all before a text call.
       // Call markup a server left in the text beside its native calls is not prose.
-      const markup = found ?? (nativeCalls.length ? findToolCall(written, true) : undefined)
+      const markup = found ?? (nativeCalls.length ? findToolCall(written, true, this._options.abe ?? DEFAULT_ABE_POLICY) : undefined)
       const proseEnd = markup ? markup.start : written.length
       if (proseEnd > reply.shown) yield this.show(written.slice(reply.shown, proseEnd))
       const results: ToolResult[] = []
@@ -1477,6 +1599,7 @@ class ToolLoop {
           integrity: result.integrity,
           observationId: result.observationId,
           failed: result.failed,
+          severity: result.severity,
           promptChars
         })
         if (this._options.stepLines !== false) {
@@ -1809,13 +1932,33 @@ class ToolLoop {
   }
 
   private nativeCalls(toolCalls: ChatToolCall[] | undefined): PendingCall[] {
-    return (toolCalls ?? []).slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
-      const call = parseArguments(raw)
+    const assembled: ChatToolCall[] = []
+    for (const fragment of toolCalls ?? []) {
+      const existing = fragment.id
+        ? assembled.find((call) => call.id === fragment.id)
+        : undefined
+      if (existing) {
+        existing.name += fragment.name
+        existing.arguments += fragment.arguments
+      } else {
+        assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
+      }
+    }
+    return assembled.slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
+      const call = parseArguments(raw, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What goes back to the server must parse there too: fluency.js and
       // Ollama both read the arguments as JSON, so mended ones go back mended.
       if ("error" in call) {
+        diagnosticEvent("toolcalls", "abe.argument.parse", {
+          step: 0,
+          provider: this._options.provider
+        }, { outcome: "parsing_failed", toolName: raw.name, encoding: call.encoding, profiles: call.profiles, encodingProfile: this._options.abe?.preferred, detail: call.detail ?? call.error })
         return { raw: { ...raw, arguments: "{}" }, error: call.error, detail: call.detail, written: raw.arguments }
       }
+      diagnosticEvent("toolcalls", "abe.argument.parse", {
+        step: 0,
+        provider: this._options.provider
+      }, { outcome: "parsed", toolName: raw.name, encoding: call.encoding, profiles: call.profiles, encodingProfile: this._options.abe?.preferred, generatedArgumentSize: raw.arguments.length })
       return { raw: strictJson(raw.arguments) ? raw : { ...raw, arguments: JSON.stringify(call.args) }, call, written: raw.arguments }
     })
   }

@@ -9,6 +9,7 @@
 import { Disposable, ExtensionContext } from "vscode"
 
 import { isRemoteProvider } from "../../common/provider-validation"
+import { registerProviderCredential } from "../../common/secret-shield"
 import { TwinnyProvider } from "../../common/types"
 
 const SECRET_PREFIX = "twinny.gateway-token."
@@ -24,9 +25,17 @@ export const gatewayTokenFor = (providerId: string): string | undefined =>
  * wins, otherwise the stored one. Anything else passes through untouched.
  */
 export const withGatewayToken = <T extends TwinnyProvider | undefined>(provider: T): T => {
-  if (!provider || !isRemoteProvider(provider.provider) || provider.apiKey) return provider
+  if (!provider) return provider
+  if (provider.apiKey) registerProviderCredential(provider.apiKey)
+  if (!isRemoteProvider(provider.provider)) return provider
+  if (provider.apiKey) return provider
   const token = gatewayTokenFor(provider.id)
-  return token ? { ...provider, apiKey: token } : provider
+  if (token) {
+    registerProviderCredential(token)
+    return { ...provider, apiKey: token }
+  }
+  if (provider.apiKey) registerProviderCredential(provider.apiKey)
+  return provider
 }
 
 export class RemoteCredentials implements Disposable {
@@ -57,6 +66,7 @@ export class RemoteCredentials implements Disposable {
   }
 
   public async set(providerId: string, token: string): Promise<void> {
+    registerProviderCredential(token)
     await this._context.secrets.store(`${SECRET_PREFIX}${providerId}`, token)
     cache.set(providerId, token)
   }
@@ -72,7 +82,10 @@ export class RemoteCredentials implements Disposable {
 
   private async _refresh(providerId: string) {
     const token = await this._context.secrets.get(`${SECRET_PREFIX}${providerId}`)
-    if (token) cache.set(providerId, token)
+    if (token) {
+      registerProviderCredential(token)
+      cache.set(providerId, token)
+    }
     else cache.delete(providerId)
   }
 }

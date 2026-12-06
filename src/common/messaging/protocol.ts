@@ -37,8 +37,6 @@ import type {
   ModelCatalogue,
   ReplyChangesView,
   ThemeType,
-  TodoAssessmentReaction,
-  TodoFeedbackStatus,
   TodoItem,
   TodoListSnapshot,
   TodoPriority,
@@ -118,13 +116,6 @@ export interface TodoEvaluateRequest {
   itemId: string
 }
 
-/** Records the user's reaction to one assessment. `reaction: null` clears it. Observational only. */
-export interface TodoAssessmentReactionRequest {
-  conversationId: string
-  requestId: string
-  assessmentId: string
-  reaction: TodoAssessmentReaction | null
-}
 
 export interface ChatRequest {
   messages: ChatCompletionMessage[]
@@ -137,6 +128,117 @@ export interface ChatRequest {
    * host resumes the existing task instead of starting a new one from the message text.
    */
   continuation?: ChatContinuation
+}
+
+export interface UiLabObservationEntry {
+  type: string
+  data: unknown
+  observedAt: number
+  sequence: number
+  count: number
+  firstObservedAt: number
+  lastObservedAt: number
+  operationId?: string
+  coalescedKind: "single" | "exact" | "cumulative" | "meaningful"
+  retainedPayloadBytes: number
+  updates: UiLabObservationUpdate[]
+}
+
+export interface UiLabObservationUpdate {
+  sequence: number
+  observedAt: number
+  kind: "exact" | "cumulative" | "replacement" | "meaningful"
+  payloadBytes: number
+  textChange?: { field: string; start: number; end: number; inserted: string }
+  patch?: Record<string, unknown>
+}
+
+export interface UiLabObservationMetrics {
+  filteredEntries: number
+  unfilteredEntries: number
+  replayEvents: number
+  filteredPayloadBytes: number
+  unfilteredPayloadBytes: number
+  replayPayloadBytes: number
+  estimatedHeapBytes?: number
+}
+
+export interface UiLabObservationFilterConfig {
+  cumulativeWindowMs?: number
+  exactDuplicateWindowMs?: number
+  journalLimit?: number
+  unfilteredLimit?: number
+}
+
+export interface UiLabHistorySummary {
+  id: string
+  title: string
+  updatedAt?: number
+  messageCount: number
+}
+
+export interface UiLabReplayEvent {
+  id: string
+  sequence: number
+  recordedAt: number
+  type: string
+  data: unknown
+  fidelity: "recorded" | "reconstructed"
+  timingFidelity: "recorded" | "unavailable"
+  recordingKind: "event" | "delta" | "checkpoint"
+  streamId?: string
+  lifecycle?: "start" | "update" | "end" | "boundary"
+  baseSequence?: number
+  replacement?: boolean
+  textChange?: { field: string; start: number; end: number; inserted: string }
+  patch?: Record<string, unknown>
+}
+
+export interface UiLabReplayFixture {
+  id: string
+  title: string
+  source: "live" | "history" | "imported"
+  createdAt: number
+  timingFidelity: "recorded" | "mixed" | "unavailable"
+  rawPayloadFidelity: "recorded" | "reconstructed"
+  events: UiLabReplayEvent[]
+}
+
+export interface UiLabRecordingPackage {
+  format: "moriarty-agent-bench-recording"
+  formatVersion: 1
+  metadata: {
+    id: string
+    title: string
+    source: "live" | "history" | "imported"
+    createdAt: number
+    exportedAt: number
+    timingFidelity: "recorded" | "mixed" | "unavailable"
+    rawPayloadFidelity: "recorded" | "reconstructed"
+  }
+  retention: {
+    limit: number
+    capturedEventCount: number
+    retainedEventCount: number
+    truncated: boolean
+    droppedEventCount: number
+  }
+  counts: {
+    events: number
+    deltas: number
+    checkpoints: number
+    byType: Record<string, number>
+  }
+  events: UiLabReplayEvent[]
+}
+
+export interface UiLabImportRecordingResult {
+  imported: boolean
+  title?: string
+  error?: string
+  fixtureId?: string
+  fixture?: UiLabReplayFixture
+  diagnostics?: string[]
 }
 
 /** The user asked to resume the task the latest reply left off. */
@@ -481,14 +583,22 @@ export interface ContextUsageStatus {
 }
 
 export interface ClientEvents {
+  [EVENT_NAME.twinnyUiLabReady]: Channel<void, UiLabObservationEntry[]>
+  [EVENT_NAME.twinnyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>
+  [EVENT_NAME.twinnyUiLabGetHistoryConversation]: Channel<string, import("../types").Conversation | undefined>
+  [EVENT_NAME.twinnyUiLabGetReplayFixtures]: Channel<void, Array<Omit<UiLabReplayFixture, "events">>>
+  [EVENT_NAME.twinnyUiLabGetReplayFixture]: Channel<string, UiLabReplayFixture | undefined>
+  [EVENT_NAME.twinnyUiLabGetUnfiltered]: Channel<void, UiLabObservationEntry[]>
+  [EVENT_NAME.twinnyUiLabSetObservationFilter]: Channel<UiLabObservationFilterConfig, void>
+  [EVENT_NAME.twinnyUiLabGetObservationMetrics]: Channel<void, UiLabObservationMetrics>
+  [EVENT_NAME.twinnyUiLabExportRecording]: Channel<void, void>
+  [EVENT_NAME.twinnyUiLabCopyRecording]: Channel<void, { copied: boolean; eventCount: number; error?: string }>
+  [EVENT_NAME.twinnyUiLabImportRecording]: Channel<void, UiLabImportRecordingResult>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.completeItem]: Channel<TodoCompleteRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.renewRequirement]: Channel<TodoRenewRequirementRequest, TodoListSnapshot>
-  [TODO_EVENT_NAME.evaluateItem]: Channel<TodoEvaluateRequest, TodoListSnapshot>
-  [TODO_EVENT_NAME.setAssessmentReaction]: Channel<TodoAssessmentReactionRequest, TodoListSnapshot>
-  [TODO_EVENT_NAME.retryFeedback]: Channel<{ conversationId: string }, { status: string }>
   [EVENT_NAME.twinnyToolInventory]: Channel<void, ToolInventoryItem[]>
   [EVENT_NAME.twinntGetLocale]: Channel<void, string>
   [EVENT_NAME.twinnyAcceptSolution]: Channel<string>
@@ -562,6 +672,8 @@ export interface ClientEvents {
    * were; answers with the changes as they then stand, or why not.
    */
   [EVENT_NAME.twinnyUndoChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
+  /** Accept one or all remaining changes without editing the workspace. */
+  [EVENT_NAME.twinnyAcceptChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
 
   [CONVERSATION_EVENT_NAME.clearAllConversations]: Channel
   [CONVERSATION_EVENT_NAME.getActiveConversation]: Channel
@@ -653,7 +765,6 @@ export interface ClientEvents {
 
 export interface ServerEvents {
   [TODO_EVENT_NAME.changed]: TodoListSnapshot
-  [TODO_EVENT_NAME.feedbackStatus]: TodoFeedbackStatus
   [EVENT_NAME.twinnyAddMessage]: ChatCompletionMessage | undefined
   [EVENT_NAME.twinnyAgentRegistry]: AgentProfileSummary[]
   [EVENT_NAME.twinnyPromptInstructions]: PromptInstructionsResponse
@@ -677,7 +788,7 @@ export interface ServerEvents {
     progress: InferenceProgressView
   }
   /** Reasoning streamed for the turn in progress, as it arrives. `round` names the thinking round the text belongs to. */
-  [EVENT_NAME.twinnyOnReasoning]: { round: string; text: string }
+  [EVENT_NAME.twinnyOnReasoning]: { round: string; text: string; operationId?: string }
   [EVENT_NAME.twinnySendLanguage]: LanguageType
   [EVENT_NAME.twinnySendLoader]: string
   [EVENT_NAME.twinnySendTheme]: ThemeType

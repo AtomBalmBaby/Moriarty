@@ -19,6 +19,7 @@ import {
   ReplyMeta
 } from "../common/types"
 
+import { useReasoningScroll } from "./hooks/useReasoningScroll"
 import { useSuggestion } from "./hooks/useSuggestion"
 import CodeBlock from "./code-block"
 import { CopyButton } from "./copy-button"
@@ -115,6 +116,7 @@ const ThinkingSection = React.memo(
     const [isCollapsed, setIsCollapsed] = React.useState(initialCollapsed)
     const prevThinkingRef = useRef(thinking)
     const isStreamingRef = useRef(false)
+    const reasoningScroll = useReasoningScroll(thinking, !isCollapsed)
 
     useEffect(() => {
       // If thinking content changed and is longer, we're streaming
@@ -136,24 +138,29 @@ const ThinkingSection = React.memo(
 
     return (
       <div className={styles.thinkingSection} data-action-row="reasoning">
-        <div className={styles.thinkingHeader} onClick={handleToggle}>
-          <span>{t("thinking")}</span>
-          <div className={styles.thinkingActions}>
-            <CopyButton
-              text={thinking}
-              title={t("copy-code")}
-              copiedTitle={t("copied-to-clipboard")}
-              className={styles.reasoningCopy}
-            />
-            <span
-              className={`codicon ${isCollapsed ? "codicon-chevron-right" : "codicon-chevron-down"} ${styles.reasoningChevron}`}
-              aria-hidden="true"
-            />
+        {isCollapsed && (
+          <div className={styles.thinkingHeader} role="button" tabIndex={0} onClick={handleToggle}>
+            <span>{t("thinking")}</span>
+            <div className={styles.thinkingActions}>
+              <CopyButton
+                text={thinking}
+                title={t("copy-code")}
+                copiedTitle={t("copied-to-clipboard")}
+                className={styles.reasoningCopy}
+              />
+              <span
+                className={`codicon ${isCollapsed ? "codicon-chevron-right" : "codicon-chevron-down"} ${styles.reasoningChevron}`}
+                aria-hidden="true"
+              />
+            </div>
           </div>
-        </div>
+        )}
         <div
-          className={`${styles.thinkingContent} ${isCollapsed ? styles.collapsed : ""
+          ref={reasoningScroll.ref}
+          className={`${styles.thinkingContent} ${styles.reasoningScroll} ${isCollapsed ? styles.collapsed : ""
             }`}
+          style={isCollapsed ? undefined : { maxHeight: `${reasoningScroll.maxHeight}px` }}
+          onScroll={reasoningScroll.onScroll}
         >
           <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
             {thinking}
@@ -376,33 +383,8 @@ const TaskBox = ({
   const { t } = useTranslation()
   const bodyId = React.useId()
   const sectionRef = React.useRef<HTMLElement>(null)
-  // The box's height before a toggle, when the box starts above the viewport.
-  const heightBeforeToggle = React.useRef<number | null>(null)
-
-  const handleToggle = () => {
-    const section = sectionRef.current
-    const scroller = section?.closest<HTMLElement>("[data-testid='virtuoso-scroller']")
-    heightBeforeToggle.current =
-      section && scroller && section.getBoundingClientRect().top < scroller.getBoundingClientRect().top
-        ? section.offsetHeight
-        : null
-    onToggle()
-  }
-
-  // Virtuoso measures the new height on the next frame, and a tall body clamps itself after its first effect.
-  // The offset is taken once both have settled; applying it earlier scrolls Virtuoso to the wrong rows.
-  React.useLayoutEffect(() => {
-    const before = heightBeforeToggle.current
-    heightBeforeToggle.current = null
-    const section = sectionRef.current
-    if (before === null || !section) return
-    const scroller = section.closest<HTMLElement>("[data-testid='virtuoso-scroller']")
-    if (!scroller) return
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const delta = section.offsetHeight - before
-      if (delta) scroller.scrollTop += delta
-    }))
-  })
+  // A fold changes only the box's own height; it never moves the view.
+  const handleToggle = () => onToggle()
 
   return (
     <section ref={sectionRef} className={styles.taskBox}>

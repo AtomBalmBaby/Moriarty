@@ -17,6 +17,7 @@ import {
   createGitExecutionService,
   cutToLine,
   GIT_OPERATIONS,
+  GitBranchReading,
   GitCallInfo,
   gitCallIsReadOnly,
   GitInspectReading,
@@ -193,7 +194,7 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     }
   }
   /** The reading a Stage 4 operation answers with, in the shape §7.3 gives it. */
-  const shapedStage4 = (reading: GitPreparedReading | GitCommitReading | GitPushReading | GitRecoveredReading, raw: ToolArguments, operation: string): ToolResult => {
+  const shapedStage4 = (reading: GitPreparedReading | GitCommitReading | GitPushReading | GitRecoveredReading | GitBranchReading, raw: ToolArguments, operation: string): ToolResult => {
     const observationId = options.observations?.({ name: "git", args: raw })
     /* The send a commit call decided, when the settings decided one: named as its own operation, so a refusal says what it refused and the commit stays as it was. */
     const publish = reading.kind === "git_commit" ? (reading as GitCommitReading).publish : undefined
@@ -204,11 +205,73 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
         ? `git \`${operation}\` · ${reading.state}${reading.duplicate ? ", answered from the state it already had" : ""}${publishNote}`
       : reading.kind === "git_push"
         ? `git \`${operation}\` · ${reading.state} on ${reading.remote}/${reading.branch}${reading.duplicate ? ", answered from the state it already had" : ""}`
-        : `git \`${operation}\` · ${reading.state}`
-    const { kind, ...rest } = reading
+        : reading.kind === "git_branch_created" || reading.kind === "git_branch_switched"
+          ? `git \`${operation}\` · ${reading.branch}`
+          : `git \`${operation}\` · ${(reading as GitRecoveredReading).state}`
+    const selected = reading.kind === "git_commit_prepared" ? reading.selectedFiles.slice(0, 20) : undefined
+    const visible: Record<string, unknown> = reading.kind === "git_commit_prepared"
+      ? {
+          operationId: reading.operationId,
+          selectedFiles: selected,
+          ...(reading.selectedFiles.length > selected!.length ? { omittedFiles: reading.selectedFiles.length - selected!.length } : {}),
+          entries: (reading.entries ?? []).slice(0, 20),
+          ...((reading.entries?.length ?? 0) > 20 ? { omittedEntries: (reading.entries?.length ?? 0) - 20 } : {}),
+          selectedDiffSha256: reading.selectedDiffSha256,
+          realIndexPreserved: reading.realIndexPreserved,
+          requiresCommitApproval: reading.requiresCommitApproval,
+          nextAction: "commit"
+        }
+      : reading.kind === "git_commit"
+        ? {
+            operationId: reading.operationId,
+            state: reading.state,
+            ...(reading.duplicate ? { duplicate: true } : {}),
+            ...(reading.commit
+              ? { commit: {
+                  sha: reading.commit.sha,
+                  files: reading.commit.files.slice(0, 20),
+                  author: reading.commit.author,
+                  committer: reading.commit.committer,
+                  coAuthors: reading.commit.coAuthors,
+                  message: reading.commit.message,
+                  ...(reading.commit.files.length > 20 ? { omittedFiles: reading.commit.files.length - 20 } : {})
+                } }
+              : {}),
+            ...(reading.publish
+              ? { publish: "state" in reading.publish
+                  ? { state: reading.publish.state, ...(reading.publish.commitSha ? { commitSha: reading.publish.commitSha } : {}),
+                      ...(reading.publish.actualRemoteSha !== undefined ? { remoteSha: reading.publish.actualRemoteSha } : {}),
+                      ...(reading.publish.inspected ? { inspected: reading.publish.inspected } : {}),
+                      ...("sent" in reading.publish ? { sent: reading.publish.sent } : {}) }
+                  : { code: reading.publish.code, summary: reading.publish.summary } }
+              : {}),
+            nextAction: reading.state === "succeeded" ? "none" : "recover"
+          }
+        : reading.kind === "git_push"
+          ? {
+              operationId: reading.operationId,
+              state: reading.state,
+              ...(reading.commitSha ? { commitSha: reading.commitSha } : {}),
+              ...(reading.duplicate ? { duplicate: true } : {}),
+              remoteSha: reading.actualRemoteSha,
+              ...(reading.inspected ? { inspected: reading.inspected } : {}),
+              ...("sent" in reading ? { sent: reading.sent } : {}),
+              nextAction: reading.state === "succeeded" ? "none" : "recover"
+            }
+          : reading.kind === "git_branch_created" || reading.kind === "git_branch_switched"
+            ? { branch: reading.branch, previousBranch: reading.previousBranch, head: reading.head, nextAction: "none" }
+            : {
+              operationId: (reading as GitRecoveredReading).operationId,
+              state: (reading as GitRecoveredReading).state,
+              ...((reading as GitRecoveredReading).inspected ? { inspected: (reading as GitRecoveredReading).inspected } : {}),
+              ...((reading as GitRecoveredReading).commit ? { commit: (reading as GitRecoveredReading).commit } : {}),
+              ...((reading as GitRecoveredReading).remoteSha !== undefined ? { remoteSha: (reading as GitRecoveredReading).remoteSha } : {}),
+              nextAction: "none"
+            }
     return {
-      output: JSON.stringify({ kind, ...(observationId === undefined ? {} : { observationId }), ...rest }),
-      summary
+      output: JSON.stringify({ kind: reading.kind, ...(observationId === undefined ? {} : { observationId }), ...visible }),
+      summary,
+      rawOutput: JSON.stringify(reading)
     }
   }
 
@@ -240,6 +303,16 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     }
     const named = a.text("repository")
     const message = a.text("message")
+    const branchName = a.text("branch")
+    if (wanted === "create_branch" || wanted === "switch_branch") {
+      if (!branchName)
+        return refused(refuse("git_argument_conflict", `git refused: ${wanted} needs a branch name`, "Send branch as the local branch name to create or switch to."), operation)
+      const branch = wanted === "create_branch"
+        ? await service.createBranch(branchName, context?.write, callInfo(context), context?.signal)
+        : await service.switchBranch(branchName, context?.write, callInfo(context), context?.signal)
+      if ("code" in branch) return refused(branch, wanted)
+      return shapedStage4(branch, raw, wanted)
+    }
     if (wanted === "prepare_commit") {
       const givenHunks = a.structure("hunks")
       const hunks: { path: string; patch: string }[] = []
@@ -257,7 +330,20 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       }
       if (paths.length === 0 && hunks.length === 0)
         return refused(refuse("git_no_paths_selected", "Staging refused: no path was named", "Name the exact paths this commit should record; a prepare_commit call never takes the whole tree."), operation)
-      const call: GitStagingCall = { ...(named === undefined ? {} : { repository: named }), paths, ...(hunks.length === 0 ? {} : { hunks }), ...(message === undefined ? {} : { message }) }
+      const explicitChoice = a.sent("explicitChoice")
+        ? a.flag("explicitChoice")
+        : a.sent("includeExisting")
+          ? a.flag("includeExisting")
+          : a.sent("adoptExisting")
+            ? a.flag("adoptExisting")
+            : undefined
+      const call: GitStagingCall = {
+        ...(named === undefined ? {} : { repository: named }),
+        paths,
+        ...(hunks.length === 0 ? {} : { hunks }),
+        ...(message === undefined ? {} : { message }),
+        ...(explicitChoice === undefined ? {} : { explicitChoice })
+      }
       const prepared = await service.prepareCommit(call, context?.write, callInfo(context), context?.signal)
       if ("code" in prepared) return refused(prepared, wanted)
       return shapedStage4(prepared, raw, wanted)
@@ -318,16 +404,21 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     readOnly: true,
     readOnlyFor: gitCallIsReadOnly,
     description:
-      "Run a read-only git command in the workspace, or ask for one of the typed operations: status, inspect, prepare_commit, commit, push and recover. A read needs no approval; staging, committing and sending are approved per call, and a send never forces or rewrites history.",
-    guidance: "Use git to see what changed (git diff, git status) or the history of a file (git log -p -- path) before you edit. For repository state, and for who owns a change, ask operation status or operation inspect.",
+      "Run useful repository-inspection commands or typed Git operations. Read-only args can use status, diff, log, show, blame, branch, tag, remote, config, reflog, ls-files, rev-parse, rev-list, merge-base, ls-tree, cat-file, worktree, stash, submodule, grep, notes and ls-remote forms. Typed operations cover status, inspect, prepare_commit, commit, push, recover, create_branch and switch_branch.",
+    guidance:
+      "Use git args for direct read-only commands such as `remote -v`, `remote get-url origin`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `log -5 --oneline -- path`, `diff --stat` and `ls-remote origin`. Use operation status or inspect for Moriarty's structured repository state. Mutating command families stay handled by the existing typed Git operations or an existing explicit authorization route.",
     parameters: [
-      { name: "args", description: "The git command without `git`, e.g. `diff --stat` or `log -5 --oneline -- src/a.ts`.", optional: true },
-      { name: "operation", description: "A typed operation instead of args: status for repository state, inspect for the selected paths and what the host can say about each, prepare_commit and commit for a scope, push to send one already made, recover for an answer that was lost.", optional: true },
+      { name: "args", description: "A read-only git command without `git`, passed as literal arguments, e.g. `remote -v`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `diff --stat` or `log -5 --oneline -- src/a.ts`.", optional: true },
+      { name: "operation", description: "A typed operation instead of args: status, inspect, prepare_commit, commit, push, recover, create_branch or switch_branch.", optional: true },
       { name: "repository", description: "A repository to read when it is not the workspace folder itself; it must be inside the workspace or granted.", optional: true },
       { name: "paths", description: "The paths an operation answers for; every change this workspace may show when left out, and the exact scope a prepare_commit call stages.", optional: true, type: "array" },
       { name: "hunks", description: "For prepare_commit: the exact hunks to stage, each as { path, patch }, only where the host proved this session made the change.", optional: true, type: "array" },
+      { name: "explicitChoice", description: "Explicitly authorize committing the exact named paths, including mixed, unknown, pre-existing or inherited working-tree changes; ownership is retained for inspection, not used to override authorization.", optional: true, type: "boolean" },
+      { name: "includeExisting", description: "Alias for explicitChoice: include existing working-tree changes within the exact named paths.", optional: true, type: "boolean" },
+      { name: "adoptExisting", description: "Alias for explicitChoice: adopt and commit existing working-tree changes within the exact named paths.", optional: true, type: "boolean" },
       { name: "message", description: "For prepare_commit: the message the commit will carry.", optional: true },
       { name: "operationId", description: "For commit, push and recover: the operation id a prepare_commit call gave.", optional: true },
+      { name: "branch", description: "For create_branch or switch_branch: the exact local branch name.", optional: true },
       { name: "remote", description: "For push: only as the effective config names it. A call cannot choose a remote, and force is refused.", optional: true },
       { name: "branch", description: "For push: only as the effective config names it, or the branch HEAD is on when it says current.", optional: true },
       { name: "setUpstream", description: "For push: upstream is set only as the project configured it.", optional: true, type: "boolean" },

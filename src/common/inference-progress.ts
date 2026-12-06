@@ -1,3 +1,4 @@
+import { toolActivityDescription } from "./tool-activity"
 import type { InferenceProgressView, LiveOperationStatusData } from "./types"
 
 export interface EffectivePrefillProgress {
@@ -67,14 +68,13 @@ export const formatInferenceProgressStatus = (
 ): string => {
   if (snapshot.phase === "prefilling") {
     const prefill = effectivePrefillProgress(snapshot)
-    const parts: string[] =
-      prefill.total > 0
-        ? [`Prefill ${prefill.percentage.toFixed(1)}%`]
-        : ["Prefill"]
+    const parts: string[] = ["Prefill"]
     const processed = countLabel(prefill.processed)
     const total = countLabel(prefill.total)
-    if (processed && total) parts.push(`${processed} / ${total} tokens`)
-    const rate = rateLabel(snapshot.processingRate)
+    if (processed && total) parts.push(`${processed} / ${total}`)
+    const rate = snapshot.processingRate && snapshot.processingRate > 0
+      ? `${snapshot.processingRate.toFixed(1)} t/s`
+      : undefined
     if (rate) parts.push(rate)
     if (prefill.total > prefill.processed && snapshot.processingRate) {
       const eta = etaLabel((prefill.total - prefill.processed) / snapshot.processingRate)
@@ -105,8 +105,8 @@ export const formatInferenceProgressStatus = (
   if (snapshot.phase === "generating-tool-call") {
     const parts = [
       snapshot.toolCallName
-        ? `Creating tool call: ${snapshot.toolCallName}`
-        : "Creating tool call"
+        ? toolActivityDescription(snapshot.toolCallName, undefined, "preparation")
+        : "Preparing tool call"
     ]
     const tokens = countLabel(snapshot.toolCallTokens)
     if (tokens) parts.push(`${tokens} tokens`)
@@ -135,6 +135,48 @@ export const formatLiveElapsed = (elapsedMs: number): string => {
   return remainingSeconds ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`
 }
 
+/**
+ * Presentation fallback for operations that have not supplied authoritative
+ * lifecycle timestamps. The start is owned by operation id, not the mounted
+ * React component, so virtualization remounts cannot restart the clock.
+ */
+export class LiveOperationTimer {
+  private readonly starts = new Map<string, number>()
+  private readonly ends = new Map<string, number>()
+
+  start(operationId: string, startedAtMs?: number, elapsedMs?: number, now: number = Date.now()): number {
+    const existing = this.starts.get(operationId)
+    if (existing !== undefined) return existing
+    const started = startedAtMs !== undefined
+      ? startedAtMs
+      : elapsedMs !== undefined
+        ? now - Math.max(0, elapsedMs)
+        : now
+    this.starts.set(operationId, started)
+    return started
+  }
+
+  stop(operationId: string, endedAtMs: number): void {
+    if (!this.ends.has(operationId)) this.ends.set(operationId, endedAtMs)
+  }
+
+  elapsed(operationId: string, now: number = Date.now(), startedAtMs?: number, endedAtMs?: number, suppliedElapsedMs?: number): number {
+    const started = startedAtMs !== undefined
+      ? this.start(operationId, startedAtMs)
+      : this.start(operationId, undefined, suppliedElapsedMs, now)
+    const ended = endedAtMs ?? this.ends.get(operationId)
+    if (ended !== undefined) return Math.max(0, ended - started)
+    return Math.max(0, now - started)
+  }
+
+  forget(operationId: string): void {
+    this.starts.delete(operationId)
+    this.ends.delete(operationId)
+  }
+}
+
+export const liveOperationTimer = new LiveOperationTimer()
+
 export const formatLiveEta = (milliseconds: number): string | undefined => {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined
   return etaLabel(milliseconds / 1000)
@@ -161,15 +203,19 @@ const inferenceIcon = (snapshot: InferenceProgressView): string => {
 export const liveOperationStatusFromInference = (
   snapshot: InferenceProgressView,
   elapsedMs?: number,
-  additionalStatus?: readonly string[]
+  additionalStatus?: readonly string[],
+  operationIdOverride?: string
 ): LiveOperationStatusData => {
-  const operationId = snapshot.requestId ?? snapshot.slotId ?? snapshot.providerId ?? "inference"
+  const operationId = operationIdOverride ?? snapshot.requestId ?? snapshot.slotId ?? snapshot.providerId ?? "inference"
+  const authoritativeElapsedMs = snapshot.elapsedMs ?? elapsedMs
   const base: LiveOperationStatusData = {
     operationId,
     kind: "processing",
     icon: inferenceIcon(snapshot),
     name: "Processing",
-    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(snapshot.startedAtMs !== undefined ? { startedAtMs: snapshot.startedAtMs } : {}),
+    ...(snapshot.endedAtMs !== undefined ? { endedAtMs: snapshot.endedAtMs } : {}),
+    ...(authoritativeElapsedMs !== undefined ? { elapsedMs: authoritativeElapsedMs } : {}),
     ...(additionalStatus?.length ? { additionalStatus } : {})
   }
 
@@ -237,8 +283,8 @@ export const liveOperationStatusFromInference = (
       ...base,
       kind: "tool-call-generation",
       name: snapshot.toolCallName
-        ? `Creating tool call: ${snapshot.toolCallName}`
-        : "Creating tool call",
+        ? toolActivityDescription(snapshot.toolCallName, undefined, "preparation")
+        : "Preparing tool call",
       ...(countLabel(snapshot.toolCallTokens)
         ? { currentTokens: snapshot.toolCallTokens }
         : {}),

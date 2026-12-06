@@ -64,6 +64,60 @@ const events = (records: string[]) =>
     .filter((record) => record.startsWith("[Inference] {"))
     .map((record) => JSON.parse(record.slice("[Inference] ".length)) as Record<string, unknown>)
 
+test("native llama.cpp tool argument fragments interleave by index and preserve escape boundaries", async () => {
+  const chunks: Array<{ toolCalls?: Array<{ id: string; name: string; arguments: string }> }> = []
+  const line = (value: unknown) => `data: ${JSON.stringify(value)}`
+  const first = {
+    choices: [{
+      delta: {
+        tool_calls: [{
+          index: 0,
+          id: "call-a",
+          function: {
+            name: "edit_lines",
+            arguments: "{\"path\":\"src/a.ts\",\"edits\":[{\"operation\":\"replace\",\"line\":1,\"content\":[\"C:\\\\"
+          }
+        }]
+      },
+      finish_reason: null
+    }]
+  }
+  const second = {
+    choices: [{ delta: { tool_calls: [{ index: 1, id: "call-b", function: { name: "read_file", arguments: "{\"path\":\"src/b.ts\"" } }] } , finish_reason: null }]
+  }
+  const third = {
+    choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "tmp\\\\file\"]}]}" } }] }, finish_reason: null }]
+  }
+  const fourth = {
+    choices: [{ delta: { tool_calls: [{ index: 1, function: { arguments: "}" } }] }, finish_reason: null }]
+  }
+  const stop = { choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 20 } }
+  await withFetch(async () => new Response([
+    line(first),
+    line(second),
+    line(third),
+    line(fourth),
+    line(stop),
+    "data: [DONE]"
+  ].join("\n\n"), {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" }
+  }), async () => {
+    for await (const chunk of fluencyChat({} as never, provider, request)) {
+      if (chunk.toolCalls) chunks.push({ toolCalls: chunk.toolCalls })
+    }
+  })
+  const assembled = chunks.flatMap((chunk) => chunk.toolCalls ?? [])
+  assert.deepStrictEqual(assembled.map((call) => call.id), ["call-a", "call-b"])
+  assert.equal(assembled[0].name, "edit_lines")
+  assert.equal(assembled[1].name, "read_file")
+  assert.equal(assembled[1].arguments, "{\"path\":\"src/b.ts\"}")
+  assert.deepStrictEqual(JSON.parse(assembled[0].arguments), {
+    path: "src/a.ts",
+    edits: [{ operation: "replace", line: 1, content: ["C:\\tmp\\file"] }]
+  })
+})
+
 test("llama.cpp streaming completes through the abortable HTTP path", async () => {
   let url = ""
   let authorization = ""

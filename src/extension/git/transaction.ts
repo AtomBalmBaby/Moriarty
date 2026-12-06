@@ -93,6 +93,8 @@ export interface GitCommitRecord {
   headBefore: string | null
   branchBefore: string | null
   realIndexDigest: string
+  /** Exact copy of the user's real index at preparation, replayed atomically after a successful local commit. */
+  realIndexSnapshot: string
   entries: StagedEntry[]
   selectedDiffSha256: string
   alternateTree: string
@@ -373,7 +375,7 @@ export interface GitPreparedReading {
   realIndexPreserved: boolean
   requiresCommitApproval: boolean
   /** How each path was allowed into the commit; nothing here claims an owner it cannot prove. */
-  entries?: { path: string; source: string; basis: string }[]
+  entries?: { path: string; source: string; basis: string; explicit?: boolean }[]
   /** Where the permission for this call came from, named so a reading says what it did not do. */
   basis?: string
 }

@@ -34,6 +34,9 @@ export interface InferencePromptProgressSample {
 
 export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   phase: InferencePhase
+  startedAtMs?: number
+  elapsedMs?: number
+  endedAtMs?: number
   processedPromptTokens?: number
   totalPromptTokens?: number
   cachedPromptTokens?: number
@@ -42,6 +45,7 @@ export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   toolCallTokens?: number
   toolCallName?: string
   toolCallNames?: readonly string[]
+  toolCallPreparations?: readonly { id: string; name: string; arguments: string }[]
   processingRate?: number
   lastConfirmedProgressMs: number
   lastProviderCommunicationMs: number
@@ -66,6 +70,7 @@ export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot):
     snapshot.toolCallTokens ?? "",
     snapshot.toolCallName ?? "",
     snapshot.toolCallNames?.join(",") ?? "",
+    snapshot.toolCallPreparations?.map((call) => `${call.id}:${call.name}:${call.arguments}`).join("|") ?? "",
     snapshot.processingRate ?? "",
     snapshot.telemetryAvailable ? "1" : "0",
     snapshot.telemetryFresh ? "1" : "0",
@@ -93,8 +98,10 @@ export class InferenceProgressTracker {
   private toolCallTokens?: number
   private toolCallName?: string
   private toolCallNames?: readonly string[]
+  private toolCallPreparations?: readonly { id: string; name: string; arguments: string }[]
   private processingRate?: number
   private readonly startedMs: number
+  private endedMs?: number
   private lastConfirmedProgressMs: number
   private lastProviderCommunicationMs: number
   private telemetryAvailable = false
@@ -125,6 +132,7 @@ export class InferenceProgressTracker {
     this.toolCallTokens = undefined
     this.toolCallName = undefined
     this.toolCallNames = undefined
+    this.toolCallPreparations = undefined
     this.processingRate = undefined
     this.completion = "active"
     this.providerFailure = undefined
@@ -244,6 +252,9 @@ export class InferenceProgressTracker {
   fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): boolean {
     const now = this.clock()
     this.lastProviderCommunicationMs = now
+    // Prefill throughput belongs only to the prefill phase. It must not be
+    // carried into reasoning or generation status.
+    this.processingRate = undefined
     if (activity === "reasoning") {
       this.phase = "thinking"
     } else if (activity === "tool-call") {
@@ -273,7 +284,12 @@ export class InferenceProgressTracker {
     return changed
   }
 
-  recordToolCall(toolName?: string, toolCallTokens?: number, toolNames?: readonly string[]): boolean {
+  recordToolCall(
+    toolName?: string,
+    toolCallTokens?: number,
+    toolNames?: readonly string[],
+    preparations?: readonly { id: string; name: string; arguments: string }[]
+  ): boolean {
     let changed = false
     this.phase = "generating-tool-call"
     const names = toolNames?.filter((name) => !!name)
@@ -284,6 +300,13 @@ export class InferenceProgressTracker {
     if (toolName && toolName !== this.toolCallName) {
       this.toolCallName = toolName
       changed = true
+    }
+    if (preparations?.length) {
+      const next = preparations.filter((call) => !!call.name).map((call) => ({ id: call.id, name: call.name, arguments: call.arguments }))
+      if (JSON.stringify(next) !== JSON.stringify(this.toolCallPreparations)) {
+        this.toolCallPreparations = next
+        changed = true
+      }
     }
     const tokens = validCount(toolCallTokens)
     if (tokens !== undefined && tokens !== this.toolCallTokens) {
@@ -298,17 +321,20 @@ export class InferenceProgressTracker {
     this.providerFailure = message.slice(0, 500)
     this.completion = "failed"
     this.phase = "failed"
+    this.endedMs ??= this.clock()
   }
 
   complete(): void {
     this.completion = "completed"
     this.phase = "completed"
     this.lastConfirmedProgressMs = this.clock()
+    this.endedMs ??= this.lastConfirmedProgressMs
   }
 
   cancel(): void {
     this.completion = "cancelled"
     this.phase = "cancelled"
+    this.endedMs ??= this.clock()
   }
 
   snapshot(): InferenceProgressSnapshot {
@@ -316,6 +342,9 @@ export class InferenceProgressTracker {
     return {
       ...this.identity,
       phase: this.phase,
+      startedAtMs: this.startedMs,
+      elapsedMs: Math.max(0, (this.endedMs ?? now) - this.startedMs),
+      ...(this.endedMs !== undefined ? { endedAtMs: this.endedMs } : {}),
       ...(this.processedPromptTokens !== undefined ? { processedPromptTokens: this.processedPromptTokens } : {}),
       ...(this.totalPromptTokens !== undefined ? { totalPromptTokens: this.totalPromptTokens } : {}),
       ...(this.cachedPromptTokens !== undefined ? { cachedPromptTokens: this.cachedPromptTokens } : {}),
@@ -324,6 +353,7 @@ export class InferenceProgressTracker {
       ...(this.toolCallTokens !== undefined ? { toolCallTokens: this.toolCallTokens } : {}),
       ...(this.toolCallName !== undefined ? { toolCallName: this.toolCallName } : {}),
       ...(this.toolCallNames?.length ? { toolCallNames: [...this.toolCallNames] } : {}),
+      ...(this.toolCallPreparations?.length ? { toolCallPreparations: [...this.toolCallPreparations] } : {}),
       ...(this.processingRate !== undefined ? { processingRate: this.processingRate } : {}),
       lastConfirmedProgressMs: this.lastConfirmedProgressMs,
       lastProviderCommunicationMs: this.lastProviderCommunicationMs,

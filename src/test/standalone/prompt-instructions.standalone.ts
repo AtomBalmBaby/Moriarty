@@ -4,15 +4,15 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
 
-import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
+import { AGENT_RUNTIME_IDENTITY, composeChatBaseInstructions, resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
 
 const bundled = (name: string) => path.join(process.cwd(), "resources", "prompts", name)
 
 test("both bundled instruction profiles are available and preserve default guidance", async () => {
   const chat = await resolveMarkdownInstructionSource("chat", "default", undefined, bundled("chat-base.default.md"))
   const intent = await resolveMarkdownInstructionSource("intent", "default", undefined, bundled("intent-compiler-base.default.md"))
-  assert.match(chat.content, /helpful, respectful and honest coding assistant/)
-  assert.match(chat.content, /Earlier conversation turns are historical context only/)
+  assert.match(chat.content, /helpful, respectful and honest autonomous coding agent/)
+  assert.match(chat.content, /Earlier conversation turns provide historical context/)
   assert.match(intent.content, /without changing its intent/)
   assert.match(intent.content, /constraints and exclusions/)
   assert.ok(chat.content.length > 0)
@@ -67,4 +67,15 @@ test("None omits optional instructions without attempting file access", async ()
   assert.equal(resolved.content, "")
   assert.equal(resolved.source, undefined)
   assert.equal(resolved.warning, undefined)
+})
+
+test("host runtime identity remains present across chat base modes and agent composition", () => {
+  for (const base of ["", "custom chat instructions"]) {
+    const composed = composeChatBaseInstructions(undefined, base)
+    assert.match(composed, /You are Moriarty/)
+    assert.match(composed, /remains authoritative/)
+  }
+  const withTeam = composeChatBaseInstructions("Team policy.", "")
+  assert.equal(withTeam.startsWith(AGENT_RUNTIME_IDENTITY), true)
+  assert.match(withTeam, /Team policy\./)
 })

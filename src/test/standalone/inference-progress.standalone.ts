@@ -5,14 +5,14 @@ import { API_PROVIDERS } from "../../common/constants"
 import {
   formatInferenceProgressStatus,
   formatLiveElapsed,
-  liveOperationStatusFromInference
-} from "../../common/inference-progress"
+  liveOperationStatusFromInference,
+  LiveOperationTimer} from "../../common/inference-progress"
 import { replyParts } from "../../common/reply-parts"
 import { getThinkingMessage } from "../../common/text"
 import type { TwinnyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { GenerationTracker } from "../../extension/generations"
-import { buildStreamingRequest, fluencyChat } from "../../extension/inference/adapters/fluency"
+import { buildStreamingRequest, firstSerializedDifference, fluencyChat } from "../../extension/inference/adapters/fluency"
 import {
   effectivePrefillProgress,
   inferenceProgressSignature,
@@ -119,6 +119,19 @@ test("unchanged inference snapshots share one UI signature", () => {
   tracker.recordUsage(undefined, 25)
   const changed = tracker.snapshot()
   assert.notEqual(inferenceProgressSignature(first), inferenceProgressSignature(changed))
+})
+
+test("derived elapsed timestamps do not change the unchanged-snapshot signature", () => {
+  const tracker = new InferenceProgressTracker({ requestId: "signature-clock" }, () => 1000)
+  tracker.setPhase("thinking")
+  const first = tracker.snapshot()
+  const copyWithElapsed = {
+    ...first,
+    startedAtMs: first.startedAtMs,
+    elapsedMs: 3000,
+    endedAtMs: first.endedAtMs
+  }
+  assert.equal(inferenceProgressSignature(first), inferenceProgressSignature(copyWithElapsed))
 })
 
 test("Strata-compatible streaming asks for structured prompt progress", () => {
@@ -331,6 +344,18 @@ test("stale and out-of-order telemetry are ignored", () => {
   assert.equal(tracker.snapshot().processedPromptTokens, 100)
 })
 
+test("later tool-loop requests keep the logical operation start time", () => {
+  let now = 1000
+  const tracker = new InferenceProgressTracker({ requestId: "request-1" }, () => now)
+  tracker.beginRequest({ requestId: "request-1", providerId: "strata" })
+  now = 6000
+  tracker.beginRequest({ requestId: "request-2", providerId: "strata" })
+  const snapshot = tracker.snapshot()
+  assert.equal(snapshot.startedAtMs, 1000)
+  assert.equal(snapshot.elapsedMs, 5000)
+  assert.equal(snapshot.requestId, "request-2")
+})
+
 test("beginning a later tool-loop request restarts prompt progress for that round", () => {
   let now = 1000
   const tracker = new InferenceProgressTracker({
@@ -373,14 +398,17 @@ test("prefill to generation is a phase transition with progress", () => {
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "transition" }, () => now)
   now = 1000
-  tracker.applyPromptProgress({ processed: 100, total: 100, cached: 0, timeMs: 1000 })
+  tracker.applyPromptProgress({ processed: 100, total: 100, cached: 0, timeMs: 1000, processingRate: 348.5 })
   assert.equal(tracker.snapshot().phase, "prefilling")
+  assert.equal(tracker.snapshot().processingRate, 348.5)
   now = 2000
   tracker.fallbackActivity("reasoning")
   assert.equal(tracker.snapshot().phase, "thinking")
+  assert.equal(tracker.snapshot().processingRate, undefined)
   now = 3000
   tracker.fallbackActivity("response")
   assert.equal(tracker.snapshot().phase, "generating-response")
+  assert.equal(tracker.snapshot().processingRate, undefined)
 })
 
 test("cached prompt accounting subtracts the provider-reported reuse prefix", () => {
@@ -413,7 +441,7 @@ test("chat status formats provider prefill without inventing unknown totals", ()
     telemetryFresh: true,
     completion: "active"
   }, 2000)
-  assert.equal(status, "Prefill 47.4% · 5,632 / 11,877 tokens · 307.9 tok/s · ETA 21s")
+  assert.equal(status, "Prefill · 5,632 / 11,877 · 307.9 t/s · ETA 21s")
 
   const unknown = formatInferenceProgressStatus({
     phase: "waiting-for-telemetry",
@@ -480,7 +508,7 @@ test("unified live status maps real telemetry and omits unavailable fields", () 
     completion: "active"
   })
   assert.equal(toolCall.kind, "tool-call-generation")
-  assert.equal(toolCall.name, "Creating tool call: create_file")
+  assert.equal(toolCall.name, "Preparing new file")
   assert.equal(toolCall.icon, "codicon-tools")
   assert.equal(toolCall.currentTokens, 2066)
   assert.equal(toolCall.processingRate, 14.8)
@@ -503,6 +531,26 @@ test("unified live status maps real telemetry and omits unavailable fields", () 
   assert.equal(unknown.processingRate, undefined)
 })
 
+test("live operation timer belongs to operation lifecycle across telemetry and remount", () => {
+  const timer = new LiveOperationTimer()
+  const first = timer.elapsed("operation-a", 1000, 1000)
+  assert.equal(first, 0)
+  assert.equal(timer.elapsed("operation-a", 6000, 1000), 5000)
+  assert.equal(timer.elapsed("operation-a", 7000, 1000, undefined, 42_000), 6000)
+  timer.stop("operation-a", 9000)
+  assert.equal(timer.elapsed("operation-a", 50_000, 1000, 9000), 8000)
+  assert.equal(timer.elapsed("operation-b", 9000, 9000), 0)
+})
+
+test("live operation timer maps missing telemetry and equivalent operation representations to one clock", () => {
+  const timer = new LiveOperationTimer()
+  timer.start("logical-operation", 5000)
+  assert.equal(timer.elapsed("logical-operation", 7000), 2000)
+  assert.equal(timer.elapsed("logical-operation", 12_000, 5000, undefined, undefined), 7000)
+  timer.stop("logical-operation", 15_000)
+  assert.equal(timer.elapsed("logical-operation", 30_000, 5000, 15_000), 10_000)
+})
+
 test("ETA uses stable seconds, minutes and hours instead of coarse upward estimates", () => {
   const snapshot = {
     phase: "prefilling" as const,
@@ -519,6 +567,47 @@ test("ETA uses stable seconds, minutes and hours instead of coarse upward estima
   assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 1 }, 2000), /ETA 15m/)
   assert.match(formatInferenceProgressStatus({ ...snapshot, processedPromptTokens: 950, totalPromptTokens: 1000, processingRate: 1 }, 2000), /ETA 50s/)
   assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 0.2 }, 2000), /ETA 1h 15m/)
+})
+
+test("provider-bound serialization identifies the exact message or request field that differs", () => {
+  const previous = {
+    messages: [
+      { role: "system", content: "Stable instructions" },
+      { role: "user", content: "Read a.ts" },
+      { role: "assistant", content: "", reasoning_content: "Inspecting", tool_calls: [{ id: "call-1", function: { name: "read_file", arguments: "{\"path\":\"a.ts\"}" } }] },
+      { role: "tool", tool_call_id: "call-1", content: "whole result" }
+    ],
+    tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }],
+    strata_prefix: { messages: 4 }
+  }
+  const messageChanged = {
+    ...previous,
+    messages: [...previous.messages.slice(0, 3), { role: "tool", tool_call_id: "call-1", content: "changed result" }]
+  }
+  assert.deepEqual(firstSerializedDifference(previous, messageChanged), {
+    field: "messages[3].content",
+    messageIndex: 3,
+    role: "tool",
+    unchangedPrefix: 3
+  })
+
+  const metadataChanged = {
+    ...previous,
+    strata_prefix: { messages: 5 }
+  }
+  assert.equal(firstSerializedDifference(previous, metadataChanged).field, "strata_prefix")
+  assert.equal(firstSerializedDifference(previous, metadataChanged).unchangedPrefix, 4)
+
+  const appended = {
+    ...previous,
+    messages: [...previous.messages, { role: "assistant", content: "done" }]
+  }
+  assert.deepEqual(firstSerializedDifference(previous, appended), {
+    field: "messages[4]",
+    messageIndex: 4,
+    role: "assistant",
+    unchangedPrefix: 4
+  })
 })
 
 test("processing rate uses each prompt interval instead of the cumulative average", () => {
@@ -595,6 +684,32 @@ test("an explicit maximum duration is independent of advancing progress", () => 
   monitor.progress(500, 1000, 0, 5000)
   now = 10_001
   assert.equal(monitor.exceeded()?.reason, "duration_limit")
+})
+
+test("operation lifecycle timestamps continue through updates and stop on completion or cancellation", () => {
+  let now = 1000
+  const tracker = new InferenceProgressTracker({ requestId: "lifecycle" }, () => now)
+  assert.equal(tracker.snapshot().startedAtMs, 1000)
+  now = 4000
+  tracker.fallbackActivity("reasoning")
+  assert.equal(tracker.snapshot().elapsedMs, 3000)
+  now = 7000
+  tracker.recordUsage(undefined, 245)
+  assert.equal(tracker.snapshot().elapsedMs, 6000)
+  now = 9000
+  tracker.complete()
+  const completed = tracker.snapshot()
+  assert.equal(completed.elapsedMs, 8000)
+  assert.equal(completed.endedAtMs, 9000)
+  assert.equal(completed.completion, "completed")
+
+  const cancelledTracker = new InferenceProgressTracker({ requestId: "cancelled-lifecycle" }, () => 20_000)
+  cancelledTracker.fallbackActivity("reasoning")
+  cancelledTracker.cancel()
+  const cancelled = cancelledTracker.snapshot()
+  assert.equal(cancelled.elapsedMs, 0)
+  assert.equal(cancelled.endedAtMs, 20_000)
+  assert.equal(cancelled.completion, "cancelled")
 })
 
 test("explicit cancellation is terminal without treating communication as progress", () => {

@@ -9,7 +9,10 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
-import type { CaptureMode, ToolResultIntegrity } from "../../common/types"
+import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
+import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
+import { BatchCoordinator } from "../command/batch-coordinator"
+import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"
@@ -17,13 +20,14 @@ import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
-import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, jsonType, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError,type ToolArguments, type ToolErrorDetail } from "./arguments"
+import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
+import { getContentHashAlgorithm } from "./fingerprint"
 import { indexChangeNote } from "./helpers"
 import { FolderInstructions, folderInstructionsNote, InstructionFile, readRootInstructions } from "./instructions"
-import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, RefreshedRange, RequestedEditVerification } from "./line-edit"
+import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, MutationVerification, RefreshedRange, RequestedEditVerification } from "./line-edit"
 import { coerceArguments, JsonSchema, McpToolSpec } from "./mcp"
 import {
   deleteFile,
@@ -58,6 +62,8 @@ export interface ToolResult {
   rawIntegrity?: ToolResultIntegrity
   /** The tool refused or went wrong; the output says why. */
   failed?: boolean
+  /** Presentation severity, separate from failed and execution lifecycle. */
+  severity?: ToolResultSeverity
   /**
    * The model should answer now without another tool: an edit is waiting
    * for review, and the open file shows both sides of it until then.
@@ -162,10 +168,11 @@ export interface EditOutcome {
   sourceVersion?: "changed" | "unchanged"
   previousSourceVersion?: "superseded"
   refreshedRanges?: RefreshedRange[]
+  mutations?: MutationVerification[]
   transformationNotice?: string
   totalLines?: number
   finalText?: string
-  createStatus?: "created" | "created_and_transformed" | "already_exists" | "conflicted" | "unresolved"
+  createStatus?: "created" | "created_and_transformed" | "replaced" | "replaced_and_transformed" | "replaced_noop" | "already_exists" | "conflicted" | "unresolved"
   operationId?: string
   /** What the index refresh did for this change, when the tool refreshed it. */
   indexRefresh?: IndexRefreshOutcome
@@ -235,6 +242,170 @@ const listDir = (view: WorkspaceView): Tool => ({
     }
   }
 })
+
+const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>): Tool[] => {
+  const { engine, config, scope, authorization, onWait, onWaitSettled, onCancel } = managed
+  const status = (executionId: ExecutionId) => engine.status(executionId)
+  const jsonResult = (summary: string, value: unknown): ToolResult => ({
+    output: JSON.stringify(value),
+    summary
+  })
+  return [
+    {
+      name: "run_command_status",
+      description: "Get the authoritative state of one managed execution.",
+      guidance: "Use this only when you have an execution ID; it does not rerun the command.",
+      parameters: [{ name: "execution_id", description: "Execution ID returned by run_command or run_command_batch." }],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_status")
+        const executionId = textArgument("run_command_status", "execution_id", args)?.trim()
+        if (!executionId) throw new ToolInputError("run_command_status needs execution_id.")
+        return jsonResult(`execution ${executionId} status`, await status(executionId as ExecutionId))
+      }
+    },
+    {
+      name: "run_command_wait",
+      description: "Wait for one, any or all managed executions without re-running them.",
+      guidance: "The host wait timeout does not cancel executions.",
+      parameters: [
+        { name: "execution_ids", description: "Execution IDs to wait on.", type: "array", schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
+        { name: "condition", description: "one, any or all.", optional: true, type: "string", schema: { type: "string", enum: ["one", "any", "all"] } }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_wait")
+        const ids = args.execution_ids
+        if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new ToolInputError("run_command_wait needs execution_ids.")
+        const condition = args.condition === "all" ? "all" : args.condition === "any" ? "any" : "one"
+        const executionIds = ids.map((id) => id as ExecutionId)
+        onWait?.({ executionIds, condition, hostWaitTimeoutMs: config.hostWaitTimeoutMs })
+        const result = await engine.wait({
+          invocationId: `inv-wait-${Date.now()}` as InvocationId,
+          scope: scope(),
+          executionIds,
+          condition,
+          hostWaitTimeoutMs: config.hostWaitTimeoutMs
+        })
+        await onWaitSettled?.({ executionIds, condition, hostWaitTimeoutMs: config.hostWaitTimeoutMs }, result)
+        return jsonResult("managed wait result", result)
+      }
+    },
+    {
+      name: "run_command_read_output",
+      description: "Read retained stdout/stderr as readable text for an execution without rerunning it.",
+      guidance: "Use byte cursors and limits to retrieve a bounded range; next_cursor identifies continuation and captured_complete/captured stream metadata distinguish completeness.",
+      parameters: [
+        { name: "execution_id", description: "Execution ID." },
+        { name: "cursor", description: "Optional stdout/stderr byte cursors.", optional: true, type: "object", schema: { type: "object", properties: { stdout: { type: "integer", minimum: 0 }, stderr: { type: "integer", minimum: 0 }, terminal: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+        { name: "limit", description: "Optional output chunk limit.", optional: true, type: "integer", schema: { type: "integer", minimum: 1 } }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_read_output")
+        const executionId = textArgument("run_command_read_output", "execution_id", args)?.trim()
+        if (!executionId) throw new ToolInputError("run_command_read_output needs execution_id.")
+        const cursor = args.cursor && typeof args.cursor === "object" ? args.cursor as { stdout?: number; stderr?: number; terminal?: number } : undefined
+        const limit = typeof args.limit === "number" && Number.isInteger(args.limit) ? args.limit : undefined
+        const page = await engine.readOutput(executionId as ExecutionId, cursor, limit)
+        return jsonResult("managed output page", {
+          execution_id: page.executionId,
+          state: page.state,
+          next_cursor: page.nextCursor,
+          captured_complete: page.capturedComplete,
+          chunks: page.chunks.map((chunk) => ({
+            stream: chunk.stream,
+            byteOffset: chunk.byteOffset,
+            byteLength: chunk.byteLength,
+            text: typeof chunk.text === "string"
+              ? chunk.text
+              : Buffer.from(chunk.text ?? chunk.bytes).toString("utf8")
+          }))
+        })
+      }
+    },
+    {
+      name: "run_command_cancel",
+      description: "Cancel one managed execution.",
+      guidance: "Cancellation preserves the execution record and cleanup facts.",
+      parameters: [{ name: "execution_id", description: "Execution ID." }],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_cancel")
+        const executionId = textArgument("run_command_cancel", "execution_id", args)?.trim()
+        if (!executionId) throw new ToolInputError("run_command_cancel needs execution_id.")
+        onCancel?.([executionId as ExecutionId])
+        return jsonResult("cancelled managed execution", await engine.cancel(executionId as ExecutionId))
+      }
+    },
+    {
+      name: "run_command_session",
+      description: "List, create, reset or close persistent managed shell sessions.",
+      guidance: "Session operations are scoped to the current project, conversation and authorization.",
+      parameters: [
+        { name: "action", description: "list, create, reset, close or cancel." },
+        { name: "session_id", description: "Session ID for reset, close or cancel.", optional: true },
+        { name: "cwd", description: "Optional initial working directory for create/reset.", optional: true },
+        { name: "temporary", description: "Whether a newly created session is temporary.", optional: true }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_session")
+        const action = textArgument("run_command_session", "action", args)?.trim()
+        const currentScope = scope()
+        if (action === "list") return jsonResult("managed sessions", await engine.sessions.list(currentScope))
+        if (action === "create") {
+          const cwd = textArgument("run_command_session", "cwd", args)
+          const temporary = textArgument("run_command_session", "temporary", args) === "true"
+          return jsonResult("managed session", await engine.sessions.create({
+            scope: currentScope,
+            cwd,
+            temporary,
+            allowExperimentalConcurrency: temporary || config.experimentalConcurrency
+          }))
+        }
+        const sessionId = textArgument("run_command_session", "session_id", args)?.trim() as SessionId | undefined
+        if (!sessionId) throw new ToolInputError("run_command_session needs session_id for reset, close or cancel.")
+        if (action === "reset") return jsonResult("reset managed session", await engine.sessions.reset(sessionId))
+        if (action === "close") {
+          await engine.sessions.close(sessionId, "requested")
+          return jsonResult("closed managed session", await engine.sessions.get(sessionId))
+        }
+        if (action === "cancel") {
+          const cancelled = await engine.cancelSession(sessionId)
+          onCancel?.(cancelled.map((record) => record.executionId))
+          return jsonResult("cancelled managed session", cancelled)
+        }
+        throw new ToolInputError("run_command_session action must be list, create, reset, close or cancel.")
+      }
+    },
+    {
+      name: "run_command_batch",
+      description: "Run an ordered batch of managed commands in one session.",
+      guidance: "stop_on_failure prevents later commands from launching.",
+      parameters: [
+        { name: "commands", description: "Ordered command strings.", type: "array", schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
+        { name: "session_id", description: "Optional session ID.", optional: true, type: "string" },
+        { name: "stop_on_failure", description: "Whether to stop after the first failure.", optional: true, type: "boolean" }
+      ],
+      async run(raw) {
+        const args = argumentObject(raw, "run_command_batch")
+        const commands = args.commands
+        if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) throw new ToolInputError("run_command_batch needs commands.")
+        const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2)}` as BatchId
+        const sessionId = typeof args.session_id === "string" ? args.session_id as SessionId : undefined
+        const coordinator = new BatchCoordinator(engine)
+        const result = await coordinator.execute({
+          invocationId: `inv-batch-${batchId}` as InvocationId,
+          batchId,
+          scope: scope(),
+          sessionId,
+          commands,
+          stopOnFailure: args.stop_on_failure !== false,
+          executionTimeoutMsPerCommand: config.executionTimeoutMs,
+          toolCallWaitMs: config.toolCallWaitMs,
+          authorization: authorization()
+        })
+        return jsonResult("managed batch result", result)
+      }
+    }
+  ]
+}
 
 const clampReadLines = (limit: number | undefined) => {
   const value = Number.isFinite(limit) ? Math.round(limit as number) : DEFAULT_READ_LINES
@@ -432,7 +603,7 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
       }
       if (offsetText("start_char") !== undefined || offsetText("end_char") !== undefined) {
         if (from !== last) {
-          throw new ToolInputError(`${rel}: start_char and end_char are only valid for exactly one source line; set start_line and end_line to the same line.`)
+          throw new ToolInputError(`${rel}: start_char and end_char must be positive character offsets within the one source line; character offsets are only valid for exactly one source line; set start_line and end_line to the same line.`)
         }
         const charStartRaw = offsetText("start_char")
         const charEndRaw = offsetText("end_char")
@@ -697,9 +868,8 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
   name: "create_file",
   description:
     (sink.mode === "apply"
-      ? "Create a new file with the given content; missing folders are made. It is written straight away."
-      : "Propose a new file with the given content. The user reviews it before it is saved.") +
-    " The file must not exist yet; to change an existing file, read it and use edit_lines.",
+      ? "Create a new file with the given content, or replace the entire contents of an existing file. Missing folders are made and changes are written straight away."
+      : "Propose a new file with the given content, or replace the entire contents of an existing file. The user reviews the change before it is saved."),
   parameters: [
     { name: "path", description: "Where the new file goes, relative to the workspace root, or an absolute path inside an allowed folder." },
     { name: "content", description: "The whole file." }
@@ -714,30 +884,23 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
     const rel = view.relative(absolute)
     const outcome = await sink.create(absolute, content, context?.write, context?.diagnostic?.requestId)
     if (!outcome.ok) {
-      const rich = outcome.createStatus || outcome.contentHash || outcome.finalText
+      const rich = outcome.createStatus || outcome.contentHash
       if (!rich) return { output: outcome.message, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true }
-      const text = outcome.finalText ?? ""
-      const ranges = outcome.createStatus === "unresolved" && text
-        ? [{ startLine: 1, endLine: linesOf(text).length }]
-        : []
-      const body = text ? linesOf(text).map((line, index) => `${index + 1}: ${line}`).join("\n") : ""
       const rawOutput = [
         `create_file: ${outcome.createStatus ?? "unresolved"}`,
         `save: ${outcome.persisted ? "completed" : "unresolved"}`,
         ...(outcome.contentHash ? [`final_hash: ${outcome.contentHash}`] : []),
         ...(outcome.intendedHash ? [`intended_hash: ${outcome.intendedHash}`] : []),
         "source_version: changed",
-        ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : []),
-        ...(ranges.length ? [`refreshed_ranges:\n${rel}:${ranges[0].startLine}-${ranges[0].endLine}\n${body}`] : [])
+        ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : [])
       ].join("\n")
       return { output: rawOutput, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true, rawOutput }
     }
     view.forgetFiles()
-    if (outcome.createStatus || outcome.finalText) {
-      const finalText = outcome.finalText ?? content
-      const totalLines = outcome.totalLines ?? linesOf(finalText).length
-      const body = linesOf(finalText).map((line, index) => `${index + 1}: ${line}`).join("\n")
+    if (outcome.createStatus) {
+      const totalLines = outcome.totalLines ?? linesOf(content).length
       const rawOutput = [
+        ...((outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop") ? ["File was not created. Existing file contents have been replaced instead."] : []),
         `create_file: ${outcome.createStatus ?? "created"}`,
         `save: ${outcome.persisted ? "completed" : "pending"}`,
         `post_save: ${outcome.postSave === "applied_and_transformed" ? "transformed" : "exact"}`,
@@ -748,23 +911,26 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
         "previous_source_version: superseded",
         `total_lines: ${totalLines}`,
         ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : []),
-        ...(outcome.transformationNotice ? [`transformation_notice: ${outcome.transformationNotice}`] : []),
-        "",
-        `${rel} (lines 1-${totalLines} of ${totalLines})`,
-        `content_hash: ${outcome.contentHash ?? ""}; total_lines: ${totalLines}`,
-        body
+        ...(outcome.transformationNotice ? [`transformation_notice: ${outcome.transformationNotice}`] : [])
       ].filter((line, index, array) => !(index === array.length - 1 && line === "")).join("\n")
       return {
         output: rawOutput,
-        summary: `${outcome.createStatus === "created_and_transformed" ? "created and transformed" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
+        summary:
+          outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
+            ? `replaced \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`
+            : `${outcome.createStatus === "created_and_transformed" ? "created and transformed" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
         final: outcome.pending,
         rawOutput
       }
     }
+    const isReplacement = outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
+    const replacementExplanation = isReplacement
+      ? "File was not created. Existing file contents have been replaced instead."
+      : outcome.message
     const hash = outcome.contentHash ? `\ncontent_hash: ${outcome.contentHash}; total_lines: ${linesOf(content).length}` : ""
     return {
-      output: outcome.message + hash + indexChangeNote(outcome),
-      summary: `${outcome.pending ? "proposed a new file" : "created"} \`${rel}\` · ${plural(linesOf(content).length, "line")}${errorsNote(outcome)}`,
+      output: replacementExplanation + hash + indexChangeNote(outcome),
+      summary: `${outcome.pending ? "proposed" : isReplacement ? "replaced" : "created"} \`${rel}\` · ${plural(linesOf(content).length, "line")}${errorsNote(outcome)}`,
       final: outcome.pending
     }
   }
@@ -780,18 +946,15 @@ const serializeMutation = <T>(run: () => Promise<T>): Promise<T> => {
 
 /** The one-line result for an edit_lines refusal: the error as JSON, for the model to read. Failed calls are logged by the loop. */
 const lineEditErrorResult = (error: LineEditFailure): ToolResult => ({
-  output: JSON.stringify({ ok: false, error, ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {}) }),
+  output: JSON.stringify({
+    ok: false,
+    error: { ...error, current_text: undefined },
+    ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {})
+  }),
   summary: `edit_lines failed · ${error.message}`,
-  failed: true
+  failed: true,
+  severity: "error"
 })
-
-const numberedRangeText = (path: string, text: string, range: RefreshedRange): string => {
-  const lines = text ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n") : []
-  const start = Math.max(1, range.startLine)
-  const end = Math.min(lines.length, range.endLine)
-  if (!lines.length || end < start) return `${path}:${start}-${end}`
-  return `${path}:${start}-${end}\n` + lines.slice(start - 1, end).map((line, index) => `${start + index}: ${line}`).join("\n")
-}
 
 const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outcome: EditOutcome): ToolResult => {
   if (!outcome.error) return lineEditErrorResult(lineEditFailure("application_failed", outcome.message))
@@ -810,67 +973,67 @@ const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outco
   })
   const error = {
     ...outcome.error,
-    ...(outcome.finalText !== undefined ? { current_text: outcome.finalText } : {}),
-    ...(outcome.totalLines !== undefined ? { total_lines: outcome.totalLines } : {}),
+    ...((outcome.totalLines !== undefined)
+      ? { total_lines: outcome.totalLines }
+      : {}),
+    current_text: undefined,
     ...(refreshed.length ? { refreshed_ranges: refreshed } : {}),
+    ...(outcome.mutations?.length ? { affected_mutations: outcome.mutations } : {}),
     ...(mutationOccurred === undefined ? { mutation_occurred: undefined } : { mutation_occurred: mutationOccurred }),
     source_version: sourceVersion
   }
-  const recoveryText = outcome.finalText ?? outcome.error.current_text
-  const recoveryRanges = outcome.refreshedRanges ?? outcome.error.refreshed_ranges
-  const excerpts = recoveryText !== undefined
-    ? (recoveryRanges ?? []).map((range) => {
-        const raw = range as RefreshedRange & { start_line?: number; end_line?: number }
-        return numberedRangeText(rel, recoveryText, {
-          startLine: raw.start_line ?? raw.startLine,
-          endLine: raw.end_line ?? raw.endLine,
-          uncertain: raw.uncertain
-        })
-      }).join("\n")
-    : ""
   const output: Record<string, unknown> = {
     ok: false,
     error,
     ...(outcome.error.current_hash ? { hash_algorithm: outcome.error.current_hash.split(":")[0] } : {}),
     ...(outcome.contentHash ? { content_hash: outcome.contentHash, final_hash: outcome.contentHash, next_expected_hash: outcome.contentHash } : {}),
     ...(!outcome.contentHash && outcome.error.current_hash ? { current_hash: outcome.error.current_hash } : {}),
-    ...(outcome.previousHash ? { previous_hash: outcome.previousHash } : {}),
-    ...(outcome.intendedHash ? { intended_hash: outcome.intendedHash } : {}),
     ...(outcome.postSave ? { post_save: outcome.postSave === "applied_exactly" ? "exact" : outcome.postSave === "applied_and_transformed" ? "transformed" : outcome.postSave } : {}),
     ...(outcome.requestedEdits ? { requested_edits: outcome.requestedEdits } : {}),
     ...(refreshed.length ? { refreshed_ranges: refreshed } : {}),
     source_version: sourceVersion,
-    ...(outcome.previousSourceVersion ? { previous_source_version: outcome.previousSourceVersion } : {}),
-    ...(excerpts ? { recovery_source: excerpts } : {})
+    ...(outcome.previousSourceVersion ? { previous_source_version: outcome.previousSourceVersion } : {})
   }
   const rawOutput = JSON.stringify(output)
-  return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, rawOutput }
+  return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, severity: "error", rawOutput }
 }
 
 const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]>, resolve: (args: ToolArguments, context?: ToolContext) => Promise<ResolvedTarget>): Tool => ({
   name: "edit_lines",
   description:
-    "The standard way to change an existing source file. Edit complete source lines atomically, guarded by expected_hash from read_file (the fingerprint of the entire editor buffer). " +
-    "All coordinates refer to the SAME original snapshot, not earlier edits, and ranges may be supplied in any order; they are applied from the bottom of the file upwards. Lines are 1-based; a terminal newline is not an extra line. " +
-    "replace/delete use inclusive start_line/end_line, or line as shorthand for both start_line and end_line (for example line=2 replaces/deletes only line 2). Combining line with start_line or end_line is ambiguous and refused. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines. " +
-    "For an empty document only insert_before line=1 or insert_after line=0 is valid. EOF insertion preserves the final-newline convention. " +
-    "content is an array of complete lines without newline characters (use [''] for a blank line). " +
-    "Use `replace_text` for small modifications within an existing line, especially long lines. Supply the whole-file `expected_hash`, the original 1-based line number, and the exact substring to replace. Do not reproduce the complete line. Its fields are line, old_text and new_text: old_text must occur exactly once on that line, matching is literal and case-sensitive with no fallback to another line, an empty new_text removes the match, and neither operand may hold a newline. A missing or ambiguous match refuses the whole batch before anything changes. " +
-    "Overlaps, same-boundary insertions and insertions touching a replaced/deleted boundary are rejected. " +
-    "A stale_hash leaves everything unchanged and returns current_hash; reread, never retry blindly. " +
-    "Uses existing edit permissions; review/protected files require approval. Edits apply to the editor buffer, so the user's unsaved changes in the file are kept (and saved with it when save is true). The document is shown in an editor so diagnostics are checked: in background mode (the default) it is used in place if already open, otherwise shown as a preview tab without taking focus; in visible mode it is shown in a persistent tab that takes focus. By default (save true) the complete document is saved and read back: persisted is true, content_source is disk, and content_hash is the saved file's fingerprint, the expected_hash for the next edit to the same file. save false is only for when the task instructions ask for it and the editor mode is visible; otherwise it is refused with permission_denied and nothing changes. A save false edit is left unsaved for review: persisted is false, the file on disk is unchanged, and a build from disk does not include it. If saving fails the error code is save_failed: the edit stays in the unsaved editor buffer, the file on disk may not have it, and current_hash is the buffer's fingerprint.",
+    "Change an existing source file atomically with the whole-file expected_hash from read_file. " +
+    "Do not reproduce the complete line. " +
+    "Do not retype a long line wholesale; use replace_text for a surgical substring change. " +
+    "Send edits as a direct JSON array of operation objects. Encode source-code strings normally in JSON; do not double-serialize the edits array. " +
+    "expected_hash is mandatory and both identifies the target and proves the source snapshot. " +
+    "A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. " +
+    "Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. " +
+    "Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. " +
+    "Whole-line/line-block operations: replace needs start_line/end_line or start_line alone or line plus content; delete needs start_line/end_line or start_line alone or line and forbids content. When start_line is supplied and end_line is omitted for replace/delete, end_line defaults to start_line. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. " +
+    "Surgical replace_text needs line, old_text and content, or match_scope=\"unique\" with old_text/content without line. content is a string. An empty replacement removes old_text. " +
+    "Ranges are inclusive. replace_text content is a replacement string, including \"\" to remove the match; line-based replace/insert content is an array of newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
+    "A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is allowed only when the task explicitly requests unsaved changes and the existing visible-editor requirements are satisfied; it leaves disk unchanged. background editing avoids taking focus. " +
+    "persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. " +
+    "Uses existing permissions and workspace scope; protected/review files require approval.",
   guidance:
-    "To change existing source: read_file for its numbered lines and content_hash, then call edit_lines with that expected_hash and the line operations. " +
-    "Use the content_hash it returns for the next edit to the same file. Reread only after a stale_hash, or when the lines you need were not in the last read. " +
-    "Use `replace_text` for small modifications within an existing line, especially long lines. Supply the whole-file `expected_hash`, the original 1-based line number, and the exact substring to replace. Do not reproduce the complete line. " +
-    "A file can also be named by the fingerprint read_file gave for it: with no path, expected_hash resolves the one current file it matches. When more than one file matches, nothing is chosen and the call is refused with ambiguous_hash.",
+    "Do not reproduce the complete line. " +
+    "Read read_file first and send its content_hash as expected_hash. " +
+    "expected_hash is mandatory and both the target identifier and source-version precondition. " +
+    "If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. " +
+    "Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. " +
+    "For replace/delete, use line alone for a one-line range, use start_line/end_line together, or use start_line alone to default end_line to start_line; never combine line with either range field. " +
+    "Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"content\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"content\":\"timeout = 2000\"}. " +
+    "Empty content removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. old_text and replacement strings cannot contain newline/CR. " +
+    "Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. " +
+    "save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. " +
+    "A file may be named by path or uniquely resolved by expected_hash. When more than one file matches, ambiguous_hash is returned and no file is chosen.",
     // A fingerprint read_file gave can name the file on its own, when it matches exactly one.
     hashAddressable: true,
   parameters: [
     { name: "path", description: "Workspace-relative file path; optional when expected_hash names exactly one current file the tools may use.", optional: true, type: "string" },
     { name: "expected_hash", description: "Prefixed content_hash from read_file; legacy unprefixed 64-character SHA-256 is accepted.", type: "string" },
-    { name: "edits", description: "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or replace_text {operation,line,old_text,new_text} for one exact substring inside one line.", type: "array" },
-    { name: "save", description: "Optional, default true. false leaves the edit unsaved for review; only allowed when the editor mode is visible and the task instructions say so.", optional: true, type: "boolean" }
+    { name: "edits", description: "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or replace_text {operation,line,old_text,content} or {operation,match_scope:\"unique\",old_text,content}.", type: "array" },
+    { name: "save", description: "Optional, default true. false leaves the edit unsaved for review; use it only when the task explicitly requests unsaved changes and the editor is in visible mode.", optional: true, type: "boolean" }
   ],
   schema: {
     type: "object",
@@ -879,45 +1042,57 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     properties: {
       path: { type: "string" },
       expected_hash: { type: "string", pattern: "^(xxh64:[a-f0-9]{16}|xxh3_128:[a-f0-9]{32}|sha256:[a-f0-9]{64}|[a-f0-9]{64})$", description: "Full-document content_hash from read_file." },
-      save: { type: "boolean", description: "Default true: save the complete document to disk. false: leave the edit unsaved in the editor; only allowed when the editor mode is visible and the task instructions ask for it." },
+      save: { type: "boolean", description: "Default true: save the complete document to disk. false: leave the edit unsaved in the editor; use it only when the task explicitly requests unsaved changes and the editor mode is visible." },
       edits: {
         type: "array", minItems: 1,
         description: "Line operations in any order, all against the original snapshot. Each object's key is operation, set to replace, delete, insert_before, insert_after or replace_text; not type, op or action.",
         items: {
           type: "object",
-          description: "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both. Do not combine line with start_line or end_line. insert_before and insert_after use line. replace_text uses line plus the exact old_text and new_text, so a long line does not have to be retyped. replace and inserts require content, an array of complete lines.",
+          description: "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both; never combine line with start_line or end_line. insert_before and insert_after use line. replace_text is line-specific (line plus exact old_text/content) or document-wide unique (match_scope=\"unique\" plus exact old_text/content without line). replace and inserts require content, an array of complete lines.",
           required: ["operation"],
           properties: {
             operation: { type: "string", enum: LINE_EDIT_OPERATIONS, description: "The change to make; this key is required." },
             start_line: { type: "integer", minimum: 1, description: "replace or delete: first line, 1-based." },
-            end_line: { type: "integer", minimum: 1, description: "replace or delete: last line, 1-based, inclusive." },
-            line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). replace_text: the line to search, 1-based, in the snapshot expected_hash names." },
-            content: { type: "array", minItems: 1, items: { type: "string" }, description: "replace or insert: the new complete lines, without newline characters." },
-            old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace, copied from the line as read_file printed it. It must occur once on that line." },
-            new_text: { type: "string", pattern: "^[^\\r\\n]*$", description: "replace_text: what that substring becomes. An empty string removes it." }
+            end_line: { type: "integer", minimum: 1, description: "replace or delete: optional last line, 1-based, inclusive. Omit with start_line to edit that one line." },
+            line: { type: "integer", minimum: 0, description: "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at the top). Line-specific replace_text: the original-snapshot line to search, 1-based. Omit line for match_scope=\"unique\"." },
+            old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$", description: "replace_text: the exact substring to replace. Line-specific mode requires exactly one occurrence on the named line; unique mode requires exactly one occurrence across the document." },
+            content: { oneOf: [{ type: "string", pattern: "^[^\\r\\n]*$" }, { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } }], description: "Preferred replacement text for replace_text (string), or complete lines for replace/insert (array)." },
+            match_scope: { type: "string", enum: ["unique"], description: "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement." }
           },
           oneOf: LINE_EDIT_OPERATIONS.map((operation) => {
             const insertion = operation.startsWith("insert_")
             const substring = operation === "replace_text"
             return {
               type: "object", additionalProperties: false,
-              required: ["operation", ...(substring ? ["line", "old_text", "new_text"] : insertion ? ["line"] : []), ...(operation === "delete" || substring ? [] : ["content"])],
+              required: ["operation", ...(substring ? ["old_text", "content"] : insertion ? ["line"] : []), ...(operation === "delete" || substring ? [] : ["content"])],
               properties: {
                 operation: { type: "string", enum: [operation] },
                 ...(substring ? {
                   line: { type: "integer", minimum: 1 },
                   old_text: { type: "string", minLength: 1, pattern: "^[^\\r\\n]+$" },
-                  new_text: { type: "string", pattern: "^[^\\r\\n]*$" }
+                  content: { type: "string", pattern: "^[^\\r\\n]*$", description: "Preferred replacement text. An empty string removes old_text." },
+                  match_scope: { type: "string", enum: ["unique"] }
                 } : insertion ? { line: { type: "integer", minimum: operation === "insert_after" ? 0 : 1 } } : {
                   line: { type: "integer", minimum: 1, description: "Shorthand for start_line and end_line for one line." },
                   start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 }
                 }),
                 ...(operation === "delete" || substring ? {} : { content: { type: "array", minItems: 1, items: { type: "string", pattern: "^[^\\r\\n]*$" } } })
               },
-              ...(substring || insertion ? {} : {
+              ...(substring ? {
+                allOf: [
+                  {
+                    anyOf: [
+                      { required: ["line"] },
+                      { required: ["match_scope"] }
+                    ],
+                    not: { required: ["line", "match_scope"] }
+                  }
+                ]
+              } : insertion ? {} : {
                 anyOf: [
                   { required: ["line"] },
-                  { required: ["start_line", "end_line"] }
+                  { required: ["start_line", "end_line"] },
+                  { required: ["start_line"] }
                 ],
                 not: {
                   anyOf: [
@@ -934,18 +1109,10 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
   },
   async run(raw, context) {
     const a = argumentReader("edit_lines", raw)
+    if (!a.sent("expected_hash")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", undefined, { required_argument: "expected_hash", recovery: "Read the file with read_file, then send its content_hash as expected_hash." }))
     const hash = normalizeFingerprint(a.raw("expected_hash"))
-    if (!hash) return lineEditErrorResult(lineEditFailure("invalid_hash", "edit_lines needs expected_hash: the content fingerprint read_file gave for this file.", undefined, { required_argument: "expected_hash", recovery: "Read the file to get its fingerprint, then edit that." }))
-    const source = context?.source ?? (await resolve(raw, context))
-    if (!source.ok) return lineEditErrorResult(lineEditFailure(source.detail.code, source.detail.message, source.detail.current_hash, {
-      required_argument: source.detail.required_argument,
-      candidates: source.detail.candidates,
-      recovery: source.detail.recovery,
-      ...(source.detail.code === "stale_hash" || source.detail.code === "hash_mismatch" ? { source_version: "unchanged", mutation_occurred: false } : {})
-    }))
-    const absolute = source.absolute
-    // A real boolean stays a boolean: false means do not save, and an absent field keeps the default.
-    const save = a.sent("save") ? a.flag("save") : true
+    if (!hash) return lineEditErrorResult(lineEditFailure("invalid_hash", "expected_hash is not a content fingerprint this tool can check.", undefined, { required_argument: "expected_hash", recovery: `Send it as ${getContentHashAlgorithm()}:<hex> exactly as read_file printed it.` }))
+    if (!a.sent("edits")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires edits as a JSON array of operation objects.", undefined, { required_argument: "edits", recovery: "Read the file if needed, then send edits as an array of operation objects." }))
     const operations = a.raw("edits")
     if (!Array.isArray(operations)) return lineEditErrorResult(lineEditFailure(
       "invalid_argument_type",
@@ -953,12 +1120,63 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       undefined,
       { required_argument: "edits", recovery: "Read the file again if stale, then send edits as an array, for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
     ))
+    for (let index = 0; index < operations.length; index++) {
+      const edit = operations[index]
+      if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
+        return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} must be an operation object.`, undefined, { required_argument: "operation" }))
+      }
+      const record = edit as Record<string, unknown>
+      if (!Object.prototype.hasOwnProperty.call(record, "operation")) {
+        return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} has no "operation" key. Set "operation" to replace, delete, insert_before, insert_after, or replace_text; "type" and "op" are not operation keys.`, undefined, { required_argument: "operation" }))
+      }
+      const operation = record.operation
+      if (typeof operation !== "string" || !LINE_EDIT_OPERATIONS.includes(operation)) {
+        return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: "operation" must name one of ${LINE_EDIT_OPERATIONS.join(", ")}; received ${JSON.stringify(operation)}. "type" and "op" are not operation keys.`, undefined, { required_argument: "operation" }))
+      }
+      if (operation === "replace_text") {
+        if (!Object.prototype.hasOwnProperty.call(record, "content") || typeof record.content !== "string") {
+          return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: replace_text requires content as a string; an empty string removes old_text.`, undefined, { required_argument: "content" }))
+        }
+        if (!Object.prototype.hasOwnProperty.call(record, "old_text") || typeof record.old_text !== "string" || !record.old_text) {
+          return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: replace_text requires a nonempty old_text.`, undefined, { required_argument: "old_text" }))
+        }
+      }
+    }
+    const source = context?.source ?? (await resolve(raw, context))
+    if (!source.ok) return lineEditErrorResult(lineEditFailure(source.detail.code, source.detail.message, source.detail.current_hash, {
+      required_argument: source.detail.required_argument,
+      candidates: source.detail.candidates,
+      recovery: source.detail.recovery,
+      ...(source.detail.total_lines !== undefined ? { total_lines: source.detail.total_lines } : {}),
+      ...(source.detail.code === "stale_hash" || source.detail.code === "hash_mismatch" ? { source_version: "unchanged", mutation_occurred: false } : {})
+    }))
+    const absolute = source.absolute
+    // A real boolean stays a boolean: false means do not save, and an absent field keeps the default.
+    const save = a.sent("save") ? a.flag("save") : true
     const outcome = await apply(source.absolute, { expected_hash: hash, edits: operations }, save, context?.write ?? source.write)
+    if (outcome.message.toLowerCase().includes("only some requested")) {
+      outcome.requestedEdits = "partial"
+      outcome.postSave = "partially_applied"
+    }
     if (!outcome.ok) return lineEditOutcomeErrorResult(view, absolute, outcome)
     if (!outcome.contentHash) return lineEditErrorResult(lineEditFailure("application_failed", "The editor did not return the resulting document hash."))
     if (outcome.postSave || outcome.finalText !== undefined) {
       const rel = view.relative(absolute)
-      const ranges = outcome.refreshedRanges ?? []
+      const discrepancyRanges = outcome.postSave === "conflicted" ||
+        outcome.postSave === "partially_applied" ||
+        outcome.postSave === "unresolved"
+        ? outcome.refreshedRanges ?? []
+        : []
+      const verificationIncomplete =
+        (
+          outcome.requestedEdits === "partial" ||
+          outcome.requestedEdits === "conflicted" ||
+          outcome.requestedEdits === "unresolved" ||
+          outcome.postSave === "partially_applied" ||
+          outcome.postSave === "conflicted" ||
+          outcome.postSave === "unresolved" ||
+          outcome.message.toLowerCase().includes("only some requested")
+        )
       const output: Record<string, unknown> = {
         ok: true,
         path: rel,
@@ -969,10 +1187,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
             ? "exact"
             : outcome.postSave,
         requested_edits: outcome.requestedEdits ?? "verified",
-        previous_hash: outcome.previousHash,
-        intended_hash: outcome.intendedHash,
         content_hash: outcome.contentHash,
-        final_hash: outcome.contentHash,
         next_expected_hash: outcome.contentHash,
         hash_algorithm: outcome.contentHash.split(":")[0],
         content_source: outcome.contentSource,
@@ -981,29 +1196,41 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         previous_source_version: outcome.previousSourceVersion ?? "superseded",
         ...(outcome.transformationNotice ? { transformation_notice: outcome.transformationNotice } : {}),
         ...(outcome.totalLines !== undefined ? { total_lines: outcome.totalLines } : {}),
-        refreshed_ranges: ranges.map((range) => ({
-          path: rel,
-          start_line: range.startLine,
-          end_line: range.endLine,
-          ...(range.uncertain ? { uncertain: true } : {})
-        })),
+        ...(discrepancyRanges.length ? {
+          refreshed_ranges: discrepancyRanges.map((range) => ({
+            path: rel,
+            start_line: range.startLine,
+            end_line: range.endLine,
+            ...(range.uncertain ? { uncertain: true } : {})
+          }))
+        } : {}),
         index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined,
         message: outcome.message + indexRefreshNote(outcome)
       }
-      const excerpts = outcome.finalText !== undefined
-        ? ranges.map((range) => numberedRangeText(rel, outcome.finalText!, range)).join("\n")
-        : ""
-      const richOutput = excerpts ? { ...output, refreshed_source: excerpts } : output
-      const rawOutput = JSON.stringify(richOutput)
+      const rawOutput = JSON.stringify(output)
       return {
         output: rawOutput,
-        summary: `edited \`${rel}\` by lines${errorsNote(outcome)}`,
+        summary: verificationIncomplete
+          ? `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`
+          : `edited \`${rel}\` by lines${errorsNote(outcome)}`,
+        severity: verificationIncomplete ? "warning" : "success",
         rawOutput
       }
     }
+    const verificationIncomplete =
+      outcome.requestedEdits === "partial" ||
+      outcome.requestedEdits === "conflicted" ||
+      outcome.requestedEdits === "unresolved" ||
+      outcome.postSave === "partially_applied" ||
+      outcome.postSave === "conflicted" ||
+      outcome.postSave === "unresolved" ||
+      outcome.message.toLowerCase().includes("only some requested")
     return {
       output: JSON.stringify({ ok: true, path: view.relative(absolute), content_hash: outcome.contentHash, hash_algorithm: outcome.contentHash.split(":")[0], content_source: outcome.contentSource, persisted: outcome.persisted ?? false, index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined, message: outcome.message + indexRefreshNote(outcome) }),
-      summary: `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`
+      summary: verificationIncomplete
+        ? `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`
+        : `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
+      severity: verificationIncomplete ? "warning" : "success"
     }
   }
 })
@@ -1064,12 +1291,24 @@ export interface WorkspaceTools {
  */
 export interface CommandSink {
   mode: "ask" | "allow"
-  run(command: string, signal?: AbortSignal): Promise<CommandOutcome>
+  run(command: string, signal?: AbortSignal, options?: { mode?: "foreground" | "background"; sessionId?: string; cwd?: string; temporary?: boolean }): Promise<CommandOutcome>
 }
 
 export interface CommandOutcome {
   /** False when the user skipped it. */
   ran: boolean
+  rejected?: {
+    reason: string
+    suggestedTool?: string
+    suggestedArgs?: Record<string, unknown>
+  }
+  busy?: {
+    sessionId: string
+    executionId: string
+  }
+  executionId?: string
+  sessionId?: string
+  cwd?: string
   /** The tail of what it printed, ANSI stripped. */
   output: string
   exitCode?: number
@@ -1083,7 +1322,7 @@ export interface CommandOutcome {
   /** Per-stream byte references, when separate pipes were attached at launch. Never invented after the fact.
    * A merged PTY transcript is one `terminal` stream, not a stdout and a stderr.
    */
-  streams?: { stdout?: string; stderr?: string; terminal?: string }
+  streams?: { stdout?: string | Uint8Array; stderr?: string | Uint8Array; terminal?: string | Uint8Array }
   captureMode?: CaptureMode
 }
 
@@ -1104,25 +1343,80 @@ export interface CodeSearch {
 const MAX_COMMAND_CHARS = 65536 /*1000 chars, WTF kind of shell command is this? 64 KiB, a reasonable upper limit */
 const MAX_SEARCH_OUTPUT_CHARS = 6000
 
+const readableStreamText = (value: string | Uint8Array | undefined): string | undefined =>
+  value === undefined
+    ? undefined
+    : typeof value === "string"
+      ? value
+      : Buffer.from(value).toString("utf8")
+
+const readableStreamBytes = (value: string | Uint8Array | undefined): Buffer | undefined =>
+  value === undefined
+    ? undefined
+    : typeof value === "string"
+      ? Buffer.from(value, "utf8")
+      : Buffer.from(value)
+
 const runCommand = (sink: CommandSink): Tool => ({
   name: "run_command",
   description:
-    "Run a shell command in the workspace root and get its exit code and the end of its output: tests, builds, type checks." +
+    "Run a managed shell command with independent stdout/stderr, persistent session state and actual exit status: tests, builds, type checks." +
     (sink.mode === "ask" ? " The user is asked before it runs and may skip it." : " It runs straight away."),
   guidance:
-    "Use run_command to check your work (tests, type checks, builds). Never run commands that delete files, rewrite history or install software unless the user asked for exactly that. Nothing can answer a prompt, and you get the output after two minutes at most: no interactive commands, servers or watch modes.",
-  parameters: [{ name: "command", description: "One command line for the user's shell." }],
+    "Use run_command for tests, type checks and builds. Give direct commands: set cwd instead of `cd`, mode=background instead of `&`/`nohup`, temporary=true for an isolated shell and session_id for persistent state. Do not merge stderr or capture disposable output into a log. Use run_command_status for authoritative state, run_command_wait for managed completion, and run_command_read_output for retained stdout/stderr text. A tool-call wait is not process completion.",
+  parameters: [
+    { name: "command", description: "One command line for the user's shell." },
+    { name: "mode", description: "foreground (wait up to the tool-call wait) or background (return immediately).", optional: true },
+    { name: "session_id", description: "Optional existing persistent managed session ID.", optional: true },
+    { name: "cwd", description: "Optional initial working directory for a new session.", optional: true },
+    { name: "temporary", description: "Create an isolated temporary session instead of reusing or retaining a shell.", optional: true }
+  ],
   async run(raw, context) {
     const a = argumentReader("run_command", raw)
     const command = a.text("command")
     const line = command?.trim()
     if (!line) throw new ToolInputError("run_command needs a command.")
     if (line.length > MAX_COMMAND_CHARS) throw new ToolInputError("That command is too long; write a shorter one.")
-    const outcome = await sink.run(line, context?.signal)
+    const mode = a.text("mode") === "background" ? "background" : "foreground"
+    const sessionId = a.text("session_id")?.trim() || undefined
+    const cwd = a.text("cwd")?.trim() || undefined
+    const temporary = a.text("temporary") === "true"
+    const outcome = await sink.run(line, context?.signal, { mode, sessionId, cwd, temporary })
     if (!outcome.ran) {
       return {
         output: "The user chose not to run this command. Carry on without it, or ask the user.",
         summary: `\`${line}\` skipped`
+      }
+    }
+    if (outcome.busy) {
+      const recovery = {
+        ok: false,
+        recovery: "session_busy",
+        session_id: outcome.busy.sessionId,
+        active_execution_id: outcome.busy.executionId,
+        operations: {
+          wait: { name: "run_command_wait", arguments: { execution_ids: [outcome.busy.executionId], condition: "one" } },
+          status: { name: "run_command_status", arguments: { execution_id: outcome.busy.executionId } },
+          read_output: { name: "run_command_read_output", arguments: { execution_id: outcome.busy.executionId } },
+          cancel_execution: { name: "run_command_cancel", arguments: { execution_id: outcome.busy.executionId } },
+          cancel_session: { name: "run_command_session", arguments: { action: "cancel", session_id: outcome.busy.sessionId } },
+          independent_execution: { name: "run_command", arguments: { command: line, mode: "background", temporary: true } }
+        }
+      }
+      return {
+        failed: true,
+        output: JSON.stringify(recovery),
+        summary: `session ${outcome.busy.sessionId} is busy`
+      }
+    }
+    if (outcome.rejected) {
+      const guidance = outcome.rejected.suggestedTool
+        ? `suggested_native=${outcome.rejected.suggestedTool} ${JSON.stringify(outcome.rejected.suggestedArgs ?? {})}`
+        : "restructure the invocation"
+      return {
+        failed: true,
+        output: `command_rejected=true\nreason=${outcome.rejected.reason}\n${guidance}`,
+        summary: "command rejected; nothing ran"
       }
     }
     if (outcome.stoppedByUser) {
@@ -1143,10 +1437,46 @@ const runCommand = (sink: CommandSink): Tool => ({
     const outcomeWord = outcome.timedOut
       ? outcome.timedOut === "running" ? "still running" : "timed out"
       : outcome.exitCode === undefined ? "done" : `exit ${outcome.exitCode}`
+    const stdoutText = readableStreamText(outcome.streams?.stdout)
+    const stderrText = readableStreamText(outcome.streams?.stderr)
+    const terminalText = readableStreamText(outcome.streams?.terminal)
+    const stdoutBytes = readableStreamBytes(outcome.streams?.stdout)
+    const stderrBytes = readableStreamBytes(outcome.streams?.stderr)
+    const terminalBytes = readableStreamBytes(outcome.streams?.terminal)
+    const visibleOutput = outcome.streams
+      ? [
+          stdoutText === undefined ? undefined : `stdout:\n${stdoutText}`,
+          stderrText === undefined ? undefined : `stderr:\n${stderrText}`,
+          terminalText === undefined ? undefined : `terminal:\n${terminalText}`
+        ].filter((section): section is string => !!section).join("\n")
+      : outcome.output
     return {
-      failed: outcome.timedOut === "running" || (outcome.exitCode !== undefined && outcome.exitCode !== 0),
-      execution: { command: line, output: outcome.output, exitCode: outcome.exitCode, ...(outcome.streams === undefined ? {} : { streams: outcome.streams }), ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }) },
-      output: `$ ${line}\n(${status})\n${outcome.output.trim() || "(no output)"}`,
+      failed: outcome.timedOut === "running"
+        ? undefined
+        : outcome.exitCode !== undefined && outcome.exitCode !== 0
+          ? true
+          : undefined,
+      execution: {
+        command: line,
+        output: visibleOutput,
+        exitCode: outcome.exitCode,
+        ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
+        ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
+        ...(outcome.streams === undefined ? {} : {
+          streams: {
+            ...(stdoutText === undefined ? {} : { stdout: stdoutText }),
+            ...(stderrText === undefined ? {} : { stderr: stderrText }),
+            ...(terminalText === undefined ? {} : { terminal: terminalText })
+          }
+        }),
+        ...(outcome.captureMode === undefined ? {} : { captureMode: outcome.captureMode }),
+      },
+      rawStreams: outcome.streams ? {
+        ...(stdoutBytes === undefined ? {} : { stdout: stdoutBytes }),
+        ...(stderrBytes === undefined ? {} : { stderr: stderrBytes }),
+        ...(terminalBytes === undefined ? {} : { terminal: terminalBytes })
+      } : undefined,
+      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }
@@ -1258,6 +1588,23 @@ export interface ToolExtras {
    */
   legacyEditFile?: boolean
   commands?: CommandSink
+  managedCommands?: {
+    engine: ManagedExecutionEngine
+    config: ManagedCommandConfig
+    scope: () => ManagedCommandScope
+    authorization: () => AuthorizationSnapshot
+    onWait?: (request: {
+      executionIds: ExecutionId[]
+      condition: "one" | "any" | "all"
+      hostWaitTimeoutMs: number
+    }) => void
+    onWaitSettled?: (request: {
+      executionIds: ExecutionId[]
+      condition: "one" | "any" | "all"
+      hostWaitTimeoutMs: number
+    }, result: { state: "satisfied" | "timed_out" | "cancelled" | "wait_timeout" | "superseded"; executions: readonly EngineExecutionRecord[] }) => void | Promise<void>
+    onCancel?: (executionIds: readonly ExecutionId[]) => void
+  }
   codeSearch?: CodeSearch
   workspaceSearch?: WorkspaceSearchProvider
   /** The editor's language servers and open files. */
@@ -1362,13 +1709,15 @@ export const workspaceTools = (
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))
-  if (edits?.editLines) tools.push(editLines(view, edits.editLines.bind(edits), resolveFor("edit_lines", "write", "edit")))
+  if (edits?.editLines) tools.push(editLines(view, (file, request, save, write) =>
+    edits.editLines!(file, request, save, write), resolveFor("edit_lines", "write", "edit")))
   if (edits && editor) tools.push(renameSymbol(view, editor, extras.access))
   if (edits?.remove && edits.move) {
     const ops = { remove: edits.remove.bind(edits), move: edits.move.bind(edits) }
     tools.push(moveFile(view, ops), deleteFile(view, ops))
   }
   if (commands) tools.push(runCommand(commands))
+  if (extras.managedCommands) tools.push(...managedCommandTools(extras.managedCommands))
   if (extras.todos) tools.push(...todoTools(extras.todos.repository, extras.todos.scope, extras.todos.onChanged, extras.todos.options))
   if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access))
   for (const spec of extras.mcp?.tools ?? []) tools.push(mcpTool(spec, extras.mcp!))
@@ -1410,8 +1759,59 @@ export const workspaceTools = (
       authorizationDecision: "checking"
     })
     try {
-      const args = argumentObject(call.args, call.name)
+      const rawArgs = argumentObject(call.args, call.name)
+      const requestedPath = textArgument(call.name, "path", rawArgs)
+      if (requestedPath) {
+        const blocked = view.blocked(requestedPath)
+        if (blocked) {
+          const write = call.name === "create_file" || call.name === "edit_file" || call.name === "edit_lines"
+          const message = write
+            ? `${requestedPath} is kept from the agent by the team's rules; twinny does not write there.`
+            : `${requestedPath} is kept from the agent by the team's rules and cannot be read.`
+          return {
+            output: message,
+            summary: `\`${requestedPath}\` kept from the agent`,
+            failed: true
+          }
+        }
+      }
+      if (call.name === "create_file") {
+        const content = rawArgs.content
+        if (typeof content !== "string" || content.trim().length === 0) {
+          const message = "Operation requires non-empty content."
+          const result: ToolResult = {
+            output: message,
+            summary: "create_file rejected · empty content",
+            failed: true
+          }
+          diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
+            toolName: call.name,
+            implementationType: "native",
+            parsedArguments: call.args,
+            authorizationDecision: "rejected",
+            durationMs: Date.now() - startedAt,
+            result
+          })
+          return result
+        }
+      }
+      const args = normalizeDeclaredArguments(
+        call.name,
+        tool.parameters,
+        rawArgs,
+        tool.schema as Record<string, unknown> | undefined
+      )
+      const argumentRecovery = getArgumentRecoveryNotes(args)
       checkDeclaredArguments(call.name, tool.parameters, args)
+      if (call.name === "edit_lines" && !Object.prototype.hasOwnProperty.call(args, "expected_hash")) {
+        return structuredErrorResult(
+          argumentFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", {
+            required_argument: "expected_hash",
+            recovery: "Read the file with read_file, then send its content_hash as expected_hash."
+          }),
+          call.name
+        )
+      }
       /** Whether this call reads, as the tool says when the call itself decides (a typed git operation). */
       const reads = tool.readOnlyFor ? tool.readOnlyFor(args) : tool.readOnly
       /** The file this call is about: the one it named, or the one its content fingerprint names. */
@@ -1449,7 +1849,38 @@ export const workspaceTools = (
         // The write approval comes only from this call's authorization, never from the caller's context.
         return tool.run(args, { ...context, write, source })
       }
-      const result = withFolderInstructions(call, await (reads ? run() : serializeMutation(run)))
+      let result = withFolderInstructions(call, await (reads ? run() : serializeMutation(run)))
+      if (argumentRecovery.length) {
+        try {
+          const parsed = JSON.parse(result.output) as unknown
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const recoveredOutput = { ...(parsed as Record<string, unknown>), argument_recovery: argumentRecovery }
+            result = { ...result, output: JSON.stringify(recoveredOutput), rawOutput: JSON.stringify(recoveredOutput) }
+          }
+        } catch {
+          // Text-only tool results keep their existing shape; recovery remains in diagnostics.
+        }
+      }
+      if (call.name === "edit_lines" && !result.failed) {
+        let partial = result.output.includes("only some requested")
+        try {
+          const parsed = JSON.parse(result.output) as Record<string, unknown>
+          partial = partial ||
+            parsed.post_save === "partially_applied" ||
+            parsed.requested_edits === "partial" ||
+            parsed.requested_edits === "conflicted" ||
+            parsed.requested_edits === "unresolved"
+        } catch {
+          // Text-only results keep their existing shape; only JSON results can carry partial verification.
+        }
+        if (partial) {
+          result = {
+            ...result,
+            severity: "warning",
+            summary: `edit_lines warning · save completed; requested edits are not fully verified`
+          }
+        }
+      }
       diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
         toolName: call.name,
         implementationType: "native",
@@ -1529,7 +1960,6 @@ export const workspaceTools = (
                 }, [])
               : lines.length ? [{ startLine: 1, endLine: Math.min(lines.length, 7) }] : []
             detail = lineEditFailure(detail.code, detail.message, detail.current_hash, {
-              current_text: text,
               total_lines: lines.length,
               refreshed_ranges: ranges,
               source_version: "unchanged",

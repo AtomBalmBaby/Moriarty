@@ -1,5 +1,7 @@
 import { ChatCompletionMessageParam } from "fluency.js"
-import { ExtensionContext } from "vscode"
+import fs from "node:fs"
+import path from "node:path"
+import { ExtensionContext, workspace } from "vscode"
 
 import {
   ACTIVE_CHAT_PROVIDER_STORAGE_KEY,
@@ -13,12 +15,15 @@ import { ExtensionBridge } from "../messaging/bridge"
 import { Base } from "../providers/base"
 
 import { Chat } from "./index"
+import { logger } from "../../common/logger"
 
 type Conversations = Record<string, Conversation> | undefined
 
 export class ConversationHistory extends Base {
   public bridge: ExtensionBridge
   private _chatService: Chat
+  private _diskConversations?: Record<string, Conversation>
+  private _diskFile?: string
 
   constructor(
     context: ExtensionContext,
@@ -28,7 +33,59 @@ export class ConversationHistory extends Base {
     super(context)
     this.bridge = bridge
     this._chatService = chatService
+    this.initializeDiskStore()
     this.registerHandlers()
+  }
+
+  private initializeDiskStore() {
+    const root = this.context?.globalStorageUri?.fsPath
+    if (!root) return
+    try {
+      fs.mkdirSync(root, { recursive: true })
+      this._diskFile = path.join(root, "conversations.json")
+      if (fs.existsSync(this._diskFile)) {
+        const parsed = JSON.parse(fs.readFileSync(this._diskFile, "utf8")) as unknown
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          this._diskConversations = parsed as Record<string, Conversation>
+          return
+        }
+      }
+      const legacy = this.context?.globalState.get<Record<string, Conversation>>(CONVERSATION_STORAGE_KEY)
+      if (legacy) {
+        this._diskConversations = legacy
+        fs.writeFileSync(this._diskFile, JSON.stringify(legacy), "utf8")
+        void this.context?.globalState.update(CONVERSATION_STORAGE_KEY, undefined)
+      } else {
+        this._diskConversations = {}
+      }
+    } catch (error) {
+      logger.warn(`[Memory] could not initialize disk conversation store: ${error instanceof Error ? error.message : String(error)}`)
+      this._diskConversations = undefined
+      this._diskFile = undefined
+    }
+  }
+
+  private writeDiskStore(conversations: Record<string, Conversation>) {
+    if (!this._diskFile) return
+    try {
+      fs.writeFileSync(`${this._diskFile}.tmp`, JSON.stringify(conversations), "utf8")
+      fs.renameSync(`${this._diskFile}.tmp`, this._diskFile)
+    } catch (error) {
+      logger.error(`[Memory] could not persist conversation history to disk: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  private payloadDiagnostics(label: string, conversations: Record<string, Conversation>) {
+    if (!workspace.getConfiguration("twinny").get<boolean>("debug.webview", false)) return
+    if (!workspace.getConfiguration("twinny").get<boolean>("debug.memoryPayloads", false)) return
+    let bytes = 0
+    try {
+      bytes = Buffer.byteLength(JSON.stringify(conversations), "utf8")
+    } catch {
+      return
+    }
+    const count = Object.keys(conversations).length
+    logger.debug(`[Memory] ${label} conversationPayload count=${count} bytes=${bytes}`)
   }
 
   protected registerHandlers() {
@@ -45,6 +102,7 @@ export class ConversationHistory extends Base {
         const active = this.context?.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
         const leaving = this._chatService.replying && conversation?.id !== active?.id
         this.setActiveConversation(conversation)
+        this.getAllConversations()
         if (leaving) this._chatService.discardReply()
       },
       [CONVERSATION_EVENT_NAME.removeConversation]: (conversation) =>
@@ -79,13 +137,19 @@ export class ConversationHistory extends Base {
   }
 
   getAllConversations() {
+    const stored = this.getConversations() || {}
+    const hydrated: Record<string, Conversation> = {}
+    for (const [id, conversation] of Object.entries(stored)) {
+      hydrated[id] = this._chatService.hydrateConversationChanges?.(conversation) ?? conversation
+    }
     this.bridge.emit(
       CONVERSATION_EVENT_NAME.getConversations,
-      this.getConversations() || {}
+      hydrated
     )
   }
 
   getConversations(): Conversations {
+    if (this._diskConversations) return this._diskConversations
     const conversations = this.context?.globalState.get<
       Record<string, Conversation>
     >(CONVERSATION_STORAGE_KEY)
@@ -100,10 +164,18 @@ export class ConversationHistory extends Base {
   private storeConversation(id: string, conversation: Conversation): Conversation {
     const conversations = this.getConversations() || {}
     const stamped = { ...conversation, updatedAt: Date.now() }
-    this.context?.globalState.update(CONVERSATION_STORAGE_KEY, {
+    const next = {
       ...conversations,
       [id]: stamped
-    })
+    }
+    if (this._diskConversations) {
+      this._diskConversations = next
+      this.payloadDiagnostics("conversation-store", next)
+      this.writeDiskStore(next)
+    } else {
+      this.payloadDiagnostics("conversation-store", next)
+      void this.context?.globalState.update(CONVERSATION_STORAGE_KEY, next)
+    }
     return stamped
   }
 
@@ -119,10 +191,16 @@ export class ConversationHistory extends Base {
     const cleaned = title.trim()
     if (!existing || !cleaned) return
     const renamed = { ...existing, title: cleaned, pinnedTitle: true }
-    this.context?.globalState.update(CONVERSATION_STORAGE_KEY, {
+    const next = {
       ...conversations,
       [id]: renamed
-    })
+    }
+    if (this._diskConversations) {
+      this._diskConversations = next
+      this.writeDiskStore(next)
+    } else {
+      void this.context?.globalState.update(CONVERSATION_STORAGE_KEY, next)
+    }
     const active = this.context?.globalState.get<Conversation>(
       ACTIVE_CONVERSATION_STORAGE_KEY
     )
@@ -134,22 +212,30 @@ export class ConversationHistory extends Base {
   }
 
   setActiveConversation(conversation: Conversation | undefined) {
+    conversation = this._chatService.hydrateConversationChanges?.(conversation) ?? conversation
+    const storedActive = conversation && this._diskConversations
+      ? (() => {
+          const { messages: _messages, ...index } = conversation
+          return { ...index, messages: [] } as Conversation
+        })()
+      : conversation
     this.context?.globalState.update(
       ACTIVE_CONVERSATION_STORAGE_KEY,
-      conversation
+      storedActive
     )
 
     this.bridge.emit(
       CONVERSATION_EVENT_NAME.setActiveConversation,
       conversation
     )
-
-    this.getAllConversations()
   }
 
   getActiveConversation() {
-    const conversation: Conversation | undefined =
+    const index: Conversation | undefined =
       this.context?.globalState.get(ACTIVE_CONVERSATION_STORAGE_KEY)
+    const conversation = index?.id && this._diskConversations
+      ? this._diskConversations[index.id] ?? (index.messages?.length ? index : undefined)
+      : index
 
     this.setActiveConversation(conversation)
     return conversation
@@ -160,9 +246,11 @@ export class ConversationHistory extends Base {
     const conversations = this.getConversations() || {}
     if (!conversation?.id) return
     delete conversations[conversation.id]
-    this.context?.globalState.update(CONVERSATION_STORAGE_KEY, {
-      ...conversations
-    })
+    if (this._diskConversations) {
+      this.writeDiskStore(conversations)
+    } else {
+      void this.context?.globalState.update(CONVERSATION_STORAGE_KEY, conversations)
+    }
     const active = this.context?.globalState.get<Conversation>(
       ACTIVE_CONVERSATION_STORAGE_KEY
     )
@@ -174,7 +262,12 @@ export class ConversationHistory extends Base {
   }
 
   clearAllConversations() {
-    this.context?.globalState.update(CONVERSATION_STORAGE_KEY, {})
+    if (this._diskConversations) {
+      this._diskConversations = {}
+      this.writeDiskStore({})
+    } else {
+      void this.context?.globalState.update(CONVERSATION_STORAGE_KEY, {})
+    }
     this.setActiveConversation(undefined)
   }
 
@@ -212,8 +305,6 @@ export class ConversationHistory extends Base {
     const active = this.context?.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
     if (active?.id === saved.id) {
       this.setActiveConversation(saved)
-    } else {
-      this.getAllConversations()
     }
     return saved
   }
