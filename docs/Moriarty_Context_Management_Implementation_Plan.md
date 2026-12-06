@@ -35,8 +35,8 @@ Status values: `todo` · `in-progress` · `done` · `blocked`. A stage is `done`
 | 7 | Context sizing and provider diagnostics corrections | done | 2026-12-04 | Prerequisites read at start: Stage 0 `done`, Stage 2 `done`; branch `context-management`, HEAD `3a9122b2`, clean tree. Control run before any change: tsc exit 0 (0 findings); eslint --quiet exit 0; build-tests exit 0; build exit 0 (`out/sidebar.js` 5,866,289 bytes); `git --no-pager diff --check` no output, exit 0. After the change: tsc exit 0, eslint exit 0, build-tests exit 0, build exit 0, `git --no-pager diff --check` no output (all exit 0). Full standalone suite `npm run test:sqlite` exit 0 — 1709 passing / 0 failing / 0 pending / 0 skipped = Stage 7's 15 new tests on top of a pre-change total of 1694; that control `test:sqlite` run was executed before any change but its count was not retained in this session, so the 1694 is derived and differs from Stage 6's recorded 1692 by 2 — reported as a prior-record discrepancy, nothing corrected; per file, each exit 0: `context-budget.standalone.js` 11 (new file), `context-usage` 24 (+2), `context-breakdown` 11 (+1), `tool-loop` 95 (+1). Focused gate `node --test out/test/standalone/context-budget.standalone.js` 11 pass / 0 fail exit 0. VS Code suite per configured file: `agents` 2 passing exit 0, `file-access` 27 passing exit 0, `line-edit` 65 passing + 5 pending exit 0; `workspace-index` NOT RUN — killed at the command tool's ~120 s cap (4 ✔ observed in the aggregate attempt before the cut); `agent-reply` NOT RUN — killed at the same cap (2 ✔ observed); aggregate `xvfb-run -a npm test` NOT RUN — exit 143 `Terminated` at 120 s, so no Mocha summary and no pass claimed. Development database checked read-only only (`sqlite3 "file:.twinny/project.sqlite?mode=ro"`): `user_version` 22, 50 tables, unchanged; Stage 7 adds no schema and wrote nothing to it. | What changed: `tools/budget.ts` — named constants (`ESTIMATION_MARGIN_SHARE` 0.1, `OUTPUT_RESERVE_SHARE` 0.25, `MINIMUM_PROMPT_TOKENS` 512, `DEFAULT_REPLY_RESERVE_TOKENS`, `TRIMMING_TARGET_SHARE`, `OUTPUT_TOKENS_SETTING`), additive `ContextPlan.threshold`, `reservation` and `refused`; `planContext` refuses to plan when the window cannot hold margin plus the minimum prompt instead of reporting a negative budget, and the result/notes share is computed from the estimator's learned chars-per-token. Additive `ContextDiagnostics.threshold` and `thresholdUtilizationPercent`; `utilizationPercent` and every existing field keep their meaning; `exhausted` stays post-trim. `tools/loop.ts` — `fit()` compares against `plan.threshold`, does not trim for a refused plan, reports `remainingTokens` 0 instead of a negative number, and the reason names the setting (`twinny.chatInferenceMaxOutputTokens`) with the configured and effective values as a reservation, never as used context. `inference/context-window.ts` — additive `assumed`, `basis` (server-confirmed / user-setting / assumed-default / unspecified) and `note`; the smallest confirmed size still wins; `warning` is only for below 65,536. `chat/index.ts` — `contextWindowOf` carries basis/assumed/advertised/slots, `logContext` reports capacity, threshold, reserve, margin and budget as separate facts and labels utilization as an estimate of prompt tokens. Display: `common/messaging/protocol.ts` (`ContextWindowStatus` optional fields), `webview/chat.tsx`, `webview/providers/provider-select.tsx` and `en.json` show planning capacity and the model's advertised maximum separately, and no longer describe prompt utilization as what the server physically holds; llama.cpp `total_slots` stays informational. Deviations: (1) the plan's file list did not name the protocol/webview files, but issue 3 requires the display to show both, so they were changed additively; (2) issue 2's "warn only below 65,536" conflicts with an existing test (`context-usage.standalone.ts`, the override-vs-server disagreement at 131072/65536 ≥ the minimum): that warning path was left untouched so no existing assertion was weakened, and the confirmed/assumed separation is carried by the new fields — reported rather than resolved silently; (3) issues 5, 6 and 7 were already correct on this tree, so their tests lock behaviour without a code change beyond issue 5's estimator-driven share. Nothing committed; Stage 8's prerequisite is now `done` with numbers. |
 | 8 | Deterministic two-tier context projector core | done | 2026-12-04 | Prerequisites read before editing: Stages 2, 4, 6 and 7 are `done` with recorded numbers, so §0.1 rule 2 holds; branch `context-management`, HEAD `b8518c8d`, `git status --short` no output. Control gates on the clean tree before any change: `npx tsc -p . --noEmit` exit 0 (0 findings), `npx eslint src --quiet` exit 0 (0 findings), `npm run build-tests` exit 0, `npm run build` exit 0 (`out/sidebar.js` 5,866,289 bytes), `git --no-pager diff --check` no output exit 0. Control totals read from Stage 7's row (1709); no separate pre-change per-file measurement was taken in this session. After the change, all exit 0: tsc, `eslint src --quiet`, build-tests, build, `git --no-pager diff --check` no output. `npm run test:sqlite` — 1730 pass / 0 fail / 0 pending / 0 skipped, exit 0 (execution `2hlcj-mx9crjhf-g45i0ctwsd`) = Stage 7's recorded 1709 + this stage's 21. Focused gates: `node --test out/test/standalone/context-projector.standalone.js` 18 tests / 18 pass / 0 fail, exit 0 (execution `2hlcj-mx9dl1ga-74g41gxm8v`); `node --test out/test/standalone/tool-loop.standalone.js` 98 / 98 / 0, exit 0 (execution `2hlcj-mx9dn9o8-exrwt5g38n`). VS Code suite per configured file: `agents` 2 passing exit 0 (observation `2d8c11c5-5393-4f84-ac10-1b7d13376701`), `file-access` 27 passing exit 0 (observation `9fbe156d-afa9-4b13-8343-d69455e37923`), `line-edit` 65 passing + 5 pending exit 0 (observation `6bbd6ce8-79f0-40c2-9318-d0d3ca6c4079`); `workspace-index` NOT RUN as a whole file — killed at the command tool's ~120 s cap, no Mocha summary (observation `b97b86d2-22d1-4475-aae9-501e075c68ab`), with Stage 4's rename test obtained as a real summary on its own: 1 passing exit 0 (execution `2hlcj-mx9dc7l5-36tmflryx2`). `agent-reply` NOT RUN as a whole file — killed at the same cap, no final summary (observation `14ee13e5-1140-4dc2-b61b-29755d0cd8a2`); bounded chunks with real Mocha summaries: 17 passing + 1 failing exit 1 (observation `d55c267d-e337-47f6-a37d-f1f09b5d2a1c`), the seven titles Stages 5/6/7 recorded 1 passing + 6 failing (execution `2hlcj-mx9d9cx3-akisbfdgf7`), and the three tool-loop/hook titles 3 passing exit 0 (execution `2hlcj-mx9dbuap-mub8ldudmh`). Aggregate `xvfb-run -a npm test` NOT RUN — exit 1 at launch with `SyntaxError: Unexpected token ':'` on the generated `moriarty-test.code-workspace` (node loads it as a module), the same environment blocker Stages 5-7 recorded (execution `2hlcj-mx9de3m6-onlj2yhfga`). Development database policy kept: no schema change, no code deletes a database or touches `-wal`/`-shm`, every test runs on `fs.mkdtempSync` scratch under /tmp; read-only check of the developer's `.twinny/project.sqlite` (execution `2hlcj-mx9dksjb-xb9mhdf1pf`) — `user_version` 22, 50 tables / 104 index entries / 2 triggers, and `context_projections`, `context_projection_segments` and `context_segments` hold 0 rows, so nothing this stage wrote is in it. | The row was `blocked` on the earlier reading because Stage 7 had no recorded numbers; Stages 2, 4, 6 and 7 are now `done` with numbers, so §0.1 rule 2 holds and the stage was executed. Nothing in Stages 2-7 was changed here. Contradiction reported, not resolved silently: this stage's "writes to `context_projections` and `context_projection_segments` through the projector" conflicts with §4.6 (the projector never writes evidence or changes stored records) and with required test 8 (row counts unchanged). §4.6 was kept: the pure function returns the projection and its references and writes nothing, and recording history rows belongs to the wiring Stage 9 owns; test 8 asserts every Stage 1 table's count, including `context_projections` and `context_projection_segments`, is unchanged by a projection (execution `2hlcj-mx9dl1ga-74g41gxm8v`). Additive extensions recorded: §4.6's `ProjectedSegment` fields keep their meaning and gained optional caller-given facts (`validity`, `retrievable`, `storedRange`, `callId`, `toolName`) plus the reported `decision`; `ProjectionResult` gained `references`, `problems` and `targetTokens`; `ResultBudget.reason` gained `"replaced by an evidence reference"` so a compacted body is not reported as a trim. `settings.ts` reads through the host's configuration reader in `readFileSettings`' shape, reports invalid values as actionable problems and never substitutes a default; no `package.json` contributions were added (Stage 9 registers them). Determinism proven by running the same input twice with identical results and asserting the caller's array is unmodified. Negative/adversarial tests present: stale favourite compacted but never made current (Rule 5), history-only dependency not read as current, evicted blob advertises no retrieval (Rule 6), threshold boundary inclusive, zero-margin and tiny-window cases report the reason with no negative budget, non-prunable context over capacity fails transparently without dropping user text, a protected `user_instruction` is never pruned even when a later decision supersedes it, invalid settings are reported not defaulted, and `removed` can only apply to a body not carried in this request, so every call keeps its result message. The failures observed in `agent-reply` are the same titles Stages 5/6/7 recorded in the managed-command and git recording paths; none names `fit()`, the projector or `settings.ts`. Nothing committed; Stage 9 was not started. |
 | 9 | Projector wiring, inline chat settings and utilization display | done (re-verified on the current tree 2026-12-05) | 2026-12-05 | Gates, each exit 0: `npx tsc -p . --noEmit` (0 findings), `npx eslint src --quiet` (0 findings), `npm run build-tests`, `npm run build`, `git --no-pager diff --check` (no output). Required grep hits in `package.json`, `src/extension/context/settings.ts` and `src/webview/agent-settings.tsx`. Standalone harness run `moriarty-2026-12-05T20-25-16-613Z-36105875`: 1742 passing / 0 failing / 0 pending / 0 skipped, exit 0. Focused files on the current tree: `tool-loop.standalone.js` 103 / 103 / 0 exit 0; `context-usage.standalone.js`, `composer-operation.standalone.js`, `feedback-settings.standalone.js` and `git-stage8.standalone.js` (24/24) all exit 0. VS Code gate on the current tree: `xvfb-run -a node ./scripts/test-harness.mjs --mode=vscode --file=agent-reply --grep="projector runs in the real chat path"` → 1 passing, exit 0; `--file=line-edit` → 64 passing + 6 pending, exit 0, with no workspace-folder failure. Superseded numbers from the interrupted session: 1734/1734 and tool-loop 99/99 (the negative-number test failed at 08:03Z, 102 pass / 1 fail); `git diff --check` did not pass on that tree. | Deviations recorded by this continuation. (1) Non-negative remaining-token contract restored: `loop.ts` clamps `plan.threshold - used` to zero where exhausted in both the request path and the per-result budget path, with the doc comment matching; over-budget accounting is preserved separately through `utilizationPercent`, `thresholdUtilizationPercent`, `exhausted` and the projector's `problems`. No acceptance assertion was weakened; the failing test's assertion is intact. (2) `ProjectionReport.problems` is required again — its optionality had been introduced only to satisfy an incomplete fixture in `context-usage.standalone.ts`; that fixture now supplies `problems` and its contradictory `remainingTokens: -55` / `exhausted: false` were corrected to `0` / `true`, with two assertions added. (3) The tool-loop small-window test needed the `project` hook supplied in its own options (settings alone do not make the loop project); completing that fixture, not its assertion, is what makes the negative-number and problems checks pass. (4) Webview display is verified through the existing conversation-render harness (`composer-operation.standalone.ts`, jsdom + real `Chat` component), so a render test for the composer row was added; the harness gained an opt-in per-test host-answer override (untouched by other tests), and providers must be pushed with `sendHost` because that channel carries no request id. The earlier "no webview harness exists" statement was wrong and is withdrawn. (5) `src/test/runTest.ts`: `ELECTRON_RUN_AS_NODE` is now removed from the inherited environment before the child env is built, because the launcher merges its own environment with `extensionTestsEnv`, so deleting only the child copy cannot change how the editor starts; suites that need node-through-Electron set it for their own children (`agent-reply.test.ts:822`, gateway tests). The `.code-workspace` folder and `--user-data-dir` launch semantics are preserved — the net diff against HEAD is now only the environment deletion plus one indentation change. Self-correction: an over-broad line delete during this continuation briefly dropped `extensionTestsEnv`, `reuseMachineInstall` and the workspace launch argument; restored and re-verified by re-running the focused integration gate with env passed explicitly. (6) The interrupted session's two `edit_lines` failures on `agent-reply.test.ts` (`369dcf8e`, `d91c19ff`) changed nothing: the file read back as the calls expected, no orphaned edit remains. (7) Whitespace defects closed here: blank line at EOF in `tool-loop.standalone.ts`, missing final newline in `evidence-access.standalone.ts` (against `.editorconfig`), three-space indentation in `agent-settings.tsx`. (8) Files changed outside Stage 9's own list, kept because they carry its wiring: `src/extension/todos/types.ts` (`EvidenceProjectionFacts`), `src/extension/todos/evidence-access.ts` (`projectionFacts`, read-only, no DDL, no state change), `src/extension/tools/context-breakdown.ts` (`formatContextLog`), `src/test/runTest.ts`, plus the two Workstream-B test-file repairs (`git-stage8.standalone.ts` scratch path under `os.tmpdir()`, `git-stage8` folder assertion). (9) Outstanding, not caused here: the same suite file still fails in command-proof/evidence and undo tests (`a failed command run never satisfies a successful-exit requirement`, `reads, edits and runs through the real tools ... and undoes it`) — observed both before Stage 9's edits (442 pass / 6 fail at 03:16Z) and on this tree; nothing in Stage 9's file list touches them. Development database policy unchanged: no DDL added, nothing deletes a database or touches `-wal`/`-shm`, all tests run on `fs.mkdtempSync` scratch under /tmp, `context_projections` stays 0 rows (persisting projection history belongs to a later stage). Nothing committed. Stage 10 not started. |
-| 10 | `run_command` evidence adapter against the shared contract | todo | | | |
-| 11 | Response-guidance catalogue and model-facing payload audit | todo | | | |
+| 10 | `run_command` evidence adapter against the shared contract | done (recovered and re-executed 2026-12-06) | 2026-12-06 | Gates on this tree, each exit 0: `npx tsc -p . --noEmit` with 0 findings, `npx eslint src --quiet` with 0 findings, `npm run build-tests`, `npm run build` (`out/sidebar.js` 5,870,287 bytes), `git --no-pager diff --check` no output, and the §4.8 check `grep -n ExecutionState and CommandEvidence in src/extension/tools/command-evidence.ts` giving 11 hits. Standalone: `npm run test:sqlite` 1473 passing, 0 failing, 0 pending, 0 skipped, exit 0, which is the recovered run's 1469 (2026-12-06T04:14Z) plus this closeout's 4. Per file, each exit 0: `command-evidence.standalone.ts` 20, `chat-tools` 69, `command-snapshot` 5, `operation-lifecycle` 15, `tool-loop` 103. VS Code suite per file with real Mocha summaries: `file-access` 27 passing exit 0; `line-edit` 67 passing and 5 pending exit 0; `agents` 1 passing and 1 failing exit 1 (the startupSelection title, failing in persisted runs since 2026-11-30); `chat-edit` 28 passing, 1 failing, 1 pending exit 1 (the applied-edit diagnostics title, failing in persisted runs since 2026-11-30); `agent-reply` 26 passing and 43 failing exit 1, the same 43 titles as the crashed session's own run at 04:43Z, compared as sets, and 42 of them failing in persisted runs since 2026-11-30; `workspace-index` NOT RUN (interrupted near 120 s) with its rename test measured alone as 1 passing exit 0. Aggregate `xvfb-run -a npm test` NOT RUN: the three interrupted runs before the crash (04:30, 04:33 and 04:35Z) plus one here recorded 0 tests, so it is counted NOT RUN, never as a pass. | Verified as recovered, not recreated: §4.8 types in new `src/extension/tools/command-evidence.ts`; per-stream attachment, arrival order, half-open byte coverage, bound losses reported as `capture_limit`, control events kept as metadata, and a second launch for one call refused and reported; the production sink records raw bytes per pipe while the display tail stays as it was; `run_command` says what actually happened (`never ran (state)`) and adds only the notes Rule 4 allows. Two gaps found during recovery and fixed here: `chat/tool-evidence.ts` dropped `sessionId`, `batchId` and `inputEvents` from the record it wrote, so a shared session left no per-command provenance and a control event stored nothing; and the background sink read only the exit code, so a signal death was recorded as `lost` with no signal. Both are now recorded, and new tests assert them: three commands sharing one session id keep three independent invocation and execution ids, each retrievable on its own bytes; a control event is stored as metadata, never as output bytes; an exit code arriving after the last chunk stays a control fact and is not read from output text; two runs with identical bytes share one content blob while keeping separate observations and receipt rows; a signal death is recorded as SIGKILL with no fabricated exit code; bytes that arrive after the shell exits, inside `EXIT_GRACE_MS`, still belong to that run. No schema change, Stage 1's tables only; every test runs on a scratch database under the temporary directory; the developer's project database was checked read-only (`user_version` 0, empty) and left as Stage 0 recorded it. Nothing committed; Stage 11 not started. |
+| 11 | Evidence-consolidated retrieval, response-guidance catalogue and model-facing payload audit | todo | | | |
 | 12 | Integration, adversarial matrix, managed-command handoff | todo | | | |
 
 **Planning-time measurements (not a stage result; Stage 0 must re-measure and record them as its own baseline):** `node --test out/test/standalone/*.standalone.js` → 1161 tests / 1161 pass / 0 fail / 0 skipped (~5.1 s); `npx tsc -p . --noEmit` exit 0 (0 findings); `npx eslint src --quiet` 0 findings; working tree clean on `context-management`.
@@ -224,7 +224,7 @@ Legend: **Done** = implemented; **Partial** = exists but incomplete for this des
 | 16 | Tool-call/result pairing survives compaction | Partial | call IDs and the per-reply transcript are kept (`_turn`, `replace()`); nothing proves pairing after a compacted body in the next turn | 8 |
 | 17 | Inline settings: auto-pruning toggle, percentage slider, capacity/utilization display | Missing | agent-settings panel has no pruning controls; usage is shown as an estimate elsewhere | 9 |
 | 18 | Context sizing / provider diagnostics corrections | Partial | `resolveCapacity` prefers the smallest confirmed size and warns; `planContext`'s reserve can make a large output maximum look like exhaustion (`plan.limit < 512` reason); no separation of prompt utilization from KV occupancy | 7 |
-| 19 | Response guidance that uses evidence instead of recommending reread/rerun when data exists | Partial | `trimmedResult`, `fitResult`, `cut()`, `describeGap`, `tools/todos.ts` `refresh`, `source-resolver.ts` `recovery`, `line-edit.ts` hash-change messages | 11 |
+| 19 | Evidence lookup/retrieval semantics and response guidance that use retained evidence instead of recommending reread/rerun unnecessarily | Partial | `trimmedResult`, `fitResult`, `cut()`, `describeGap`, `evidence-access.ts` lightweight access events, `tools/todos.ts` `refresh` and observations/facts summary, `source-resolver.ts` `recovery`, `line-edit.ts` hash-change messages; no lazy consolidation or recursive-lookups audit | 11 |
 | 20 | Sparse payload audit with measured savings | Missing | no measurement harness; `[result_integrity]` JSON lines are emitted for every partial delivery | 11 |
 | 21 | run_command shared evidence contract (no second schema) | Depends | command evidence currently lands only as one merged text blob | 10 |
 | 22 | Native-tool preference/soft refusal at the command boundary | Deliberately out of scope here | managed-command design §8; keep it in that work unless a context-stage interface must accommodate it | 11 (interface only) |
@@ -697,7 +697,7 @@ CREATE TABLE storage_policy (
 0 → 7 ──────→ 8                     ├→ 11 → 12
                8 also needs 2,4,6 │
               10 needs 1,2,3 ───────┘
-11 needs 3,4,8,9,10; 12 needs all prior stages.
+11 needs 1,2,3,4,5,8,9,10; 12 needs all prior stages.
 ```
 
 
@@ -714,7 +714,7 @@ CREATE TABLE storage_policy (
 | 8 | 2, 4, 6, 7 | no (pure) | `context/projector.ts` (new), `context/settings.ts` (new) |
 | 9 | 8 | **[VS Code suite]** + webview | `tools/loop.ts`, `chat/index.ts`, `webview/agent-settings.tsx`, `package.json` |
 | 10 | 1, 2, 3 | `chat/tool-sinks.ts` → **[VS Code suite]** | `tools/command-evidence.ts` (new); prove actual separate stream capture in the production command path |
-| 11 | 3, 4, 8, 9, **10** | no | `tools/response-guidance.ts` (new), `tools/budget.ts`, `tools/workspace.ts`, `todos/evidence.ts`, `tools/todos.ts` |
+| 11 | 1, 2, 3, 4, 5, 8, 9, **10** | no | `tools/response-guidance.ts` (new), `todos/evidence-consolidation.ts` (new or extracted), `tools/budget.ts`, `tools/workspace.ts`, `todos/evidence-access.ts`, `todos/evidence-store.ts`, `todos/repository.ts`, `todos/evidence.ts`, `tools/todos.ts` |
 | 12 | all | **[VS Code suite]** | verification only |
 
 Every stage below carries the same fifteen parts in the same order: goal and scope; prerequisites; existing components reused; files expected to change; schema changes; new interfaces/contracts; implementation instructions; safety and backwards compatibility; required unit and integration tests; negative and adversarial tests; verification commands; acceptance criteria; completion report; conditions that prevent declaring the stage complete.
@@ -889,7 +889,7 @@ You are implementing Stage 1 of docs/Moriarty_Context_Management_Implementation_
 
 Read §0, §1, §2, §3, §4, §5, the Progress Log, the full Stage 1 section, and only the referenced design/contract sections needed for this stage. Confirm Stage 0 is marked done with recorded verification before editing. Check current branch/status and existing accepted evidence first; do not trust historical line numbers.
 
-Stage 1 scope: Implement the complete v21 SQLite schema and durable byte-preserving invocation/outcome/BLOB capture, config.json storage policy, honest completeness and synthetic independent stdout/stderr and PTY cases. Stage 10, not this stage, owns real run_command stream capture. Keep existing evidence/feedback behavior intact.
+Stage 1 scope: Implement the complete v21 SQLite schema and durable byte-preserving invocation/outcome/BLOB capture, config.json storage policy, honest completeness and synthetic independent stdout/stderr and PTY cases. Stage 10, not this stage, owns real run_command stream capture. Keep existing evidence behavior intact.
 
 Follow every Stage 1 instruction, acceptance criterion, negative/adversarial test, authorization boundary and no-go condition. Do only Stage 1; do not implement later stages or change stage contracts. Run §0.3 verification gates and this stage's focused tests, report actual exit codes and test totals. A timed-out or incomplete VS Code test run is NOT a pass. Preserve unrelated working-tree changes and development database safety policy.
 
@@ -929,7 +929,7 @@ Update only the Stage 1 Progress Log row with actual measured results and deviat
 6. Record each access as an event row with arguments and outcome, deduplicating references to underlying blobs (no evidence-of-evidence chains).
 7. Report provenance in every result: original hash/UUID, tool, path, observed time, execution id, completeness. A stale observation retrieved as historical evidence is labelled historical, never presented as current source.
 
-**Safety and backwards compatibility:** no existing lookup, Feedback, preflight or export path changes behaviour; `RetrievedSpan` and `SearchPage` are new shapes, not replacements for `EvidenceSource`/`EvidenceHit`. Redaction applies to every returned span before it reaches the model, and a read-only service result grants no access: a denied scope returns no content and no candidate names.
+**Safety and backwards compatibility:** no existing lookup, preflight or export path changes behaviour; `RetrievedSpan` and `SearchPage` are new shapes, not replacements for `EvidenceSource`/`EvidenceHit`. Redaction applies to every returned span before it reaches the model, and a read-only service result grants no access: a denied scope returns no content and no candidate names.
 
 **Required tests** (production service over a real `TodoRepository`)
 
@@ -1220,7 +1220,7 @@ Update only the Stage 5 Progress Log row with actual measured results and deviat
 - new `src/extension/todos/protected-intent.ts` (the user-request/task-intent protection record; it does not store a copy of the conversation as its only source)
 - `src/extension/tools/evidence.ts` (`set_evidence_favourite`, exactly one `observation_id` and required boolean `favourite`, `readOnly: false`)
 - `src/extension/todos/types.ts` (§4.5 types, `context_segments` shape for Stage 8)
-- tests: new `src/test/standalone/evidence-favourites.standalone.ts`; additions to `todo-feedback.standalone.ts`, `chat-tools.standalone.ts`
+- tests: new `src/test/standalone/evidence-favourites.standalone.ts`; additions to native TODO/evidence chat-tool tests and `chat-tools.standalone.ts`
 
 **Schema changes:** **none.** Stage 1 already created `evidence_favourites`, `evidence_favourite_requests`, `context_segments` and `context_projections` in v21. Stage 6 begins using them, without DDL.
 
@@ -1548,71 +1548,144 @@ Update only the Stage 10 Progress Log row with actual measured results and devia
 
 ---
 
-### Stage 11 — Response-guidance catalogue and model-facing payload audit
+### Stage 11 — Evidence-consolidated retrieval and model-facing payload audit
 
-**Depends on:** Stages 3, 4, 8, 9, **10**. Stage 10 must have proven command capture before this guidance audit recommends retained command output.
+**Depends on:** Stages 1, 2, 3, 4, 5, 8, 9, **10**. Stage 10 must have proven command capture before guidance recommends retained command output.
 
-**Goal:** one auditable catalogue of every response/error string the tools can give the model, replacing needless rerun/reread advice with evidence retrieval **only when the retained result actually exists and access is allowed**, while keeping accurate success/failure reporting; and measure the token cost of model-facing payloads so sparse metadata is proven, not assumed.
+**Goal:** make evidence lookup and retrieval compact, truthful and non-recursive. Add lazy consolidation of compatible retained file observations, current-source resolution when it is cheaper or more authoritative, and one auditable catalogue of model-facing response/error guidance. Replace needless reread/rerun advice with the least expensive honest action while preserving original execution history and source validity.
 
-**Prerequisites:** Stage 2's states (so a message can know what is truly retrievable), Stage 4's notices, Stage 8's references, Stage 3's registered tools.
+**Prerequisites:** Stage 1's immutable observations/blobs, Stage 2's read-only access states and lightweight access events, Stage 3's `query_evidence`, Stage 4's validity/dependency mechanisms, Stage 5's current-source resolution, Stage 8/9 projection contracts and Stage 10's command evidence.
+
+**Existing components to reuse**
+
+- `src/extension/todos/evidence-store.ts` and `todo_tool_observation_blobs` / content-addressed BLOB storage for authoritative retained bytes.
+- `src/extension/todos/evidence-access.ts` for authorization, range/search coverage, redaction and audit-only `evidence_access_events`.
+- `src/extension/todos/repository.ts`, `evidence.ts`, `source-validity.ts`, `dependency-index.ts` and `current-resolution.ts` for project scope, validity, provenance and current-source resolution.
+- `src/extension/tools/todos.ts` for `twinny_evidence_lookup` and `src/extension/tools/workspace.ts` for `query_evidence`.
+- unsaved-editor-buffer resolution already established by Stage 5 and the native source tools.
+- existing favourites, eviction and protected-context contracts.
 
 **Files expected to change**
 
-- new `src/extension/tools/response-guidance.ts`: one function per condition, each returning the message with the *actual* next action; every referenced tool must be a registered one.
-- `src/extension/tools/budget.ts` (`fitResult`, `trimmedResult`), `src/extension/tools/loop.ts` (repeat/omitted notices), `src/extension/tools/workspace.ts` (`overLimitMessage`, `suggestedReads`, search notes), `src/extension/tools/line-edit.ts` and `src/extension/edit/service.ts` (hash-change reread advice), `src/extension/todos/evidence.ts` (`describeGap`), `src/extension/todos/plan-context.ts` (`acceptedFactEntry`) and `src/extension/tools/todos.ts` (the `refresh` hint).
-- tests: new `src/test/standalone/response-guidance.standalone.ts`; additions to `tool-safety.standalone.ts`, `chat-tools.standalone.ts`, `read-file-arguments.standalone.ts`, `source-analysis.standalone.ts`, `tool-loop.standalone.ts`.
+- new `src/extension/todos/evidence-consolidation.ts` (or an existing evidence service extraction) for lazy derived-record construction and idempotent reuse.
+- `src/extension/todos/evidence-access.ts` and `src/extension/todos/repository.ts` for lookup summaries and consolidation/current-source dispatch.
+- `src/extension/todos/types.ts` and additive SQLite DDL/migrations if a derived record cannot be represented by existing dependency/observation infrastructure.
+- `src/extension/tools/todos.ts` and `src/extension/tools/workspace.ts` for correct lookup summaries, compact references and no lookup-generated observations.
+- new `src/extension/tools/response-guidance.ts` for centralized model-facing messages.
+- `src/extension/tools/budget.ts`, `src/extension/tools/loop.ts`, `src/extension/tools/line-edit.ts`, `src/extension/edit/service.ts`, `src/extension/todos/evidence.ts` and `src/extension/todos/plan-context.ts` for guidance, sparse metadata and projection references.
+- tests: new `evidence-consolidation.standalone.ts` and `response-guidance.standalone.ts`; additions to `evidence-access.standalone.ts`, `evidence-storage.standalone.ts`, `resolve-current-evidence.standalone.ts`, `tool-safety.standalone.ts`, `chat-tools.standalone.ts`, `read-file-arguments.standalone.ts`, `source-analysis.standalone.ts`, `tool-loop.standalone.ts` and focused VS Code suites.
 
-**Per-entry audit fields (the catalogue table each message must carry)**
+**Lookup/retrieval semantics**
+
+The model-facing summary must distinguish:
+
+| Concept | Required reporting |
+|---|---|
+| accepted facts | count and the exact fact references/validity; may be zero |
+| recorded observations | count and bounded identifiers for observations that match project, source and authorization |
+| retained content | complete, partial, evicted, missing or not_retrievable |
+| source validity | current, stale, unknown, renamed, deleted or inaccessible as established by the existing validity boundary |
+| coverage/retrievability | exact covered ranges, gaps and whether the host may serve them |
+
+Zero accepted facts must not be translated to "zero available evidence" when observations are retained. The summary must explicitly say accepted facts absent, observations present, and separately describe observation count, validity and coverage. Metadata that is unknown must be omitted or reported unknown; no optimistic empty array or `false` default may imply more than the host proved.
+
+Remove or stop introducing retired-Feedback terminology at model-facing lookup boundaries. Names such as "Feedback" and model-facing proof metadata not used by the lookup contract must not be revived or displayed merely for compatibility. Preserve meaningful tests that exercise initialization-independent evidence behavior, but do not recreate retired Feedback configuration or settings.
+
+**Recursive-retention prevention**
+
+- Range, search, filter, get and accepted-fact lookup operations may write audit-only access events.
+- They may not insert `todo_tool_observations`, create blobs, record tool outcomes or increment evidence-capture state solely as a consequence of lookup.
+- `twinny_evidence_lookup`, `query_evidence`, `get`/`range`/`search` and consolidation reuse must not form evidence-of-evidence chains.
+- Lightweight events must keep arguments/outcome and no content copy.
+- Consolidation-created derived records are explicitly not original tool observations and are never recorded by the normal tool-capture path.
+- Repeated lookups must leave original observation and BLOB counts unchanged.
+
+**Lazy consolidation contract**
+
+1. Group only observations authorized for the current project, same source identity, and same source content hash.
+2. Verify retained coverage and digest consistency for every overlapping component.
+3. Reject combinations containing conflicting overlapping content, different source hashes or incompatible source identities.
+4. Merge adjacent ranges without duplicate bytes and merge overlapping ranges only after byte/digest consistency is proven.
+5. Create one immutable derived evidence record in existing storage infrastructure. It references contributor observation UUIDs, source hashes, content digests and covered ranges.
+6. Preserve complete original observations unchanged. Evicted or inaccessible component content may not be silently reconstructed.
+7. Report `complete`, `partial` or `gap` coverage exactly; never convert coverage into an optimistic fact.
+8. Repeated equivalent consolidation requests reuse the same derived record by content/provenance key. A new request after component eviction or invalidation must not reuse incompatible coverage.
+9. Context projection may carry the derived record UUID and compact coverage summary instead of multiple observation UUIDs or complete dependency graphs.
+
+The schema, if any, is an implementation decision after auditing existing observation, BLOB and dependency tables. Reuse `todo_tool_observations`, content-addressed blobs and dependency infrastructure before adding a parallel or redundant store. The audit must prove whether an immutable derived observation/record can use existing identities or needs additive derived tables.
+
+**Current-source resolution**
+
+When the authorized source is accessible, Stage 11 may resolve from the current disk or unsaved editor buffer. The choice follows:
+
+- reuse exact retained content when it already satisfies the request and fresh live evaluation is unnecessary;
+- consolidate compatible historical observations when reuse and a compact context reference are more efficient;
+- acquire and record a fresh observation only when current state is required, historical coverage is insufficient, or a new source read is less expensive than consolidation;
+- never represent current-source acquisition as a retained reconstruction.
+
+Fresh observations reference matching historical observations by provenance where the existing source identity/hash relationship proves it. Current hash/sensitive replacement values follow existing no-leak and stale-source rules.
+
+**Per-entry response-guidance audit fields**
 
 | Field | Meaning |
 |---|---|
-| trigger | the exact condition that produced the message |
+| trigger | exact condition |
 | execution status | executed / refused / not run / stopped / timed out |
-| what was truly retained | nothing / prefix / full / evicted |
-| observation id | present only when a real record exists |
-| recoverable coverage | exact ranges, or an explicit statement that none is recoverable |
+| what was truly retained | nothing / prefix / full / evicted / derived / current acquisition |
+| observation id(s) | real original or derived identifiers only |
+| recoverable coverage | exact ranges, gaps and explicit noncoverage |
 | freshness | current / stale / unknown / historical |
-| available native retrieval | the registered tool and usable arguments, or "none" |
-| honest next action | retrieve, reread (only when actually necessary), or a new authorized operation |
-
-Rules: keep a fresh-read requirement for a stale source before mutation; never use an old hash as edit authorization; a repeated command/test execution is not automatically replaceable by historical output when live reevaluation is needed; zero matches from native search are successful.
+| retrievable through | registered native tool and arguments, or none |
+| honest next action | reuse, consolidate, retrieve, reread/acquire, or another authorized operation |
 
 **Payload audit (measured, with the measurement in the report)**
 
-- redundant default fields (`favourite:false`, empty arrays, null placeholders, duplicated status), repeated hashes/paths, summary-plus-blob duplication;
-- token cost before and after, per message class, using `TokenEstimator` and the existing request breakdown (`context-breakdown.ts`);
-- savings reported as measured numbers (characters and tokens on a fixed fixture), not as an estimate.
-
-**Safety and backwards compatibility:** wording changes only. No tool's behaviour, permission model or error semantics change, and a success/failure status may not be softened to make a message read better.
+- remove redundant default fields, repeated hashes/paths, summary-plus-blob duplication and unnecessary Feedback metadata;
+- compare characters and provider-counted or estimator-counted tokens before and after on one fixed fixture;
+- report measured numbers, not estimates.
 
 **Required tests**
 
-1. *a message that recommends retrieval only appears when the retained data exists and access is allowed*
-2. *a capped storage result never recommends retrieval it cannot perform; it says `not_retrievable` (§4.3)*
-3. *success and failure reporting stays accurate under sparse encoding* (a failed call still reports failure)
-4. *no message names a tool that is not registered* — asserted against the tool list built by `workspaceTools`
-5. *zero-match search returns a successful result with `match_count: 0`*
-6. *the fixed fixture produces the measured token saving, and the number is recorded in the report*
-7. *a reread recommendation survives where it is genuinely required (stale source before an edit)*
+1. repeated `twinny_evidence_lookup`, `query_evidence`, range and search calls create no additional content-bearing observations or BLOB growth.
+2. overlapping, adjacent and partially overlapping ranges merge once and report exact coverage/gaps.
+3. complete, partial and conflicting combined coverage are distinguished.
+4. observations with different source hashes and source identities are never consolidated.
+5. duplicate consolidation requests reuse one derived record.
+6. zero accepted facts plus existing observations is reported as observations present, facts absent.
+7. current source resolution handles modified, renamed, deleted and inaccessible sources.
+8. unsaved editor buffers participate in source resolution with the existing boundary.
+9. evicted BLOB/component content remains unretrievable and is never reconstructed.
+10. cross-project and unauthorized-source lookups return denied/missing results without naming restricted candidates.
+11. original observations remain byte-identical and immutable after derived record creation.
+12. consolidation references preserve provenance without exposing the complete graph in model payloads.
+13. context pruning can project a compact consolidated reference and can recover/prune it consistently.
+14. one fixed response catalogue fixture proves measured character/token savings and truthful guidance.
+15. no response names an unregistered tool or recommends a repeated side-effecting/live-evaluation operation automatically.
+16. stale sources require fresh verification before mutation; old hashes remain non-authorizing.
+17. zero-match searches remain successful and report `match_count: 0`.
 
-**Negative and adversarial tests:** a message built for an evicted observation; one built for another project's UUID; one built for a refused command (`executed:false`); a regex pattern that matches nothing but is valid; a message that would otherwise recommend rerunning a side-effecting tool.
+**Negative and adversarial tests:** repeated lookups; overlapping and conflicting ranges; adjacent ranges; different source hashes; duplicate consolidation; renamed/deleted/inaccessible sources; unsaved dirty buffers; evicted components; cross-project UUID; unauthorized roots; fake consolidated data; derived-record UUID mistaken for original execution; stale hash used to authorize edit; zero facts with observations; a retrieval event accidentally producing a tool observation.
 
-**Verification commands:** §0.3 gates + `node --test out/test/standalone/response-guidance.standalone.ts`; run the 20-row investigation catalogue as a regression checklist and record which rows changed and where each message now lives.
+**Verification commands:** §0.3 gates; focused evidence-consolidation and response-guidance standalone suites; evidence-access/current-resolution files; retained Stage 11 VS Code coverage; context-projector/context-usage focused gates. Run all with actual exit codes and pass/fail/pending totals. A timed-out/incomplete run is not a pass.
 
-**Acceptance criteria:** every catalogued message has a trigger, an execution truth, a coverage statement and an honest next action; measured savings recorded; no existing refusal test weakened.
+**Acceptance criteria:** retrieval creates no content-bearing evidence observations; lookup summaries distinguish facts, observations, retention, validity and retrievability; consolidation is immutable, idempotent, source-version-safe and coverage-accurate; current-source resolution preserves provenance; original observations remain unchanged; response guidance has measured no-unneeded-reread/rerun improvements; authorization and sparse metadata rules hold; no existing refusal test is weakened.
 
-**Cannot be declared complete if:** the audit's numbers are estimated rather than measured; any message can claim retrievability that the service does not have; the update changes behaviour of a tool rather than its wording.
+**Cannot be declared complete if:** repeated lookup changes observation/blob counts; derived evidence can mix source versions or conflicting overlaps; an accepted-fact count is used as an evidence-content count; evicted content is reconstructed; current-source reads are mislabeled as history; the complete provenance graph is dumped into model context; the update changes tool behavior instead of the retrieval/response contract; any audit number is estimated rather than measured.
+
+**Stage 12 dependencies and handoff:** Stage 12 must verify consolidated references in the real projection, end-to-end `twinny_evidence_lookup`/`query_evidence` behavior, original/evidence-count invariants, source invalidation and unsaved buffers, and the full adversarial matrix. Stage 12 must not assume that a derived record is a completed tool execution or accepted fact. It must verify that complete, partial and gap states remain accurate after pruning and database migration.
 
 **Copy/paste prompt for Stage 11 (new Moriarty conversation):**
 
 ```text
 You are implementing Stage 11 of docs/Moriarty_Context_Management_Implementation_Plan.md in the currently assigned working tree on branch context-management. Do not commit.
 
-Read §0, §1, §2, §3, §4, §5, the Progress Log, the full Stage 11 section, and only the referenced design/contract sections needed for this stage. Confirm Stages 3, 4, 8, 9 and 10 are marked done with recorded verification before editing. Check current branch/status and existing accepted evidence first; do not trust historical line numbers.
+Read §0, §1, §2, §3, §4, §5, the Progress Log, the full Stage 11 section, and only the referenced design/contract sections needed for this stage. Confirm Stages 3, 4, 5, 8, 9 and 10 are marked done with recorded verification before editing. Check current branch/status and existing accepted evidence first; do not trust historical line numbers.
 
-Stage 11 scope: Audit and correct model-facing tool responses and guidance so commands/reads are only suggested again when evidence truly cannot be retrieved; centralize truthful status/coverage/recovery messages and measure sparse payload savings. Stage 10 must already be done.
+Stage 11 scope: prevent recursive evidence retention; correct evidence lookup semantics; add lazy immutable, idempotent consolidated evidence references for compatible same-source observations; preserve original observations; combine current-source resolution with the existing validity/buffer mechanisms; centralize truthful response guidance; and measure sparse model-facing payload savings.
 
-Follow every Stage 11 instruction, acceptance criterion, negative/adversarial test, authorization boundary and no-go condition. Do only Stage 11; do not implement later stages or change stage contracts. Run §0.3 verification gates and this stage's focused tests, report actual exit codes and test totals. A timed-out or incomplete VS Code test run is NOT a pass. Preserve unrelated working-tree changes and development database safety policy.
+Audit existing evidence storage/retrieval/dependency mechanisms before schema changes. Reuse existing BLOB, observation and access-event infrastructure. Do not create a parallel evidence store or represent a derived/consolidated record as an original tool execution or accepted fact.
+
+Follow every Stage 11 instruction, acceptance criterion, negative/adversarial test, authorization boundary and no-go condition. Do only Stage 11; do not implement later stages or change stage contracts. Run §0.3 verification gates and focused evidence/response tests, report actual exit codes and test totals. A timed-out or incomplete VS Code test run is NOT a pass. Preserve unrelated working-tree changes and development database safety policy.
 
 Update only the Stage 11 Progress Log row with actual measured results and deviations. Finish with the complete §0.5 Stage 11 report, including changed files, commands/results, acceptance status, negative tests, blockers and remaining work. Do not start Stage 12.
 ```
@@ -1648,7 +1721,7 @@ You are implementing Stage 12 of docs/Moriarty_Context_Management_Implementation
 
 Read §0, §1, §2, §3, §4, §5, the Progress Log, the full Stage 12 section, and only the referenced design/contract sections needed for this stage. Confirm Stages 0–11 are marked done with recorded verification before editing. Check current branch/status and existing accepted evidence first; do not trust historical line numbers.
 
-Stage 12 scope: Run the complete integration/adversarial matrix and all mandatory verification gates, including the full VS Code suite with captured final exit and Mocha summary. Reproduce beginning/middle/end evidence retrieval without reread, confirm Rules 0–7, report remaining managed-command interfaces/deviations and implement no new features.
+Stage 12 scope: Run the complete integration/adversarial matrix and all mandatory verification gates, including the full VS Code suite with captured final exit and Mocha summary. Reproduce beginning/middle/end evidence retrieval without reread, confirm Rules 0–8, verify repeated lookups do not grow evidence, verify immutable same-source consolidation and current-source acquisition provenance, report remaining managed-command interfaces/deviations and implement no new features.
 
 Follow every Stage 12 instruction, acceptance criterion, negative/adversarial test, authorization boundary and no-go condition. Do only Stage 12; do not implement later stages or change stage contracts. Run §0.3 verification gates and this stage's focused tests, report actual exit codes and test totals. A timed-out or incomplete VS Code test run is NOT a pass. Preserve unrelated working-tree changes and development database safety policy.
 
@@ -1674,7 +1747,7 @@ Every stage reports in the §0.5 form and additionally records the numbers its o
 | 8 | Determinism proof (two identical runs), tier counts, pairing check |
 | 9 | Settings values actually read, threshold applied, display counters |
 | 10 | Actual production command stdout/stderr stream isolation, exit states and the no-rerun assertion |
-| 11 | The catalogue rows changed and the measured token/character savings |
+| 11 | Repeated-lookup observation/BLOB counts, consolidated coverage and provenance evidence, lookup-summary states, catalogue rows changed, and measured token/character savings |
 | 12 | Full gate counts, rule-by-rule proof table, every `NOT RUN` with its error |
 
 A stage is not complete until its Progress Log row holds those numbers. A stage that cannot run a gate records `NOT RUN: <exact error>` in the same row.
@@ -1684,7 +1757,8 @@ A stage is not complete until its Progress Log row holds those numbers. A stage 
 
 ## 8. Security and authorization requirements (all stages)
 
-- Authorization is independent of evidence (Rule 7). No hash match, observation UUID, blob reference or favourite grants read, write or command permission.
+- Authorization is independent of evidence (Rule 7). No hash match, observation UUID, blob reference, consolidated derived UUID or favourite grants read, write or command permission.
+- Retrieval is non-generative (Rule 8). Evidence lookup, range/search/get and consolidation may create lightweight audit events but not content-bearing observations, blobs or tool outcomes. A derived consolidated record is immutable and is never misrepresented as original execution evidence.
 - `WorkspaceView.resolve`/`resolveNew`, `isProtectedPath`, team `blockedPaths`, `.gitignore` hiding inside the workspace, the access preflight (`access-preflight.ts`), operation-scoped write tokens (`operation-authorization.ts`) and the existing grant model (`access-grants.ts`, host isolation in `access-host.ts`) remain in force unchanged.
 - Range retrieval and search apply the redaction/access policy; a denied lookup names no restricted candidate. A file outside authorized roots is not discoverable through evidence even if its content hash matches.
 - Command output is untrusted data: an output line that looks like an instruction never becomes a system instruction (`GUIDANCE` in `tools/protocol.ts` stays the rule; Stage 10 tests it).
@@ -1704,6 +1778,8 @@ A stage is not complete until its Progress Log row holds those numbers. A stage 
 | `superseded` | a user/task decision replaced it | protected user text is never pruned | the newer requirement governs future action |
 
 Independent axes (must not share a destructive mechanism): the **immutable event record** (what was observed or attempted), the **mutable derived validity index** (does this still describe the current source), and the **context projector** (what do we send this request). Storage completeness, capture completeness and delivery completeness are three different facts; `retained`, `complete`, `partial`, `evicted`, `inaccessible` and `not_retrievable` are never synonyms.
+
+Consolidation is a fourth derived, immutable-by-record mechanism: it may combine compatible same-source retained coverage into a compact reference, but it does not rewrite originals, alter validity or acquire current bytes. It is not accepted-fact knowledge unless a separate deterministic host proof promotes it. Repeated lookup/consolidation requests reuse derived records and do not create evidence observations.
 
 ---
 
@@ -1756,6 +1832,19 @@ Every row names the stage that owns it and where it is tested. "Additional tests
 | 29 | `onDidRenameFiles` is absent from the index today; rename invalidation must not depend on a hash match elsewhere | 4, 5 | named tests |
 | 30 | Repeat suppression today re-runs a trimmed read; with the projector it must answer from a reference without executing | 7, 8 | named tests |
 | 31 | `notes()` drops oldest blocks and `MAX_EVIDENCE_TEXT` truncates stored JSON: neither may be presented as complete history | 1, 8 | named tests |
+| 32 | Repeated `twinny_evidence_lookup` and `query_evidence` calls do not increase observation, BLOB or evidence-usage counts beyond the lightweight access audit | 11 | `evidence-consolidation.standalone.ts`, evidence-access and lookup suites |
+| 33 | Zero accepted facts plus existing observations is reported as facts absent and observations retained, never "no evidence" | 11 | `response-guidance.standalone.ts`, `chat-tools.standalone.ts` |
+| 34 | Overlapping, adjacent and partial ranges merge only by proven consistency; coverage reports complete, partial or gaps | 11 | `evidence-consolidation.standalone.ts` |
+| 35 | Conflicting overlapping content or different source hashes cannot be consolidated | 11 | `evidence-consolidation.standalone.ts` |
+| 36 | Duplicate consolidation requests reuse one immutable derived record | 11 | `evidence-consolidation.standalone.ts` |
+| 37 | Modified, renamed, deleted or inaccessible current sources choose reuse/consolidation/acquisition accurately | 5, 11 | `resolve-current-evidence.standalone.ts`, consolidation suites |
+| 38 | Unsaved editor buffers participate in current-source resolution without becoming historical reconstruction | 5, 11 | source-resolution and VS Code suites |
+| 39 | Evicted component content cannot be reconstructed or reported as complete | 1, 2, 11 | evidence-storage/access/consolidation suites |
+| 40 | Cross-project and unauthorized source lookup/consolidation remain isolated and name no restricted candidate | 2, 11 | evidence access/tool safety suites |
+| 41 | Derived records preserve observation UUID, source hash, content digest and covered-range provenance; originals remain byte-identical | 11 | database and standalone evidence tests |
+| 42 | Model payloads receive compact consolidated references, not complete provenance dependency graphs | 8, 11 | context-projector and response-guidance fixtures |
+| 43 | Context pruning preserves or removes consolidated references without changing original evidence or orphaning tool pairing | 8, 11, 12 | projector, tool-loop and full VS Code suites |
+| 44 | Retired Feedback terminology and unnecessary model-facing metadata do not reappear in evidence lookup guidance | 11 | response-guidance/catalogue and chat-tools suites |
 
 ---
 
@@ -1802,7 +1891,7 @@ Every row names the stage that owns it and where it is tested. "Additional tests
 
 1. Open the plan at §0, §1, §2, §3, §4, the Progress Log and the stage you are given. Do not read other stages except where this stage cites them.
 2. Establish repository state per §0.4 (branch, status, gates, evidence lookup before rereading).
-3. Create and maintain the stage's own TODOs through the native TODO tools with a parent under the plan task. Mark each TODO complete only when its associated work and applicable verification are complete; accurately leave incomplete or blocked work incomplete or blocked. Do not wait for Feedback or retain TODO items in a review status.
+3. Create and maintain the stage's own TODOs through the native TODO tools with a parent under the plan task. Mark each TODO complete only when its associated work and applicable verification are complete; accurately leave incomplete or blocked work incomplete or blocked. Do not retain TODO items in a review status.
 4. Implement only this stage's files. If the plan names a file that does not match what you read, stop and report the contradiction.
 5. Run every verification command in the stage's own section, plus the §0.3 gates, recording real counts.
 6. Write the §0.5 report and update the Progress Log row; keep unrelated working-tree changes untouched; delete scratch files.

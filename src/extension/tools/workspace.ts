@@ -23,6 +23,7 @@ import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
 import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
+import { captureNotes, type CommandCaptureFacts } from "./command-evidence"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
 import { getContentHashAlgorithm } from "./fingerprint"
@@ -88,6 +89,8 @@ export interface ToolResult {
   /** The bytes as they arrived on each stream, before any presentation view. Stage 10 fills these from the real command sink. */
   rawStreams?: { stdout?: Buffer; stderr?: Buffer; terminal?: Buffer }
   /** The observation this result is an account of: the one the host recorded for this call, or the one a retrieval answered from. Written only when there is a real one. */
+  /** What the transport actually delivered for this call, in arrival order. Only a real execution has one; it grants nothing (Rule 7). */
+  capture?: CommandCaptureFacts
   observationId?: string
   /** Structured fields the host records with this observation. Verification reads them; the model does not see them. */
   observation?: { arguments: Record<string, string> }
@@ -1325,6 +1328,8 @@ export interface CommandOutcome {
    */
   streams?: { stdout?: string | Uint8Array; stderr?: string | Uint8Array; terminal?: string | Uint8Array }
   captureMode?: CaptureMode
+  /** The bytes each stream actually gave, recorded in arrival order, with what the bound lost. A merged transcript is one stream, named as one. */
+  capture?: CommandCaptureFacts
 }
 
 /** A hit from the embeddings index. Lines are 0-based, inclusive. */
@@ -1451,6 +1456,10 @@ const runCommand = (sink: CommandSink): Tool => ({
           terminalText === undefined ? undefined : `terminal:\n${terminalText}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
+    const facts = outcome.capture
+    const notes = facts ? captureNotes(facts) : []
+    // A call that never ran is not reported as if it had; the state the transport reached is what is said.
+    const statusLine = facts && !facts.executed ? `never ran (${facts.state})` : status
     return {
       failed: outcome.timedOut === "running"
         ? undefined
@@ -1477,7 +1486,8 @@ const runCommand = (sink: CommandSink): Tool => ({
         ...(stderrBytes === undefined ? {} : { stderr: stderrBytes }),
         ...(terminalBytes === undefined ? {} : { terminal: terminalBytes })
       } : undefined,
-      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
+      ...(facts === undefined ? {} : { capture: facts }),
+      output: `$ ${line}\n(${statusLine})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}${notes.length > 0 ? `\n${notes.join("\n")}` : ""}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }

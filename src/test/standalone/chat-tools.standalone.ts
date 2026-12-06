@@ -14,7 +14,7 @@ import { SelectionDeduper, selectionSignature } from "../../common/messaging/sel
 import { replyParts } from "../../common/reply-parts"
 import { toolActivityDescription } from "../../common/tool-activity"
 import { ToolStepView } from "../../common/types"
-import { isRecordableToolResult, recordToolResult } from "../../extension/chat/tool-evidence"
+import { isRecordableToolResult, recordToolResult, toolObservationInput } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
@@ -24,6 +24,7 @@ import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../exte
 import { type AbePolicy,parseAbeDocument } from "../../extension/tools/abe"
 import { normalizeDeclaredArguments, prepareTargetedArgumentRepair, recoverEncodedArgument, ToolArgumentError } from "../../extension/tools/arguments"
 import { fitResult } from "../../extension/tools/budget"
+import { CommandCapture } from "../../extension/tools/command-evidence"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { patchedText, planLineEdits } from "../../extension/tools/line-edit"
@@ -1699,6 +1700,39 @@ test("Stage 6's answer for one record never sends the default back", async () =>
     const released = JSON.parse((await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: false, request_id: "stage6-sparse-release" } })).output) as Record<string, unknown>
     assert.deepStrictEqual(released, { state: "changed", observation_id: recorded.id })
     assert.ok(!JSON.stringify(released).includes("false"), "releasing it is answered with the state, not by sending `favourite: false`")
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a command hands the hook its streams in arrival order, not as one merged tail", async () => {
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage10-order", writer: "stage10-order" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const capture = new CommandCapture({ command: "npm test", cwd: root, executionId: "exec-order", captureMode: "pipes", maxCaptureBytes: 200 })
+    capture.launch()
+    capture.record("stdout", Buffer.from("first\n"), "2026-12-06T00:00:01.000Z")
+    capture.record("stderr", Buffer.from("second\n"), "2026-12-06T00:00:02.000Z")
+    capture.record("stdout", Buffer.from("third\n"), "2026-12-06T00:00:03.000Z")
+    capture.settle({ exitCode: 0, terminationReason: "exit" })
+    const call = { name: "run_command", args: { command: "npm test" } }
+    const result = await workspaceTools(root, [], { commands: { mode: "allow", run: async () => ({ ran: true, output: "", capture: capture.facts() }) } }).run(call)
+    assert.equal(isRecordableToolResult(call, result), true, "a real run stays recordable by the hook")
+    const input = toolObservationInput({ repository, scope }, call, result, "stage10-order-1", "exec-order")
+    assert.ok(input.capture, "the hook records the capture, not a count-only summary")
+    assert.deepEqual(input.capture!.chunks.map((chunk) => [chunk.stream, chunk.seq, chunk.bytes.toString(), chunk.receivedAt]), [
+      ["stdout", 0, "first\n", "2026-12-06T00:00:01.000Z"],
+      ["stdout", 1, "third\n", "2026-12-06T00:00:03.000Z"],
+      ["stderr", 0, "second\n", "2026-12-06T00:00:02.000Z"]
+    ], "each stream keeps the order its bytes arrived in, with the time it arrived")
+    assert.equal(input.capture!.captureMode, "pipes")
+    assert.equal(input.capture!.capture.originalBytes, 19, "what arrived is recorded, apart from what the display copy shows")
+    assert.equal(input.capture!.capture.capturedBytes, 19, "the capture took every arrival it received")
   } finally {
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })

@@ -7,6 +7,7 @@ import { ChatGeneration } from "../../extension/chat/generation"
 import { OperationLifecycle } from "../../extension/chat/operation-lifecycle"
 import { GenerationTracker } from "../../extension/generations"
 import type { ChatRequest, InferenceClient } from "../../extension/inference"
+import { CommandCapture } from "../../extension/tools/command-evidence"
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
 
 const recorder = () => {
@@ -246,4 +247,21 @@ test("operation ids stay unique across sequential operations, so a persisted tas
     await lifecycle.run(async () => undefined)
   }
   assert.equal(new Set(terminals).size, 5)
+})
+
+test("an operation's terminal state is the one its run reached; a later claim cannot reopen it", async () => {
+  const { events, lifecycle } = recorder()
+  const capture = new CommandCapture({ command: "npm test", cwd: "/tmp", executionId: "exec-op", captureMode: "pipes" })
+  await lifecycle.run(async () => {
+    capture.launch()
+    capture.record("stdout", Buffer.from("running\n"))
+    capture.settle({ terminationReason: "timeout" })
+    assert.equal(capture.facts().state, "timed_out")
+    assert.equal(lifecycle.active, true, "the operation is still open while its run is unsettled")
+    capture.settle({ exitCode: 0, terminationReason: "exit" })
+    assert.equal(capture.facts().state, "timed_out", "a run that timed out is not rewritten as a success")
+    assert.equal(capture.facts().exitCode, undefined, "no exit code is claimed for it")
+  })
+  assert.deepEqual(events, ["opened", "terminal"])
+  assert.equal(capture.facts().executed, true, "the run happened; only its ending was a timeout")
 })

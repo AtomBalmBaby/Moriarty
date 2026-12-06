@@ -67,6 +67,37 @@ const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invoca
     error: result.error,
     executed: result.error?.executed ?? true
   })
+  /**
+   * A call that printed on its own streams is stored stream by stream, in the order the bytes arrived, so a
+   * range or a search can answer from it later without running anything again.
+   */
+  if (result.capture) {
+    const buffers: Record<"stdout" | "stderr" | "terminal", Buffer | undefined> = { stdout: undefined, stderr: undefined, terminal: undefined }
+    const recorded = result.capture.streams.flatMap((stream) => stream.chunks.map((chunk) => {
+      buffers[stream.stream] = Buffer.concat([buffers[stream.stream] ?? Buffer.alloc(0), chunk.bytes])
+      return { stream: stream.stream, seq: chunk.seq, bytes: chunk.bytes, receivedAt: chunk.receivedAt }
+    }))
+    const arrived = result.capture.streams.reduce((sum, stream) => sum + stream.arrivedBytes, 0)
+    const accepted = result.capture.streams.reduce((sum, stream) => sum + stream.acceptedBytes, 0)
+    if (recorded.length === 0 && arrived === 0) return base
+    return {
+      ...base,
+      streams: buffers,
+      chunks: recorded,
+      captureMode: result.capture.captureMode,
+      status: result.capture.state,
+      executionId: result.capture.executionId ?? base.executionId,
+      startedAt: result.capture.startedAt,
+      finishedAt: result.capture.finishedAt ?? base.finishedAt,
+      exitCode: result.capture.exitCode,
+      signal: result.capture.signal,
+      terminationReason: result.capture.terminationReason,
+      ...(result.capture.sessionId === undefined ? {} : { sessionId: result.capture.sessionId }),
+      ...(result.capture.batchId === undefined ? {} : { batchId: result.capture.batchId }),
+      ...(result.capture.inputEvents.length === 0 ? {} : { inputEvents: result.capture.inputEvents.map((event) => ({ kind: event.kind, byteCount: event.byteCount, result: event.result, receivedAt: event.occurredAt })) }),
+      capture: { originalBytes: Math.max(arrived, base.capture.originalBytes), capturedBytes: accepted, storedBytes: 0, redaction: base.capture.redaction, encoding: base.capture.encoding }
+    }
+  }
   const streams = result.rawStreams ?? {}
   const received = Object.entries(streams).filter(([, bytes]) => bytes !== undefined) as [EvidenceStream, Buffer][]
   if (received.length === 0) return base
