@@ -1939,7 +1939,33 @@ export const workspaceTools = (
       let source: ResolvedSource | undefined
       if (tool.hashAddressable && !textArgument(call.name, "path", args)) {
         const resolved = await resolveSourceTarget(resolverOptions, { tool: call.name, args, kind: reads ? "read" : "write", operation: mutationOperationOf(call.name), signal: context?.signal })
-        if (!resolved.ok) return structuredErrorResult(resolved.detail, call.name)
+        if (!resolved.ok) {
+          const repairable = ["missing_target","invalid_hash","hash_unproven","hash_not_found","ambiguous_hash","stale_hash","hash_mismatch"].includes(resolved.detail.code)
+          if (invocationId && repairable) {
+            repairRegistry.mark(invocationId, "failed_validation")
+            const retained = repairRegistry.get(invocationId)
+            if (retained) {
+              const detail = {
+                ...resolved.detail,
+                repair_call_id: retained.id,
+                repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                original_arguments_available: true
+              }
+              return {
+                ...structuredErrorResult(detail, call.name),
+                output: JSON.stringify({
+                  ok: false,
+                  error: detail,
+                  repair_call_id: retained.id,
+                  repair_instructions: detail.repair_instructions,
+                  original_arguments_available: true
+                }),
+                error: detail
+              }
+            }
+          }
+          return structuredErrorResult(resolved.detail, call.name)
+        }
         source = resolved
       }
       if (extras.access && !source?.write) {
@@ -1982,7 +2008,7 @@ export const workspaceTools = (
           }
         }
         if (detail) {
-          const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch"].includes(detail.code)
+          const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch", "hash_unproven", "hash_not_found", "ambiguous_hash"].includes(detail.code)
           if (detail.executed === false && repairable) {
             repairRegistry.mark(invocationId, "failed_validation")
           } else if (!result.failed) {
@@ -2160,7 +2186,7 @@ export const workspaceTools = (
       }
       if (error instanceof LineEditError) {
         if (invocationId) {
-          const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch"].includes(error.detail.code)
+          const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch", "hash_unproven", "hash_not_found", "ambiguous_hash"].includes(error.detail.code)
           repairRegistry.mark(invocationId, repairable ? "failed_validation" : "unknown")
         }
         let detail = error.detail
@@ -2199,7 +2225,7 @@ export const workspaceTools = (
         let result = lineEditErrorResult(detail)
         if (invocationId) {
           const retained = repairRegistry.get(invocationId)
-          if (retained && ["missing_argument","invalid_argument_type","invalid_range","malformed_arguments","invalid_hash","stale_hash","hash_mismatch"].includes(detail.code)) {
+          if (retained && ["missing_argument","invalid_argument_type","invalid_range","malformed_arguments","invalid_hash","stale_hash","hash_mismatch","hash_unproven","hash_not_found","ambiguous_hash"].includes(detail.code)) {
             result = {
               ...result,
               output: JSON.stringify({
@@ -2278,7 +2304,7 @@ export interface WorkspaceSearchProvider {
   refresh?(changes: readonly IndexChange[]): Promise<IndexRefreshOutcome>
   /** Optional fingerprint leads and coverage from the unified project index. */
   candidatesFor?(fingerprint: string): Promise<string[]>
-  coverage?(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string }>
+  coverage?(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string; eligibleRecords?: number; excludedRecords?: number; unknownPaths?: string[] }>
   /** Stage 4: the source changes an index observed (rename, create, delete, external change). Reporting one claims no state. */
   observeSourceEvents?(listener: (event: SourceEvent) => void): void
 }
