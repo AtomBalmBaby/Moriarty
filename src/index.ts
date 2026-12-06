@@ -778,6 +778,9 @@ async function activateInner(context: ExtensionContext) {
     window.registerWebviewViewProvider("twinny.sidebar", sidebarProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
+    window.registerWebviewViewProvider("moriarty.agentBench", uiLabProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
     window.onDidChangeTextEditorSelection(() => {
       completionProvider.abortCompletion()
       delayExecution(() => {

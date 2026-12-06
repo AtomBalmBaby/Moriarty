@@ -1,0 +1,36 @@
+{
+  "format": "moriarty-ui-lab-synthetic-benchmarks",
+  "formatVersion": 1,
+  "benchmarks": [
+    {
+      "id": "ordinary",
+      "title": "Ordinary synthetic conversation",
+      "seed": 5049,
+      "eventCount": 120,
+      "profile": "ordinary",
+      "payloadBytes": 4096,
+      "toolCount": 3,
+      "todoDepth": 4,
+      "nestedDepth": 5,
+      "largePayloadCount": 1,
+      "malformedJsonCount": 1,
+      "cumulativeUpdates": 8,
+      "repetitiveUpdates": 8
+    },
+    {
+      "id": "adversarial",
+      "title": "Adversarial 10,000-event synthetic workload",
+      "seed": 10050,
+      "eventCount": 10000,
+      "profile": "adversarial",
+      "payloadBytes": 2097152,
+      "toolCount": 40,
+      "todoDepth": 8,
+      "nestedDepth": 12,
+      "largePayloadCount": 2,
+      "malformedJsonCount": 8,
+      "cumulativeUpdates": 250,
+      "repetitiveUpdates": 500
+    }
+  ]
+}

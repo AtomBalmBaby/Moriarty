@@ -6,7 +6,8 @@ import type {
   UiLabReplayEvent,
   UiLabReplayFixture,
   UiLabRecordingPackage,
-  UiLabImportRecordingResult
+  UiLabImportRecordingResult,
+  UiLabSyntheticGenerationMetadata
 } from "../common/messaging/protocol"
 import { redactSecrets } from "../common/secret-shield"
 import type { ExtensionContext } from "vscode"
@@ -58,8 +59,8 @@ const CREDENTIAL_FIELD =
 
 export const UI_LAB_RECORDING_FORMAT = "moriarty-agent-bench-recording"
 export const UI_LAB_RECORDING_FORMAT_VERSION = 1
-export const UI_LAB_RECORDING_MAX_BYTES = 25 * 1024 * 1024
-export const UI_LAB_RECORDING_MAX_EVENTS = 2000
+export const UI_LAB_RECORDING_MAX_BYTES = 50 * 1024 * 1024
+export const UI_LAB_RECORDING_MAX_EVENTS = 10000
 
 export class UiLabRecordingValidationError extends Error {}
 
@@ -127,13 +128,26 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
   if (
     typeof metadata.id !== "string" ||
     typeof metadata.title !== "string" ||
-    !["live", "history", "imported"].includes(String(metadata.source)) ||
+    !["live", "history", "imported", "synthetic"].includes(String(metadata.source)) ||
     typeof metadata.createdAt !== "number" ||
     typeof metadata.exportedAt !== "number" ||
     !["recorded", "mixed", "unavailable"].includes(String(metadata.timingFidelity)) ||
     !["recorded", "reconstructed"].includes(String(metadata.rawPayloadFidelity))
   ) {
     throw new UiLabRecordingValidationError("Recording metadata is incomplete.")
+  }
+
+  let syntheticGeneration: UiLabSyntheticGenerationMetadata | undefined
+  if (metadata.syntheticGeneration && typeof metadata.syntheticGeneration === "object") {
+    const generation = metadata.syntheticGeneration as Record<string, unknown>
+    if (
+      typeof generation.seed === "number" &&
+      ["ordinary", "reasoning", "progress", "tools", "adversarial"].includes(String(generation.profile)) &&
+      generation.config &&
+      typeof generation.config === "object"
+    ) {
+      syntheticGeneration = generation as unknown as UiLabSyntheticGenerationMetadata
+    }
   }
 
   const retention = pkg.retention as Record<string, unknown>
@@ -164,11 +178,12 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
     metadata: {
       id: metadata.id,
       title: metadata.title,
-      source: "imported",
+      source: metadata.source === "synthetic" ? "synthetic" : "imported",
       createdAt: metadata.createdAt,
       exportedAt: typeof metadata.exportedAt === "number" ? metadata.exportedAt : Date.now(),
       timingFidelity: metadata.timingFidelity as UiLabReplayFixture["timingFidelity"],
-      rawPayloadFidelity: metadata.rawPayloadFidelity as UiLabReplayFixture["rawPayloadFidelity"]
+      rawPayloadFidelity: metadata.rawPayloadFidelity as UiLabReplayFixture["rawPayloadFidelity"],
+      ...(syntheticGeneration ? { syntheticGeneration } : {})
     },
     retention: retention as UiLabRecordingPackage["retention"],
     counts: counts as UiLabRecordingPackage["counts"],
@@ -267,13 +282,76 @@ export class LiveObservationHub {
       createdAt: entry.createdAt,
       timingFidelity: entry.timingFidelity,
       rawPayloadFidelity: entry.rawPayloadFidelity
-    }))
+    })).filter((entry) => entry.source !== "synthetic")
     return [summary, ...imported]
   }
 
   public replayFixtureById(id: string): UiLabReplayFixture | undefined {
     if (id === "live-capture") return this.replayFixture()
     return this._importedFixtures.get(id)
+  }
+
+  public syntheticFixtureSummaries(): Array<Omit<UiLabReplayFixture, "events">> {
+    return [...this._importedFixtures.values()]
+      .filter((fixture) => fixture.source === "synthetic")
+      .map((fixture) => ({
+        id: fixture.id,
+        title: fixture.title,
+        source: fixture.source,
+        createdAt: fixture.createdAt,
+        timingFidelity: fixture.timingFidelity,
+        rawPayloadFidelity: fixture.rawPayloadFidelity,
+        syntheticGeneration: fixture.syntheticGeneration
+      }))
+  }
+
+  public removeSyntheticImportedFixtures(): number {
+    let removed = 0
+    for (const [id, fixture] of this._importedFixtures) {
+      if (fixture.source === "synthetic") {
+        this._importedFixtures.delete(id)
+        removed++
+      }
+    }
+    return removed
+  }
+
+  public exportSyntheticFixturePackage(id: string): UiLabRecordingPackage | undefined {
+    const fixture = this.replayFixtureById(id)
+    if (!fixture || fixture.source !== "synthetic") return undefined
+    const byType: Record<string, number> = {}
+    for (const event of fixture.events) byType[event.type] = (byType[event.type] ?? 0) + 1
+    const now = Date.now()
+    return {
+      format: UI_LAB_RECORDING_FORMAT,
+      formatVersion: UI_LAB_RECORDING_FORMAT_VERSION,
+      metadata: {
+        id: fixture.id,
+        title: fixture.title,
+        source: "synthetic",
+        createdAt: fixture.createdAt,
+        exportedAt: now,
+        timingFidelity: fixture.timingFidelity,
+        rawPayloadFidelity: fixture.rawPayloadFidelity,
+        ...(fixture.syntheticGeneration
+          ? { syntheticGeneration: fixture.syntheticGeneration }
+          : {})
+      },
+      retention: {
+        limit: fixture.events.length,
+        capturedEventCount: fixture.events.length,
+        retainedEventCount: fixture.events.length,
+        truncated: false,
+        droppedEventCount: 0
+      },
+      counts: {
+        events: fixture.events.length,
+        deltas: fixture.events.filter((event) => event.recordingKind === "delta").length,
+        checkpoints: fixture.events.filter((event) => event.recordingKind === "checkpoint").length,
+        byType
+      },
+      events: fixture.events
+    }
   }
 
   public exportRecording(): UiLabRecordingPackage {
@@ -321,11 +399,14 @@ export class LiveObservationHub {
       const fixture: UiLabReplayFixture = {
         id,
         title: `${pkg.metadata.title} (imported)`,
-        source: "imported",
+        source: pkg.metadata.source === "synthetic" ? "synthetic" : "imported",
         createdAt: pkg.metadata.createdAt,
         timingFidelity: pkg.metadata.timingFidelity,
         rawPayloadFidelity: pkg.metadata.rawPayloadFidelity,
-        events: pkg.events
+        events: pkg.events,
+        ...(pkg.metadata.syntheticGeneration
+          ? { syntheticGeneration: pkg.metadata.syntheticGeneration }
+          : {})
       }
       this._importedFixtures.set(id, fixture)
       return { imported: true, title: fixture.title, fixtureId: id, fixture }

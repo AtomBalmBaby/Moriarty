@@ -484,6 +484,13 @@
           "title": "twinny",
           "icon": "assets/twinny.svg"
         }
+      ],
+      "panel": [
+        {
+          "id": "moriarty-agent-bench",
+          "title": "Agent Bench",
+          "icon": "assets/twinny.svg"
+        }
       ]
     },
     "views": {
@@ -495,6 +502,15 @@
           "icon": "assets/twinny.svg",
           "contextualTitle": "twinny"
         }
+      ],
+      "moriarty-agent-bench": [
+        {
+          "type": "webview",
+          "id": "moriarty.agentBench",
+          "name": "Agent Bench",
+          "icon": "assets/twinny.svg",
+          "contextualTitle": "Moriarty Agent Bench"
+        }
       ]
     },
     "configuration": {
@@ -505,6 +521,13 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Automatically opens the Moriarty UI Bench at extension startup."
+        },
+        "moriarty.playground.position": {
+          "order": 1,
+          "type": "string",
+          "enum": ["panel", "editor"],
+          "default": "panel",
+          "markdownDescription": "Hosts the Moriarty Agent Bench in the VS Code lower panel or in an editor tab."
         },
         "moriarty.debug.playground.import": {
           "order": 1,

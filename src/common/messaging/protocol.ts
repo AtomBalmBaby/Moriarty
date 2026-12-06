@@ -197,11 +197,68 @@ export interface UiLabReplayEvent {
 export interface UiLabReplayFixture {
   id: string
   title: string
-  source: "live" | "history" | "imported"
+  source: "live" | "history" | "imported" | "synthetic"
   createdAt: number
   timingFidelity: "recorded" | "mixed" | "unavailable"
   rawPayloadFidelity: "recorded" | "reconstructed"
   events: UiLabReplayEvent[]
+  syntheticGeneration?: UiLabSyntheticGenerationMetadata
+}
+
+export interface UiLabSyntheticConfig {
+  seed: number
+  eventCount: number
+  profile: "ordinary" | "reasoning" | "progress" | "tools" | "adversarial"
+  payloadBytes: number
+  toolCount: number
+  todoDepth: number
+  nestedDepth: number
+  largePayloadCount: number
+  malformedJsonCount: number
+  cumulativeUpdates: number
+  repetitiveUpdates: number
+}
+
+export interface UiLabSyntheticGenerationMetadata {
+  seed: number
+  profile: UiLabSyntheticConfig["profile"]
+  config: UiLabSyntheticConfig
+}
+
+export interface UiLabSyntheticScenarioSummary {
+  id: string
+  title: string
+  description: string
+  profile: UiLabSyntheticConfig["profile"]
+  defaults: UiLabSyntheticConfig
+}
+
+export interface UiLabSyntheticResult {
+  fixture: UiLabReplayFixture
+  package: UiLabRecordingPackage
+  generationMs: number
+  generationBytes: number
+  measured: {
+    eventCount: number
+    payloadBytes: number
+    seed: number
+  }
+}
+
+export interface UiLabPresentationState {
+  mode?: "live" | "history" | "replay" | "synthetic"
+  replayFixtureId?: string
+  replayIndex?: number
+  replayPaused?: boolean
+  replaySpeed?: number
+  playbackMode?: "timing" | "maximum"
+  observationDirection?: "newest-first" | "oldest-first"
+  observationFilter?: "filtered" | "unfiltered"
+  coalesceWindowMs?: number
+  largestPayloadsFirst?: boolean
+  expandedReplayEventIds?: string[]
+  syntheticScenarioId?: string
+  syntheticConfig?: UiLabSyntheticConfig
 }
 
 export interface UiLabRecordingPackage {
@@ -210,11 +267,12 @@ export interface UiLabRecordingPackage {
   metadata: {
     id: string
     title: string
-    source: "live" | "history" | "imported"
+    source: "live" | "history" | "imported" | "synthetic"
     createdAt: number
     exportedAt: number
     timingFidelity: "recorded" | "mixed" | "unavailable"
     rawPayloadFidelity: "recorded" | "reconstructed"
+    syntheticGeneration?: UiLabSyntheticGenerationMetadata
   }
   retention: {
     limit: number
@@ -594,6 +652,17 @@ export interface ClientEvents {
   [EVENT_NAME.twinnyUiLabExportRecording]: Channel<void, void>
   [EVENT_NAME.twinnyUiLabCopyRecording]: Channel<void, { copied: boolean; eventCount: number; error?: string }>
   [EVENT_NAME.twinnyUiLabImportRecording]: Channel<void, UiLabImportRecordingResult>
+  [EVENT_NAME.twinnyUiLabGetSyntheticScenarios]: Channel<void, UiLabSyntheticScenarioSummary[]>
+  [EVENT_NAME.twinnyUiLabGenerateSynthetic]: Channel<UiLabSyntheticConfig, UiLabSyntheticResult>
+  [EVENT_NAME.twinnyUiLabGetSyntheticFixtures]: Channel<void, Array<Omit<UiLabReplayFixture, "events">>>
+  [EVENT_NAME.twinnyUiLabGetSyntheticFixture]: Channel<string, UiLabReplayFixture | undefined>
+  [EVENT_NAME.twinnyUiLabExportSynthetic]: Channel<string, { exported: boolean; error?: string }>
+  [EVENT_NAME.twinnyUiLabCopySynthetic]: Channel<string, { copied: boolean; eventCount: number; error?: string }>
+  [EVENT_NAME.twinnyUiLabClearSynthetic]: Channel<void, { cleared: number }>
+  [EVENT_NAME.twinnyUiLabGetPosition]: Channel<void, "panel" | "editor">
+  [EVENT_NAME.twinnyUiLabSetPosition]: Channel<"panel" | "editor", "panel" | "editor">
+  [EVENT_NAME.twinnyUiLabGetPresentationState]: Channel<void, UiLabPresentationState>
+  [EVENT_NAME.twinnyUiLabSetPresentationState]: Channel<UiLabPresentationState, void>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>

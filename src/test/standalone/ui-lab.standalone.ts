@@ -9,6 +9,146 @@ import type { TwinnyProvider } from "../../common/types"
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import fs from "node:fs"
 import path from "node:path"
+import { SyntheticWorkloadGenerator, DEFAULT_SYNTHETIC_CONFIG } from "../../extension/synthetic-workload"
+
+test("Stage 3 synthetic workloads are deterministic and cover adversarial 10,000-event stress", () => {
+  const generator = new SyntheticWorkloadGenerator()
+  const config = {
+    ...DEFAULT_SYNTHETIC_CONFIG,
+    seed: 424242,
+    eventCount: 10000,
+    profile: "adversarial" as const,
+    payloadBytes: 2 * 1024 * 1024,
+    toolCount: 40,
+    todoDepth: 8,
+    nestedDepth: 12,
+    largePayloadCount: 2,
+    malformedJsonCount: 8,
+    cumulativeUpdates: 250,
+    repetitiveUpdates: 500
+  }
+  const first = generator.generate(config)
+  const second = generator.generate(config)
+  assert.equal(first.fixture.events.length, 10000)
+  assert.deepEqual(
+    first.fixture.events.map((event) => [event.id, event.sequence, event.recordedAt, event.type]),
+    second.fixture.events.map((event) => [event.id, event.sequence, event.recordedAt, event.type])
+  )
+  assert.ok(first.generationBytes >= 2 * 1024 * 1024)
+  assert.ok(first.fixture.events.some((event) => {
+    const data = event.data as { output?: unknown }
+    return typeof data.output === "string" && data.output.length >= 2 * 1024 * 1024
+  }))
+  assert.ok(first.fixture.events.some((event) => String((event.data as { output?: unknown })?.output ?? "").includes("unterminated")))
+  assert.ok(first.fixture.events.some((event) => String((event.data as { output?: unknown })?.output ?? "").includes("ABE:")))
+  assert.equal(first.package.metadata.source, "synthetic")
+  assert.equal(first.package.counts.events, 10000)
+})
+
+test("Stage 3 synthetic recordings preserve identity through import and cannot contaminate live replay", () => {
+  const generator = new SyntheticWorkloadGenerator()
+  const generated = generator.generate({
+    ...DEFAULT_SYNTHETIC_CONFIG,
+    seed: 77,
+    eventCount: 240,
+    profile: "tools",
+    toolCount: 12
+  })
+  const live = new LiveObservationHub(200)
+  const imported = live.importRecordingPackage(generated.package)
+  assert.equal(imported.imported, true)
+  assert.equal(imported.fixture?.source, "synthetic")
+  assert.equal(imported.fixture?.events.length, 240)
+  assert.equal(live.replayFixture().events.length, 0)
+  assert.equal(live.exportRecording().events.length, 0)
+  assert.equal(live.replayFixtureById(imported.fixtureId ?? "")?.source, "synthetic")
+})
+
+test("Synthetic UI has an explicit isolated identity and green Matrix border", () => {
+  const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
+  const css = fs.readFileSync(path.join(process.cwd(), "src/webview/styles/lab.module.css"), "utf8")
+  assert.match(ui, /SYNTHETIC MODE - ISOLATED/)
+  assert.match(ui, /Synthetic replay is read-only/)
+  assert.match(ui, /Clear Synthetic State/)
+  assert.match(css, /\.synthetic\s*\{/)
+  assert.match(css, /#19ff6b/)
+  assert.match(css, /var\(--vscode-dropdown-background\)/)
+  assert.match(css, /var\(--vscode-list-activeSelectionBackground\)/)
+  assert.doesNotMatch(css.match(/\.synthetic\s*\{[^}]*\}/)?.[0] ?? "", /#f2c94c/)
+})
+
+test("Stage 3 dropdowns use theme colours and playback speed uses a logarithmic slider", () => {
+  const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
+  const css = fs.readFileSync(path.join(process.cwd(), "src/webview/styles/lab.module.css"), "utf8")
+  assert.doesNotMatch(ui, /<select value=\{replaySpeed\}/)
+  assert.match(ui, /type="range"/)
+  assert.match(ui, /MIN_PLAYBACK_SPEED = 0\.001/)
+  assert.match(ui, /MAX_PLAYBACK_SPEED = 1024/)
+  assert.match(ui, /PLAYBACK_SPEED_DETENTS = \[1, 4, 16, 32, 64\]/)
+  assert.match(ui, /aria-label="Playback speed"/)
+  assert.match(ui, /style=\{\{ left: `\$\{playbackSpeedPosition\(speed\) \* 100\}%` \}\}/)
+  assert.match(ui, /disabled=\{playbackMode === "maximum"\}/)
+  assert.match(css, /\.lab select/)
+  assert.match(css, /var\(--vscode-dropdown-background\)/)
+  assert.match(css, /var\(--vscode-dropdown-foreground\)/)
+  assert.match(css, /\.playbackSpeed/)
+  assert.match(css, /\.speedDetents/)
+  assert.match(css, /height: 22px/)
+})
+
+test("Stage 3 reusable benchmark fixture manifest defines ordinary and 10,000-event profiles", () => {
+  const fixturePath = path.join(process.cwd(), "src/test/fixtures/ui-lab-synthetic-benchmarks.json")
+  const manifest = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as {
+    format: string
+    benchmarks: Array<{ id: string; seed: number; eventCount: number; profile: string }>
+  }
+  assert.equal(manifest.format, "moriarty-ui-lab-synthetic-benchmarks")
+  assert.ok(manifest.benchmarks.some((entry) => entry.id === "ordinary" && entry.eventCount === 120))
+  assert.ok(manifest.benchmarks.some((entry) => entry.id === "adversarial" && entry.eventCount === 10000))
+})
+
+test("Synthetic recording import preserves generation parameters and appears only in synthetic fixtures", () => {
+  const generator = new SyntheticWorkloadGenerator()
+  const generated = generator.generate({
+    ...DEFAULT_SYNTHETIC_CONFIG,
+    seed: 202512,
+    eventCount: 320,
+    profile: "tools",
+    payloadBytes: 2 * 1024 * 1024,
+    toolCount: 20
+  })
+  const hub = new LiveObservationHub(2000)
+  const imported = hub.importRecordingPackage(generated.package)
+  assert.equal(imported.imported, true)
+  assert.equal(imported.fixture?.source, "synthetic")
+  assert.equal(imported.fixture?.syntheticGeneration?.seed, 202512)
+  assert.equal(imported.fixture?.syntheticGeneration?.profile, "tools")
+  assert.equal(imported.fixture?.syntheticGeneration?.config.eventCount, 320)
+  assert.equal(hub.syntheticFixtureSummaries().length, 1)
+  assert.equal(hub.replayFixtureSummaries().some((fixture) => fixture.source === "synthetic"), false)
+  const packageValue = hub.exportSyntheticFixturePackage(imported.fixtureId!)
+  assert.equal(packageValue?.metadata.source, "synthetic")
+  assert.equal(packageValue?.metadata.syntheticGeneration?.seed, 202512)
+})
+
+test("Stage 3 maximum throughput and journal diagnostics preserve normal event processing", () => {
+  const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
+  const css = fs.readFileSync(path.join(process.cwd(), "src/webview/styles/lab.module.css"), "utf8")
+  assert.match(ui, /Maximum Throughput/)
+  assert.match(ui, /Recorded Timing/)
+  assert.match(ui, /playbackMode === "maximum"/)
+  assert.match(ui, /Math\.max\(1, \(next\.recordedAt - current\.recordedAt\) \/ replaySpeed\)/)
+  assert.match(ui, /setTimeout/)
+  assert.match(ui, /Seq \{event\.sequence\}/)
+  assert.match(ui, /Inspect complete payload/)
+  assert.match(ui, /Largest payloads first/)
+  assert.match(ui, /formatPayloadBytes/)
+  assert.match(ui, /Source:.*SYNTHETIC - ISOLATED/s)
+  assert.match(ui, /Import Synthetic Recording/)
+  assert.match(ui, /setMode\("synthetic"\)/)
+  assert.match(css, /\.eventDiagnostics/)
+  assert.match(css, /\.completePayload/)
+})
 
 test("UI Lab live observation replays a bounded journal and reconnects read-only", () => {
   const hub = new LiveObservationHub(3)
@@ -236,7 +376,7 @@ test("Agent Bench recording import rejects malformed, unsupported and oversized 
     assert.ok(result.error)
   }
 
-  const tooMany = Array.from({ length: 2001 }, (_, index) => ({
+  const tooMany = Array.from({ length: 10001 }, (_, index) => ({
     id: `e-${index}`,
     sequence: index + 1,
     recordedAt: index,
@@ -249,9 +389,9 @@ test("Agent Bench recording import rejects malformed, unsupported and oversized 
   const result = hub.importRecordingPackage({
     format: "moriarty-agent-bench-recording",
     formatVersion: 1,
-    metadata: { id: "x", title: "Large", source: "live", createdAt: 1, timingFidelity: "recorded", rawPayloadFidelity: "recorded" },
-    retention: { limit: 2000, capturedEventCount: 2001, retainedEventCount: 2000, truncated: true, droppedEventCount: 1 },
-    counts: { events: 2001, deltas: 0, checkpoints: 0, byType: { "twinny-on-loading": 2001 } },
+    metadata: { id: "x", title: "Large", source: "live", createdAt: 1, exportedAt: 1, timingFidelity: "recorded", rawPayloadFidelity: "recorded" },
+    retention: { limit: 10000, capturedEventCount: 10001, retainedEventCount: 10000, truncated: true, droppedEventCount: 1 },
+    counts: { events: 10001, deltas: 0, checkpoints: 0, byType: { "twinny-on-loading": 10001 } },
     events: tooMany
   })
   assert.equal(result.imported, false)
@@ -277,7 +417,11 @@ test("replay fixture is recorded-only and discloses unavailable timing and recon
 
 test("Moriarty playground autoload setting is declared and startup uses it", () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
-    contributes: { configuration: { properties: Record<string, unknown> } }
+    contributes: {
+      configuration: { properties: Record<string, unknown> }
+      viewsContainers: { panel: Array<{ id: string }> }
+      views: Record<string, Array<{ id: string }>>
+    }
   }
   assert.equal(
     typeof packageJson.contributes.configuration.properties["moriarty.playground.autoload"],
@@ -287,12 +431,42 @@ test("Moriarty playground autoload setting is declared and startup uses it", () 
     typeof packageJson.contributes.configuration.properties["moriarty.debug.playground.import"],
     "object"
   )
+  const position = packageJson.contributes.configuration.properties["moriarty.playground.position"] as {
+    type: string
+    default: string
+    enum: string[]
+  }
+  assert.equal(position.type, "string")
+  assert.equal(position.default, "panel")
+  assert.deepEqual(position.enum, ["panel", "editor"])
+  assert.ok(packageJson.contributes.viewsContainers.panel.some((entry) => entry.id === "moriarty-agent-bench"))
+  assert.ok(packageJson.contributes.views["moriarty-agent-bench"]?.some((entry) => entry.id === "moriarty.agentBench"))
   const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")
   const activation = fs.readFileSync(path.join(process.cwd(), "src/index.ts"), "utf8")
   assert.match(lab, /moriarty\.playground\.autoload|playground\.autoload/)
   assert.match(lab, /moriarty\.debug\.playground\.import|debug\.playground\.import/)
   assert.match(activation, /shouldAutoloadMoriartyUiLab/)
   assert.match(activation, /uiLabProvider\.createOrShow/)
+})
+
+test("Agent Bench supports editor and panel placement without duplicate host bridges", () => {
+  const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")
+  const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
+  const activation = fs.readFileSync(path.join(process.cwd(), "src/index.ts"), "utf8")
+  assert.match(lab, /resolveWebviewView/)
+  assert.match(lab, /moriarty\.playground\.position/)
+  assert.match(lab, /onDidChangeConfiguration/)
+  assert.match(lab, /disposeActiveBridge/)
+  assert.match(lab, /liveObservationHub\.subscribe/)
+  assert.match(lab, /twinnyUiLabSetPosition.*moveTo/s)
+  assert.match(lab, /this\._view\.webview\.html = this\.getHtml\(this\._view\.webview\)/)
+  assert.match(lab, /workbench\.view\.extension\.moriarty-agent-bench/)
+  assert.doesNotMatch(lab, /workbench\.action\.closePanel/)
+  assert.match(ui, /Move to Editor/)
+  assert.match(ui, /Move to Panel/)
+  assert.match(ui, /twinnyUiLabGetPresentationState/)
+  assert.match(ui, /twinnyUiLabSetPresentationState/)
+  assert.match(activation, /registerWebviewViewProvider\("moriarty\.agentBench"/)
 })
 
 test("Replay visual and read-only identity is present in the Lab UI", () => {
