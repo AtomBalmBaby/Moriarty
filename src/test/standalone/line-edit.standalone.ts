@@ -122,6 +122,41 @@ test("JSON-encoded edit arrays and type aliases normalize through real dispatch"
   assert.equal(f.text(), "B\n")
 })
 
+test("ambiguous hash resolution offers repair with path correction only", async () => {
+  const f = fixture("same\n")
+  fs.writeFileSync(path.join(f.root, "second.ts"), "same\n")
+  const tools = workspaceTools(f.root, [], {
+    edits: f.sink,
+    git: false,
+    instructions: false,
+    fingerprintIndex: {
+      candidatesFor: async () => [path.join(f.root, "panel.tsx"), path.join(f.root, "second.ts")],
+      coverage: async () => ({ complete: true, fresh: true, eligibleRecords: 2, excludedRecords: 0 })
+    }
+  })
+  const result = await tools.run({
+    name: "edit_lines",
+    args: {
+      expected_hash: await contentHash("same\n"),
+      edits: [{ operation: "replace", line: 1, content: ["changed"] }]
+    }
+  }, { diagnostic: { operationId: "op-ambiguous", requestId: "request-ambiguous", step: 0, invocationId: "ambiguous-original" } })
+  const envelope = JSON.parse(result.output) as Record<string, unknown>
+  if (envelope.error) {
+    assert.equal((envelope.error as Record<string, unknown>).code, "ambiguous_hash")
+  }
+  assert.equal(typeof envelope.repair_call_id, "string")
+  const repaired = await tools.run({
+    name: "repair_tool_call",
+    args: {
+      repair_call_id: envelope.repair_call_id,
+      corrections: { path: "panel.tsx" }
+    }
+  })
+  assert.equal(repaired.failed, undefined, repaired.output)
+  assert.equal(f.text(), "changed\n")
+})
+
 test("source hash repair revalidates current source and cross-project ids stay unavailable", async () => {
   const f = fixture("A\n")
   const staleHash = "sha256:" + "0".repeat(64)
