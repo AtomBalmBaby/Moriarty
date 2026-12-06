@@ -113,7 +113,7 @@ Git attribution has four distinct identities.
 |---|---|---|
 | Logical agent identity | Permanent Moriarty attribution | Constant `Moriarty` |
 | Author identity | Git commit author | Moriarty or a known human, depending on ownership and tagging policy |
-| Committer identity | Git commit committer | Moriarty when tagging, otherwise normal Git identity |
+| Committer identity | Git commit committer | Configured Git committer identity; Moriarty is never substituted for the committer |
 | Authentication identity | HTTPS/SSH account used to push or fetch | Inherit, dedicated, environment or future managed provider |
 | Model provenance | Which provider/model/hosted execution initiated an operation | Project database/evidence only; never used as Git co-author |
 | Human identity | Directing human for co-authorship | Project config, `git config user.name/email`, or explicit trusted host instruction |
@@ -198,7 +198,7 @@ Add this documented shape:
 - `git.destination.branch`: `"current"` or a fully qualified/local branch name.
 - `git.destination.setUpstream`: boolean; default `true`.
 - `git.identity.tagging`: boolean. Missing means `true`; invalid values are rejected.
-- `git.identity.email`: direct string or `{ "env": "ENV_NAME" }`.
+- `git.identity.email`: direct string or `{ "env": "ENV_NAME" }`. Missing means Moriarty's documented default `moriarty@vandebelt.org`.
 - `git.identity.human`: optional `{ "name": string, "email": string | {"env": "ENV_NAME"} }`.
 - `git.auth.mode`: `"inherit"`, `"dedicated"`, `"environment"` or `"managed"`.
 - `git.auth.sshIdentityFile`: optional absolute or `~`-expanded path.

@@ -459,6 +459,7 @@ interface StageDecision {
   kind: "whole" | "patch" | "remove"
   source: StagedEntry["source"]
   basis: string
+  scope?: CommitScopeReading[]
   /** A whole file this session cannot prove as its own work is taken only on an explicit choice the call made outright. */
   explicit?: boolean
 }
@@ -1182,8 +1183,18 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
   }
 
   /** The message a commit carries: what the call said, and one co-author trailer per person the host can name. */
-  const messageWithTrailers = (message: string, trailers: string[]): string =>
-    trailers.length === 0 ? message : `${message.replace(/\s+$/, "")}\n\n${trailers.join("\n")}`
+  const messageWithTrailers = (message: string, trailers: string[]): string => {
+    if (trailers.length === 0) return message
+    const existing = new Set(
+      [...message.matchAll(/^Co-authored-by:\s*(.+)$/gim)]
+        .map((match) => match[1].trim().toLowerCase())
+    )
+    const unique = trailers.filter((trailer) => {
+      const identity = trailer.replace(/^Co-authored-by:\s*/i, "").trim().toLowerCase()
+      return !existing.has(identity)
+    })
+    return unique.length === 0 ? message : `${message.replace(/\s+$/, "")}\n\n${unique.join("\n")}`
+  }
 
   /** The environment an identity is written with; git's own config is used when nothing was decided for this commit. */
   const identityEnv = (attribution: CommitAttribution): Record<string, string> => {
@@ -1347,11 +1358,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       const patch = patches.find((hunk) => hunk.path === relative)
       if (patch !== undefined) {
         if (explicitlyAuthorized) {
+          const fact = index?.change(relative)
           decisions.push({
             path: relative,
             kind: "patch",
             source: "patch",
             basis: "explicitly selected patch; ownership was not used to override the user's exact commit scope",
+            scope: [{ path: relative, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }],
             explicit: true
           })
           continue
@@ -1369,7 +1382,10 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
           source: "patch",
           basis: split.hunks.length
             ? `verified hunk patch (${split.hunks.length} hunk${split.hunks.length === 1 ? "" : "s"}); the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence}`
-            : `whole-file ownership patch; the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence} and the supplied patch is checked against the real diff`
+            : `whole-file ownership patch; the host proved ${relative} as ${index.change(relative)?.ownership}/${index.change(relative)?.confidence} and the supplied patch is checked against the real diff`,
+          scope: split.hunks.length
+            ? split.hunks.map((hunk) => ({ path: relative, ownership: hunk.ownership, confidence: hunk.confidence }))
+            : [{ path: relative, ownership: index.change(relative)?.ownership ?? "unknown", confidence: index.change(relative)?.confidence ?? "uncertain" }]
         })
         continue
       }
@@ -1537,11 +1553,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     // An entry that carries exactly what HEAD already had is not this commit's work; only what changed is read as such.
     const headBlobs = await blobsOfTree(repository.top, head ?? EMPTY_TREE, signal)
-    const scope: CommitScopeReading[] = entries.filter((entry) => entry.blob !== headBlobs.get(entry.path)).map((entry) => {
+    const scope: CommitScopeReading[] = entries.filter((entry) => entry.blob !== headBlobs.get(entry.path)).flatMap((entry) => {
+      const decision = decisions.find((item) => item.path === entry.path)
+      if (decision?.scope !== undefined) return decision.scope
       const fact = index?.change(entry.path)
-      return { path: entry.path, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }
+      return [{ path: entry.path, ownership: fact?.ownership ?? "unknown", confidence: fact?.confidence ?? "uncertain" }]
     })
-    const agentWork = decisions.some((decision) => decision.source === "patch" || !decision.explicit)
+    const agentWork = scope.some((entry) => entry.ownership === "agent" && entry.confidence !== "uncertain")
     const gitConfig = await gitConfigFor(repository.top)
     const answer = resolveCommitAttribution({
       config: permission.effective.config,
