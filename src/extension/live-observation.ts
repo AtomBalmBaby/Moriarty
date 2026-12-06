@@ -12,6 +12,7 @@ import type {
 import { redactSecrets } from "../common/secret-shield"
 import type { ExtensionContext } from "vscode"
 import type { ExtensionBridge } from "./messaging/bridge"
+import { uiFrameworkPipeline } from "./ui-framework/pipeline-hub"
 
 export interface LiveObservationEntry {
   type: ServerEventName
@@ -287,8 +288,34 @@ export class LiveObservationHub {
   }
 
   public replayFixtureById(id: string): UiLabReplayFixture | undefined {
-    if (id === "live-capture") return this.replayFixture()
-    return this._importedFixtures.get(id)
+    const fixture = id === "live-capture"
+      ? this.replayFixture()
+      : this._importedFixtures.get(id)
+    if (!fixture) return undefined
+    for (const event of fixture.events) {
+      uiFrameworkPipeline.publish({
+        source: fixture.source === "synthetic" ? "synthetic" : "replay",
+        workSessionId: fixture.id,
+        sourceSessionId: `replay-${fixture.id}`,
+        producerId: `replay:${fixture.id}:${event.sequence}`,
+        category: event.type,
+        role: event.lifecycle === "start" || event.lifecycle === "end"
+          ? "lifecycle"
+          : "fragment",
+        lifecycle: event.lifecycle === "start"
+          ? "created"
+          : event.lifecycle === "update"
+            ? "updated"
+            : event.lifecycle === "end"
+              ? "completed"
+              : "boundary",
+        ...(typeof event.streamId === "string" ? { requestId: event.streamId } : {}),
+        operationId: this.operationIdOf(event.data),
+        timestamp: event.recordedAt,
+        payload: event.data
+      })
+    }
+    return fixture
   }
 
   public syntheticFixtureSummaries(): Array<Omit<UiLabReplayFixture, "events">> {
@@ -409,6 +436,30 @@ export class LiveObservationHub {
           : {})
       }
       this._importedFixtures.set(id, fixture)
+      if (fixture.source === "synthetic") {
+        for (const event of fixture.events) {
+          uiFrameworkPipeline.publish({
+            source: "synthetic",
+            workSessionId: id,
+            sourceSessionId: `synthetic-import-${pkg.metadata.id}`,
+            producerId: `synthetic-import:${id}:${event.sequence}`,
+            category: event.type,
+            role: event.lifecycle === "start" || event.lifecycle === "end"
+              ? "lifecycle"
+              : "fragment",
+            lifecycle: event.lifecycle === "start"
+              ? "created"
+              : event.lifecycle === "update"
+                ? "updated"
+                : event.lifecycle === "end"
+                  ? "completed"
+                  : "boundary",
+            operationId: this.operationIdOf(event.data),
+            timestamp: event.recordedAt,
+            payload: event.data
+          } as never)
+        }
+      }
       return { imported: true, title: fixture.title, fixtureId: id, fixture }
     } catch (error) {
       return {
@@ -726,6 +777,40 @@ export class LiveObservationHub {
     const presentationData = redactLiveObservationPayload(data)
     const recordedAt = Date.now()
     const operationId = this.operationIdOf(presentationData)
+    const requestId =
+      presentationData && typeof presentationData === "object"
+        ? (() => {
+            const value = presentationData as Record<string, unknown>
+            return typeof value.requestId === "string" ? value.requestId : undefined
+          })()
+        : undefined
+    const lifecycle = this.lifecycleOf(type)
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: type,
+      role: type === "twinny-inference-progress" ||
+        type === "twinny-on-reasoning" ||
+        type === "twinny-tool-steps"
+        ? "fragment"
+        : type === "twinny-on-loading" ||
+            type === "twinny-stop-generation" ||
+            type === "twinny-on-completion"
+          ? "lifecycle"
+          : "notification",
+      lifecycle: lifecycle === "start"
+        ? "created"
+        : lifecycle === "update"
+          ? "updated"
+          : lifecycle === "end"
+            ? "completed"
+            : lifecycle === "boundary"
+              ? "boundary"
+              : undefined,
+      ...(operationId ? { operationId } : {}),
+      ...(requestId ? { requestId } : {}),
+      timestamp: recordedAt,
+      payload: presentationData
+    })
     const completePayload = this.completePayloadFor(type, operationId, presentationData)
     const unfilteredSequence = ++this._sequence
     this._unfilteredJournal.push({

@@ -69,6 +69,7 @@ import {
   toolResultMessage
 } from "./protocol"
 import { ToolResult, WorkspaceTools } from "./workspace"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 export const DEFAULT_MAX_STEPS = DEFAULT_AGENT_STEPS
 /** Calls run from one native reply; a model that fans out wider is told which were left. */
@@ -1417,6 +1418,27 @@ class ToolLoop {
           rawArguments,
           parsedArguments: pending.call?.args ?? null
         })
+        uiFrameworkPipeline.publish({
+          source: "live",
+          producerId: `tool-call-composed:${id}`,
+          category: "tool.call.composed",
+          role: "fragment",
+          lifecycle: "created",
+          operationId,
+          requestId,
+          invocationId: id,
+          title: name,
+          description: "Tool call arguments composed",
+          payload: {
+            invocationId: id,
+            toolCallId,
+            toolName: name,
+            rawArguments,
+            parsedArguments: pending.call?.args ?? null,
+            parseError: typeof pending.error === "string" ? pending.error : undefined,
+            parserDetail: pending.detail
+          }
+        })
         this._options.onToolStart?.({ id, name, args: displayArguments(pending.call?.args ?? {}) })
         const key = pending.call ? this.answerKey(pending.call) : undefined
         const failureKey = pending.call ? this.failureKey(pending.call) : undefined
@@ -1601,6 +1623,30 @@ class ToolLoop {
           failed: result.failed,
           severity: result.severity,
           promptChars
+        })
+        uiFrameworkPipeline.publish({
+          source: "live",
+          producerId: `tool-call-result:${id}`,
+          category: "tool.call.result",
+          role: "lifecycle",
+          lifecycle: result.failed ? "failed" : "completed",
+          operationId,
+          requestId,
+          invocationId: id,
+          ...(result.observationId ? { executionId: result.observationId } : {}),
+          title: name,
+          description: result.summary,
+          payload: {
+            invocationId: id,
+            toolCallId,
+            toolName: name,
+            failed: !!result.failed,
+            summary: result.summary,
+            integrity: result.integrity,
+            observationId: result.observationId,
+            modelVisibleResult: sent.output,
+            rawResultAvailable: ran.output
+          }
         })
         if (this._options.stepLines !== false) {
           yield this.show(`${gapAfter(this._shown)}${stepLine(result.summary)}`)

@@ -20,6 +20,7 @@ import { CommandPolicy } from "./command-policy"
 import { ExecutionRegistry } from "./execution-registry"
 import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manager"
 import type { TransportCompletion } from "./transport-protocol"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 export class ManagedCommandPolicyRejection extends Error {
   constructor(public readonly outcome: import("./command-policy").PolicyOutcome) {
@@ -486,6 +487,26 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       chunk
     }
     this.registry.emit(event)
+    uiFrameworkPipeline.publish({
+      source: "live",
+      producerId: `managed-output:${executionId}:${chunk.sequence}`,
+      category: "managed-command.output",
+      role: "fragment",
+      lifecycle: "updated",
+      operationId: scope.conversationId,
+      invocationId: executionId,
+      executionId,
+      title: "Managed command output",
+      payload: {
+        executionId,
+        sessionId,
+        stream: chunk.stream,
+        sequence: chunk.sequence,
+        byteOffset: chunk.byteOffset,
+        byteLength: chunk.byteLength,
+        receivedAt: chunk.receivedAt
+      }
+    })
   }
 
   private emitLifecycle(record: EngineExecutionRecord, type: ExecutionLifecycleEvent["type"]): void {
@@ -501,6 +522,37 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       terminationReason: record.terminationReason
     }
     this.registry.emit(event)
+    const lifecycle =
+      type === "accepted" || type === "queued" || type === "starting" || type === "running"
+        ? "created"
+        : type === "exited"
+          ? "completed"
+          : type === "cancelled"
+            ? "cancelled"
+            : type === "timed_out" || type === "lost" || type === "failed_to_start"
+              ? "failed"
+              : "updated"
+    uiFrameworkPipeline.publish({
+      source: "live",
+      producerId: `managed-lifecycle:${record.executionId}:${type}:${event.sequence}`,
+      category: "managed-command.lifecycle",
+      role: "lifecycle",
+      lifecycle,
+      operationId: record.scope.conversationId,
+      invocationId: record.invocationId,
+      executionId: record.executionId,
+      title: "Managed command",
+      description: type,
+      payload: {
+        executionId: record.executionId,
+        sessionId: record.sessionId,
+        state: record.state,
+        type,
+        exitCode: record.exitCode,
+        signal: record.signal,
+        terminationReason: record.terminationReason
+      }
+    })
   }
 
   private readonly chunkSequences = new Map<string, number>()

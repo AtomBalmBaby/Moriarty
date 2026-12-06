@@ -25,6 +25,7 @@ import {
 import { ExtensionBridge } from "../messaging/bridge"
 import { describeProviderError, describeProviderErrorPlain, isAbortError } from "../providers/errors"
 import { redactEvidence } from "../todos/evidence"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 import {
   CooperativeReasoningInterrupt,
@@ -213,6 +214,16 @@ export class ChatGeneration {
       if (signature === lastProgressSignature) return
       lastProgressSignature = signature
       extras.onProgress?.(snapshot)
+      uiFrameworkPipeline.publish({
+        source: "live",
+        category: "inference.progress",
+        role: "fragment",
+        lifecycle: "updated",
+        operationId: trace.operationId,
+        requestId: trace.requestId,
+        title: "Inference progress",
+        payload: snapshot
+      })
     }
     progressTracker.setPhase("connecting")
     emitProgress()
@@ -223,6 +234,23 @@ export class ChatGeneration {
       endpoint,
       model: provider.modelName,
       kind: "chat"
+    })
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "inference.request",
+      role: "lifecycle",
+      lifecycle: "created",
+      operationId: trace.operationId,
+      requestId: trace.requestId,
+      title: "Inference request",
+      description: `${provider.provider}/${provider.modelName}`,
+      payload: {
+        provider: provider.provider,
+        model: provider.modelName,
+        endpoint,
+        messageCount: request.messages.length,
+        toolCount: request.tools?.length ?? 0
+      }
     })
     diagnosticEvent("agent", "agent.provider.request.started", {
       operationId: trace.operationId,
@@ -271,6 +299,17 @@ export class ChatGeneration {
         text: reasoningPending,
         operationId: trace.operationId
       })
+      uiFrameworkPipeline.publish({
+        source: "live",
+        category: "inference.reasoning",
+        role: "fragment",
+        lifecycle: "updated",
+        operationId: trace.operationId,
+        requestId: trace.requestId,
+        title: "Reasoning",
+        description: reasoningPendingRound || `${reasoningRun}:0`,
+        payload: { round: reasoningPendingRound || `${reasoningRun}:0`, text: reasoningPending }
+      })
       reasoningPending = ""
     }
     const emitCompletion = (force = false) => {
@@ -282,6 +321,16 @@ export class ChatGeneration {
         content: text || " ",
         role: ASSISTANT,
         operationId: trace.operationId
+      })
+      uiFrameworkPipeline.publish({
+        source: "live",
+        category: "inference.response",
+        role: "fragment",
+        lifecycle: "updated",
+        operationId: trace.operationId,
+        requestId: trace.requestId,
+        title: "Response",
+        payload: { content: text || " ", role: ASSISTANT }
       })
     }
 
@@ -451,6 +500,30 @@ export class ChatGeneration {
       return partial
     } finally {
       run.finish()
+      uiFrameworkPipeline.publish({
+        source: "live",
+        category: "inference.request",
+        role: "lifecycle",
+        lifecycle: run.signal.aborted
+          ? "cancelled"
+          : operationState === "failed"
+            ? "failed"
+            : "completed",
+        operationId: trace.operationId,
+        requestId: trace.requestId,
+        title: "Inference request",
+        description: run.signal.aborted
+          ? "Inference cancelled"
+          : operationState === "failed"
+            ? "Inference failed"
+            : "Inference completed",
+        payload: {
+          finishReason,
+          durationMs: Date.now() - started,
+          visibleTextLength: text.length,
+          reasoningChars
+        }
+      })
       diagnosticEvent("agent", "agent.execution.terminal", {
         operationId: trace.operationId,
         requestId: trace.requestId,

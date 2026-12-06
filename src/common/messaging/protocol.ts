@@ -43,6 +43,13 @@ import type {
   ToolStepView,
   TwinnyProvider
 } from "../types"
+import type {
+  UiFrameworkEnvelope,
+  UiFrameworkPipelineMetrics,
+  UiFrameworkRequestInput,
+  UiFrameworkResponseInput,
+  UiFrameworkSource
+} from "../ui-framework/pipeline"
 
 export interface ToolInventoryItem {
   name: string
@@ -641,6 +648,9 @@ export interface ContextUsageStatus {
 }
 
 export interface ClientEvents {
+  [EVENT_NAME.twinnyUiFrameworkGetSnapshot]: Channel<{ source?: UiFrameworkSource }, UiFrameworkEnvelope[]>
+  [EVENT_NAME.twinnyUiFrameworkGetMetrics]: Channel<void, UiFrameworkPipelineMetrics>
+  [EVENT_NAME.twinnyUiFrameworkRequest]: Channel<UiFrameworkRequestInput, UiFrameworkResponseInput | { error: string }>
   [EVENT_NAME.twinnyUiLabReady]: Channel<void, UiLabObservationEntry[]>
   [EVENT_NAME.twinnyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>
   [EVENT_NAME.twinnyUiLabGetHistoryConversation]: Channel<string, import("../types").Conversation | undefined>
@@ -833,6 +843,7 @@ export interface ClientEvents {
 /* -------------------------------------------------------------------------- */
 
 export interface ServerEvents {
+  [EVENT_NAME.twinnyUiFrameworkEvent]: UiFrameworkEnvelope
   [TODO_EVENT_NAME.changed]: TodoListSnapshot
   [EVENT_NAME.twinnyAddMessage]: ChatCompletionMessage | undefined
   [EVENT_NAME.twinnyAgentRegistry]: AgentProfileSummary[]

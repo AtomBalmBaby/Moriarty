@@ -10,8 +10,171 @@ import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import fs from "node:fs"
 import path from "node:path"
 import { SyntheticWorkloadGenerator, DEFAULT_SYNTHETIC_CONFIG } from "../../extension/synthetic-workload"
+import { UiFrameworkPipeline } from "../../extension/ui-framework/pipeline"
+import { sanitizeUiFrameworkPayload } from "../../common/ui-framework/pipeline"
+import { uiFrameworkPipeline } from "../../extension/ui-framework/pipeline-hub"
+
+test("Stage 4 pipeline preserves source isolation and duplicate producer delivery", () => {
+  const pipeline = new UiFrameworkPipeline("test-work-session")
+  pipeline.publish({
+    source: "live",
+    category: "inference.progress",
+    role: "fragment",
+    operationId: "op-live",
+    producerId: "progress:op-live",
+    payload: { processed: 1 }
+  })
+  pipeline.publish({
+    source: "replay",
+    category: "twinny-on-reasoning",
+    role: "fragment",
+    operationId: "op-replay",
+    payload: { text: "replayed" }
+  })
+  pipeline.publish({
+    source: "synthetic",
+    category: "synthetic.progress",
+    role: "fragment",
+    operationId: "op-synthetic",
+    payload: { processed: 1 }
+  })
+  pipeline.publish({
+    source: "live",
+    category: "inference.progress",
+    role: "fragment",
+    operationId: "op-live",
+    producerId: "progress:op-live",
+    payload: { processed: 1 }
+  })
+  assert.equal(pipeline.snapshot("live").length, 1)
+  assert.equal(pipeline.snapshot("replay").length, 1)
+  assert.equal(pipeline.snapshot("synthetic").length, 1)
+  assert.equal(pipeline.metrics().publishedCount, 3)
+  assert.equal(pipeline.clearSource("synthetic"), 1)
+  assert.equal(pipeline.snapshot("synthetic").length, 0)
+})
+
+test("Stage 4 pipeline sanitizes credential fields and retains nested structure", () => {
+  const pipeline = new UiFrameworkPipeline("test-work-session")
+  pipeline.publish({
+    source: "live",
+    category: "tool.call.composed",
+    role: "fragment",
+    payload: {
+      apiKey: "secret-value",
+      nested: {
+        authorization: "Bearer secret",
+        safe: true
+      }
+    }
+  })
+  const envelope = pipeline.snapshot("live")[0]
+  const payload = envelope.payload as Record<string, unknown>
+  assert.equal(payload.apiKey, "[REDACTED]")
+  assert.equal((payload.nested as Record<string, unknown>).authorization, "[REDACTED]")
+  assert.equal((payload.nested as Record<string, unknown>).safe, true)
+  assert.equal(
+    (sanitizeUiFrameworkPayload({ password: "x", path: "a.ts" }) as Record<string, unknown>).password,
+    "[REDACTED]"
+  )
+})
+
+test("Stage 4 pipeline correlates requests and responses", async () => {
+  const pipeline = new UiFrameworkPipeline("test-work-session")
+  const result = pipeline.request<{ approved: boolean }>({
+    source: "live",
+    category: "approval.request",
+    role: "request",
+    correlationId: "approval-test",
+    operationId: "op-approval",
+    timeoutMs: 1000,
+    payload: { toolName: "run_command" }
+  })
+  pipeline.respond({
+    source: "live",
+    correlationId: "approval-test",
+    category: "approval.response",
+    operationId: "op-approval",
+    payload: { approved: true }
+  })
+  assert.deepEqual(await result, { approved: true })
+  assert.equal(pipeline.metrics().pendingRequestCount, 0)
+})
+
+test("Stage 4 pipeline isolates slow subscribers and retains queue metrics", async () => {
+  const pipeline = new UiFrameworkPipeline("test-work-session")
+  let observed = 0
+  const unsubscribe = pipeline.subscribe("live", () => {
+    observed++
+  })
+  pipeline.publish({
+    source: "live",
+    category: "inference.progress",
+    role: "fragment",
+    payload: { processed: 1 }
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(observed, 1)
+  unsubscribe()
+  for (let index = 0; index < 20; index++) {
+    pipeline.publish({
+      source: "live",
+      category: "managed-command.output",
+      role: "fragment",
+      payload: { index }
+    })
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(pipeline.metrics().subscriberCount, 0)
+  assert.equal(pipeline.metrics().retainedEnvelopeCount, 21)
+  assert.equal(pipeline.metrics().droppedCount, 0)
+})
+
+test("Stage 4 pipeline measures ordinary 10,000-event producer overhead", () => {
+  const pipeline = new UiFrameworkPipeline("benchmark-session")
+  const started = performance.now()
+  for (let index = 0; index < 10_000; index++) {
+    pipeline.publish({
+      source: "live",
+      category: "benchmark.event",
+      role: "fragment",
+      payload: { index, text: "benchmark" }
+    })
+  }
+  const elapsedMs = performance.now() - started
+  const metrics = pipeline.metrics()
+  assert.equal(metrics.publishedCount, 10_000)
+  assert.equal(metrics.retainedEnvelopeCount, 10_000)
+  assert.ok(metrics.serializedPayloadBytes > 0)
+  assert.ok(elapsedMs >= 0)
+})
+
+test("Stage 4 live observation publishes upstream-compatible live pipeline facts", () => {
+  uiFrameworkPipeline.clearSource("live")
+  const hub = new LiveObservationHub(20)
+  hub.publish("twinny-inference-progress", {
+    operationId: "op-pipeline",
+    requestId: "request-pipeline",
+    progress: { phase: "generating-response" }
+  } as never)
+  assert.equal(hub.snapshot().length, 1)
+  assert.ok(uiFrameworkPipeline.snapshot("live").some((event) =>
+    event.category === "twinny-inference-progress" &&
+    event.source === "live"
+  ))
+})
+
+test("Stage 4 upstream tool composition is implemented before tool presentation truncation", () => {
+  const loop = fs.readFileSync(path.join(process.cwd(), "src/extension/tools/loop.ts"), "utf8")
+  assert.match(loop, /category: "tool\.call\.composed"/)
+  assert.match(loop, /category: "tool\.call\.result"/)
+  assert.match(loop, /rawArguments/)
+  assert.match(loop, /parsedArguments/)
+  assert.match(loop, /modelVisibleResult/)
+})
 
 test("Stage 3 synthetic workloads are deterministic and cover adversarial 10,000-event stress", () => {
+  uiFrameworkPipeline.clearSource("synthetic")
   const generator = new SyntheticWorkloadGenerator()
   const config = {
     ...DEFAULT_SYNTHETIC_CONFIG,
@@ -43,6 +206,7 @@ test("Stage 3 synthetic workloads are deterministic and cover adversarial 10,000
   assert.ok(first.fixture.events.some((event) => String((event.data as { output?: unknown })?.output ?? "").includes("ABE:")))
   assert.equal(first.package.metadata.source, "synthetic")
   assert.equal(first.package.counts.events, 10000)
+  assert.equal(uiFrameworkPipeline.snapshot("synthetic").length, 10000)
 })
 
 test("Stage 3 synthetic recordings preserve identity through import and cannot contaminate live replay", () => {

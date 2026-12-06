@@ -166,6 +166,7 @@ import {
 } from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 /** Templates whose answer benefits from `@workspace`-style lookups. */
 const TEMPLATES_WITH_RAG = ["explain"]
@@ -588,10 +589,38 @@ export class Chat extends Base {
         if (step.status !== "waiting" || !step.approvalRequestId) continue
         const operationId = this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId
         if (operationId) notifyApprovalRequired(this._operationNotifier, operationId, step.approvalRequestId, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown")
+        uiFrameworkPipeline.publish({
+          source: "live",
+          category: "approval.request",
+          role: "request",
+          lifecycle: "created",
+          operationId,
+          invocationId: step.approvalRequestId,
+          title: "Approval request",
+          description: step.command ?? step.summary,
+          correlationId: step.approvalRequestId,
+          payload: {
+            approvalRequestId: step.approvalRequestId,
+            approval: step.approval,
+            command: step.command,
+            resource: step.resource,
+            operation: step.operation,
+            toolName: step.name
+          }
+        })
       }
       const last = steps[steps.length - 1]
       logger.debug(`[ToolSteps] emit count=${steps.length} last=${last ? `${last.id}:${last.status}` : "none"} at=${Date.now()}`)
       bridge.emit(EVENT_NAME.twinnyToolSteps, steps)
+      uiFrameworkPipeline.publish({
+        source: "live",
+        category: "presentation.tool-steps",
+        role: "fragment",
+        lifecycle: "updated",
+        operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+        title: "Tool timeline",
+        payload: steps
+      })
     })
     this._promptCompiler = new PromptCompiler({
       enabled: () => isPromptCompilerEnabled(workspace.getConfiguration("twinny")),
@@ -601,7 +630,18 @@ export class Chat extends Base {
       enabled: () => isFeedbackEnabled(workspace.getConfiguration("twinny")),
       resolve: () => this.roleResolution("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny"))),
       repository: () => this._todoRepository,
-      onSnapshot: (snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot),
+      onSnapshot: (snapshot) => {
+        this._bridge.emit(TODO_EVENT_NAME.changed, snapshot)
+        uiFrameworkPipeline.publish({
+          source: "live",
+          category: "todo.snapshot",
+          role: "notification",
+          lifecycle: "updated",
+          operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+          title: "TODO snapshot",
+          payload: snapshot
+        })
+      },
       onFailure: (message) => this._bridge.emit(EVENT_NAME.twinnyNotification, message)
     })
     this._childReviewer = new ChildTodoReviewer({
@@ -620,6 +660,15 @@ export class Chat extends Base {
       () => {
         this._lastInferenceProgressSignature = undefined
         this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
+        uiFrameworkPipeline.publish({
+          source: "live",
+          category: "operation.lifecycle",
+          role: "lifecycle",
+          lifecycle: "created",
+          operationId: this._lifecycle.operationId,
+          title: "Agent operation",
+          payload: { phase: "loading", continuation: 0 }
+        })
       },
       (operationId, outcome) => {
         const paused = this._interrupted === operationId
@@ -628,6 +677,25 @@ export class Chat extends Base {
           cancelled: outcome === "cancelled" || this._generation.cancelled,
           ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
           ...(paused ? { paused: true } : {})
+        })
+        uiFrameworkPipeline.publish({
+          source: "live",
+          category: "operation.lifecycle",
+          role: "lifecycle",
+          lifecycle: paused
+            ? "updated"
+            : outcome === "cancelled"
+              ? "cancelled"
+              : outcome === "failed"
+                ? "failed"
+                : "completed",
+          operationId,
+          title: "Agent operation",
+          payload: {
+            outcome,
+            paused,
+            cancellationReason: this._generation.cancellationReason
+          }
         })
         const stepLimit = this._stepLimitOperations.has(operationId)
         notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit })
@@ -807,6 +875,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       const entry = step.mcpTool ?? normalCommand(step.command)
       if (!kept.includes(entry)) void this.context?.globalState.update(key, [...kept, entry])
     }
+    uiFrameworkPipeline.respond({
+      source: "live",
+      correlationId: id,
+      category: "approval.request",
+      operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+      payload: {
+        approved: run,
+        always,
+        project
+      }
+    })
     this._steps.answer(id, run)
   }
 
@@ -1927,11 +2006,29 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics) {
     this.logContext(provider, entry)
     this._contextUsage.record(conversationId, { tokens: entry.estimatedPromptTokens, counted: false })
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "context.diagnostics",
+      role: "fragment",
+      lifecycle: "updated",
+      operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+      title: "Context utilization",
+      payload: entry
+    })
   }
 
   private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) {
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
     this._contextUsage.record(conversationId, { tokens: promptTokens, counted: true })
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "context.counted",
+      role: "fragment",
+      lifecycle: "updated",
+      operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+      title: "Context usage counted",
+      payload: { conversationId, step, promptTokens, breakdown }
+    })
   }
 
   /** The full request for the trace log, only when `twinny.toolTrace.fullRequests` is on. */
@@ -3036,6 +3133,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._bridge.emit(EVENT_NAME.twinnyOnLoading, {
       continuation: execution.continuations,
       operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+    })
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "operation.lifecycle",
+      role: "lifecycle",
+      lifecycle: "updated",
+      operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId,
+      title: "Agent operation",
+      payload: { phase: "turn-loading", continuation: execution.continuations }
     })
     const hooks = {
       onNotes: (notes: string | undefined) => (toolNotes = notes),

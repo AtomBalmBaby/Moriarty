@@ -1907,7 +1907,7 @@ Never retire host services merely because an interface no longer calls them dire
 | 1 — UI Lab shell/live observation | complete, pending review | `4a936cde4b6` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Targeted standalone 2/2; targeted VS Code 1/1; full standalone 1361/1361 | Started 2026-12-04 in `/home/stark/source/moriarty-three`; worktree was clean before implementation; full VS Code suite run was interrupted and recorded below; no commit, push or merge |
 | 2 — Lab history/replay | complete | `23497a63` / `interface-overhaul` | 4/4 acceptance gates | Lab/recording standalone 10/10; evidence 21/21; targeted VS Code 1/1; maintainer import/playback confirmed | Agent Bench export/import, clipboard export, native import and isolated replay verified; no Stage 3 implementation started |
 | 3 — Lab synthetic isolation | complete, maintainer accepted | `a6493655` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage3_Closeout.md`; deterministic standalone 30/30; targeted UI Lab integration 3/3; build passed; 10-minute manual playback accepted | Seeded synthetic catalog, isolated recording identity, green Matrix border, alternate panel/editor placement and 10,000-event stress evidence |
-| 4 — Bidirectional pipeline foundation | planned | — | 0/7 acceptance gates | — | Additive migration; no production source changes started |
+| 4 — Bidirectional pipeline foundation | complete, pending maintainer review | implementation work uncommitted on `interface-overhaul` | 7/7 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage4_Closeout.md`; standalone pipeline/UI Lab/managed/tool suites; build/lint; full standalone harness | Independent bounded pipeline, source isolation, upstream adapters and legacy compatibility |
 | 5 — Session SQLite journal and Widget Zero | planned | — | 0/7 acceptance gates | — | Journal independent of permanent project database |
 | 6 — Reactive SQL subscriptions | planned | — | 0/6 acceptance gates | — | Read-only subscriptions; no widget implementation yet |
 | 7 — Widget runtime, Widget One, Inspector and Flex | planned | — | 0/7 acceptance gates | — | Generic widget foundations; no exhaustive capability freeze |
@@ -1921,8 +1921,8 @@ Never retire host services merely because an interface no longer calls them dire
 | 15 — Retirement decision boundary | planned | — | 0/4 acceptance gates | — | No implementation/removal |
 
 **Planning status:** revised against the authoritative UI framework specification.
-Stages 0-3 remain complete and preserved. Stage 4 is the next implementation
-stage when separately authorized; no Stage 4 implementation is started.
+Stages 0-3 remain complete and preserved. Stage 4 implementation is complete,
+pending maintainer review. Stage 5 has not started.
 
 **Stage 0 completion report**
 
@@ -2107,6 +2107,46 @@ Deferred issues:
 - No Stage 3 synthetic implementation is started.
 Next stage:
 - Stage 3 - Lab synthetic scenarios and adversarial isolation, only after review authorization.
+```
+
+**Stage 4 completion report**
+
+```text
+Stage: 4 - Bidirectional pipeline foundation
+Status: complete, pending maintainer review
+Files changed:
+- src/common/ui-framework/pipeline.ts
+- src/extension/ui-framework/pipeline.ts
+- src/extension/ui-framework/pipeline-hub.ts
+- pipeline protocol and producer adapters
+- pipeline, Agent Bench and managed-command standalone tests
+Architecture decisions:
+- The pipeline is independent of SQLite, Widget Zero and widgets.
+- Existing presentation and bridge channels remain compatibility paths.
+- Live, history, replay and synthetic source identities are separate.
+- Producer callbacks publish upstream facts where available; legacy messages remain projections.
+- Subscriber delivery is asynchronous and bounded; slow subscribers do not mutate execution.
+Acceptance results:
+- 7/7 Stage 4 acceptance gates implemented and under closeout review.
+- No SQL, blob, subscription or widget framework implementation was introduced.
+Test evidence:
+- TypeScript test compilation passed.
+- Production build passed.
+- Lint passed with no errors.
+- UI Lab/pipeline standalone: 37 passing.
+- Managed-command engine standalone: 37 passing.
+- Tool-loop standalone: 94 passing.
+- Full standalone suite: 1380 passing.
+- Targeted UI Lab VS Code integration: 3 passing.
+Measured limits or unresolved measurements:
+- In-memory retained envelope and queue limits are implementation constants, not journal budgets.
+- Browser and real 10-minute workload measurements remain deferred to Stage 10.
+- Request dispatch handlers for specialized widgets remain deferred to later stage contracts.
+Deferred issues:
+- SQLite, Widget Zero, reactive SQL subscriptions and widgets belong to Stages 5-7.
+- Rendering and virtualization remain deferred to Stage 10.
+Next stage:
+- Stage 5 - Recoverable SQLite session journal and Widget Zero, only after separate maintainer review/authorization.
 ```
 
 ---

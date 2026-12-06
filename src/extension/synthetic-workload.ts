@@ -8,6 +8,7 @@ import type {
   UiLabSyntheticResult
 } from "../common/messaging/protocol"
 import { UI_LAB_RECORDING_FORMAT, UI_LAB_RECORDING_FORMAT_VERSION } from "./live-observation"
+import { uiFrameworkPipeline } from "./ui-framework/pipeline-hub"
 
 const clamp = (value: number, minimum: number, maximum: number, fallback: number): number =>
   Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, Math.floor(value))) : fallback
@@ -298,6 +299,35 @@ export class SyntheticWorkloadGenerator {
         byType
       },
       events
+    }
+    for (const event of events) {
+      uiFrameworkPipeline.publish({
+        source: "synthetic",
+        workSessionId: id,
+        sourceSessionId: `synthetic-session-${normalized.seed}-${normalized.profile}`,
+        producerId: event.id,
+        category: event.type,
+        role: event.lifecycle === "start" || event.lifecycle === "end"
+          ? "lifecycle"
+          : "fragment",
+        lifecycle: event.lifecycle === "start"
+          ? "created"
+          : event.lifecycle === "update"
+            ? "updated"
+            : event.lifecycle === "end"
+              ? "completed"
+              : "boundary",
+        operationId: typeof event.data === "object" && event.data
+          ? (() => {
+              const value = event.data as Record<string, unknown>
+              return typeof value.operationId === "string" ? value.operationId : undefined
+            })()
+          : undefined,
+        requestId: event.streamId,
+        timestamp: event.recordedAt,
+        title: `Synthetic ${event.type}`,
+        payload: event.data
+      })
     }
     this.fixtures.set(id, fixture)
     this.packages.set(id, recording)

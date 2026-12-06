@@ -14,6 +14,7 @@ import { authorizedRootOf, normalizeAuthorizedRoots } from "../tools/authorized-
 import { contentHash, ContentSource, EditReconciliation, LineEditFailure, lineEditFailure, LineEditRequest, MutationVerification, RefreshedRange, RequestedEditVerification } from "../tools/line-edit"
 import { claimWrites, WriteOperation } from "../tools/operation-authorization"
 import { linesOf } from "../tools/view"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 import { DiffLayout, layoutDiff, locateSnippet } from "./diff"
 import { applyDocumentLineEdits, EditorVisibility, nativeEditDebugSnapshot, revealEditor } from "./line-edit"
@@ -911,6 +912,20 @@ export class InlineEditService extends Base {
       `Twinny: ${what} ${verdict === "accept" ? "accepted" : "rejected"}`,
       3000
     )
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "edit.verdict",
+      role: "lifecycle",
+      lifecycle: verdict === "accept" ? "completed" : "cancelled",
+      title: "Inline edit",
+      description: `${what} ${verdict}`,
+      payload: {
+        file: pending.document.uri.fsPath,
+        hunk,
+        verdict,
+        what
+      }
+    })
   }
 
   private async requireProvider(): Promise<TwinnyProvider | undefined> {

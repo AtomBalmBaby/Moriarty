@@ -12,6 +12,7 @@ import { logger } from "../../common/logger"
 import { ExtensionBridge } from "../messaging/bridge"
 import { getNonce } from "../utils"
 import { syntheticWorkloadGenerator } from "../synthetic-workload"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 export const MORIARTY_PLAYGROUND_AUTOLOAD_SETTING = "moriarty.playground.autoload"
 export const MORIARTY_PLAYGROUND_IMPORT_DEBUG_SETTING = "moriarty.debug.playground.import"
@@ -24,6 +25,7 @@ export class UiLabProvider {
   private _view?: vscode.WebviewView
   private _bridge?: ExtensionBridge
   private _unsubscribe?: () => void
+  private _unsubscribePipeline?: () => void
   private _position: "panel" | "editor"
   private _presentationState: UiLabPresentationState = {}
 
@@ -46,6 +48,31 @@ export class UiLabProvider {
   private attachBridge(webview: vscode.Webview): void {
     this.disposeActiveBridge()
     this._bridge = new ExtensionBridge(webview)
+    this._bridge.handle(EVENT_NAME.twinnyUiFrameworkGetSnapshot, (payload) =>
+      uiFrameworkPipeline.snapshot(payload.source)
+    )
+    this._bridge.handle(EVENT_NAME.twinnyUiFrameworkGetMetrics, () =>
+      uiFrameworkPipeline.metrics()
+    )
+    this._bridge.handle(EVENT_NAME.twinnyUiFrameworkRequest, async (request) => {
+      try {
+        return {
+          source: request.source,
+          workSessionId: request.workSessionId,
+          sourceSessionId: request.sourceSessionId,
+          correlationId: request.correlationId ?? `ui-request-${Date.now().toString(36)}`,
+          category: request.category,
+          payload: await uiFrameworkPipeline.request(request)
+        }
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : "Pipeline request failed."
+        }
+      }
+    })
+    this._unsubscribePipeline = uiFrameworkPipeline.subscribe("any", (envelope) =>
+      this._bridge?.emit(EVENT_NAME.twinnyUiFrameworkEvent, envelope)
+    )
     this._bridge.handle(EVENT_NAME.twinnyUiLabReady, () => liveObservationHub.snapshot())
     this._bridge.handle(EVENT_NAME.twinnyUiLabGetUnfiltered, () => liveObservationHub.unfilteredSnapshot())
     this._bridge.handle(EVENT_NAME.twinnyUiLabSetObservationFilter, (config) => liveObservationHub.setFilterConfig(config))
@@ -64,7 +91,10 @@ export class UiLabProvider {
       syntheticWorkloadGenerator.fixtureById(id) ?? liveObservationHub.replayFixtureById(id)
     )
     this._bridge.handle(EVENT_NAME.twinnyUiLabClearSynthetic, () => ({
-      cleared: syntheticWorkloadGenerator.clear() + liveObservationHub.removeSyntheticImportedFixtures()
+      cleared:
+        syntheticWorkloadGenerator.clear() +
+        liveObservationHub.removeSyntheticImportedFixtures() +
+        uiFrameworkPipeline.clearSource("synthetic")
     }))
     this._bridge.handle(EVENT_NAME.twinnyUiLabGetPosition, () => this._position)
     this._bridge.handle(EVENT_NAME.twinnyUiLabSetPosition, async (position) => {
@@ -157,6 +187,8 @@ export class UiLabProvider {
   private disposeActiveBridge(): void {
     this._unsubscribe?.()
     this._unsubscribe = undefined
+    this._unsubscribePipeline?.()
+    this._unsubscribePipeline = undefined
     this._bridge?.dispose()
     this._bridge = undefined
   }
@@ -273,6 +305,8 @@ export class UiLabProvider {
       () => {
         this._unsubscribe?.()
         this._unsubscribe = undefined
+        this._unsubscribePipeline?.()
+        this._unsubscribePipeline = undefined
         this._bridge?.dispose()
         this._bridge = undefined
         this._panel = undefined
@@ -312,7 +346,19 @@ export class UiLabProvider {
   private getHistoryConversation(id: string): Conversation | undefined {
     const conversation = this.getConversations()[id]
     if (!conversation) return undefined
-    return redactLiveObservationPayload(conversation) as Conversation
+    const redacted = redactLiveObservationPayload(conversation) as Conversation
+    uiFrameworkPipeline.publish({
+      source: "history",
+      workSessionId: id,
+      sourceSessionId: `history-${id}`,
+      producerId: `history:${id}`,
+      category: "conversation.history",
+      role: "notification",
+      lifecycle: "updated",
+      title: redacted.title?.trim() || "Historical conversation",
+      payload: redacted
+    })
+    return redacted
   }
 
   private getHtml(webview: vscode.Webview): string {

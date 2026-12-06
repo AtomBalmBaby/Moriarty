@@ -15,6 +15,7 @@ import { type ChildProcessTransport,LinuxPersistentShellTransport } from "../../
 import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension/command/managed-execution"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
+import { uiFrameworkPipeline } from "../../extension/ui-framework/pipeline-hub"
 
 const config: ManagedCommandConfig = {
   defaultSessionMode: "single",
@@ -710,6 +711,31 @@ test("terminal lifecycle events are emitted once despite completion and cancel r
     const terminal = events.filter(event =>
       ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type))
     assert.equal(terminal.length <= 1, true)
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("Stage 4 managed command adapter publishes lifecycle facts upstream", async () => {
+  uiFrameworkPipeline.clearSource("live")
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-pipeline-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try {
+    await engine.start({
+      invocationId: "inv-pipeline-adapter" as ExecutionRequest["invocationId"],
+      scope,
+      command: "printf pipeline-output",
+      mode: "foreground",
+      toolCallWaitMs: 150,
+      executionTimeoutMs: 3000,
+      authorization
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const events = uiFrameworkPipeline.snapshot("live")
+    assert.ok(events.some(event => event.category === "managed-command.lifecycle"))
   } finally {
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
