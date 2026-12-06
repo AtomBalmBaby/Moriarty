@@ -47,8 +47,8 @@ import type { GitHostCallDecision, OperationAuthorization, WriteOperation } from
 import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
-import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
+import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 
 export interface ToolResult {
   /** What the model is sent. */
@@ -457,7 +457,9 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
     name: "read_file",
     readOnly: true,
     hashAddressable: true,
-    description: `A file's lines, numbered. Pass only path, or full_file set to true, to read the whole file; a whole file longer than ${limit} lines is refused with suggested ranges, unless the user has allowed longer full-file reads. Read a range with start_line and end_line (start_line alone reads to the end of the file); a single line is start_line and end_line set to the same number. A range longer than ${limit} lines is refused, not cut short. Source lines are complete. Includes the content fingerprint of the entire authoritative editor document (including unsaved changes), for edit_lines. With no path, expected_hash resolves the file when it names exactly one current file the caller may use.`,
+//  description: `A file's lines, numbered. Pass only path, or full_file set to true, to read the whole file; a whole file longer than ${limit} lines is refused with suggested ranges, unless the user has allowed longer full-file reads. Read a range with start_line and end_line (start_line alone reads to the end of the file); a single line is start_line and end_line set to the same number. A range longer than ${limit} lines is refused, not cut short. Source lines are complete. Includes the content fingerprint of the entire authoritative editor document (including unsaved changes), for edit_lines. With no path, expected_hash resolves the file when it names exactly one current file the caller may use.`,
+//  description: `Read numbered source lines and the current whole-file content fingerprint, including unsaved editor changes. Prefer whole-file reads when investigating an entire file: supply only path or full_file=true. Maximum ${limit} lines per call, unless whole-file override is enabled. When splitting a large file, use non-overlapping ranges. start_line and end_line are inclusive; omit end_line to read to EOF. Oversized requests are refused with suggested ranges, not truncated. Path may be omitted when expected_hash uniquely identifies a current authorized file.`,
+    description: "Read a file or a specified range of lines. Returns numbered source lines and the current whole-file fingerprint, including unsaved editor changes. Prefer whole-file reads when investigating a file. A unique current fingerprint may be supplied instead of a path.",
     // full_line is still accepted for earlier calls but is not advertised: start_line and end_line set to the same number already read one line.
     parameters: [
       { name: "path", description: "The file; optional when expected_hash names exactly one current file the caller may use.", optional: true, type: "string" },
@@ -2079,7 +2081,7 @@ export const workspaceTools = (
           result = {
             ...result,
             severity: "warning",
-            summary: `edit_lines warning · save completed; requested edits are not fully verified`
+            summary: "edit_lines warning · save completed; requested edits are not fully verified"
           }
         }
       }
