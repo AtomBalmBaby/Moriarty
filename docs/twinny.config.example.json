@@ -24,7 +24,9 @@
     },
     "identity": {
       "tagging": true,
-      "email": "moriarty@vandebelt.org",
+      "email": {
+        "env": "MORIARTY_GIT_EMAIL"
+      },
       "human": {
         "name": "Ada Human",
         "email": "ada@example.com"

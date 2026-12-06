@@ -264,6 +264,10 @@ test("git identity uses the documented Moriarty default when no email is configu
   if (answer.state !== "resolved") return
   assert.deepEqual(answer.resolution.moriarty, { name: "Moriarty", email: "moriarty@vandebelt.org" })
   assert.ok(describeGitIdentity(answer).includes("Moriarty"), describeGitIdentity(answer))
+  const fromEnvironment = resolveGitIdentity({ config: DEFAULT_GIT_PROJECT_CONFIG, environment: { MORIARTY_GIT_EMAIL: "configured@example.org" } })
+  assert.equal(fromEnvironment.state, "resolved")
+  if (fromEnvironment.state !== "resolved") return
+  assert.deepEqual(fromEnvironment.resolution.moriarty, { name: "Moriarty", email: "configured@example.org" })
   const off = resolveGitIdentity({ config: { ...DEFAULT_GIT_PROJECT_CONFIG, identity: { tagging: false, email: undefined, human: undefined } }, environment: {} })
   assert.equal(off.state, "resolved")
   if (off.state !== "resolved") return
