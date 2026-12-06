@@ -213,7 +213,7 @@ test("an approval does not make anyone an author of the work it permitted", asyn
     identity: { tagging: true, email: { value: MORIARTY.email }, human: { name: HUMAN.name, email: { value: HUMAN.email } } }
   }
   // A file the agent created and the user only approved: the host proved this session made the change.
-  const answer = resolveCommitAttribution({ config, environment: {}, agentWork: true, scope: [{ path: "test/regression.standalone.ts", ownership: "agent", confidence: "verified" }] })
+  const answer = resolveCommitAttribution({ config, environment: {}, gitConfig: { "user.name": "T", "user.email": "t@example.com" }, agentWork: true, scope: [{ path: "test/regression.standalone.ts", ownership: "agent", confidence: "verified" }] })
   assert.equal(answer.state, "resolved", JSON.stringify(answer))
   if (answer.state === "refused") return
   assert.deepEqual(answer.attribution.author, MORIARTY)
