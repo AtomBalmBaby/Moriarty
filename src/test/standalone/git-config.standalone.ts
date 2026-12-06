@@ -258,15 +258,12 @@ test("git config never exposes credential value", async () => {
   })
 })
 
-test("git identity refuses a commit when the Moriarty email is missing", async () => {
+test("git identity uses the documented Moriarty default when no email is configured", async () => {
   const answer = resolveGitIdentity({ config: DEFAULT_GIT_PROJECT_CONFIG, environment: {} })
-  assert.equal(answer.state, "refused")
-  if (answer.state !== "refused") return
-  assert.equal(answer.refusal.code, "git_identity_missing_email")
-  assert.equal(answer.refusal.executed, false, "nothing ran because the identity was missing")
-  assert.equal(answer.refusal.summary, "Commit refused: Moriarty Git email is missing")
-  assert.ok(answer.refusal.output.includes("MORIARTY_GIT_EMAIL"), answer.refusal.output)
-  assert.ok(describeGitIdentity(answer).includes("Commit refused"), describeGitIdentity(answer))
+  assert.equal(answer.state, "resolved")
+  if (answer.state !== "resolved") return
+  assert.deepEqual(answer.resolution.moriarty, { name: "Moriarty", email: "moriarty@vandebelt.org" })
+  assert.ok(describeGitIdentity(answer).includes("Moriarty"), describeGitIdentity(answer))
   const off = resolveGitIdentity({ config: { ...DEFAULT_GIT_PROJECT_CONFIG, identity: { tagging: false, email: undefined, human: undefined } }, environment: {} })
   assert.equal(off.state, "resolved")
   if (off.state !== "resolved") return

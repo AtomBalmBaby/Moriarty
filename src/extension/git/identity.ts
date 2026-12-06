@@ -29,6 +29,9 @@ export const MORIARTY_IDENTITY_NAME = "Moriarty"
 /** The variable a normal VS Code environment can hold when the project names no reference of its own. */
 export const MORIARTY_EMAIL_ENVIRONMENT_VARIABLE = "MORIARTY_GIT_EMAIL"
 
+/** A stable Moriarty identity for installations that have no Moriarty-specific email configured. */
+export const MORIARTY_DEFAULT_EMAIL = "moriarty@vandebelt.org"
+
 /** One person as Git would name them: a trimmed name and an address. */
 export interface GitIdentity { name: string; email: string }
 
@@ -37,7 +40,7 @@ export type IdentitySource = "project config" | "user preference" | "environment
 
 export interface GitIdentityResolution {
   tagging: boolean
-  /** Moriarty as author and committer only when tagging is on; nothing is claimed when it is off. */
+  /** Moriarty as author only when tagging is on; nothing is claimed when it is off. */
   moriarty: GitIdentity | undefined
   human: GitIdentity | undefined
   sources: { moriartyEmail: IdentitySource; human: IdentitySource }
@@ -105,6 +108,9 @@ export const resolveGitIdentity = (input: GitIdentityInput): GitIdentityAnswer =
     if (fromEnvironment !== undefined) {
       address = fromEnvironment
       emailSource = "environment variable"
+    } else {
+      address = MORIARTY_DEFAULT_EMAIL
+      emailSource = "none"
     }
   }
 
@@ -275,36 +281,51 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
   if (moriarty === undefined)
     return { state: "refused", refusal: { code: "git_identity_missing_email", executed: false, summary: "Commit refused: Moriarty Git email is missing", output: `Set git.identity.email in .twinny/config.json or configure ${MORIARTY_EMAIL_ENVIRONMENT_VARIABLE}.` } }
 
-  const mixed = input.scope.filter((entry) => entry.ownership === "mixed" || entry.confidence === "uncertain")
+  const verifiedAgent = input.scope.some((entry) =>
+    entry.ownership === "agent" && entry.confidence !== "uncertain"
+  )
+  const establishedAgent = input.agentWork || verifiedAgent
+  const entirelyAgent = input.scope.length > 0 &&
+    input.scope.every((entry) => entry.ownership === "agent" && entry.confidence !== "uncertain")
+  const mixedOwnership = establishedAgent && input.scope.some((entry) =>
+    entry.ownership !== "agent" ||
+    entry.confidence === "uncertain"
+  )
+  const unknownOnly = input.scope.length > 0 &&
+    input.scope.every((entry) => entry.ownership === "unknown" || entry.confidence === "uncertain") &&
+    !establishedAgent
   const explicit = input.explicitChoice === true || (input.hostInstruction !== undefined && resolution.human !== undefined)
-  if (mixed.length > 0 && !explicit)
-    return {
-      state: "refused",
-      refusal: {
-        code: "git_mixed_ownership",
-        executed: false,
-        summary: "Commit refused: ownership is mixed",
-        output: `${mixed.map((entry) => entry.path).join(", ")} holds more than one owner's work (${mixed.map((entry) => `${entry.ownership}/${entry.confidence}`).join(", ")}). Select hunks or state an explicit authorship; nothing here guesses one.`
-      }
-    }
 
-  // A split of verified agent hunks is still this session's own work, so Moriarty authors it.
-  if (input.agentWork) {
-    const human = resolution.human
+  if (entirelyAgent) {
     return {
       state: "resolved",
       attribution: {
         tagging: true,
         author: moriarty,
-        committer: moriarty,
-        coAuthors: human === undefined ? [] : [human],
-        basis: `tagging on, agent work the host proved (${input.scope.map((entry) => `${entry.path}=${entry.ownership}/${entry.confidence}`).join(", ") || "nothing named"}); author and committer Moriarty from ${resolution.sources.moriartyEmail}; co-author ${human === undefined ? "none" : `${human.name} from ${resolution.sources.human}`}`
+        committer: normal ?? null,
+        coAuthors: [],
+        basis: `tagging on, prepared scope entirely verified Moriarty work (${input.scope.map((entry) => `${entry.path}=${entry.ownership}/${entry.confidence}`).join(", ")}); author Moriarty from ${resolution.sources.moriartyEmail}; committer ${normal === undefined ? "the configured Git identity" : normal.name}; no co-author`
       }
     }
   }
 
-  // §9.3: committing work this session did not make preserves the person the host can name, and never labels
-  // Moriarty as author merely because it executed the commit.
+  if (mixedOwnership) {
+    const human = resolution.human ?? normal
+    if (human === undefined)
+      return { state: "refused", refusal: { code: "git_authorship_not_proven", executed: false, summary: "Commit refused: the configured user identity is missing", output: "Mixed or uncertain prepared scope needs the configured user as author. Configure git identity human/user.name and user.email; nothing here invents one." } }
+    return {
+      state: "resolved",
+      attribution: {
+        tagging: true,
+        author: human,
+        committer: normal ?? null,
+        coAuthors: [moriarty],
+        basis: `tagging on, prepared scope is mixed or uncertain with established Moriarty contributions (${input.scope.map((entry) => `${entry.path}=${entry.ownership}/${entry.confidence}`).join(", ")}); author ${human.name} from ${explicit ? "host instruction" : resolution.sources.human}; co-author Moriarty; committer ${normal === undefined ? "the configured Git identity" : normal.name}`
+      }
+    }
+  }
+
+  // User-owned, unknown, and uncertain scopes without established Moriarty work preserve the human author.
   const author = resolution.human ?? normal
   if (author === undefined)
     return {
@@ -321,10 +342,10 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
     attribution: {
       tagging: true,
       author,
-      committer: moriarty,
+      committer: normal ?? null,
       // No co-author is added just because Moriarty executed the commit.
       coAuthors: [],
-      basis: `tagging on, existing work not this session's: author ${author.name} from ${explicit ? "host instruction" : resolution.sources.human}, committer Moriarty from ${resolution.sources.moriartyEmail}`
+      basis: `tagging on, prepared scope has no established Moriarty work${unknownOnly ? " and is unknown" : ""}: author ${author.name} from ${explicit ? "host instruction" : resolution.sources.human}, committer ${normal === undefined ? "the configured Git identity" : normal.name}`
     }
   }
 }

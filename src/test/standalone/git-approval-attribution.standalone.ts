@@ -217,8 +217,8 @@ test("an approval does not make anyone an author of the work it permitted", asyn
   assert.equal(answer.state, "resolved", JSON.stringify(answer))
   if (answer.state === "refused") return
   assert.deepEqual(answer.attribution.author, MORIARTY)
-  assert.deepEqual(answer.attribution.committer, MORIARTY)
-  assert.deepEqual(answer.attribution.coAuthors, [HUMAN], "the co-author comes from the project's own human config, not from who pressed the button")
+  assert.deepEqual(answer.attribution.committer, null)
+  assert.deepEqual(answer.attribution.coAuthors, [], "configured human work is not inferred from approval alone")
 
   // With no human configured, an approval adds nobody.
   const alone = resolveCommitAttribution({ config: { ...config, identity: { tagging: true, email: { value: MORIARTY.email }, human: undefined } }, environment: {}, agentWork: true, scope: [{ path: "test/regression.standalone.ts", ownership: "agent", confidence: "verified" }] })

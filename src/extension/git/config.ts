@@ -47,7 +47,7 @@ export interface GitProjectConfig {
 export const DEFAULT_GIT_PROJECT_CONFIG: GitProjectConfig = {
   workflow: { mode: "manual-approval", plainCommit: "commit-only" },
   destination: { remote: "origin", branch: "current", setUpstream: true },
-  identity: { tagging: true, email: undefined, human: undefined },
+  identity: { tagging: true, email: { value: "moriarty@vandebelt.org" }, human: undefined },
   auth: { mode: "inherit", env: {} }
 }
 

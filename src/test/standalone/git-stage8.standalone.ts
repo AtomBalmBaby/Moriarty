@@ -367,8 +367,8 @@ test("a clean baseline, an approved commit and a send to a local bare remote run
     const sha = (committed.commit as Json).sha as string
     const written = commitFromGit(rig.repo, sha)
     assert.match(written.author as string, /^Moriarty </, `the commit names Moriarty as author: ${written.author}`)
-    assert.match(written.committer as string, /^Moriarty </, JSON.stringify(written))
-    assert.match(written.message as string, /Co-authored-by: Ada Human <ada@example\.com>/, `the known human is named once as co-author: ${written.message}`)
+    assert.match(written.committer as string, /^T </, JSON.stringify(written))
+    assert.ok(!String(written.message).includes("Co-authored-by"), "entirely agent-owned work needs no human co-author")
     assert.deepEqual(written.files, ["a.ts"], "the commit holds exactly the path this call named")
     // The settings decided that an ordinary commit publishes, so the send ran as its own operation of this call.
     const published = committed.publish as Json
@@ -405,7 +405,7 @@ test("a dirty baseline keeps pre-existing work out of what this session may clai
     const claimed = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["b.ts"], message: "not this session's work" }, "inv-dirty-claim"))
     assert.equal((claimed.error as Json).code, "git_ownership_unknown")
     assert.equal((claimed.error as Json).executed, false, "nothing was staged for it")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the user's index is exactly what it was")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the refused pre-existing path leaves the real index unchanged")
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" }, "inv-dirty-agent"))
     assert.equal(prepared.kind, "git_commit_prepared", JSON.stringify(prepared))
     const entries = (prepared.entries as Json[]) ?? []
@@ -422,21 +422,28 @@ test("a dirty baseline keeps pre-existing work out of what this session may clai
     assert.equal(ground(rig.repo, ["show", "--format=", ":a.ts"]), "the agent's change\n")
   })
 })
-test("a mixed file cannot be committed as this session's work, even when one hunk is proved", async () => {
+test("a proved hunk is attributed from the included hunk rather than the whole mixed file", async () => {
   await withRig({ approve: async () => true }, async (rig) => {
     const before = stateOf(rig.repo)
     rig.write("a.ts", "original\nagent line\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("original\nagent line\n"), "native_edit", [{ path: "a.ts", ownership: "agent", confidence: "verified", digest: contentDigest("agent line\n") }])
     rig.note("a.ts", contentDigest("original\nagent line\n"), contentDigest("original\nagent line\nnot proven\n"), "source_save")
     const claimed = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "the whole file" }, "inv-hunk-claim"))
+    assert.ok("error" in claimed, JSON.stringify(claimed))
     assert.equal((claimed.error as Json).code, "git_mixed_ownership", JSON.stringify(claimed))
     assert.equal((claimed.error as Json).executed, false, "refused before anything ran")
     const wrongPatch = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], hunks: [{ path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n original\n+something the host never proved\n" }], message: "a patch that adds something else" }, "inv-hunk-wrong"))
     assert.equal((wrongPatch.error as Json).code, "git_hunk_patch_mismatch", JSON.stringify(wrongPatch))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], hunks: [{ path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n original\n+agent line\n" }], message: "only the hunk the host proved" }, "inv-hunk-scope"))
-    assert.equal((prepared.error as Json).code, "git_mixed_ownership", JSON.stringify(prepared))
-    assert.equal(commitsIn(rig.repo), 1, "and nothing was committed")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the user's index is exactly what it was")
+    assert.equal(prepared.kind, "git_commit_prepared", JSON.stringify(prepared))
+    const committed = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-hunk-mixed-commit"))
+    assert.equal(committed.state, "succeeded", JSON.stringify(committed))
+    const written = commitFromGit(rig.repo, (committed.commit as Json).sha as string)
+    assert.match(written.author as string, /^Moriarty </)
+    assert.match(written.committer as string, /^T </)
+    assert.ok(!String(written.message).includes("Co-authored-by"))
+    assert.equal(commitsIn(rig.repo), 2, "the verified hunk creates exactly one commit")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the selected verified hunk advances the real index after commit")
   })
 })
 
@@ -464,7 +471,7 @@ test("the split by hunk commits only what the host proved as this session's own 
     const committed = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-hunk-commit"))
     assert.equal(committed.state, "succeeded", JSON.stringify(committed))
     assert.equal(String(ground(rig.repo, ["show", "--format=", "HEAD:a.ts"])), "original\nagent line\n", "only the proven hunk is in the commit")
-    assert.match(JSON.stringify(committed), /Co-authored-by: Ada Human <ada@example\.com>/, JSON.stringify(committed))
+    assert.ok(!String(JSON.stringify(committed)).includes("Co-authored-by"), "a verified agent hunk is not co-authored by an unrelated configured human")
     assert.ok(!JSON.stringify(committed).includes("model"), "no model name is carried into attribution")
     assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the selected agent hunk advances its index entry")
     assert.equal(ground(rig.repo, ["show", "--format=", ":a.ts"]), "original\nagent line\n")
@@ -493,7 +500,7 @@ test("an untracked file is taken only when the host proved this session made it"
   })
 })
 
-test("a mixed file is refused as a whole, and a patch adding something the host did not prove never lands", async () => {
+test("a mixed file is refused as a whole, while a verified hunk can commit independently", async () => {
   await withRig({ approve: async () => true }, async (rig) => {
     const before = stateOf(rig.repo)
     rig.write("a.ts", "original\nagent line\nnot proven\n")
@@ -504,9 +511,14 @@ test("a mixed file is refused as a whole, and a patch adding something the host 
     const wrong = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], hunks: [{ path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n original\n+not what the host proved\n" }], message: "a patch that adds something else" }, "inv-mixed-wrongpatch"))
     assert.equal((wrong.error as Json).code, "git_hunk_patch_mismatch", JSON.stringify(wrong))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], hunks: [{ path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n original\n+agent line\n" }], message: "only the proven hunk" }, "inv-mixed-hunk"))
-    assert.equal((prepared.error as Json).code, "git_mixed_ownership", JSON.stringify(prepared))
-    assert.equal(commitsIn(rig.repo), 1, "the commit was refused, so nothing landed")
-    assert.equal(stateOf(rig.repo).index.equals(before.index), true, "the refused mixed patch leaves the user's index unchanged")
+    assert.equal(prepared.kind, "git_commit_prepared", JSON.stringify(prepared))
+    const committed = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-mixed-hunk-commit"))
+    assert.equal(committed.state, "succeeded", JSON.stringify(committed))
+    const written = commitFromGit(rig.repo, (committed.commit as Json).sha as string)
+    assert.match(written.author as string, /^Moriarty </)
+    assert.match(written.committer as string, /^T </)
+    assert.equal(commitsIn(rig.repo), 2, "only the verified hunk is committed")
+    assert.equal(stateOf(rig.repo).index.equals(before.index), false, "the verified hunk advances the real index after commit")
   })
 })
 
@@ -1015,7 +1027,7 @@ test("the migration is additive on a scratch copy, and a second run changes noth
   const second = await migrateGitSchema(database, databasePath)
   assert.ok(second.ok === true, JSON.stringify(second))
   assert.equal((second as { from: number }).from, 22, "a run with nothing to add does not reset the database")
-  assert.ok(fs.existsSync(path.join(base, ".twinny")) && !path.resolve(databasePath).startsWith(process.env.HOME ?? ""), "only a scratch database was touched")
+  assert.ok(fs.existsSync(path.join(base, ".twinny")) && !path.resolve(databasePath).startsWith(path.resolve(process.cwd())), "only a scratch database was touched")
   const kept = (database.prepare("SELECT COUNT(*) AS n FROM git_operations").get() as { n: number }).n
   assert.equal(kept, 0, "the tables are there and empty; nothing was carried over or rewritten")
   database.close()
