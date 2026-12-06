@@ -5,7 +5,9 @@
 **Work branch:** establish and confirm the assigned development branch at assignment start
 **Planning baseline:** record the current HEAD when implementation begins
 **Status:** implementation plan. No interface implementation is assigned or started by this document.
-**Authoritative design input:** `docs/Moriarty_Interface_Design_and_Exploration_Guide.md`
+**Authoritative design input:** `docs/Moriarty_UI_Framework_Design_Specification.md`
+**Historical implementation context:** `docs/Moriarty_Interface_Design_and_Exploration_Guide.md`
+**Infrastructure evidence:** `docs/Moriarty_UI_Framework_Event_Infrastructure_Discovery.md`
 **Reference implementation discipline:** `docs/Moriarty_Context_Management_Implementation_Plan.md`
 **Context-management branch boundary:** `context-management`
 
@@ -149,6 +151,24 @@ Classic is the first production restoration target. Dashboard and Lab mature wit
 | R48 | Missing mandatory visual verification prevents visual acceptance | Main Guide §13; reviewed maintainer decision | 5, 8, 9 |
 | R49 | Repository portability and assigned-worktree isolation apply to all implementation and validation | Reviewed maintainer decision | All stages |
 | R50 | Completed stages require authorization before commit/push; merges and cross-checkout synchronization are prohibited | Reviewed maintainer decision | All stages |
+
+### 1.3.1 Stage-number reconciliation
+
+The Stage 4-12 labels in earlier requirement rows are superseded by the
+authoritative stage progression in the revised remaining-stage architecture.
+Use the following remapping when interpreting older notes:
+
+| Old plan | Revised framework architecture |
+|---|---|
+| Old Stage 4 framework/virtualization gate | Stage 10 resource and rendering feasibility evidence |
+| Old Stage 5 canonical state/transport | Stage 4 pipeline foundation; Stage 5 journal/Widget Zero |
+| Old Stage 6 operation/tool/payload | Stage 4-7 pipeline, blobs and widget runtime |
+| Old Stage 7 composer/draft controls | Stage 11 Classic composition; Stage 12 Dashboard composition |
+| Old Stage 8 Classic gate | Stage 11 Classic composition |
+| Old Stage 9 Dashboard gate | Stage 12 Dashboard composition |
+| Old Stage 10 context/service integration | Stage 13 context/evidence/service integration |
+| Old Stage 11 cross-interface acceptance | Stage 14 cross-interface acceptance |
+| Old Stage 12 retirement boundary | Stage 15 retirement decision only |
 
 ### 1.3 Existing functionality to preserve
 
@@ -827,7 +847,538 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 **Exit evidence:** scenario catalog, adversarial isolation tests and deterministic fixture report.
 
-### Stage 4 — Framework and virtualization evidence gate
+## Revised remaining-stage architecture (Stages 4-15)
+
+The following stages supersede the former Stage 4 through Stage 12 implementation
+order beginning at this point. Stages 0-3 and their closeout evidence remain
+preserved. The former detailed workstreams and Classic/Dashboard stage names are
+historical remappings; they must not be implemented in the old order because the
+UI Framework specification establishes the pipeline, SQLite journal, Widget
+Zero, reactive subscriptions and widget runtime as architectural prerequisites.
+
+### Revision findings
+
+**Resolved by the authoritative specification**
+
+- Rendering technology is deliberately deferred until the Stage 10 evidence gate.
+  The former Stage 4 renderer preference experiment does not authorize a React,
+  Virtuoso or ordinary-DOM selection.
+- Widget Zero, its journal and reactive subscriptions precede transcript-row
+  replacement or widget-level layout work.
+- Live, replay, historical and synthetic data share processing contracts while
+  retaining separate source/session identities and dispatch isolation.
+- Existing Agent Bench functionality is reconstructed on the framework rather
+  than replaced with a second synthetic or replay rendering pipeline.
+- Existing production Chat remains operational and is not retired in a stage.
+
+**Contradictions in the former plan**
+
+- The former Stage 4 was a framework/virtualization decision before the new
+  pipeline, journal and widget runtime existed.
+- The former canonical-row and viewport work treated presentation rows as
+  application state before Widget Zero and the chronological journal.
+- The former Dashboard stage assumed tree/inspector components without widget
+  registration, instance lifecycle or canvas placement.
+- The former UI Lab stage repeated Bench functionality rather than using Agent
+  Bench reconstruction as a framework consumer.
+
+**Specification status note**
+
+The specification header labels itself "Draft for maintainer review", while this
+assignment designates it authoritative. This plan follows the normative
+architectural rules in the specification. The Draft label should not be used to
+reopen settled architecture; amendments require maintainer authorization.
+
+**Explicitly deferred implementation decisions**
+
+- SQLite DDL, storage directory settings, cache and durability thresholds.
+- Exact envelope, category registration and widget class interfaces.
+- SQL invalidation, batching, cursor and worker strategy.
+- Blob title/description consolidation timing and foreground transition policy.
+- Rendering and virtualization library selection.
+- VS Code cross-canvas drag/move/clone behavior and floating-window feasibility.
+- Detailed performance budgets and final numeric acceptance thresholds.
+
+These decisions require evidence; they must not be inferred from the old plan,
+invented to make an implementation stage look complete, or used to expand an
+exhaustive event enum before producer discovery.
+
+### Stage 4 - Bidirectional pipeline foundation
+
+**Purpose:** establish the independent common fact/request pipeline and source
+adapters without replacing existing host or webview services.
+
+**Dependencies:** Stages 0-3.
+
+**Implementation objectives:**
+
+1. Add a versioned envelope for notifications, stream fragments, requests,
+   correlated responses and lifecycle/correction semantics.
+2. Preserve existing operation, request, invocation, execution and source IDs;
+   add session sequence/timestamp only where applicable.
+3. Add additive adapters for inference, reasoning, response, tool preparation,
+   argument composition, tool execution/result, managed command, edit, TODO,
+   evidence, context, approval, Git and notification facts.
+4. Preserve existing presentation channels and legacy chat behavior as
+   compatibility projections.
+5. Add live, historical, replay and synthetic source identities and dispatch
+   isolation.
+6. Add bounded batching and backlog reporting. Do not execute synchronous
+   database work or unbounded serialization on inference callbacks.
+7. Instrument tool-call composition upstream of webview truncation/fitting.
+
+**Reuse:** `OperationLifecycle`, `GenerationTracker`, `InferenceProgressTracker`,
+`ChatGeneration`, `ToolSteps`, `ExecutionRegistry`, `CompletedDelivery`,
+evidence/TODO/Git stores, `LiveObservationHub` and `ExtensionBridge`.
+
+**Acceptance:**
+
+- Producer activity can be recorded with no UI or Lab view attached.
+- Existing chat and Agent Bench behavior remain unchanged.
+- Live events cannot dispatch replay/synthetic mutations.
+- Duplicate, reconnecting or replayed deliveries do not execute twice.
+- Request/response correlation survives repeated and overlapping operations.
+- Cancellation, refusal, error and completion are distinct.
+- Slow or failed subscribers do not affect producer execution.
+
+**Regression tests:**
+
+- Envelope/source/sequence/duplicate/reconnect unit tests.
+- Inference, tool-argument, malformed JSON/ABE, managed I/O, edit, approval,
+  TODO, context and Git adapter fixtures.
+- Existing chat, managed-command, tool and Agent Bench standalone suites.
+- Two-consumer/no-consumer isolation tests.
+
+**Measurements:**
+
+- Producer callback cost and queue/backlog depth.
+- Serialization/copy bytes and subscriber lag.
+- Slow-subscriber recovery and no-subscriber throughput.
+
+**Closeout:** record the pipeline contract, compatibility adapters, source
+isolation evidence, measured overhead and next-stage dependencies.
+
+### Stage 5 - Recoverable SQLite session journal and Widget Zero
+
+**Purpose:** establish chronological session recovery and generic blob
+consolidation independent of widgets.
+
+**Dependencies:** Stage 4.
+
+**Implementation objectives:**
+
+1. Add a disposable host-side session SQLite database separate from the permanent
+   project database.
+2. Reuse existing SQLite dependencies and database experience.
+3. Retain chronological events, payload references, blob indexes, lifecycle,
+   request/response associations and recovery metadata.
+4. Add bounded transactional/batched writes and explicit pending-durability
+   reporting.
+5. Implement blob creation, accumulation, completion, correction, cancellation
+   and interleaved background association.
+6. Maintain current foreground activity independently of chronological arrival.
+7. Implement committed-record recovery and derived-index rebuild.
+8. Maintain one authoritative live Widget Zero instance per host.
+
+**Reuse/boundaries:**
+
+- Reuse evidence/byte-object and TODO/Git repository concepts only where a
+  payload is genuinely shared.
+- Keep conversation, TODO, evidence, Git and project databases as their
+  existing authorities.
+- Do not infer completed state from presentation text.
+
+**Acceptance:**
+
+- Capture continues with zero attached widgets.
+- Journal state survives webview/panel/reload recreation.
+- Actual abrupt host/process termination preserves committed history.
+- Interrupted operations remain interrupted/unknown unless an authoritative
+  service proves a different terminal state.
+- Sequential and interleaved activities consolidate correctly.
+- Cleanup cannot delete permanent project or unrelated storage.
+- Recovery cannot restart inference or dispatch live mutation.
+
+**Regression tests:**
+
+- SQLite create/open/recover/rebuild tests.
+- 10,000-event, 2 MB payload and malformed payload fixtures.
+- Interrupted write and abnormal host termination tests.
+- Overlap/cancellation/correction lifecycle fixtures.
+- Live/history/replay/synthetic source isolation.
+
+**Measurements:**
+
+- Write latency, pending queue, database size and blob/reference growth.
+- Recovery time, RAM/disk growth and ingestion throughput.
+
+**Closeout:** document journal DDL rationale, storage policy, crash guarantees,
+recovery evidence and unresolved durability thresholds.
+
+### Stage 6 - Reactive SQL subscriptions and registry foundations
+
+**Purpose:** expose read-only, reactive journal and blob queries before adding
+application widgets.
+
+**Dependencies:** Stage 5.
+
+**Implementation objectives:**
+
+1. Add parameterized read-only session journal and blob registry queries.
+2. Reevaluate subscriptions on relevant journal/blob revisions.
+3. Provide initial, changed/delta and empty-result semantics.
+4. Reevaluate when subscription parameters change even with no new event.
+5. Implement deduplication, cursor/pagination and bounded result contracts.
+6. Add only the minimum type/instance registration needed for foundational
+   Widget One and Widget Flex work.
+7. Isolate SQL/payload decoding failures to the relevant subscription.
+
+**Acceptance:**
+
+- Initial and changed-only results preserve semantics.
+- Empty-result transitions notify subscribers.
+- Parameter changes trigger reevaluation.
+- Reattachment obtains current state and resumes without missed revisions.
+- Skipped evaluations cannot hide relevant changes.
+- Widget subscriptions cannot mutate permanent or journal state.
+
+**Regression tests:**
+
+- Foreground, blob detail, chronological range and latest-activity queries.
+- Duplicate/reconnect/out-of-order revision tests.
+- Empty-result, slow subscriber and parameter-change tests.
+- Identical-query sharing and query-fan-out tests.
+
+**Measurements:**
+
+- Query evaluation cost, result bytes, cache/RAM growth and subscriber lag.
+
+**Closeout:** record the minimal subscription contract and explicitly defer
+public SDK/general capability freezing.
+
+### Stage 7 - Widget runtime, Widget One, Generic Inspector and Flex Widget
+
+**Purpose:** establish foundational widget instances and generic representations.
+
+**Dependencies:** Stage 6.
+
+**Implementation objectives:**
+
+1. Add widget type/instance registration and independent instance identity.
+2. Implement mount/unmount/reattach/dispose lifecycle and presentation state.
+3. Implement Widget One with generic chronological/hierarchical projections.
+4. Implement live/hover/inspect/follow bindings.
+5. Implement Generic Inspector fallback for unknown categories.
+6. Implement Flex Widget binding and specialized representation resolution.
+7. Keep raw, decoded/normalized, effective and delivered payload stages distinct.
+
+**Reuse:** existing Agent Bench evidence metadata, tool/payload inspector concepts
+and bounded payload retrieval.
+
+**Acceptance:**
+
+- A new category is retained, queried and inspected without pipeline or Widget
+  Zero changes.
+- Widget One grouping does not alter chronological storage.
+- Independent widgets can follow, inspect or pin separate objects.
+- Hot preview restores prior binding; Escape/Return behavior is stable.
+- Closing/cloning/recreating a widget does not duplicate subscriptions.
+- Slow/no widgets do not affect execution or journal ingestion.
+
+**Regression tests:**
+
+- Registration, duplicate ID, dispose, clone and independent binding tests.
+- Unknown category, malformed JSON, ABE and 2 MB payload inspector tests.
+- Follow/Inspect/Hot preview and keyboard tests.
+- Agent Bench 10,000-event and 2 MB payload fixtures.
+
+**Measurements:**
+
+- DOM growth, incremental tree latency, payload-detail latency and subscription cost.
+
+**Closeout:** record foundational contracts and unresolved visual limitations.
+
+### Stage 8 - Agent Bench reconstruction on the framework
+
+**Purpose:** make Agent Bench consume the new pipeline/journal/widgets while
+preserving completed Bench behavior.
+
+**Dependencies:** Stage 7 and completed Stage 3 Agent Bench.
+
+**Implementation objectives:**
+
+1. Reconstruct Live, History, Replay and Synthetic views from framework objects.
+2. Preserve alternate panel/editor hosting and placement configuration.
+3. Preserve recording import/export, synthetic configuration, filtering,
+   playback, seeking and complete-payload inspection.
+4. Preserve maximum-throughput and recorded-timing playback on normal object
+   delivery.
+5. Preserve synthetic/live/replay source isolation and host-boundary dispatch
+   restrictions.
+6. Preserve one logical recorder and one active host bridge instance.
+
+**Acceptance:**
+
+- Existing Agent Bench standalone and VS Code integration behavior passes.
+- Reload/rehosting preserves source identity and presentation state.
+- Maximum throughput processes event order without jumping to final state.
+- Recorded-timing drift and 10-minute sustained playback are repeatable.
+- Moving/hiding/closing Bench does not interrupt production execution.
+- No duplicate subscription, timer or recorder remains after relocation.
+
+**Regression tests:**
+
+- Existing UI Lab suites.
+- 10,000-event, 2 MB payload and synthetic/live import isolation fixtures.
+- Panel/editor relocation during capture/playback.
+- Replay timing, interruption and viewport stability tests.
+
+**Measurements:**
+
+- DOM, heap, layout/long-task growth, replay drift and retained export size.
+
+**Closeout:** record Agent Bench reconstruction and native host limitations.
+
+### Stage 9 - Widget Manager and native canvas placement
+
+**Purpose:** establish widget placement and layout lifecycle.
+
+**Dependencies:** Stage 7 and actual VS Code/VSCodium host verification.
+
+**Implementation objectives:**
+
+1. Implement Widget Manager discovery/create/remove/move/clone/reset operations.
+2. Support primary sidebar, secondary sidebar, lower panel and editor-area
+   placement where native APIs expose them.
+3. Persist layout/presentation settings independently from journal/session data.
+4. Preserve instance selection and relevant inspection/playback state on move.
+5. Run a separate floating/fifth-canvas feasibility experiment.
+
+**Acceptance:**
+
+- Move preserves the logical instance without duplicate subscriptions.
+- Clone has independent presentation state and shared read-only objects.
+- Failed move/reload leaves the original instance intact.
+- Layout restoration cannot dispatch live requests.
+- Native resize/reopen behavior remains independent of production chat.
+- Floating-window behavior is demonstrated or explicitly reported unavailable.
+
+**Regression tests:**
+
+- Panel/editor/secondary-sidebar placement and repeated relocation.
+- Move/clone/hide/reopen/reload.
+- Relocation during active capture/playback.
+- Source editor remains accessible with lower-panel Bench compositions.
+
+**Measurements:**
+
+- Mount/unmount cost, subscription count, layout restoration time and clone/move
+  resource delta.
+
+**Closeout:** record native API facts and unsupported operations, with no claim
+of arbitrary docking beyond demonstrated behavior.
+
+### Stage 10 - Resource monitoring and rendering feasibility
+
+**Purpose:** measure infrastructure and candidate rendering approaches without
+prematurely selecting or freezing a framework.
+
+**Dependencies:** Stages 5-9 and representative Agent Bench workloads.
+
+**Implementation objectives:**
+
+1. Add Resource Monitor and Pipeline Monitor as framework widgets.
+2. Report journal size/counts, backlog, queue, write/query latency, cache, disk
+   and subscriber lag.
+3. Run ordinary and adversarial fixtures through candidate rendering approaches.
+4. Measure browser geometry and resource behavior at intermediate frames.
+5. Record retain/revise/discard evidence.
+6. Do not authorize a production framework or virtualization replacement solely
+   from unit tests.
+
+**Acceptance:**
+
+- Diagnostics label measured, estimated and unavailable values.
+- Slow or hidden subscribers do not recurse into unlimited telemetry.
+- Real browser/webview frame, 10,000-event and 2 MB workloads are used.
+- A recommendation identifies evidence and retained concepts; it is not a
+  preference-only selection.
+
+**Regression tests:**
+
+- Ordinary and sustained adversarial workloads.
+- Cumulative stream and repetitive event fixtures.
+- Narrow/wide, zoom, theme and reduced-motion cases.
+- Slow, hidden and disposed subscribers.
+
+**Measurements:**
+
+- DOM, heap, layout/render count, long tasks and token-to-frame.
+- Journal write/read, queue, query and subscriber lag.
+- Scroll stability, replay drift and export size.
+
+**Closeout:** publish the recommendation record and measured budgets. Rendering
+lock-in occurs only through a later authorized stage.
+
+### Stage 11 - Classic composition
+
+**Purpose:** assemble Classic chat from reusable framework objects while retaining
+existing production Chat fallback.
+
+**Dependencies:** Stages 6-10 and context contract availability.
+
+**Implementation objectives:**
+
+1. Compose TODO/status/conversation/composer widgets from framework objects.
+2. Preserve existing user/assistant/reasoning/tool/change presentation.
+3. Add one outer viewport authority and independent reasoning scrolling.
+4. Preserve Tiptap draft, attachments, steering and prompt history.
+5. Connect approval, pause/continue/stop and change controls to existing truth.
+
+**Acceptance:**
+
+- Existing chat functionality passes or has explicit accepted manual evidence.
+- Outer/inner scroll authorities do not compete.
+- Live status remains visible during following.
+- Composer state survives placement/view changes.
+- Existing and framework surfaces cannot duplicate sends or host operations.
+
+**Regression tests:**
+
+- Browser frame geometry and settled/settlement-independent scroll tests.
+- Standalone lifecycle/attachment/projection tests.
+- VS Code send/continue/stop/approval/change integration.
+- 10,000-event and 2 MB payload stress.
+
+**Closeout:** independent Classic visual acceptance and fallback report.
+
+### Stage 12 - Dashboard composition
+
+**Purpose:** assemble an initial configurable Dashboard from reusable widgets.
+
+**Dependencies:** Stages 6-10 and context contract availability.
+
+**Implementation objectives:**
+
+1. Add tree/inspector/status/metrics/composer/TODO/widget layouts.
+2. Add Dark and Light semantic themes.
+3. Add live/history/replay/synthetic source switching where supported.
+4. Add follow/inspect/hot-preview and independent bindings.
+5. Preserve narrow/wide resize and keyboard behavior.
+
+**Acceptance:**
+
+- Tree/inspector identity remains stable during streaming.
+- Widget layout cannot become execution truth or duplicate host operations.
+- Live/history/source switching cannot execute live tools or inference.
+- Source labels and replay/synthetic isolation remain unmistakable.
+- Dark/Light changes cannot change layout, authorization or operation semantics.
+
+**Regression tests:**
+
+- Widget binding, resize, keyboard, theme and source-mode tests.
+- Panel/editor reconnect and context-update tests.
+- Replay/synthetic isolation and ordinary chat coexistence.
+
+**Measurements:**
+
+- Query fan-out, DOM growth, layout cost and subscription count.
+
+**Closeout:** independent Dashboard visual/integration acceptance.
+
+### Stage 13 - Context, evidence and service integration
+
+**Purpose:** integrate authoritative context/evidence/search/TODO/Git/provider/
+notification services.
+
+**Dependencies:** Stages 6-12 and the ongoing `context-management` contract.
+
+**Implementation objectives:**
+
+1. Adapt context capacity, utilization, pruning/compaction and provider handoff
+   facts.
+2. Adapt evidence validity, observation refs and missing retained content.
+3. Integrate TODO, Git, workspace search, attachments and notifications through
+   pipeline facts/requests.
+4. Keep context/evidence policy in the host.
+5. Display stale/evicted/partial/unavailable states truthfully.
+
+**Acceptance:**
+
+- No context/evidence policy is implemented in widgets.
+- Partial inclusion and missing evidence are disclosed.
+- Search navigates stable objects or reports missing retained content.
+- Context updates do not change durable historical truth.
+- Attachment identity/incorporation is backend-authoritative.
+
+**Regression tests:**
+
+- Context/evidence/TODO/Git/provider contract matrices.
+- Eviction/compaction/recovery/stale evidence tests.
+- Cross-canvas attachment and context update tests.
+
+**Closeout:** record context-management dependency readiness and unresolved
+backend contracts.
+
+### Stage 14 - Cross-interface acceptance
+
+**Purpose:** prove existing Chat, Agent Bench, framework widgets, Classic and
+Dashboard coexist safely.
+
+**Dependencies:** Stages 8-13.
+
+**Implementation objectives:**
+
+1. Add explicit development/placement gates.
+2. Run existing and framework surfaces side by side.
+3. Validate the retained behavior inventory.
+4. Fix duplicate events, draft divergence, operation divergence and subscriptions.
+5. Preserve independent fallback surfaces.
+
+**Acceptance:**
+
+- Existing standalone, UI Lab and VS Code suites pass or are explicitly limited.
+- Classic and Dashboard meet independent acceptance.
+- Agent Bench remains functional on framework objects.
+- Display switching cannot execute live inference/tools/files/approvals.
+- Existing, Classic, Dashboard and Lab remain available together.
+- Passing does not authorize retirement.
+
+**Regression tests:**
+
+- Full standalone harness and relevant UI Lab/Git/context/managed/Chat suites.
+- Full build/lint.
+- Manual visual acceptance matrix.
+
+**Closeout:** independent acceptance reports and no-retirement record.
+
+### Stage 15 - Retirement consideration only
+
+**Purpose:** provide a separate maintainer decision boundary.
+
+**Dependencies:** Stage 14 and explicit maintainer authorization.
+
+**Implementation objectives:** none unless separately assigned.
+
+**Acceptance:**
+
+- No interface or mechanism is removed.
+- Any eventual retirement record names the candidate and replacement evidence.
+- Reversibility and fallback preservation are documented.
+
+**Exit evidence:** accepted deferral or a separate follow-on retirement plan.
+
+---
+
+## Legacy Stage 4-12 implementation text — superseded
+
+The framework-ordered stages and detailed workstreams that follow were the
+pre-specification implementation plan. They remain here as historical context
+and requirement remapping evidence, but are not the executable remaining-stage
+sequence. Use [Revised remaining-stage architecture (Stages 4-15)](#revised-remaining-stage-architecture-stages-4-15)
+and the updated Progress Log for the authoritative Stage 4 onward plan.
+
+### Legacy Stage 4 — Framework and virtualization evidence gate
 
 **Purpose:** decide React, Virtuoso and virtualization strategy using measurements, without coupling the decision to untested library preference.
 
@@ -852,7 +1403,7 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 ---
 
-### Detailed workstream A — Canonical application and row models
+### Legacy detailed workstream A — Canonical application and row models
 
 **Purpose:** separate durable facts, operation facts and presentation projections.
 
@@ -878,7 +1429,7 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 ---
 
-### Detailed workstream B — Incremental conversation and operation store
+### Legacy detailed workstream B — Incremental conversation and operation store
 
 **Purpose:** remove whole-conversation rebroadcast assumptions and reconnect safely.
 
@@ -904,7 +1455,7 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 ---
 
-### Detailed workstream C — Unified live operation and timeline state
+### Legacy detailed workstream C — Unified live operation and timeline state
 
 **Purpose:** derive visible status and timeline from lifecycle facts.
 
@@ -931,7 +1482,7 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 ---
 
-### Detailed workstream D — Tool and payload inspector
+### Legacy detailed workstream D — Tool and payload inspector
 
 **Purpose:** provide truthful raw/decoded/effective/delivered inspection.
 
@@ -958,7 +1509,7 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 ---
 
-### Detailed workstream E — Composer, attachments and interaction controls
+### Legacy detailed workstream E — Composer, attachments and interaction controls
 
 **Purpose:** isolate draft/attachment/interaction state from transcript state.
 
@@ -990,7 +1541,7 @@ The detailed stage descriptions below are implementation workstreams remapped in
 
 ---
 
-### Detailed workstream F — Classic replacement viewport
+### Legacy detailed workstream F — Classic replacement viewport
 
 **Purpose:** deliver predictable real-browser Classic scrolling.
 
@@ -1023,7 +1574,7 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Detailed workstream G — Conversation restoration and replay adapter
+### Legacy detailed workstream G — Conversation restoration and replay adapter
 
 **Purpose:** establish deterministic reconnect, history switching and replay.
 
@@ -1051,7 +1602,7 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Detailed workstream H — Dashboard architecture and inspector
+### Legacy detailed workstream H — Dashboard architecture and inspector
 
 **Purpose:** deliver a resizable Dashboard without coupling it to host truth.
 
@@ -1084,7 +1635,7 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Detailed workstream I — UI Lab shell and isolation
+### Legacy detailed workstream I — UI Lab shell and isolation
 
 **Purpose:** open a safe experimental canvas in the actual application.
 
@@ -1112,7 +1663,7 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Detailed workstream J — Context, search and service integration
+### Legacy detailed workstream J — Context, search and service integration
 
 **Purpose:** complete integration with independent backend services.
 
@@ -1139,7 +1690,7 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Stage 11 — Cross-interface coexistence and acceptance
+### Legacy Stage 11 — Cross-interface coexistence and acceptance
 
 **Purpose:** run the existing interface, UI Lab, Classic and Dashboard together without authorizing removal.
 
@@ -1168,7 +1719,7 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 ---
 
-### Stage 12 — Retirement consideration; explicit maintainer decision only
+### Legacy Stage 12 — Retirement consideration; explicit maintainer decision only
 
 **Purpose:** provide a separate retirement decision boundary. This stage performs no implementation or removal unless a later explicit assignment is issued.
 
@@ -1200,6 +1751,13 @@ Missing mandatory visual verification prevents Classic visual acceptance.
 
 Cover:
 
+- Pipeline envelope/source/sequence/correlation and duplicate delivery.
+- Widget Zero blob creation, accumulation, completion, correction and cancellation.
+- Reactive SQL initial, changed, empty and parameter-change subscriptions.
+- Widget registration, instance identity, clone, move, dispose and reattach.
+- Follow/Inspect/Hot preview and independent widget bindings.
+- Live/history/replay/synthetic session identity separation.
+- Journal committed recovery and interrupted operation truth.
 - Message/user/assistant ordering.
 - Streaming and saved row identity.
 - Reasoning round open/close/interrupt/continue.
@@ -1281,6 +1839,13 @@ No guessed limit may be presented as a requirement. The initial plan sets no fin
 
 Track:
 
+- Pipeline event throughput and backlog.
+- Session journal write throughput and pending durability queue.
+- Blob and query count.
+- Reactive subscription evaluation and subscriber lag.
+- Widget mount/update/dispose and clone/move cost.
+- Journal disk growth and retained RAM trend.
+- Recovered journal and index rebuild latency.
 - DOM nodes.
 - JS heap trend.
 - Layout count.
@@ -1339,18 +1904,23 @@ Never retire host services merely because an interface no longer calls them dire
 | 0 — Audit and baselines | complete, pending review | `02f632c037a28dd49abfba9eea37049cdbc8aea0` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Baseline_Report.md`; browser 1/1, viewport 11/11, history 7/7, context 23/23 | Baseline, traceability, reproduction fixtures and unresolved measurements recorded; no implementation or provider changes |
 | 1 — UI Lab shell/live observation | complete, pending review | `4a936cde4b6` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Targeted standalone 2/2; targeted VS Code 1/1; full standalone 1361/1361 | Started 2026-12-04 in `/home/stark/source/moriarty-three`; worktree was clean before implementation; full VS Code suite run was interrupted and recorded below; no commit, push or merge |
 | 2 — Lab history/replay | complete | `23497a63` / `interface-overhaul` | 4/4 acceptance gates | Lab/recording standalone 10/10; evidence 21/21; targeted VS Code 1/1; maintainer import/playback confirmed | Agent Bench export/import, clipboard export, native import and isolated replay verified; no Stage 3 implementation started |
-| 3 — Lab synthetic isolation | complete, maintainer accepted | implementation work pending commit/push on `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage3_Closeout.md`; deterministic standalone 30/30; targeted UI Lab integration 3/3; build passed; 10-minute manual playback accepted | Seeded synthetic catalog, isolated recording identity, green Matrix border, alternate panel/editor placement and 10,000-event stress evidence |
-| 4 — Framework/virtualization gate | planned | — | 0/4 acceptance gates | — | Visual acceptance blocked unless real verification exists |
-| 5 — Canonical state/transport core | planned | — | 0/5 acceptance gates | — | |
-| 6 — Operation/tool/payload | planned | — | 0/5 acceptance gates | — | |
-| 7 — Composer/resizable draft controls | planned | — | 0/6 acceptance gates | — | Native editor remains optional |
-| 8 — Classic independent gate | planned | — | 0/7 acceptance gates | — | Visual acceptance pending |
-| 9 — Dashboard Dark/Light gate | planned | — | 0/6 acceptance gates | — | Independent from Classic |
-| 10 — Context/search/service/coexistence | planned | — | 0/5 acceptance gates | — | Depends on context-management contract |
-| 11 — Cross-interface acceptance | planned | — | 0/7 acceptance gates | — | No retirement implied |
-| 12 — Retirement decision boundary | planned | — | 0/4 acceptance gates | — | No implementation/removal in this stage |
+| 3 — Lab synthetic isolation | complete, maintainer accepted | `a6493655` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage3_Closeout.md`; deterministic standalone 30/30; targeted UI Lab integration 3/3; build passed; 10-minute manual playback accepted | Seeded synthetic catalog, isolated recording identity, green Matrix border, alternate panel/editor placement and 10,000-event stress evidence |
+| 4 — Bidirectional pipeline foundation | planned | — | 0/7 acceptance gates | — | Additive migration; no production source changes started |
+| 5 — Session SQLite journal and Widget Zero | planned | — | 0/7 acceptance gates | — | Journal independent of permanent project database |
+| 6 — Reactive SQL subscriptions | planned | — | 0/6 acceptance gates | — | Read-only subscriptions; no widget implementation yet |
+| 7 — Widget runtime, Widget One, Inspector and Flex | planned | — | 0/7 acceptance gates | — | Generic widget foundations; no exhaustive capability freeze |
+| 8 — Agent Bench reconstruction | planned | — | 0/7 acceptance gates | — | Reuses Stage 3 workloads and alternate placement |
+| 9 — Widget Manager and canvas placement | planned | — | 0/6 acceptance gates | — | Native VS Code feasibility remains unverified |
+| 10 — Resource monitoring and rendering feasibility | planned | — | 0/6 acceptance gates | — | No framework or virtualization selection without evidence |
+| 11 — Classic composition | planned | — | 0/7 acceptance gates | — | Existing production Chat remains fallback |
+| 12 — Dashboard composition | planned | — | 0/6 acceptance gates | — | Independent visual gate |
+| 13 — Context/evidence/service integration | planned | — | 0/6 acceptance gates | — | Depends on `context-management` contract |
+| 14 — Cross-interface acceptance | planned | — | 0/6 acceptance gates | — | No retirement implied |
+| 15 — Retirement decision boundary | planned | — | 0/4 acceptance gates | — | No implementation/removal |
 
-**Planning status:** architecture and implementation plan authored. No implementation stage started.
+**Planning status:** revised against the authoritative UI framework specification.
+Stages 0-3 remain complete and preserved. Stage 4 is the next implementation
+stage when separately authorized; no Stage 4 implementation is started.
 
 **Stage 0 completion report**
 
