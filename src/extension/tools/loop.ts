@@ -739,9 +739,11 @@ class ToolLoop {
   }
 
   async *run(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> {
+    this._workspace.invalidateRepairs?.()
     try {
       yield* this.steps(request, options)
     } finally {
+      this._workspace.invalidateRepairs?.()
       // However the reply ends (answered, stopped, failed), what the tools
       // did is kept for the next turn and the host is told it is over.
       this._options.onNotes?.(this.notes())
@@ -1464,7 +1466,7 @@ class ToolLoop {
                     "so it was not run again: its result is above. Use that, or try something different.",
                   summary: `${repeated.summary} · repeated, not run again`
                 }
-              : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1 })
+              : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
         // A read that failed (a search that ran out of time, a language
         // server still starting) is worth trying again, so it is not kept.
         if (ran.failed && failureKey) {
@@ -1671,7 +1673,7 @@ class ToolLoop {
   private async runCall(
     call: ToolCall,
     signal?: AbortSignal,
-    diagnostic?: { operationId?: string; requestId?: string; step?: number }
+    diagnostic?: { operationId?: string; requestId?: string; step?: number; invocationId?: string }
   ): Promise<ToolResult> {
     // Checked before dispatch: a stop during an earlier call must not start a later one.
     if (signal?.aborted) throw cancelled(signal.reason)

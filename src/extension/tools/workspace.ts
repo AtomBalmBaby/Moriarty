@@ -20,14 +20,14 @@ import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
-import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
+import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, normalizeToolArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
 import { getContentHashAlgorithm } from "./fingerprint"
 import { indexChangeNote } from "./helpers"
 import { FolderInstructions, folderInstructionsNote, InstructionFile, readRootInstructions } from "./instructions"
-import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, MutationVerification, RefreshedRange, RequestedEditVerification } from "./line-edit"
+import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, MutationVerification, normalizeEditLinesArguments, RefreshedRange, RequestedEditVerification } from "./line-edit"
 import { coerceArguments, JsonSchema, McpToolSpec } from "./mcp"
 import {
   deleteFile,
@@ -48,6 +48,7 @@ import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
 import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
+import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
 
 export interface ToolResult {
   /** What the model is sent. */
@@ -102,6 +103,7 @@ export interface ToolContext {
     operationId?: string
     requestId?: string
     step?: number
+    invocationId?: string
   }
   /**
    * The file this call is about: the one the call named, or the one its content
@@ -692,7 +694,10 @@ const grep = (view: WorkspaceView): Tool => ({
     const a = argumentReader("grep", raw)
     const pattern = a.text("pattern")
     const dir = a.text("path")
-    if (!pattern) throw new ToolInputError("grep needs a pattern.")
+    if (!pattern) throw new ToolArgumentError(argumentFailure("missing_argument", "grep needs a pattern.", {
+      required_argument: "pattern",
+      recovery: "Send pattern as a JSON regular expression."
+    }))
     rejectInternalIdentifier("grep", pattern.trim())
     const target = dir ? view.resolve(dir, "any") : undefined
     /** An authorized folder outside the root is searched by walking it here; `files()` stays the workspace's own. */
@@ -945,16 +950,32 @@ const serializeMutation = <T>(run: () => Promise<T>): Promise<T> => {
 }
 
 /** The one-line result for an edit_lines refusal: the error as JSON, for the model to read. Failed calls are logged by the loop. */
-const lineEditErrorResult = (error: LineEditFailure): ToolResult => ({
-  output: JSON.stringify({
-    ok: false,
-    error: { ...error, current_text: undefined },
-    ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {})
-  }),
-  summary: `edit_lines failed · ${error.message}`,
-  failed: true,
-  severity: "error"
-})
+const lineEditErrorResult = (error: LineEditFailure): ToolResult => {
+  const detail: ToolErrorDetail = {
+    code: error.code,
+    message: error.message,
+    executed: false,
+    current_hash: error.current_hash,
+    required_argument: error.required_argument,
+    candidates: error.candidates,
+    recovery: error.recovery,
+    current_text: undefined,
+    total_lines: error.total_lines,
+    source_version: error.source_version,
+    mutation_occurred: error.mutation_occurred
+  }
+  return {
+    output: JSON.stringify({
+      ok: false,
+      error: { ...detail, current_text: undefined },
+      ...(error.current_hash ? { hash_algorithm: error.current_hash.split(":")[0] } : {})
+    }),
+    summary: `edit_lines failed · ${error.message}`,
+    failed: true,
+    severity: "error",
+    error: detail
+  }
+}
 
 const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outcome: EditOutcome): ToolResult => {
   if (!outcome.error) return lineEditErrorResult(lineEditFailure("application_failed", outcome.message))
@@ -995,7 +1016,18 @@ const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outco
     ...(outcome.previousSourceVersion ? { previous_source_version: outcome.previousSourceVersion } : {})
   }
   const rawOutput = JSON.stringify(output)
-  return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, severity: "error", rawOutput }
+  const detail: ToolErrorDetail = {
+    code: error.code,
+    message: error.message,
+    executed: mutationOccurred === true ? true : false,
+    current_hash: error.current_hash,
+    required_argument: error.required_argument,
+    candidates: error.candidates,
+    recovery: error.recovery,
+    current_text: undefined,
+    total_lines: error.total_lines
+  }
+  return { output: rawOutput, summary: `edit_lines failed · ${outcome.error.message}`, failed: true, severity: "error", rawOutput, error: detail }
 }
 
 const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]>, resolve: (args: ToolArguments, context?: ToolContext) => Promise<ResolvedTarget>): Tool => ({
@@ -1120,8 +1152,9 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       undefined,
       { required_argument: "edits", recovery: "Read the file again if stale, then send edits as an array, for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
     ))
-    for (let index = 0; index < operations.length; index++) {
-      const edit = operations[index]
+    const normalizedOperations = normalizeEditLinesArguments({ ...raw, edits: operations }).edits as unknown[]
+    for (let index = 0; index < normalizedOperations.length; index++) {
+      const edit = normalizedOperations[index]
       if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
         return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} must be an operation object.`, undefined, { required_argument: "operation" }))
       }
@@ -1153,7 +1186,7 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     const absolute = source.absolute
     // A real boolean stays a boolean: false means do not save, and an absent field keeps the default.
     const save = a.sent("save") ? a.flag("save") : true
-    const outcome = await apply(source.absolute, { expected_hash: hash, edits: operations }, save, context?.write ?? source.write)
+    const outcome = await apply(source.absolute, { expected_hash: hash, edits: normalizedOperations }, save, context?.write ?? source.write)
     if (outcome.message.toLowerCase().includes("only some requested")) {
       outcome.requestedEdits = "partial"
       outcome.postSave = "partially_applied"
@@ -1283,6 +1316,7 @@ export interface WorkspaceTools {
   /** The instruction files used so far: the root's, then each folder's as a tool reached it. */
   instructionFiles?(): string[]
   run(call: ToolCall, context?: ToolContext): Promise<ToolResult>
+  invalidateRepairs?(): void
 }
 
 /**
@@ -1639,6 +1673,8 @@ export interface ToolExtras {
   gitOptions?: Omit<GitServiceOptions, "view">
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
   gitCallDecision?: (args: Record<string, unknown>) => Promise<GitHostCallDecision>
+  /** In-memory bounds and lifetime for validation-failed calls that can be repaired. */
+  toolCallRepair?: ToolCallRepairOptions
 }
 
 /**
@@ -1673,6 +1709,7 @@ export const workspaceTools = (
   const { edits, commands, codeSearch, workspaceSearch, editor, readFileMaxLines, readFileAllowFullFile } = extras
   const view =
     typeof root === "string" ? new WorkspaceView(root, ignoredGlobs, edits?.read?.bind(edits)) : root
+  const repairRegistry = new ToolCallRepairRegistry(extras.toolCallRepair)
   /** The shared resolver: a call may name its file by the fingerprint it was given. */
   const resolverOptions: SourceResolverOptions = {
     view,
@@ -1709,8 +1746,80 @@ export const workspaceTools = (
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))
-  if (edits?.editLines) tools.push(editLines(view, (file, request, save, write) =>
-    edits.editLines!(file, request, save, write), resolveFor("edit_lines", "write", "edit")))
+  if (edits?.editLines) {
+    tools.push(editLines(view, (file, request, save, write) =>
+      edits.editLines!(file, request, save, write), resolveFor("edit_lines", "write", "edit")))
+  }
+  tools.push({
+    name: "repair_tool_call",
+    description: "Repair a failed call by repair_call_id; send only corrected argument paths.",
+    guidance: "Use only the returned repair_call_id and the smallest correction map.",
+    parameters: [
+      { name: "repair_call_id", description: "Repair identifier.", type: "string" },
+      { name: "corrections", description: "Argument paths to corrected values.", type: "object" }
+    ],
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["repair_call_id", "corrections"],
+      properties: {
+        repair_call_id: { type: "string", minLength: 1 },
+        corrections: { type: "object", minProperties: 1 }
+      }
+    },
+    readOnly: true,
+    async run(args, context) {
+      const id = typeof args.repair_call_id === "string" ? args.repair_call_id : ""
+      const repaired = repairRegistry.repair(id, args.corrections)
+      if ("error" in repaired) {
+        return structuredErrorResult(argumentFailure("missing_argument", `repair_tool_call: ${repaired.error}`, {
+          required_argument: "repair_call_id",
+          recovery: "Use a current repair_call_id returned with a validation failure, or call the original tool again."
+        }), "repair_tool_call")
+      }
+      const retained = repairRegistry.get(repaired.originalCallId)
+      if (!retained) return structuredErrorResult(argumentFailure("document_unavailable", "repair_tool_call: the retained invocation is unavailable.", {
+        required_argument: "repair_call_id",
+        recovery: "Call the original tool again; complete original arguments are no longer retained."
+      }), "repair_tool_call")
+      const target = tools.find((item) => item.name === repaired.call.name)
+      if (!target) return structuredErrorResult(argumentFailure("document_unavailable", `repair_tool_call: tool "${repaired.call.name}" is no longer available.`, {
+        required_argument: "repair_call_id",
+        recovery: "Call the original tool again in the current workspace."
+      }), "repair_tool_call")
+      const result = await runTool(target, repaired.call, {
+        ...context,
+        diagnostic: {
+          ...context?.diagnostic,
+          invocationId: repaired.originalCallId
+        }
+      })
+      if (!result.failed) {
+        repairRegistry.release(repaired.originalCallId)
+      }
+      return {
+        ...result,
+        output: (() => {
+          try {
+            const parsed = JSON.parse(result.output) as Record<string, unknown>
+            return JSON.stringify({
+              ...parsed,
+              repair_call_id: parsed.repair_call_id ?? repaired.originalCallId,
+              repaired_call_id: repaired.repairedCallId,
+              original_call_id: repaired.originalCallId,
+              provenance: {
+                original: repaired.originalCallId,
+                repaired: repaired.repairedCallId,
+                corrections: args.corrections
+              }
+            })
+          } catch {
+            return result.output
+          }
+        })()
+      }
+    }
+  })
   if (edits && editor) tools.push(renameSymbol(view, editor, extras.access))
   if (edits?.remove && edits.move) {
     const ops = { remove: edits.remove.bind(edits), move: edits.move.bind(edits) }
@@ -1736,6 +1845,7 @@ export const workspaceTools = (
     orientation: `The workspace root contains: ${top.slice(0, 40).join(", ")}${top.length > 40 ? ", …" : ""}`,
     instructions,
     instructionFiles: () => [...(instructions ? [instructions.path] : []), ...(folders?.given ?? [])],
+    invalidateRepairs: () => repairRegistry.invalidateAll(),
     async run(call, context) {
       const tool = tools.find((t) => t.name === call.name)
       if (!tool) {
@@ -1751,6 +1861,7 @@ export const workspaceTools = (
 
   async function runTool(tool: Tool, call: ToolCall, context?: ToolContext): Promise<ToolResult> {
     let write: OperationAuthorization | undefined
+    let invocationId = context?.diagnostic?.invocationId
     const startedAt = Date.now()
     diagnosticEvent("toolcalls", "tool.native.execution.start", context?.diagnostic ?? {}, {
       toolName: call.name,
@@ -1760,6 +1871,15 @@ export const workspaceTools = (
     })
     try {
       const rawArgs = argumentObject(call.args, call.name)
+      const batchKey = context?.diagnostic?.operationId && context?.diagnostic?.requestId
+        ? `${context.diagnostic.operationId}:${context.diagnostic.requestId}:${context.diagnostic.step ?? 0}`
+        : context?.diagnostic?.invocationId
+          ? `invocation:${context.diagnostic.invocationId}`
+          : "standalone"
+      const retainedInvocation = call.name === "repair_tool_call"
+        ? undefined
+        : repairRegistry.retain(call, context?.diagnostic?.invocationId, batchKey)
+      invocationId = retainedInvocation?.id ?? context?.diagnostic?.invocationId
       const requestedPath = textArgument(call.name, "path", rawArgs)
       if (requestedPath) {
         const blocked = view.blocked(requestedPath)
@@ -1795,12 +1915,13 @@ export const workspaceTools = (
           return result
         }
       }
-      const args = normalizeDeclaredArguments(
+      let args = normalizeDeclaredArguments(
         call.name,
         tool.parameters,
         rawArgs,
         tool.schema as Record<string, unknown> | undefined
       )
+      args = normalizeToolArguments(call.name, args)
       const argumentRecovery = getArgumentRecoveryNotes(args)
       checkDeclaredArguments(call.name, tool.parameters, args)
       if (call.name === "edit_lines" && !Object.prototype.hasOwnProperty.call(args, "expected_hash")) {
@@ -1850,6 +1971,61 @@ export const workspaceTools = (
         return tool.run(args, { ...context, write, source })
       }
       let result = withFolderInstructions(call, await (reads ? run() : serializeMutation(run)))
+      if (invocationId) {
+        let detail = result.error
+        if (!detail) {
+          try {
+            const parsed = JSON.parse(result.output) as { error?: ToolErrorDetail }
+            detail = parsed?.error
+          } catch {
+            // Text-only failures have no structured execution classification.
+          }
+        }
+        if (detail) {
+          const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch"].includes(detail.code)
+          if (detail.executed === false && repairable) {
+            repairRegistry.mark(invocationId, "failed_validation")
+          } else if (!result.failed) {
+            repairRegistry.completeSuccess(invocationId, batchKey)
+          } else if (detail.executed === true) {
+            repairRegistry.mark(invocationId, "executed")
+          } else {
+            repairRegistry.mark(invocationId, "unknown")
+          }
+          if (detail.executed === false && repairable) {
+            const retained = repairRegistry.get(invocationId)
+            if (retained) {
+              const repairDetail = {
+                ...detail,
+                repair_call_id: retained.id,
+                original_arguments_available: true,
+                repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`
+              }
+              result = {
+                ...result,
+                error: repairDetail,
+                output: (() => {
+                  try {
+                    const parsed = JSON.parse(result.output) as Record<string, unknown>
+                    return JSON.stringify({
+                      ...parsed,
+                      repair_call_id: retained.id,
+                      repair_instructions: repairDetail.repair_instructions,
+                      original_arguments_available: true
+                    })
+                  } catch {
+                    return result.output
+                  }
+                })()
+              }
+            }
+          }
+        } else if (!result.failed) {
+          repairRegistry.completeSuccess(invocationId, batchKey)
+        } else {
+          repairRegistry.mark(invocationId, "unknown")
+        }
+      }
       if (argumentRecovery.length) {
         try {
           const parsed = JSON.parse(result.output) as unknown
@@ -1897,12 +2073,35 @@ export const workspaceTools = (
       // given whole (it may show the lines to use instead); anything else,
       // and the step's summary, keeps to the first line.
       if (error instanceof ToolArgumentError) {
+        if (invocationId) {
+          repairRegistry.mark(invocationId, "failed_validation")
+        }
         if (call.name === "edit_lines") {
-          const result = lineEditErrorResult(lineEditFailure(error.detail.code as LineEditFailureCode, error.detail.message, error.detail.current_hash, {
+          let result = lineEditErrorResult(lineEditFailure(error.detail.code as LineEditFailureCode, error.detail.message, error.detail.current_hash, {
             required_argument: error.detail.required_argument,
             candidates: error.detail.candidates,
             recovery: error.detail.recovery
           }))
+          if (invocationId) {
+            const retained = repairRegistry.get(invocationId)
+            if (retained) {
+              result = {
+                ...result,
+                output: JSON.stringify({
+                  ...JSON.parse(result.output),
+                  repair_call_id: retained.id,
+                  repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                  original_arguments_available: true
+                }),
+                error: {
+                  ...error.detail,
+                  repair_call_id: retained.id,
+                  repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                  original_arguments_available: true
+                }
+              }
+            }
+          }
           diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
             toolName: call.name,
             implementationType: "native",
@@ -1921,7 +2120,33 @@ export const workspaceTools = (
               failed: true
             }
           }
-        const result = structuredErrorResult(error.detail, call.name)
+        let result = structuredErrorResult(error.detail, call.name)
+        if (invocationId) {
+          const retained = repairRegistry.get(invocationId)
+          if (retained) {
+            result = {
+              ...result,
+              output: JSON.stringify({
+                ok: false,
+                error: {
+                  ...error.detail,
+                  repair_call_id: retained.id,
+                  repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                  original_arguments_available: true
+                },
+                repair_call_id: retained.id,
+                repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                original_arguments_available: true
+              }),
+              error: {
+                ...error.detail,
+                repair_call_id: retained.id,
+                repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                original_arguments_available: true
+              }
+            }
+          }
+        }
         diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
           toolName: call.name,
           implementationType: "native",
@@ -1934,6 +2159,10 @@ export const workspaceTools = (
         return result
       }
       if (error instanceof LineEditError) {
+        if (invocationId) {
+          const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch"].includes(error.detail.code)
+          repairRegistry.mark(invocationId, repairable ? "failed_validation" : "unknown")
+        }
         let detail = error.detail
         if (detail.code === "stale_hash" || detail.code === "hash_mismatch") {
           detail = {
@@ -1967,7 +2196,32 @@ export const workspaceTools = (
             })
           }
         }
-        const result = lineEditErrorResult(detail)
+        let result = lineEditErrorResult(detail)
+        if (invocationId) {
+          const retained = repairRegistry.get(invocationId)
+          if (retained && ["missing_argument","invalid_argument_type","invalid_range","malformed_arguments","invalid_hash","stale_hash","hash_mismatch"].includes(detail.code)) {
+            result = {
+              ...result,
+              output: JSON.stringify({
+                ...JSON.parse(result.output),
+                repair_call_id: retained.id,
+                repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                original_arguments_available: true
+              }),
+              error: {
+                code: detail.code,
+                message: detail.message,
+                executed: false,
+                current_hash: detail.current_hash,
+                required_argument: detail.required_argument,
+                recovery: detail.recovery,
+                repair_call_id: retained.id,
+                repair_instructions: `Send repair_tool_call with repair_call_id "${retained.id}" and only the required corrections.`,
+                original_arguments_available: true
+              }
+            }
+          }
+        }
         diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
           toolName: call.name,
           implementationType: "native",

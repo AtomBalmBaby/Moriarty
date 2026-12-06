@@ -112,7 +112,7 @@ test("find_files finds every file by glob, binaries included", async () => {
 test("editor tools, rename, delete and move are offered only when there is an editor and somewhere for edits to go", () => {
   const names = (tools: ReturnType<typeof workspaceTools>) => tools.tools.map((t) => t.name)
   const root = repo()
-  assert.deepStrictEqual(names(workspaceTools(root)), ["list_dir", "find_files", "read_file", "grep", "find_symbol", "git"])
+  assert.deepStrictEqual(names(workspaceTools(root)), ["list_dir", "find_files", "read_file", "grep", "find_symbol", "git", "repair_tool_call"])
   const noop = async () => ({ ok: true, message: "" })
   const editor = {
     diagnostics: async () => [],
@@ -125,7 +125,7 @@ test("editor tools, rename, delete and move are offered only when there is an ed
   assert.deepStrictEqual(names(workspaceTools(root, [], { edits, editor })), [
     "editor_context", "list_dir", "find_files", "read_file", "grep", "find_symbol",
     "go_to_definition", "find_references", "diagnostics", "git",
-    "create_file", "edit_lines", "rename_symbol", "move_file", "delete_file"
+    "create_file", "edit_lines", "repair_tool_call", "rename_symbol", "move_file", "delete_file"
   ])
 })
 
