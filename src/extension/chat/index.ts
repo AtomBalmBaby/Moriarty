@@ -105,6 +105,7 @@ import { SourceValidityBoundary } from "../todos/source-validity"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
 import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
+import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
@@ -516,6 +517,19 @@ export class Chat extends Base {
     this._editCommands = editCommands
     this._editOwnerId = editOwnerId
     this._promptInstructions = new PromptInstructionResolver(extensionContext)
+    void this.loadToolInstructionOverrides()
+    extensionContext.subscriptions.push(
+      workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("twinny.toolInstructions") || event.affectsConfiguration("twinny.toolInstructionsProjectOverridesEnabled")) {
+          void this.loadToolInstructionOverrides()
+        }
+      })
+    )
+    const instructionWatcher = workspace.createFileSystemWatcher("**/.twinny/tool-instructions.json")
+    instructionWatcher.onDidCreate(() => void this.loadToolInstructionOverrides())
+    instructionWatcher.onDidChange(() => void this.loadToolInstructionOverrides())
+    instructionWatcher.onDidDelete(() => void this.loadToolInstructionOverrides())
+    extensionContext.subscriptions.push(instructionWatcher)
     this._bridge = bridge
     this._search = search
     this._agents = agents
@@ -3254,6 +3268,26 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       this._bridge.emit(EVENT_NAME.twinnyNotification, notice)
     }
     return limit.effective
+  }
+
+  private async loadToolInstructionOverrides(): Promise<void> {
+    const user = this.config.get<unknown>("toolInstructions", {})
+    toolInstructionCatalog.applyLoadedDocument(user, "user")
+    const root = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (!root || !workspace.isTrusted || !this.config.get<boolean>("toolInstructionsProjectOverridesEnabled", false)) {
+      toolInstructionCatalog.applyLoadedDocument([], "project")
+      return
+    }
+    try {
+      const raw = await fs.readFile(path.join(root, ".twinny", "tool-instructions.json"), "utf8")
+      toolInstructionCatalog.applyLoadedDocument(JSON.parse(raw), "project")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        logger.warn(`[ToolInstructions] project file rejected: ${error instanceof Error ? error.message : String(error)}; retaining last valid project configuration`)
+      } else {
+        toolInstructionCatalog.applyLoadedDocument([], "project")
+      }
+    }
   }
 
   private clampedNoProgressSteps(): number {

@@ -53,6 +53,7 @@ import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "
 import type { StoredResultReader } from "./evidence"
 import { logToolFailure } from "./failure-log"
 import { instructionsSection } from "./instructions"
+import { toolInstructionService } from "./tool-instructions"
 import {
   displayableLength,
   FINAL_ANSWER_PROMPT,
@@ -720,6 +721,7 @@ class ToolLoop {
    * rather than the same output twice.
    */
   private readonly _answered = new Map<string, { summary: string; slot?: ResultSlot; observationId?: string }>()
+  private readonly _effectiveTools: typeof this._workspace.tools
   /** Calls not run because they repeated one already answered. */
   private _repeats = 0
   /** Last identical failed call signature, independent of successful read caching. */
@@ -736,6 +738,11 @@ class ToolLoop {
   ) {
     this._mode = _options.mode ?? "text"
     this._effort = _options.reasoningEffort
+    toolInstructionService.registerBundledTools(_workspace.tools)
+    this._effectiveTools = _workspace.tools.map((tool) => {
+      const instruction = toolInstructionService.applyToTool(tool, _options.provider ?? "", _options.model ?? "")
+      return { ...tool, ...instruction }
+    })
   }
 
   async *run(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> {
@@ -753,7 +760,8 @@ class ToolLoop {
   }
 
   private prompt(request: ChatRequest) {
-    const { tools, orientation, instructions } = this._workspace
+    const { orientation, instructions } = this._workspace
+    const tools = this._effectiveTools
     const abe = this._options.abe ?? DEFAULT_ABE_POLICY
     const abeInstruction = abe.enabled ? this._options.abeInstruction ?? "" : ""
     this._sections = [toolInstructions(tools, orientation, this._mode === "native", abeInstruction), ...(instructions ? [instructionsSection(instructions)] : [])]
@@ -812,7 +820,7 @@ class ToolLoop {
       ? Math.min(MAX_NO_PROGRESS_STEPS_SETTING, Math.max(MIN_NO_PROGRESS_STEPS, Math.floor(configuredNoProgress)))
       : DEFAULT_NO_PROGRESS_STEPS
     const outer = options?.signal
-    const definitions = this._workspace.tools.map(toolDefinition)
+    const definitions = this._effectiveTools.map(toolDefinition)
     const definitionChars = JSON.stringify(definitions).length
     this._messages = this.prompt(request)
     this._turn = []

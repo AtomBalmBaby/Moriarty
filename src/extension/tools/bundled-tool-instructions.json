@@ -1,0 +1,897 @@
+[
+  {
+    "name": "create_file",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "Where the new file goes, relative to the workspace root, or an absolute path inside an allowed folder."
+      },
+      {
+        "name": "content",
+        "description": "The whole file."
+      }
+    ]
+  },
+  {
+    "name": "delete_file",
+    "description": "Delete a file in the workspace.",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "The file to delete."
+      }
+    ]
+  },
+  {
+    "name": "diagnostics",
+    "description": "The errors and warnings the editor's language servers report for a file. Without a path: for every file the editor has checked, which is usually the open ones.",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "A file; everything the editor has checked when left out.",
+        "optional": true
+      }
+    ],
+    "guidance": "After editing, call diagnostics on the files you changed to catch errors before you finish."
+  },
+  {
+    "name": "edit_file",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "The file to change."
+      },
+      {
+        "name": "find",
+        "description": "Text already in the file, copied exactly."
+      },
+      {
+        "name": "replace",
+        "description": "What it becomes."
+      }
+    ]
+  },
+  {
+    "name": "edit_lines",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "Workspace-relative file path; optional when expected_hash names exactly one current file the tools may use.",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "name": "expected_hash",
+        "description": "Prefixed content_hash from read_file; legacy unprefixed 64-character SHA-256 is accepted.",
+        "type": "string"
+      },
+      {
+        "name": "edits",
+        "description": "Array of line operations in any order, all against the original snapshot. Each has operation: replace {operation,start_line,end_line,content} or delete {operation,start_line,end_line}, insert_before/insert_after {operation,line,content}, or replace_text {operation,line,old_text,content} or {operation,match_scope:\"unique\",old_text,content}.",
+        "type": "array"
+      },
+      {
+        "name": "save",
+        "description": "Optional, default true. false leaves the edit unsaved for review; use it only when the task explicitly requests unsaved changes and the editor is in visible mode.",
+        "optional": true,
+        "type": "boolean"
+      }
+    ],
+    "schema": {
+      "type": "object",
+      "required": [
+        "expected_hash",
+        "edits"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "editor_context",
+    "description": "What the user is looking at now: the active file, the cursor line, the selected text and the other open files.",
+    "parameters": []
+  },
+  {
+    "name": "find_files",
+    "description": "Find files and folders by path or glob. In automatic mode, a plain-text query with no path match may also find source symbols or content; that fallback is labeled. Use mode=path to keep the search filename-only.",
+    "parameters": [
+      {
+        "name": "pattern",
+        "description": "A filename or path glob, or a plain-text discovery query."
+      },
+      {
+        "name": "mode",
+        "description": "auto (default) or path to disable symbol/content fallback.",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "name": "find_references",
+    "description": "Every place a function, class, variable or type is used, from the language server; exact, unlike grep.",
+    "parameters": []
+  },
+  {
+    "name": "find_symbol",
+    "description": "Where a function, class, method, type or variable is defined.",
+    "parameters": [
+      {
+        "name": "name",
+        "description": "The symbol's name, exactly as written in code."
+      }
+    ]
+  },
+  {
+    "name": "git",
+    "description": "Run useful repository-inspection commands or typed Git operations. Read-only args can use status, diff, log, show, blame, branch, tag, remote, config, reflog, ls-files, rev-parse, rev-list, merge-base, ls-tree, cat-file, worktree, stash, submodule, grep, notes and ls-remote forms. Typed operations cover status, inspect, prepare_commit, commit, push, recover, create_branch and switch_branch.",
+    "parameters": [
+      {
+        "name": "args",
+        "description": "A read-only git command without `git`, passed as literal arguments, e.g. `remote -v`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `diff --stat` or `log -5 --oneline -- src/a.ts`.",
+        "optional": true
+      },
+      {
+        "name": "operation",
+        "description": "A typed operation instead of args: status, inspect, prepare_commit, commit, push, recover, create_branch or switch_branch.",
+        "optional": true
+      },
+      {
+        "name": "repository",
+        "description": "A repository to read when it is not the workspace folder itself; it must be inside the workspace or granted.",
+        "optional": true
+      },
+      {
+        "name": "paths",
+        "description": "The paths an operation answers for; every change this workspace may show when left out, and the exact scope a prepare_commit call stages.",
+        "optional": true,
+        "type": "array"
+      },
+      {
+        "name": "hunks",
+        "description": "For prepare_commit: the exact hunks to stage, each as { path, patch }, only where the host proved this session made the change.",
+        "optional": true,
+        "type": "array"
+      },
+      {
+        "name": "explicitChoice",
+        "description": "Explicitly authorize committing the exact named paths, including mixed, unknown, pre-existing or inherited working-tree changes; ownership is retained for inspection, not used to override authorization.",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "name": "includeExisting",
+        "description": "Alias for explicitChoice: include existing working-tree changes within the exact named paths.",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "name": "adoptExisting",
+        "description": "Alias for explicitChoice: adopt and commit existing working-tree changes within the exact named paths.",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "name": "message",
+        "description": "For prepare_commit: the message the commit will carry.",
+        "optional": true
+      },
+      {
+        "name": "operationId",
+        "description": "For commit, push and recover: the operation id a prepare_commit call gave.",
+        "optional": true
+      },
+      {
+        "name": "branch",
+        "description": "For create_branch or switch_branch: the exact local branch name.",
+        "optional": true
+      },
+      {
+        "name": "remote",
+        "description": "For push: only as the effective config names it. A call cannot choose a remote, and force is refused.",
+        "optional": true
+      },
+      {
+        "name": "branch",
+        "description": "For push: only as the effective config names it, or the branch HEAD is on when it says current.",
+        "optional": true
+      },
+      {
+        "name": "setUpstream",
+        "description": "For push: upstream is set only as the project configured it.",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "name": "commitSha",
+        "description": "For push: the commit this stage published, checked against what the operation recorded.",
+        "optional": true
+      }
+    ],
+    "guidance": "Use git args for direct read-only commands such as `remote -v`, `remote get-url origin`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `log -5 --oneline -- path`, `diff --stat` and `ls-remote origin`. Use operation status or inspect for Moriarty's structured repository state. Mutating command families stay handled by the existing typed Git operations or an existing explicit authorization route."
+  },
+  {
+    "name": "go_to_definition",
+    "description": "Where the symbol used at a place is defined, from the language server; follows imports.",
+    "parameters": []
+  },
+  {
+    "name": "grep",
+    "description": "Lines matching a regular expression, across the workspace or under one directory, grouped by file (`12:` is a match, `12-` a line beside one). An all-lowercase pattern ignores case.",
+    "parameters": [
+      {
+        "name": "pattern",
+        "description": "A JavaScript regular expression."
+      },
+      {
+        "name": "path",
+        "description": "A directory to search under, or one file; the whole workspace by default.",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "name": "list_dir",
+    "description": "The files and folders in a directory.",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "The directory; the workspace root by default.",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "name": "move_file",
+    "description": "Move or rename a file; missing folders are made. Imports of it elsewhere are not rewritten for you: find them with find_references or grep and fix them.",
+    "parameters": [
+      {
+        "name": "from",
+        "description": "The file now."
+      },
+      {
+        "name": "to",
+        "description": "Where it goes; must not exist yet."
+      }
+    ]
+  },
+  {
+    "name": "read_file",
+    "description": "Read a file or a specified range of lines. Returns numbered source lines and the current whole-file fingerprint, including unsaved editor changes. Prefer whole-file reads when investigating a file. A unique current fingerprint may be supplied instead of a path.",
+    "parameters": [
+      {
+        "name": "path",
+        "description": "The file; optional when expected_hash names exactly one current file the caller may use.",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "name": "full_file",
+        "description": "true to read the whole file.",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "name": "start_line",
+        "description": "First line to read, from 1. Omit to start at the top of the file.",
+        "optional": true,
+        "type": "integer"
+      },
+      {
+        "name": "end_line",
+        "description": "Last line to read, inclusive. Omit to read to the end of the file. Must not be before start_line.",
+        "optional": true,
+        "type": "integer"
+      },
+      {
+        "name": "start_char",
+        "description": "For one oversized source line, 1-based character offset at which to return a bounded fragment.",
+        "optional": true,
+        "type": "integer"
+      },
+      {
+        "name": "end_char",
+        "description": "For one oversized source line, inclusive character offset. Omitting it reads up to 10,000 characters.",
+        "optional": true,
+        "type": "integer"
+      },
+      {
+        "name": "expected_hash",
+        "description": "The content fingerprint read_file gave for this file. With no path, it resolves the file when it names exactly one current file the caller may use.",
+        "optional": true,
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "name": "rename_symbol",
+    "description": "Rename a function, class, variable or type everywhere it is used, through the language server. Better than editing each use.",
+    "parameters": [
+      {
+        "name": "new_name",
+        "description": "The new name."
+      }
+    ]
+  },
+  {
+    "name": "repair_tool_call",
+    "description": "Repair a failed call by repair_call_id; send only corrected argument paths.",
+    "parameters": [
+      {
+        "name": "repair_call_id",
+        "description": "Repair identifier.",
+        "type": "string"
+      },
+      {
+        "name": "corrections",
+        "description": "Argument paths to corrected values.",
+        "type": "object"
+      }
+    ],
+    "guidance": "Use only the returned repair_call_id and the smallest correction map.",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repair_call_id",
+        "corrections"
+      ],
+      "properties": {
+        "repair_call_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "corrections": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "run_command",
+    "parameters": [
+      {
+        "name": "command",
+        "description": "One command line for the user's shell."
+      },
+      {
+        "name": "mode",
+        "description": "foreground (wait up to the tool-call wait) or background (return immediately).",
+        "optional": true
+      },
+      {
+        "name": "session_id",
+        "description": "Optional existing persistent managed session ID.",
+        "optional": true
+      },
+      {
+        "name": "cwd",
+        "description": "Optional initial working directory for a new session.",
+        "optional": true
+      },
+      {
+        "name": "temporary",
+        "description": "Create an isolated temporary session instead of reusing or retaining a shell.",
+        "optional": true
+      }
+    ],
+    "guidance": "Use run_command for tests, type checks and builds. Give direct commands: set cwd instead of `cd`, mode=background instead of `&`/`nohup`, temporary=true for an isolated shell and session_id for persistent state. Do not merge stderr or capture disposable output into a log. Use run_command_status for authoritative state, run_command_wait for managed completion, and run_command_read_output for retained stdout/stderr text. A tool-call wait is not process completion."
+  },
+  {
+    "name": "run_command_batch",
+    "description": "Run an ordered batch of managed commands in one session.",
+    "parameters": [
+      {
+        "name": "commands",
+        "description": "Ordered command strings.",
+        "type": "array",
+        "schema": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "name": "session_id",
+        "description": "Optional session ID.",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "name": "stop_on_failure",
+        "description": "Whether to stop after the first failure.",
+        "optional": true,
+        "type": "boolean"
+      }
+    ],
+    "guidance": "stop_on_failure prevents later commands from launching."
+  },
+  {
+    "name": "run_command_cancel",
+    "description": "Cancel one managed execution.",
+    "parameters": [
+      {
+        "name": "execution_id",
+        "description": "Execution ID."
+      }
+    ],
+    "guidance": "Cancellation preserves the execution record and cleanup facts."
+  },
+  {
+    "name": "run_command_read_output",
+    "description": "Read retained stdout/stderr as readable text for an execution without rerunning it.",
+    "parameters": [
+      {
+        "name": "execution_id",
+        "description": "Execution ID."
+      },
+      {
+        "name": "cursor",
+        "description": "Optional stdout/stderr byte cursors.",
+        "optional": true,
+        "type": "object",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "stdout": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stderr": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "terminal": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "limit",
+        "description": "Optional output chunk limit.",
+        "optional": true,
+        "type": "integer",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    ],
+    "guidance": "Use byte cursors and limits to retrieve a bounded range; next_cursor identifies continuation and captured_complete/captured stream metadata distinguish completeness."
+  },
+  {
+    "name": "run_command_session",
+    "description": "List, create, reset or close persistent managed shell sessions.",
+    "parameters": [
+      {
+        "name": "action",
+        "description": "list, create, reset, close or cancel."
+      },
+      {
+        "name": "session_id",
+        "description": "Session ID for reset, close or cancel.",
+        "optional": true
+      },
+      {
+        "name": "cwd",
+        "description": "Optional initial working directory for create/reset.",
+        "optional": true
+      },
+      {
+        "name": "temporary",
+        "description": "Whether a newly created session is temporary.",
+        "optional": true
+      }
+    ],
+    "guidance": "Session operations are scoped to the current project, conversation and authorization."
+  },
+  {
+    "name": "run_command_status",
+    "description": "Get the authoritative state of one managed execution.",
+    "parameters": [
+      {
+        "name": "execution_id",
+        "description": "Execution ID returned by run_command or run_command_batch."
+      }
+    ],
+    "guidance": "Use this only when you have an execution ID; it does not rerun the command."
+  },
+  {
+    "name": "run_command_wait",
+    "description": "Wait for one, any or all managed executions without re-running them.",
+    "parameters": [
+      {
+        "name": "execution_ids",
+        "description": "Execution IDs to wait on.",
+        "type": "array",
+        "schema": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "name": "condition",
+        "description": "one, any or all.",
+        "optional": true,
+        "type": "string",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "one",
+            "any",
+            "all"
+          ]
+        }
+      }
+    ],
+    "guidance": "The host wait timeout does not cancel executions."
+  },
+  {
+    "name": "search_code",
+    "description": "Find code by what it does, described in plain words (\"where retries are scheduled\", \"how the token is refreshed\"). Searches the workspace's embeddings index; use grep instead for an exact name.",
+    "parameters": [
+      {
+        "name": "query",
+        "description": "What the code does, in a few words."
+      }
+    ],
+    "guidance": "Start with search_code when you do not know where something lives; it finds code by meaning."
+  },
+  {
+    "name": "search_workspace",
+    "description": "Search indexed workspace paths, language-service symbols, and source contents. Use auto for a combined search, path for names, symbol for definitions, literal for exact identifiers/punctuation, or regex for regular expressions.",
+    "parameters": [
+      {
+        "name": "query",
+        "description": "Filename, symbol, exact source text, or regular expression."
+      },
+      {
+        "name": "mode",
+        "description": "auto, path, symbol, literal, or regex; defaults to auto.",
+        "optional": true
+      },
+      {
+        "name": "path",
+        "description": "Optional workspace-relative file, directory prefix (for example src/extension), or glob (for example src/**/*.ts) filter.",
+        "optional": true
+      },
+      {
+        "name": "limit",
+        "description": "Maximum result count, 1-100.",
+        "optional": true,
+        "type": "integer"
+      },
+      {
+        "name": "offset",
+        "description": "Zero-based result offset for pagination.",
+        "optional": true,
+        "type": "integer"
+      }
+    ],
+    "guidance": "Search results are discovery aids only. Use read_file for the authoritative current editor buffer and its content_hash before making any edit; edit_lines verifies that fingerprint.",
+    "schema": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "path",
+            "symbol",
+            "literal",
+            "regex"
+          ],
+          "default": "auto"
+        },
+        "path": {
+          "type": "string",
+          "description": "Workspace-relative file, directory prefix (for example src/extension), or glob (for example src/**/*.ts)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "twinny_evidence_lookup",
+    "description": "Look up source facts the host already accepted from trusted observations in any conversation of this project, with their freshness and originating conversation. Facts are read-only project knowledge; a fact from another conversation can be cited but never changed from here.",
+    "parameters": [
+      {
+        "name": "symbol",
+        "description": "Exact symbol name, such as readFile.",
+        "optional": true
+      },
+      {
+        "name": "path",
+        "description": "Workspace-relative source path, such as src/extension/tools/workspace.ts.",
+        "optional": true
+      }
+    ],
+    "guidance": "Call this before searching or reading source for a fact that a previous task may already have established. A current fact is proven: cite its observation_id in your completion claim instead of searching again, or attach it to the TODO with twinny_todo_evidence using accepted_fact_id set to its evidence_id. A historical fact no longer matches the source; read only the listed lines again. Provide at least one of symbol or path.",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact symbol name, such as readFile."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Workspace-relative source path, such as src/extension/tools/workspace.ts."
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "symbol"
+          ]
+        },
+        {
+          "required": [
+            "path"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "twinny_todo_create",
+    "description": "Create a task in Twinny's canonical native TODO list for this conversation. Give todo_parent_id to add work beneath an existing plan TODO. The result is created or existing_task, with next_action.",
+    "parameters": [
+      {
+        "name": "title",
+        "description": "Short task title."
+      },
+      {
+        "name": "request_id",
+        "description": "Generate a non-empty unique ID; reuse it only when retrying the exact same mutation."
+      },
+      {
+        "name": "todo_parent_id",
+        "description": "Existing plan TODO this task belongs under. Required when an authoritative plan exists.",
+        "optional": true
+      },
+      {
+        "name": "details",
+        "description": "Task details and acceptance notes. Required when an authoritative plan exists.",
+        "optional": true
+      },
+      {
+        "name": "reason",
+        "description": "Why this child task is needed for the parent. Required when an authoritative plan exists.",
+        "optional": true
+      },
+      {
+        "name": "priority",
+        "description": "low, normal, high, or urgent.",
+        "optional": true
+      }
+    ],
+    "schema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Generate a non-empty unique ID; reuse only for an exact retry."
+        },
+        "todo_parent_id": {
+          "type": "string",
+          "description": "Existing plan TODO ID. Required when an authoritative plan exists."
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Required when an authoritative plan exists."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Required when an authoritative plan exists."
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "request_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "twinny_todo_evidence",
+    "description": "Attach a bounded evidence note to a native TODO. Evidence is associated with the task; completion remains the model's direct status update.",
+    "parameters": [
+      {
+        "name": "item_id",
+        "description": "ID of the TODO item."
+      },
+      {
+        "name": "kind",
+        "description": "Evidence kind, such as test, build, observation, or failure."
+      },
+      {
+        "name": "summary",
+        "description": "Short, bounded evidence summary."
+      },
+      {
+        "name": "result",
+        "description": "Use observed when unverified, passed for success, or failed for failure. success/successful/pass and failure/failing/fail are accepted aliases."
+      },
+      {
+        "name": "request_id",
+        "description": "Generate a non-empty unique ID; reuse it only when retrying the exact same mutation."
+      },
+      {
+        "name": "accepted_fact_id",
+        "description": "Optional evidence_id from twinny_evidence_lookup. The host validates the fact and records it as this TODO's evidence, setting kind, summary, and result itself.",
+        "optional": true
+      }
+    ],
+    "schema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "passed",
+            "failed"
+          ],
+          "description": "Use observed when unverified, passed for success, or failed for failure. success/successful/pass and failure/failing/fail are accepted aliases."
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Generate a non-empty unique ID; reuse only for an exact retry."
+        },
+        "accepted_fact_id": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional evidence_id of an accepted fact; the host validates it."
+        }
+      },
+      "required": [
+        "item_id",
+        "kind",
+        "summary",
+        "result",
+        "request_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "twinny_todo_get",
+    "description": "Read one TODO and its evidence from the current Twinny conversation.",
+    "parameters": [
+      {
+        "name": "item_id",
+        "description": "ID of the TODO item."
+      }
+    ]
+  },
+  {
+    "name": "twinny_todo_list",
+    "description": "Read the canonical native TODO list for the current Twinny conversation, or read-only another conversation's list in this project.",
+    "parameters": [
+      {
+        "name": "include_completed",
+        "description": "Include completed and cancelled tasks (true or false).",
+        "optional": true
+      },
+      {
+        "name": "conversation_id",
+        "description": "Another conversation in this project whose list to read. Read-only; omit for the current conversation.",
+        "optional": true
+      }
+    ],
+    "guidance": "Use this before creating or changing tasks. The conversation and project scope are supplied by Twinny and cannot be changed by the model. For every mutation, generate a non-empty unique request_id and reuse it only for an exact retry."
+  },
+  {
+    "name": "twinny_todo_update",
+    "description": "Update a native TODO with optimistic concurrency. Setting status to completed marks it complete immediately. Setting it back to pending or in_progress reopens it. Use blocked only for an external blocker.",
+    "parameters": [
+      {
+        "name": "item_id",
+        "description": "ID of the TODO item."
+      },
+      {
+        "name": "expected_version",
+        "description": "Current item version from twinny_todo_list or twinny_todo_get.",
+        "type": "integer"
+      },
+      {
+        "name": "request_id",
+        "description": "Generate a non-empty unique ID; reuse it only when retrying the exact same mutation."
+      },
+      {
+        "name": "title",
+        "description": "Replacement title.",
+        "optional": true
+      },
+      {
+        "name": "details",
+        "description": "Replacement details (empty clears details).",
+        "optional": true
+      },
+      {
+        "name": "status",
+        "description": "pending, in_progress, blocked, completed, or cancelled.",
+        "optional": true
+      },
+      {
+        "name": "priority",
+        "description": "low, normal, high, or urgent.",
+        "optional": true
+      },
+      {
+        "name": "blocked_reason",
+        "description": "Required when setting status to blocked. Must name the specific external condition preventing progress (for example, 'the file is locked by another process'); placeholders such as 'No reason' are rejected.",
+        "optional": true
+      }
+    ],
+    "schema": {
+      "type": "object",
+      "required": [
+        "item_id",
+        "expected_version",
+        "request_id"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
