@@ -360,6 +360,8 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     const transport = (input as TwinnyProvider & { copilotTransport?: unknown }).copilotTransport
     normalized.copilotTransport =
       transport === "sdk" || transport === "lm" ? transport : "auto"
+    normalized.copilotAutoLowestCost =
+      (input as TwinnyProvider & { copilotAutoLowestCost?: unknown }).copilotAutoLowestCost === true
   }
 
   if (supportsReasoningEffort(providerName)) {

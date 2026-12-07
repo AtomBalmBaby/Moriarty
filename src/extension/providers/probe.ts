@@ -156,12 +156,31 @@ export const listProviderModels = async (
         .filter((model) => model.billing)
         .map((model) => [model.id, model.billing as NonNullable<typeof model.billing>])
     )
+    const contextWindows = Object.fromEntries(
+      models
+        .filter((model) =>
+          model.contextWindow !== undefined ||
+          model.totalContextWindow !== undefined ||
+          model.promptContextWindow !== undefined ||
+          model.maxOutputTokens !== undefined
+        )
+        .map((model) => [model.id, {
+          ...(model.totalContextWindow !== undefined ? { total: model.totalContextWindow } : {}),
+          ...(model.promptContextWindow !== undefined ? { prompt: model.promptContextWindow } : {}),
+          ...(model.maxOutputTokens !== undefined ? { output: model.maxOutputTokens } : {})
+        }])
+    )
+    const refreshedAt = models
+      .map((model) => model.billing?.refreshedAt)
+      .find((timestamp): timestamp is number => typeof timestamp === "number")
     return models.length
       ? {
           models: models.map((model) => model.id),
           ...(Object.keys(labels).length ? { labels } : {}),
           ...(Object.keys(contextTiers).length ? { contextTiers } : {}),
-          ...(Object.keys(billing).length ? { billing } : {})
+          ...(Object.keys(contextWindows).length ? { contextWindows } : {}),
+          ...(Object.keys(billing).length ? { billing } : {}),
+          ...(refreshedAt !== undefined ? { refreshedAt } : {})
         }
       : { models: [], error: "The server did not list any models." }
   } catch (error) {

@@ -718,6 +718,25 @@ const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity 
   return raw && raw.tokens > 0 ? raw : undefined
 }
 
+export const assembleNativeToolCallFragments = (
+  toolCalls: ChatToolCall[] | undefined
+): ChatToolCall[] => {
+  const assembled: ChatToolCall[] = []
+  for (const fragment of toolCalls ?? []) {
+    const existing = fragment.id
+      ? assembled.find((call) => call.id === fragment.id)
+      : undefined
+    if (existing) {
+      if (existing.name === fragment.name && existing.arguments === fragment.arguments) continue
+      existing.name += fragment.name
+      existing.arguments += fragment.arguments
+    } else {
+      assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
+    }
+  }
+  return assembled
+}
+
 class ToolLoop {
   private readonly _logicalRequestId = createInferenceTrace().operationId
   private _mode: ToolMode
@@ -2015,18 +2034,7 @@ class ToolLoop {
   }
 
   private nativeCalls(toolCalls: ChatToolCall[] | undefined): PendingCall[] {
-    const assembled: ChatToolCall[] = []
-    for (const fragment of toolCalls ?? []) {
-      const existing = fragment.id
-        ? assembled.find((call) => call.id === fragment.id)
-        : undefined
-      if (existing) {
-        existing.name += fragment.name
-        existing.arguments += fragment.arguments
-      } else {
-        assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
-      }
-    }
+    const assembled = assembleNativeToolCallFragments(toolCalls)
     return assembled.slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
       const call = parseArguments(raw, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What goes back to the server must parse there too: fluency.js and

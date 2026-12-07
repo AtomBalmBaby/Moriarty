@@ -20,6 +20,13 @@ import {
   CopilotSdkStatus,
   ProviderTestResult
 } from "../../common/messaging/protocol"
+import type { CopilotModelBilling } from "../../extension/inference/types"
+import {
+  copilotPricingTooltip,
+  copilotCompactCost,
+  sortCopilotModels,
+  selectLowestCopilotModel
+} from "../../common/copilot-model-pricing"
 import { pickModel } from "../../common/model-pick"
 import {
   describeProviderEndpoint,
@@ -94,6 +101,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const [models, setModels] = useState<string[]>([])
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({})
   const [modelContextTiers, setModelContextTiers] = useState<Record<string, string[]>>({})
+  const [modelContextWindows, setModelContextWindows] = useState<Record<string, { total?: number; prompt?: number; output?: number }>>({})
+  const [modelBilling, setModelBilling] = useState<Record<string, CopilotModelBilling>>({})
   const [modelsError, setModelsError] = useState<string | undefined>()
   const [modelsLoading, setModelsLoading] = useState(false)
   const [customModel, setCustomModel] = useState(false)
@@ -209,6 +218,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     draft.apiPort,
     draft.apiProtocol,
     draft.apiKey,
+    isCopilot ? (copilotStatus?.sdkInstalled ? "sdk-installed" : "sdk-missing") : "",
     isChatGPTPlan ? (planStatus?.sharing ? "plan-ready" : "plan-blocked") : ""
   ].join("|")
   useEffect(() => {
@@ -218,6 +228,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       setModels([])
       setModelLabels({})
       setModelContextTiers({})
+      setModelContextWindows({})
+      setModelBilling({})
       setModelsError(undefined)
       setModelsLoading(false)
       return
@@ -225,21 +237,59 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     if ((showEndpointFields && !probe.apiHostname) || (isP2p && !probe.deviceId)) {
       setModels([])
       setModelContextTiers({})
+      setModelContextWindows({})
+      setModelBilling({})
       return
     }
     setModelsLoading(true)
     const timer = setTimeout(() => {
       listModels(probe).then((result) => {
         if (cancelled) return
-        setModels(result.models)
         setModelLabels(result.labels || {})
         setModelContextTiers(result.contextTiers || {})
+        setModelContextWindows(result.contextWindows || {})
+        setModelBilling(result.billing || {})
+        const sorted = isCopilot
+          ? sortCopilotModels(
+              result.models.map((id) => ({
+                id,
+                name: result.labels?.[id] || id,
+                contextWindow: result.contextWindows?.[id]?.total,
+                promptContextWindow: result.contextWindows?.[id]?.prompt,
+                totalContextWindow: result.contextWindows?.[id]?.total,
+                billing: result.billing?.[id]
+              })),
+              result.contextWindows
+            ).map((model) => model.id)
+          : result.models
+        setModels(sorted)
         setModelsError(result.error)
         setModelsLoading(false)
         // A preset leaves the model blank so the first thing the server
         // actually has gets picked.
-        if (!draft.modelName && result.models.length) {
-          const chosen = pickModel(result.models, draft.type)
+        if (isCopilot && draft.copilotAutoLowestCost) {
+          const selected = selectLowestCopilotModel(
+            sorted.map((id) => ({
+              id,
+              name: result.labels?.[id] || id,
+              contextWindow: result.contextWindows?.[id]?.total,
+              promptContextWindow: result.contextWindows?.[id]?.prompt,
+              totalContextWindow: result.contextWindows?.[id]?.total,
+              billing: result.billing?.[id]
+            })),
+            65536,
+            result.contextWindows
+          )
+          if (selected) {
+            setModelsError(undefined)
+            setDraft((current) => ({ ...current, modelName: selected.id }))
+          } else {
+            setModelsError(
+              "Automatic selection requires fresh, comparable Copilot input and output pricing and at least 65,536 usable prompt tokens."
+            )
+          }
+        } else if (!draft.modelName && result.models.length) {
+          const chosen = pickModel(sorted, draft.type)
           if (chosen) setDraft((current) => ({ ...current, modelName: chosen }))
         }
       })
@@ -324,7 +374,23 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       statusMessage: "Installing the Copilot SDK..."
     }))
     try {
-      setCopilotStatus(await installCopilotSdk())
+      const installed = await installCopilotSdk()
+      setCopilotStatus(installed)
+      if (installed.sdkInstalled) {
+        const refreshed = await getCopilotSdkStatus().catch(() => installed)
+        setCopilotStatus(refreshed)
+      }
+    } catch (error) {
+      setCopilotStatus((current) => ({
+        ...current,
+        connected: false,
+        sdkInstalled: false,
+        sdkState: "error",
+        sdkProgress: 0,
+        statusMessage: error instanceof Error
+          ? `Copilot SDK installation failed: ${error.message}`
+          : "Copilot SDK installation failed."
+      }))
     } finally {
       setCopilotAuthLoading(false)
     }
@@ -526,6 +592,24 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
               <VSCodeOption value="lm">VS Code LM</VSCodeOption>
             </VSCodeDropdown>,
             "Auto uses the SDK when authenticated, otherwise VS Code LM. An active request never changes transport."
+          )}
+          {field(
+            "copilotAutoLowestCost",
+            "Automatically select lowest-cost model",
+            <div className={styles.checkbox}>
+              <VSCodeCheckbox
+                id="copilotAutoLowestCost"
+                checked={draft.copilotAutoLowestCost === true}
+                onChange={(e) =>
+                  update({
+                    copilotAutoLowestCost: (e.target as HTMLInputElement).checked
+                  })
+                }
+              >
+                Automatically select lowest-cost model
+              </VSCodeCheckbox>
+            </div>,
+            "Refreshes Copilot pricing for each new chat session and binds the lowest-cost model with at least 65,536 usable prompt tokens."
           )}
           {modelContextTiers[draft.modelName]?.includes("long_context") &&
             field(
@@ -856,8 +940,16 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
                 </VSCodeOption>
               )}
               {models.map((model) => (
-                <VSCodeOption key={model} value={model}>
+                <VSCodeOption
+                  key={model}
+                  value={model}
+                  title={isCopilot
+                    ? copilotPricingTooltip(modelBilling[model], modelContextWindows[model])
+                    : undefined}
+                >
                   {modelLabels[model] || model}
+                  {isCopilot && copilotCompactCost(modelBilling[model]) &&
+                    ` · ${copilotCompactCost(modelBilling[model])}`}
                 </VSCodeOption>
               ))}
             </VSCodeDropdown>

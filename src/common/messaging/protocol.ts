@@ -304,7 +304,11 @@ export interface ProviderModelList {
   labels?: Record<string, string>
   /** Provider-advertised context tiers keyed by model id. */
   contextTiers?: Record<string, string[]>
+  /** Provider-advertised context limits keyed by model id. */
+  contextWindows?: Record<string, { total?: number; prompt?: number; output?: number }>
   billing?: Record<string, import("../../extension/inference/types").CopilotModelBilling>
+  /** When the provider inventory and billing snapshot was refreshed. */
+  refreshedAt?: number
   /** Set when the endpoint could not be listed; `models` is then empty. */
   error?: string
 }

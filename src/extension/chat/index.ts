@@ -12,6 +12,7 @@ import {
   API_PROVIDERS,
   ASSISTANT,
   CONTINUATION_PREFIX,
+  CONVERSATION_EVENT_NAME,
   EVENT_NAME,
   EXTENSION_CONTEXT_NAME,
   GLOBAL_STORAGE_KEY,
@@ -39,6 +40,7 @@ import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../comm
 import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
+import { selectLowestCopilotModel } from "../../common/copilot-model-pricing"
 import type { TodoListSnapshot } from "../../common/types"
 import {
   ChatCompletionMessage,
@@ -448,6 +450,7 @@ export class Chat extends Base {
   /** Identifies the edits this controller dispatches; defaults to the extension host. */
   private readonly _editOwnerId: string
   private _activeConversationId?: string
+  private readonly _conversationModelSelections = new Map<string, { providerId: string; modelName: string }>()
   /** Explicit draft rewriting; independent of Feedback and of sending. */
   private readonly _promptCompiler: PromptCompiler
   /** TODO planning on the Feedback provider, alongside each agent turn. */
@@ -1327,7 +1330,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._evidencePreflightCheck = undefined
     /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
     await this.captureGitBaseline(conversationId)
-    const provider = this.start()
+    const provider = await this.startForConversation(conversationId)
     const executionId = `execution-${randomUUID()}`
     const initialRequestId = `request-${randomUUID()}`
     const initialRequestText = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n\n")
@@ -1675,6 +1678,93 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const operationId = this._lifecycle.contextOperationId
     if (!operationId || this._interrupted !== operationId) return undefined
     return { operationId, state: "paused" }
+  }
+
+  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined> {
+    const base = this.start()
+    if (!base || base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true) {
+      return base
+    }
+    if (!conversationId) return base
+
+    const bound = this._conversationModelSelections.get(conversationId)
+    if (bound?.providerId === base.id) {
+      return { ...base, modelName: bound.modelName }
+    }
+
+    const active = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
+    if (
+      active?.id === conversationId &&
+      active.modelSelectionMode === "automatic" &&
+      active.providerId === base.id &&
+      active.modelName
+    ) {
+      this._conversationModelSelections.set(conversationId, {
+        providerId: base.id,
+        modelName: active.modelName
+      })
+      return { ...base, modelName: active.modelName }
+    }
+
+    try {
+      const listed = await resolveInferenceProvider(base).models()
+      const selected = selectLowestCopilotModel(
+        listed.map((model) => ({
+          id: model.id,
+          name: model.name,
+          contextWindow: model.contextWindow,
+          promptContextWindow: model.promptContextWindow,
+          totalContextWindow: model.totalContextWindow,
+          capabilities: model.capabilities,
+          billing: model.billing
+        })),
+        65536
+      )
+      if (!selected) {
+        throw new Error("No Copilot model has a known comparable cost and at least 65,536 usable prompt tokens.")
+      }
+      this._conversationModelSelections.set(conversationId, {
+        providerId: base.id,
+        modelName: selected.id
+      })
+      const savedActive = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
+      if (savedActive?.id === conversationId) {
+        const updated = {
+          ...savedActive,
+          providerId: base.id,
+          modelName: selected.id,
+          modelSelectionMode: "automatic"
+        } as Conversation
+        await this._extensionContext.globalState.update(ACTIVE_CONVERSATION_STORAGE_KEY, updated)
+        this._bridge.emit(CONVERSATION_EVENT_NAME.setActiveConversation, updated)
+      }
+      diagnosticEvent("transport", "copilot.sdk.auto_model.selected", {
+        provider: base.provider,
+        model: selected.id,
+        operationId: this._lifecycle.operationId,
+        conversationId
+      }, {
+        minimumContextTokens: 65536,
+        pricingRefreshed: true,
+        manualPreferencePreserved: base.modelName
+      })
+      this._bridge.emit(EVENT_NAME.twinnyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
+      return { ...base, modelName: selected.id }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.warn(`[Copilot] automatic lowest-cost model refresh failed conversation=${conversationId}: ${message}`)
+      diagnosticEvent("transport", "copilot.sdk.auto_model.refresh_failed", {
+        provider: base.provider,
+        model: base.modelName,
+        operationId: this._lifecycle.operationId,
+        conversationId
+      }, { message, manualPreferencePreserved: base.modelName })
+      this._bridge.emit(
+        EVENT_NAME.twinnyNotification,
+        `Could not refresh Copilot pricing. Using your saved manual model ${base.modelName || "preference"}; retry or select a model manually.`
+      )
+      return base
+    }
   }
 
   /** Common preamble: clear the stop flag, tell the webview the language. */

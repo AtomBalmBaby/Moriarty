@@ -474,6 +474,10 @@ export interface ReplyMeta {
 export interface Conversation {
   id?: string
   title?: string
+  /** Provider and model bound to this conversation by automatic or manual selection. */
+  providerId?: string
+  modelName?: string
+  modelSelectionMode?: "manual" | "automatic"
   agentSelection?: import("./agents").AgentSelection
   messages: ChatCompletionMessage[]
   /** Set by features that name the conversation themselves (reviews). */
@@ -610,6 +614,8 @@ export interface TwinnyProvider {
   copilotTransport?: "auto" | "sdk" | "lm"
   /** SDK context tier when the selected model advertises tiered context. */
   copilotContextTier?: "default" | "long_context"
+  /** Automatically choose the lowest-cost compatible Copilot model for a new chat session. */
+  copilotAutoLowestCost?: boolean
   /** For `twinny-p2p` providers: the public key of the paired device. */
   deviceId?: string
   features?: string[]

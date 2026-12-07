@@ -41,6 +41,7 @@ export interface InferenceModel {
 export interface CopilotModelBilling {
   unit?: "ai_credits" | "nano_aiu"
   batchSize?: number
+  refreshedAt?: number
   raw: {
     inputPrice?: number
     outputPrice?: number

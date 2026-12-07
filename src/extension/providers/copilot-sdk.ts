@@ -75,9 +75,11 @@ export class CopilotSdkAuth {
 
   private async withClient<T>(run: (client: any) => Promise<T>): Promise<T> {
     const sdk = this._installer.loadSdk()
+    const runtimePath = await this._installer.ensureRuntimePath()
     const client = new sdk.CopilotClient({
       mode: "empty",
-      runtime: sdk.RuntimeConnection.forInProcess({
+      runtime: sdk.RuntimeConnection.forSpawnedStdio({
+        path: runtimePath,
         baseDirectory: path.join(os.homedir(), ".copilot")
       })
     })
@@ -99,9 +101,11 @@ export class CopilotSdkAuth {
     }
     logger.info("[Copilot SDK] Starting GitHub browser sign-in")
     const sdk = this._installer.loadSdk()
+    const runtimePath = await this._installer.ensureRuntimePath()
     const client = new sdk.CopilotClient({
       mode: "empty",
-      runtime: sdk.RuntimeConnection.forInProcess({
+      runtime: sdk.RuntimeConnection.forSpawnedStdio({
+        path: runtimePath,
         baseDirectory: path.join(os.homedir(), ".copilot")
       })
     })

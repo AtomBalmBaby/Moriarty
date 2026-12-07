@@ -345,9 +345,11 @@ suite("Inference layer", function () {
       const installer = new OptionalComponentInstaller()
       if (!installer.status().installed) this.skip()
       const sdk = installer.loadSdk()
+      const runtimePath = await installer.ensureRuntimePath()
       const client = new sdk.CopilotClient({
         mode: "empty",
-        runtime: sdk.RuntimeConnection.forInProcess({
+        runtime: sdk.RuntimeConnection.forSpawnedStdio({
+          path: runtimePath,
           baseDirectory: path.join(os.homedir(), ".copilot")
         })
       })

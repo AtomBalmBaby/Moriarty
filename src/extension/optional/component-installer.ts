@@ -164,14 +164,36 @@ const runNpm = (
   })
 })
 
-const platformPackageName = (): string | undefined => {
+export const detectLinuxLibc = (): "glibc" | "musl" | "unknown" => {
+  if (fs.existsSync("/etc/alpine-release")) return "musl"
+  try {
+    const muslLoader = fs.readdirSync("/lib")
+      .some((entry) => entry.startsWith("ld-musl-"))
+    if (muslLoader) return "musl"
+  } catch {
+    // The runtime may not expose /lib.
+  }
+  const report = process.report?.getReport?.() as
+    | { header?: { glibcVersionRuntime?: string } }
+    | undefined
+  if (report?.header?.glibcVersionRuntime) return "glibc"
+  if (process.env.npm_config_libc === "musl") return "musl"
+  if (process.env.npm_config_libc === "glibc") return "glibc"
+  return "unknown"
+}
+
+export const platformPackageName = (): string | undefined => {
   if (process.platform === "linux") {
-    if (process.arch === "arm64") return "@microsoft/copilot-sdk-linux-arm64"
+    const libc = detectLinuxLibc()
+    if (process.arch === "arm64") {
+      return libc === "musl"
+        ? "@microsoft/copilot-sdk-linuxmusl-arm64"
+        : "@microsoft/copilot-sdk-linux-arm64"
+    }
     if (process.arch === "x64") {
-      const report = process.report?.getReport?.() as { header?: { glibcVersionRuntime?: string } } | undefined
-      return report?.header?.glibcVersionRuntime
-        ? "@microsoft/copilot-sdk-linux-x64"
-        : "@microsoft/copilot-sdk-linuxmusl-x64"
+      return libc === "musl"
+        ? "@microsoft/copilot-sdk-linuxmusl-x64"
+        : "@microsoft/copilot-sdk-linux-x64"
     }
   }
   if (process.platform === "darwin") {
@@ -185,6 +207,55 @@ const platformPackageName = (): string | undefined => {
       : "@microsoft/copilot-sdk-win32-x64"
   }
   return undefined
+}
+
+export const copilotRuntimePlatform = (): string | undefined => {
+  const packageName = platformPackageName()
+  if (!packageName) return undefined
+  if (packageName === "@microsoft/copilot-sdk-linux-x64") return "linux-x64"
+  if (packageName === "@microsoft/copilot-sdk-linux-arm64") return "linux-arm64"
+  if (packageName === "@microsoft/copilot-sdk-linuxmusl-x64") return "linuxmusl-x64"
+  if (packageName === "@microsoft/copilot-sdk-linuxmusl-arm64") return "linuxmusl-arm64"
+  if (packageName === "@microsoft/copilot-sdk-darwin-x64") return "darwin-x64"
+  if (packageName === "@microsoft/copilot-sdk-darwin-arm64") return "darwin-arm64"
+  if (packageName === "@microsoft/copilot-sdk-win32-x64") return "win32-x64"
+  if (packageName === "@microsoft/copilot-sdk-win32-arm64") return "win32-arm64"
+  return undefined
+}
+
+let sdkRuntimePlatformReportPatched = false
+
+export const ensureSdkRuntimePlatformDetection = (): "glibc" | "musl" | "unknown" => {
+  const libc = detectLinuxLibc()
+  if (
+    process.platform !== "linux" ||
+    libc !== "glibc" ||
+    !process.report ||
+    typeof process.report.getReport !== "function" ||
+    sdkRuntimePlatformReportPatched
+  ) return libc
+
+  const originalGetReport = process.report.getReport.bind(process.report)
+  try {
+    Object.defineProperty(process.report, "getReport", {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: () => {
+        const report = originalGetReport() as
+          | { header?: { glibcVersionRuntime?: string } }
+          | undefined
+        if (report?.header && report.header.glibcVersionRuntime === undefined) {
+          report.header.glibcVersionRuntime = "glibc"
+        }
+        return report
+      }
+    })
+    sdkRuntimePlatformReportPatched = true
+  } catch {
+    return libc
+  }
+  return libc
 }
 
 export interface LoadedCopilotSdk {
@@ -210,20 +281,67 @@ export const sharedCopilotSdkClient = (
   const sdk = installer.loadSdk()
   const os = require("node:os") as typeof import("node:os")
   const path = require("node:path") as typeof import("node:path")
-  const client = new sdk.CopilotClient({
-    mode: "empty",
-    runtime: sdk.RuntimeConnection.forInProcess({
-      baseDirectory: path.join(os.homedir(), ".copilot")
+  const shared = {
+    client: undefined as any,
+    startPromise: Promise.resolve()
+  }
+  shared.startPromise = (async () => {
+    const runtimePath = await installer.ensureRuntimePath()
+    shared.client = new sdk.CopilotClient({
+      mode: "empty",
+      runtime: sdk.RuntimeConnection.forSpawnedStdio({
+        path: runtimePath,
+        baseDirectory: path.join(os.homedir(), ".copilot")
+      })
     })
-  })
-  const startPromise = client.start()
-  const shared = { client, startPromise }
+    await shared.client.start()
+  })()
   sharedSdkClients.set(key, shared)
   return shared
 }
 
 export class OptionalComponentInstaller {
   constructor(private readonly root = copilotSdkInstallRoot()) {}
+
+  public async ensureRuntimePath(): Promise<string> {
+    ensureSdkRuntimePlatformDetection()
+    const verified = this.verifyInstalled()
+    if (!verified) {
+      throw new Error("The optional Copilot SDK is not installed. Install it from the Copilot provider configuration.")
+    }
+    const platform = copilotRuntimePlatform()
+    if (!platform) {
+      throw new Error("Moriarty could not determine the Copilot SDK runtime platform.")
+    }
+    const directory = installDirectory(this.root)
+    const sdkRoot = path.join(directory, "node_modules", "@microsoft", "copilot-sdk")
+    const runtimeArtifactsEntry = path.join(sdkRoot, "dist", "cjs", "runtimeArtifacts.js")
+    const cliVersionEntry = path.join(sdkRoot, "dist", "cjs", "cliVersion.js")
+    if (!fs.existsSync(runtimeArtifactsEntry) || !fs.existsSync(cliVersionEntry)) {
+      throw new Error("The optional Copilot SDK runtime bundle is damaged. Use Repair.")
+    }
+    const requireFromInstall = createRequire(path.join(directory, "package.json"))
+    const runtimeArtifacts = requireFromInstall(runtimeArtifactsEntry) as {
+      ensureRuntimeBundle: (
+        version: string,
+        options: { platform: string; packageSearchPaths: string[] }
+      ) => Promise<string>
+    }
+    const cliVersion = requireFromInstall(cliVersionEntry) as {
+      COPILOT_CLI_VERSION: string
+    }
+    const runtimePath = await runtimeArtifacts.ensureRuntimeBundle(
+      cliVersion.COPILOT_CLI_VERSION,
+      {
+        platform,
+        packageSearchPaths: [path.join(directory, "node_modules")]
+      }
+    )
+    if (!fs.existsSync(runtimePath)) {
+      throw new Error(`The Copilot SDK ${platform} runtime could not be materialized.`)
+    }
+    return runtimePath
+  }
 
   public status(): OptionalComponentStatus {
     const snapshot = readStatus(this.root)
@@ -357,7 +475,10 @@ export class OptionalComponentInstaller {
         "--no-audit",
         "--no-fund",
         "--save-exact",
-        `@microsoft/copilot-sdk@${COPILOT_SDK_VERSION}`
+        `@microsoft/copilot-sdk@${COPILOT_SDK_VERSION}`,
+        ...(platformPackageName()
+          ? [`${platformPackageName()}@${COPILOT_SDK_VERSION}`]
+          : [])
       ]
       await runNpm(executable, args, (text) => {
         if (/added|audited|deprecated|warn/i.test(text)) {
@@ -445,6 +566,7 @@ export class OptionalComponentInstaller {
   }
 
   public loadSdk(): LoadedCopilotSdk {
+    ensureSdkRuntimePlatformDetection()
     const verified = this.verifyInstalled()
     if (!verified) throw new Error("The optional Copilot SDK is not installed. Install it from the Copilot provider configuration.")
     const entry = path.join(installDirectory(this.root), "node_modules", "@microsoft", "copilot-sdk", "dist", "cjs", "index.js")
