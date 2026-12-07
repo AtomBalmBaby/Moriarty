@@ -9,8 +9,9 @@ import { sourceLineCount, sourceLines } from "../../common/source-lines"
 import { parseReadFile } from "../../common/tool-output"
 import { resolveAgentToolSelection } from "../../extension/agents/tool-selection"
 import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
-import { contentHash, LINE_EDIT_OPERATIONS, lineEditFailure, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit, verifyLineEdits } from "../../extension/tools/line-edit"
+import { contentHash, LINE_EDIT_OPERATIONS, lineEditFailure, normalizeEditLinesArguments, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit, verifyLineEdits } from "../../extension/tools/line-edit"
 import { findToolCall, toolDefinition, toolInstructions } from "../../extension/tools/protocol"
+import { ToolCallRepairRegistry } from "../../extension/tools/tool-call-repair"
 import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 
 const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
@@ -49,6 +50,357 @@ const fixture = (initial: string) => {
   })
   return { tools, root, sink, edit, text: () => text, change: (value: string) => { text = value }, transactions: () => transactions, saves: () => saved }
 }
+
+test("edit_lines normalization accepts operation aliases and rejects contradictions", () => {
+  const canonical = normalizeEditLinesArguments({
+    expected_hash: "sha",
+    edits: [{ operation: "replace", line: 1, content: ["B"] }]
+  })
+  assert.equal((canonical.edits as Array<Record<string, unknown>>)[0].operation, "replace")
+
+  for (const alias of ["type", "op"]) {
+    const normalized = normalizeEditLinesArguments({
+      expected_hash: "sha",
+      edits: [{ [alias]: "replace_text", line: 1, old_text: "A", content: "B" }]
+    })
+    assert.equal((normalized.edits as Array<Record<string, unknown>>)[0].operation, "replace_text")
+  }
+  const matching = normalizeEditLinesArguments({
+    expected_hash: "sha",
+    edits: [{ operation: "replace", type: "replace", op: "replace", line: 1, content: ["B"] }]
+  })
+  assert.equal((matching.edits as Array<Record<string, unknown>>)[0].operation, "replace")
+  assert.ok(!("type" in (matching.edits as Array<Record<string, unknown>>)[0]))
+  assert.ok(!("op" in (matching.edits as Array<Record<string, unknown>>)[0]))
+
+  assert.throws(() => normalizeEditLinesArguments({
+    expected_hash: "sha",
+    edits: [{ operation: "replace", type: "delete", line: 1, content: ["B"] }]
+  }), /conflicting operation aliases/)
+})
+
+test("real edit_lines dispatch repairs a missing operation without resubmitting replacement content", async () => {
+  const f = fixture("prefix TARGET suffix\nsecond\n")
+  const largeReplacement = ("large replacement payload ").repeat(350)
+  const failed = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      path: "panel.tsx",
+      expected_hash: await contentHash(f.text()),
+      edits: [{ line: 1, old_text: "TARGET", content: largeReplacement.trimEnd() }]
+    }
+  }, { diagnostic: { invocationId: "original-large-edit" } })
+  assert.equal(failed.failed, true)
+  const failedEnvelope = JSON.parse(failed.output) as Record<string, unknown>
+  assert.equal(typeof failedEnvelope.repair_call_id, "string")
+  assert.match(String(failedEnvelope.repair_instructions), /repair_tool_call/)
+
+  const repairId = failedEnvelope.repair_call_id as string
+  const repaired = await f.tools.run({
+    name: "repair_tool_call",
+    args: {
+      repair_call_id: repairId,
+      corrections: { "edits[0].operation": "replace_text" }
+    }
+  })
+  assert.equal(repaired.failed, undefined)
+  assert.ok(f.text().includes(largeReplacement.trimEnd()))
+  assert.equal(f.transactions(), 1)
+})
+
+test("JSON-encoded edit arrays and type aliases normalize through real dispatch", async () => {
+  const f = fixture("A\n")
+  const result = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      path: "panel.tsx",
+      expected_hash: await contentHash(f.text()),
+      edits: JSON.stringify([{ type: "replace", line: 1, content: ["B"] }])
+    }
+  })
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "B\n")
+})
+
+test("ambiguous hash resolution offers repair with path correction only", async () => {
+  const f = fixture("same\n")
+  fs.writeFileSync(path.join(f.root, "second.ts"), "same\n")
+  const tools = workspaceTools(f.root, [], {
+    edits: f.sink,
+    git: false,
+    instructions: false,
+    fingerprintIndex: {
+      candidatesFor: async () => [path.join(f.root, "panel.tsx"), path.join(f.root, "second.ts")],
+      coverage: async () => ({ complete: true, fresh: true, eligibleRecords: 2, excludedRecords: 0 })
+    }
+  })
+  const result = await tools.run({
+    name: "edit_lines",
+    args: {
+      expected_hash: await contentHash("same\n"),
+      edits: [{ operation: "replace", line: 1, content: ["changed"] }]
+    }
+  }, { diagnostic: { operationId: "op-ambiguous", requestId: "request-ambiguous", step: 0, invocationId: "ambiguous-original" } })
+  const envelope = JSON.parse(result.output) as Record<string, unknown>
+  if (envelope.error) {
+    assert.equal((envelope.error as Record<string, unknown>).code, "ambiguous_hash")
+  }
+  assert.equal(typeof envelope.repair_call_id, "string")
+  const repaired = await tools.run({
+    name: "repair_tool_call",
+    args: {
+      repair_call_id: envelope.repair_call_id,
+      corrections: { path: "panel.tsx" }
+    }
+  })
+  assert.equal(repaired.failed, undefined, repaired.output)
+  assert.equal(f.text(), "changed\n")
+})
+
+test("source hash repair revalidates current source and cross-project ids stay unavailable", async () => {
+  const f = fixture("A\n")
+  const staleHash = "sha256:" + "0".repeat(64)
+  const stale = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      path: "panel.tsx",
+      expected_hash: staleHash,
+      edits: [{ operation: "replace", line: 1, content: ["B"] }]
+    }
+  }, { diagnostic: { invocationId: "stale-source-call" } })
+  assert.equal(stale.failed, true)
+  const envelope = JSON.parse(stale.output) as Record<string, unknown>
+  const repairId = envelope.repair_call_id as string
+  assert.equal(typeof repairId, "string")
+  const repaired = await f.tools.run({
+    name: "repair_tool_call",
+    args: {
+      repair_call_id: repairId,
+      corrections: { expected_hash: await contentHash(f.text()) }
+    }
+  })
+  assert.equal(repaired.failed, undefined, repaired.output)
+  assert.equal(f.text(), "B\n")
+
+  const other = fixture("C\n")
+  const crossProject = await other.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: repairId, corrections: { "edits[0].operation": "replace" } }
+  })
+  assert.equal(crossProject.failed, true)
+  assert.match(crossProject.output, /Unknown or expired/)
+})
+
+test("an old failed edit cannot be repaired after an intervening successful operation", async () => {
+  const f = fixture("A\n")
+  const failed = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      path: "panel.tsx",
+      expected_hash: await contentHash(f.text()),
+      edits: [{ line: 1, content: ["B"] }]
+    }
+  }, { diagnostic: { operationId: "op-1", requestId: "request-1", step: 0, invocationId: "old-missing-operation" } })
+  const repairId = (JSON.parse(failed.output) as Record<string, unknown>).repair_call_id as string
+  assert.equal(typeof repairId, "string")
+
+  const siblingSuccess = await f.tools.run({
+    name: "read_file",
+    args: { path: "panel.tsx" }
+  }, { diagnostic: { operationId: "op-1", requestId: "request-1", step: 1, invocationId: "later-read" } })
+  assert.equal(siblingSuccess.failed, undefined)
+
+  const oldRepair = await f.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: repairId, corrections: { "edits[0].operation": "replace" } }
+  }, { diagnostic: { operationId: "op-1", requestId: "request-1", step: 2, invocationId: "late-repair" } })
+  assert.equal(oldRepair.failed, true)
+  assert.match(oldRepair.output, /not currently repairable|Unknown or expired/)
+  assert.equal(f.text(), "A\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("parallel sibling success does not invalidate a same-batch failed edit repair", async () => {
+  const f = fixture("A\n")
+  const failed = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      path: "panel.tsx",
+      expected_hash: await contentHash(f.text()),
+      edits: [{ line: 1, content: ["B"] }]
+    }
+  }, { diagnostic: { operationId: "op-siblings", requestId: "request-siblings", step: 0, invocationId: "sibling-failed-edit" } })
+  const repairId = (JSON.parse(failed.output) as Record<string, unknown>).repair_call_id as string
+  const sibling = await f.tools.run({
+    name: "read_file",
+    args: { path: "panel.tsx" }
+  }, { diagnostic: { operationId: "op-siblings", requestId: "request-siblings", step: 0, invocationId: "sibling-success" } })
+  assert.equal(sibling.failed, undefined)
+  const repaired = await f.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: repairId, corrections: { "edits[0].operation": "replace" } }
+  }, { diagnostic: { operationId: "op-siblings", requestId: "request-siblings", step: 1, invocationId: "sibling-repair" } })
+  assert.equal(repaired.failed, undefined, repaired.output)
+  assert.equal(f.text(), "B\n")
+  const consumed = await f.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: repairId, corrections: { "edits[0].operation": "replace" } }
+  })
+  assert.equal(consumed.failed, true)
+  assert.match(consumed.output, /already executed/)
+})
+
+test("invalid repair correction values are revalidated and do not execute", async () => {
+  const f = fixture("A\n")
+  const failed = await f.tools.run({
+    name: "edit_lines",
+    args: {
+      path: "panel.tsx",
+      expected_hash: await contentHash(f.text()),
+      edits: [{ line: 1, content: ["B"] }]
+    }
+  }, { diagnostic: { invocationId: "invalid-repair-value" } })
+  const repairId = (JSON.parse(failed.output) as Record<string, unknown>).repair_call_id as string
+  const repaired = await f.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: repairId, corrections: { "edits[0].operation": "bogus" } }
+  })
+  assert.equal(repaired.failed, true)
+  assert.match(repaired.output, /must name one of|Unknown line operation/)
+  assert.equal(f.text(), "A\n")
+  assert.equal(f.transactions(), 0)
+})
+
+test("repair rejects unknown, invalid and already-executed invocations without duplicate side effects", async () => {
+  const f = fixture("A\n")
+  const unknown = await f.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: "unknown-id", corrections: { "edits[0].operation": "replace" } }
+  })
+  assert.equal(unknown.failed, true)
+  assert.match(unknown.output, /Unknown or expired/)
+
+  const success = await f.edit([{ operation: "replace", line: 1, content: ["B"] }])
+  assert.equal(success.failed, undefined)
+  assert.equal(f.transactions(), 1)
+  const badPath = await f.tools.run({
+    name: "repair_tool_call",
+    args: { repair_call_id: "unknown-id", corrections: { "edits[-1].operation": "replace" } }
+  })
+  assert.equal(badPath.failed, true)
+})
+
+test("repair registry preserves provenance, successive repairs and large arguments", () => {
+  const registry = new ToolCallRepairRegistry()
+  const original = "A".repeat(12000)
+  const retained = registry.retain({
+    name: "edit_lines",
+    args: { expected_hash: "sha256:" + "0".repeat(64), edits: [{ line: 1, old_text: "A", content: original }] }
+  }, "stable-large-call")
+  registry.mark(retained.id, "failed_validation")
+  const first = registry.repair(retained.id, { "edits[0].operation": "replace_text" })
+  assert.ok("call" in first)
+  assert.equal((first.call.args.edits as Array<Record<string, unknown>>)[0].operation, "replace_text")
+  assert.equal((first.call.args.edits as Array<Record<string, unknown>>)[0].content, original)
+  assert.equal(retained.originalArguments.edits, retained.originalArguments.edits)
+  registry.mark(retained.id, "failed_validation")
+  const second = registry.repair(retained.id, { "edits[0].old_text": "B" })
+  assert.ok("call" in second)
+  assert.equal((second.call.args.edits as Array<Record<string, unknown>>)[0].old_text, "B")
+  assert.equal((second.call.args.edits as Array<Record<string, unknown>>)[0].content, original)
+  assert.equal(registry.snapshot(retained.id)?.provenance.originalCallId, retained.id)
+  assert.equal(registry.snapshot(retained.id)?.repairs.length, 2)
+
+  assert.ok("error" in registry.repair(retained.id, { "edits[-1].operation": "replace" }))
+  registry.mark(retained.id, "executed")
+  assert.match(("error" in (registry.repair(retained.id, { "edits[0].operation": "replace" }))
+    ? (registry.repair(retained.id, { "edits[0].operation": "replace" }) as { error: string }).error
+    : ""), /already executed/)
+
+  const expired = new ToolCallRepairRegistry(1)
+  const short = expired.retain({ name: "edit_lines", args: { edits: [] } }, "expires")
+  const started = short.createdAt
+  short.createdAt = started - 10
+  assert.equal(expired.get(short.id), undefined)
+})
+
+test("representative repair payload substantially reduces argument regeneration", () => {
+  const replacement = "replacement payload ".repeat(250)
+  const originalArguments = {
+    path: "panel.tsx",
+    expected_hash: "sha256:" + "a".repeat(64),
+    edits: [{ line: 12, old_text: "needle", content: replacement }]
+  }
+  const fullRetry = JSON.stringify({ name: "edit_lines", arguments: originalArguments })
+  const repair = JSON.stringify({
+    name: "repair_tool_call",
+    arguments: { repair_call_id: "stable-retained-id", corrections: { "edits[0].operation": "replace_text" } }
+  })
+  const originalSize = JSON.stringify(originalArguments).length
+  const reduction = 1 - repair.length / fullRetry.length
+  assert.ok(originalSize > 5000)
+  assert.ok(reduction > 0.95)
+  assert.match(repair, /edits\[0\]\.operation/)
+})
+
+test("repair retention is configurable and successful repair cleanup releases temporary payloads", () => {
+  const registry = new ToolCallRepairRegistry({ ttlMs: 60000, maxEntries: 2, maxArgumentBytes: 1024 })
+  const first = registry.retain({ name: "read_file", args: { path: "a.ts" } }, "limit-a")
+  const second = registry.retain({ name: "grep", args: { pattern: "needle" } }, "limit-b")
+  registry.mark(first.id, "failed_validation")
+  registry.mark(second.id, "failed_validation")
+  assert.ok(registry.snapshot(first.id) || registry.snapshot(second.id))
+  registry.retain({ name: "read_file", args: { path: "c.ts" } }, "limit-c")
+  assert.equal(registry.snapshot(first.id), undefined)
+  registry.mark("limit-b", "failed_validation")
+  assert.ok(registry.snapshot("limit-b"))
+  registry.release("limit-b")
+  const released = registry.snapshot("limit-b")
+  assert.ok(released)
+  assert.deepStrictEqual(released.effectiveArguments, {})
+  assert.deepStrictEqual(released.repairs, [])
+})
+
+test("repair mechanism is available generically for other tool argument failures", async () => {
+  const f = fixture("needle\n")
+  const failed = await f.tools.run({
+    name: "grep",
+    args: {}
+  }, { diagnostic: { invocationId: "generic-grep-call" } })
+  assert.equal(failed.failed, true)
+  const envelope = JSON.parse(failed.output) as Record<string, unknown>
+  assert.equal(typeof envelope.repair_call_id, "string", failed.output)
+  assert.ok(f.tools.tools.some((tool) => tool.name === "repair_tool_call"))
+  const repaired = await f.tools.run({
+    name: "repair_tool_call",
+    args: {
+      repair_call_id: envelope.repair_call_id,
+      corrections: { pattern: "needle" }
+    }
+  })
+  assert.equal(repaired.failed, undefined)
+  assert.match(repaired.output, /needle/)
+})
+
+test("invalidate-all blocks failed repair identifiers on conversation, task and cancellation boundaries", () => {
+  for (const boundary of ["conversation switch", "task termination", "cancellation"]) {
+    const registry = new ToolCallRepairRegistry()
+    const retained = registry.retain({
+      name: "edit_lines",
+      args: { expected_hash: "sha256:" + "0".repeat(64), edits: [{ line: 1, content: ["B"] }] }
+    }, `boundary-${boundary}`)
+    registry.mark(retained.id, "failed_validation")
+    assert.ok(registry.snapshot(retained.id))
+    registry.invalidateAll()
+    assert.equal(registry.snapshot(retained.id), undefined)
+    assert.match(
+      ("error" in registry.repair(retained.id, { "edits[0].operation": "replace" })
+        ? (registry.repair(retained.id, { "edits[0].operation": "replace" }) as { error: string }).error
+        : ""),
+      /Unknown or expired/
+    )
+  }
+})
 
 test("read_file hashes the entire authoritative dirty document, not its range or disk copy", async () => {
   const f = fixture("disk\n")
@@ -578,16 +930,12 @@ test("llama.cpp preserves operation discriminators and Strata retains the full e
   assert.deepStrictEqual(strata.tools[0].function.parameters, definition.parameters, "Strata/OpenAI-compatible receives the unmodified full schema")
 })
 
-test("the logged type-keyed request is rejected through native dispatch, naming the operation key", async () => {
+test("the logged type-keyed request is normalized through native dispatch", async () => {
   const f = fixture("a\nb\n")
   const result = await f.edit([{ type: "replace", start_line: 2, end_line: 2, content: ["B"] }])
-  assert.equal(result.failed, true)
-  const error = JSON.parse(result.output).error
-  assert.equal(error.code, "invalid_range")
-  assert.match(error.message, /"operation"/)
-  assert.match(error.message, /type/)
-  assert.equal(f.text(), "a\nb\n")
-  assert.equal(f.transactions(), 0)
+  assert.equal(result.failed, undefined, result.output)
+  assert.equal(f.text(), "a\nB\n")
+  assert.equal(f.transactions(), 1)
 })
 
 test("saved partial edit verification is a warning without becoming failed or losing details", async () => {
@@ -691,7 +1039,6 @@ test("a legitimate replace through native dispatch is applied and returns the re
 
 test("invalid operations name the unsupported field or value", async () => {
   const cases: [string, unknown, RegExp][] = [
-    ["a missing operation key", [{ type: "replace", start_line: 1, end_line: 1, content: ["x"] }], /"operation".*type|type.*"operation"/],
     ["an unknown operation value", [{ operation: "append", line: 1, content: ["x"] }], /"append"/],
     ["an extra field", [{ operation: "delete", start_line: 1, end_line: 1, content: ["x"] }], /content/]
   ]

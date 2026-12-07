@@ -37,6 +37,12 @@ export interface IndexCoverage {
   fresh: boolean
   /** Files with no row, when the answer is not complete. */
   unexamined?: number
+  /** Affected eligible paths that are pending, dirty or deleted and need live reconciliation. */
+  unknownPaths?: string[]
+  /** Eligible project records covered by the index, without counting intentionally skipped files. */
+  eligibleRecords?: number
+  /** Intentionally excluded or ineligible project records, such as ignored or binary files. */
+  excludedRecords?: number
   reason?: string
 }
 
@@ -92,13 +98,6 @@ export const normalizeFingerprint = (value: unknown): string | undefined => {
   return undefined
 }
 
-/**
- * How many eligible files one resolution may read, and still be able to say it saw them
- * all. Past this the caller is refused rather than given a guess: a partial scan cannot
- * establish that one file is the only one with this content.
- */
-export const MAX_RESOLVER_SCAN_FILES = 400
-
 export interface SourceResolverOptions {
   view: WorkspaceView
   /** The project's index, when the host has one. */
@@ -113,6 +112,7 @@ export interface SourceResolverOptions {
   cache?: Map<string, string[]>
   /** The fingerprint implementation, so a conformance test can stage a genuine collision. */
   fingerprint?: (text: string) => Promise<string>
+  /** Legacy isolated-test limit. Database-backed resolution never uses this bound. */
   maxScanFiles?: number
 }
 
@@ -132,7 +132,7 @@ const refuse = (tool: string, code: ToolErrorDetail["code"], message: string, ex
  * The candidate paths a hash-only call may be pointed at, inside what the caller may see,
  * and whether that set is the whole eligible one.
  */
-const candidatesOf = async (options: SourceResolverOptions, hash: string): Promise<{ paths: string[]; cost: ResolutionCost }> => {
+const candidatesOf = async (options: SourceResolverOptions, hash: string): Promise<{ paths: string[]; cost: ResolutionCost; coverageReason?: string }> => {
   const seen = new Set<string>()
   const paths: string[] = []
   const add = (absolute: string) => {
@@ -148,22 +148,51 @@ const candidatesOf = async (options: SourceResolverOptions, hash: string): Promi
   for (const open of buffers) add(open)
 
   const shown = paths.map((absolute) => options.view.relative(absolute))
-  const coverage = options.index ? await options.index.coverage(shown) : { complete: false, fresh: false }
-  const cost: ResolutionCost = { source: found.length ? "index" : paths.length ? "buffers" : "none", proven: false, candidates: paths.length, verified: 0, scanned: 0, ms: 0 }
-  if (coverage.complete && coverage.fresh) return { paths, cost: { ...cost, proven: true } }
-
-  // The index cannot answer for the whole eligible set: check every file the tools may
-  // consider, and refuse rather than guess when that set does not fit in one bound.
-  const eligible = await options.view.files()
-  const limit = options.maxScanFiles ?? MAX_RESOLVER_SCAN_FILES
-  if (eligible.length > limit) {
+  if (!options.index) {
+    for (const file of await options.view.files()) add(file)
     return {
       paths,
-      cost: { ...cost, proven: false, unexamined: eligible.length }
+      cost: {
+        source: paths.length ? "scan" : "none",
+        proven: true,
+        candidates: paths.length,
+        verified: 0,
+        scanned: 0,
+        ms: 0
+      }
     }
   }
-  for (const file of eligible) add(file)
-  return { paths, cost: { ...cost, source: found.length ? "index" : "scan", proven: true, candidates: paths.length } }
+  const coverage = options.index
+    ? await options.index.coverage(shown)
+    : { complete: false, fresh: false, reason: "The unified project index is unavailable." }
+  const cost: ResolutionCost = {
+    source: found.length ? "index" : paths.length ? "buffers" : "none",
+    proven: false,
+    candidates: paths.length,
+    verified: 0,
+    scanned: 0,
+    ms: 0
+  }
+  if (coverage.complete && coverage.fresh) return { paths, cost: { ...cost, proven: true } }
+
+  for (const unknown of coverage.unknownPaths ?? []) add(unknown)
+
+  if (coverage.complete && coverage.fresh) {
+    return { paths, cost: { ...cost, proven: true, candidates: paths.length } }
+  }
+  if ((coverage.unknownPaths?.length ?? 0) > 0 && !(coverage.unexamined ?? 0)) {
+    return { paths, cost: { ...cost, proven: true, candidates: paths.length } }
+  }
+  return {
+    paths,
+    coverageReason: coverage.reason,
+    cost: {
+      ...cost,
+      proven: false,
+      candidates: paths.length,
+      unexamined: coverage.unexamined
+    }
+  }
 }
 
 /**
@@ -246,10 +275,15 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const cost = report(request, { ...found.cost, scanned, verified: verified.length, ms: Date.now() - started })
 
   if (!verified.length && !cost.proven)
-    return refuse(request.tool, "hash_unproven", `this fingerprint was not proved unique or absent: ${plural(cost.unexamined ?? Math.max(0, cost.scanned))} could not be examined within the resolver bound.`, {
+    return refuse(request.tool, "hash_unproven",
+      found.coverageReason
+        ? `this fingerprint was not proved unique or absent: ${found.coverageReason}`
+        : `this fingerprint was not proved unique or absent: ${cost.unexamined ?? 0} genuinely uncovered eligible records remain.`,
+      {
       required_argument: "path",
-      recovery: "Supply path, or let the project index cover these files before naming a file by its content."
-    })
+      recovery: "Supply path, or restore coverage for the affected project records before naming a file by its content.",
+      ...(cost.unexamined ? { candidates: [] } : {})
+      })
   if (!verified.length)
     return refuse(request.tool, "hash_not_found", "no file this caller may see has that content fingerprint.", {
       required_argument: "path",
@@ -266,7 +300,10 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
 
   // One match is only an answer when nothing else could have matched.
   if (!cost.proven)
-    return refuse(request.tool, "hash_unproven", `the file that matches this fingerprint was checked, but ${plural(cost.unexamined ?? cost.scanned)} was not, so it cannot be called the only one.`, {
+    return refuse(request.tool, "hash_unproven",
+      found.coverageReason
+        ? `the file that matches this fingerprint was checked, but coverage remains incomplete: ${found.coverageReason}`
+        : `the file that matches this fingerprint was checked, but ${cost.unexamined ?? 0} genuinely uncovered eligible records remain, so it cannot be called the only one.`, {
       required_argument: "path",
       recovery: "Supply path, or let the project index cover these files before naming a file by its content.",
       candidates: [options.view.relative(verified[0])] // the caller may already see it
@@ -297,8 +334,6 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
     })
   return { ok: true, path: relative, absolute, via: "hash", fingerprint: hash!, ...(write ? { write } : {}), cost: { ...cost, verified: Math.max(cost.verified, 1) } }
 }
-
-const plural = (count: number): string => (count === 1 ? "one file" : `${count} files`)
 
 /** What one resolution cost, recorded as the host measures it. */
 const report = (request: ResolveRequest, cost: ResolutionCost): ResolutionCost => {

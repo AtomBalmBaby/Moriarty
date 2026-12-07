@@ -13,6 +13,7 @@ import { TwinnyProvider } from "../../common/types"
 import { RemoteInferenceProvider } from "../../protocol/client"
 
 import { ChatGPTPlanInferenceProvider } from "./adapters/chatgpt-plan"
+import { CopilotInferenceProvider } from "./adapters/copilot"
 import { HostedInferenceProvider } from "./adapters/hosted"
 import { HttpInferenceProvider } from "./adapters/http"
 import { InferenceError, toInferenceError, unsupportedCapability } from "./errors"
@@ -257,12 +258,18 @@ export const chatGPTPlanAdapter: InferenceAdapter = {
   create: (config) => new ChatGPTPlanInferenceProvider(config)
 }
 
+export const copilotAdapter: InferenceAdapter = {
+  id: "copilot",
+  create: (config) => new CopilotInferenceProvider(config)
+}
+
 /** The registry the extension uses, with every built-in kind served. */
 export const providerRegistry = new ProviderRegistry()
   .register(Object.values(OPEN_AI_COMPATIBLE_PROVIDERS), httpAdapter)
   .register(HOSTED_PROVIDERS, hostedAdapter)
   .register(API_PROVIDERS.TwinnyRemote, remoteAdapter)
   .register(API_PROVIDERS.ChatGPTPlan, chatGPTPlanAdapter)
+  .register(API_PROVIDERS.Copilot, copilotAdapter)
 
 /** The `twinny.secretShield` setting, when VS Code is around. */
 const secretShieldMode = (): SecretShieldMode => {

@@ -98,6 +98,26 @@ Ordinary runs use isolated scratch/user-data/extension/workspace/storage directo
 
 Issues and contributions are welcome in the [Moriarty repository](https://github.com/AtomBalmBaby/Moriarty). See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and [CHANGELOG.md](CHANGELOG.md) for the development history.
 
+## Support Moriarty
+
+Moriarty is free, open-source software. No subscriptions, no advertisements, no artificially restricted features.
+
+Development, however, consumes rather substantial quantities of electricity, hardware, inference tokens and coffee.
+
+Contributions are welcome in many forms:
+
+- Financial donations and sponsorships.
+- GPUs, RAM and other development hardware.
+- Gift cards for hardware and development services.
+- Inference credits and API tokens.
+- Code, testing, documentation and bug reports.
+
+Hardware manufacturers and inference providers interested in supporting open-source AI development are particularly welcome.
+
+Donations support development, not access to exclusive features. Moriarty is free and intends to stay that way.
+
+**Free as in lunch. Help keep the kitchen running.**
+
 ## License
 
 Moriarty is distributed under the MIT license. See [LICENSE](LICENSE). Existing copyright and license notices remain applicable to their respective code and are retained.

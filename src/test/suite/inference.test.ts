@@ -42,6 +42,7 @@ import { buildBlockingRequest, buildStreamingRequest } from "../../extension/inf
 import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { describeProviderError } from "../../extension/providers/errors"
 import { listProviderModels, testProvider } from "../../extension/providers/probe"
+import { OptionalComponentInstaller } from "../../extension/optional/component-installer"
 import { TemplateProvider } from "../../extension/templates/provider"
 import { withTools } from "../../extension/tools/loop"
 import { WorkspaceTools } from "../../extension/tools/workspace"
@@ -277,7 +278,168 @@ suite("Inference layer", function () {
       assert.deepStrictEqual(capabilities(API_PROVIDERS.Mistral), ["chat", "fim"])
       assert.deepStrictEqual(capabilities(API_PROVIDERS.OpenAI), ["chat", "fim", "embeddings"])
       assert.deepStrictEqual(capabilities(API_PROVIDERS.ChatGPTPlan, "fim"), ["fim", "chat"])
+      assert.deepStrictEqual(capabilities(API_PROVIDERS.Copilot), ["chat"])
     })
+
+    test("live Copilot native tool round trip", async function () {
+      if (process.env.TWINNY_LIVE !== "1") this.skip()
+      const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
+      assert.ok(models.length, "no Copilot models were available")
+      const model = models[0]
+      const source = new vscode.CancellationTokenSource()
+      try {
+        const first = await model.sendRequest(
+          [vscode.LanguageModelChatMessage.User(
+            "Call the deterministic add_one tool once with 41. Do not answer without calling it."
+          )],
+          {
+            justification: "Moriarty bounded live Copilot native-tool smoke test",
+            tools: [{
+              name: "add_one",
+              description: "Add one to an integer",
+              inputSchema: {
+                type: "object",
+                properties: { value: { type: "integer" } },
+                required: ["value"],
+                additionalProperties: false
+              }
+            }]
+          },
+          source.token
+        )
+        let call: vscode.LanguageModelToolCallPart | undefined
+        for await (const part of first.stream) {
+          if (part instanceof vscode.LanguageModelToolCallPart) call = part
+        }
+        assert.ok(call, "Copilot did not return a native tool call")
+        assert.strictEqual(call.name, "add_one")
+        assert.deepStrictEqual(call.input, { value: 41 })
+
+        const second = await model.sendRequest(
+          [
+            vscode.LanguageModelChatMessage.Assistant([call]),
+            vscode.LanguageModelChatMessage.User([
+              new vscode.LanguageModelToolResultPart(call.callId, [
+                new vscode.LanguageModelTextPart("42")
+              ])
+            ]),
+            vscode.LanguageModelChatMessage.User("Report the tool result as an integer.")
+          ],
+          {
+            justification: "Moriarty bounded live Copilot native-tool smoke test"
+          },
+          source.token
+        )
+        let text = ""
+        for await (const part of second.stream) {
+          if (part instanceof vscode.LanguageModelTextPart) text += part.value
+        }
+        assert.match(text, /\b42\b/)
+      } finally {
+        source.dispose()
+      }
+    }).timeout(30_000)
+
+    test("live Copilot SDK native tool round trip", async function () {
+      if (process.env.TWINNY_LIVE !== "1") this.skip()
+      const installer = new OptionalComponentInstaller()
+      if (!installer.status().installed) this.skip()
+      const sdk = installer.loadSdk()
+      const runtimePath = await installer.ensureRuntimePath()
+      const client = new sdk.CopilotClient({
+        mode: "empty",
+        runtime: sdk.RuntimeConnection.forSpawnedStdio({
+          path: runtimePath,
+          baseDirectory: path.join(os.homedir(), ".copilot")
+        })
+      })
+      let firstSession: any | undefined
+      let secondSession: any | undefined
+      try {
+        await client.start()
+        const auth = await client.getAuthStatus()
+        if (!auth.isAuthenticated) this.skip()
+        const models = await client.listModels()
+        assert.ok(models.length, "no Copilot SDK models were available")
+        firstSession = await client.createSession({
+          model: models[0].id,
+          systemMessage: {
+            mode: "append",
+            content: "You are being used for Moriarty's bounded SDK transport test."
+          },
+          tools: {
+            definitions: [sdk.defineTool("add_one", {
+              description: "Add one to an integer",
+              parameters: {
+                type: "object",
+                properties: { value: { type: "integer" } },
+                required: ["value"],
+                additionalProperties: false
+              },
+              defer: "never"
+            })],
+            availableTools: ["custom:*"],
+            excludedTools: ["builtin:*", "mcp:*"]
+          },
+          permissions: { mode: "allow-all" },
+          events: { streaming: true },
+          state: {
+            infiniteSessions: { enabled: false },
+            enableCrossSessionStore: false,
+            embeddingCacheStorage: "in-memory"
+          }
+        })
+        const requested = new Promise<{ name: string; arguments: unknown }>((resolve, reject) => {
+          const unsubscribe = firstSession?.on("external_tool.requested", (event: any) => {
+            unsubscribe?.()
+            resolve({
+              name: event.data.toolName,
+              arguments: event.data.arguments
+            })
+          })
+          setTimeout(() => reject(new Error("Copilot SDK did not issue a tool call")), 20_000)
+        })
+        await firstSession.send({
+          prompt: "Call add_one exactly once with value 41. Do not answer without the tool result."
+        })
+        const call = await requested
+        assert.strictEqual(call.name, "add_one")
+        assert.deepStrictEqual(call.arguments, { value: 41 })
+        const toolResult = 42
+
+        await firstSession.abort()
+        await firstSession.disconnect()
+        await client.deleteSession(firstSession.sessionId)
+        firstSession = undefined
+
+        secondSession = await client.createSession({
+          model: models[0].id,
+          systemMessage: {
+            mode: "append",
+            content: "Report only the integer tool result."
+          },
+          tools: {
+            availableTools: [],
+            excludedTools: ["builtin:*", "mcp:*"]
+          },
+          permissions: { mode: "allow-all" },
+          events: { streaming: true },
+          state: {
+            infiniteSessions: { enabled: false },
+            enableCrossSessionStore: false,
+            embeddingCacheStorage: "in-memory"
+          }
+        })
+        const reply = await secondSession.sendAndWait({
+          prompt: `Moriarty executed add_one outside the SDK runtime. The tool result was ${toolResult}. Report the result.`
+        }, 20_000)
+        assert.match(reply?.data.content || "", /\b42\b/)
+      } finally {
+        if (firstSession) await firstSession.disconnect().catch(() => undefined)
+        if (secondSession) await secondSession.disconnect().catch(() => undefined)
+        await client.stop().catch(() => undefined)
+      }
+    }).timeout(45_000)
 
     test("an unknown kind fails as provider-unavailable", () => {
       assert.throws(

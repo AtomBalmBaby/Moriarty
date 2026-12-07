@@ -53,6 +53,7 @@ import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "
 import type { StoredResultReader } from "./evidence"
 import { logToolFailure } from "./failure-log"
 import { instructionsSection } from "./instructions"
+import { toolInstructionService } from "./tool-instructions"
 import {
   displayableLength,
   FINAL_ANSWER_PROMPT,
@@ -210,6 +211,7 @@ const NATIVE_TOOL_KINDS = new Set<string>([
   ),
   API_PROVIDERS.OpenAI,
   API_PROVIDERS.ChatGPTPlan,
+  API_PROVIDERS.Copilot,
   // A gateway passes tools on to its backend; one from before it could
   // refuses the field by name, and the loop carries on in text.
   API_PROVIDERS.TwinnyRemote
@@ -264,6 +266,29 @@ export interface ToolLoopUsage {
   promptTokens?: number
   /** Every request's output together. */
   completionTokens?: number
+  /** Authoritative current context usage reported by provider. */
+  currentTokens?: number
+  /** Authoritative context token limit reported by provider. */
+  tokenLimit?: number
+  /** Provider-reported system prompt token count. */
+  systemTokens?: number
+  /** Provider-reported conversation token count. */
+  conversationTokens?: number
+  /** Provider-reported tool-definition token count. */
+  toolDefinitionsTokens?: number
+  aiCredits?: {
+    status?: string
+    nanoAiu?: number
+    totalNanoAiu?: number
+  }
+  premiumRequestCost?: number
+  itemized?: Array<{
+    model?: string
+    tokenType: string
+    tokenCount: number
+    batchSize?: number
+    costPerBatch?: number
+  }>
 }
 
 export interface ToolLoopOptions {
@@ -694,6 +719,25 @@ const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity 
   return raw && raw.tokens > 0 ? raw : undefined
 }
 
+export const assembleNativeToolCallFragments = (
+  toolCalls: ChatToolCall[] | undefined
+): ChatToolCall[] => {
+  const assembled: ChatToolCall[] = []
+  for (const fragment of toolCalls ?? []) {
+    const existing = fragment.id
+      ? assembled.find((call) => call.id === fragment.id)
+      : undefined
+    if (existing) {
+      if (existing.name === fragment.name && existing.arguments === fragment.arguments) continue
+      existing.name += fragment.name
+      existing.arguments += fragment.arguments
+    } else {
+      assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
+    }
+  }
+  return assembled
+}
+
 class ToolLoop {
   private readonly _logicalRequestId = createInferenceTrace().operationId
   private _mode: ToolMode
@@ -721,6 +765,7 @@ class ToolLoop {
    * rather than the same output twice.
    */
   private readonly _answered = new Map<string, { summary: string; slot?: ResultSlot; observationId?: string }>()
+  private readonly _effectiveTools: typeof this._workspace.tools
   /** Calls not run because they repeated one already answered. */
   private _repeats = 0
   /** Last identical failed call signature, independent of successful read caching. */
@@ -737,12 +782,19 @@ class ToolLoop {
   ) {
     this._mode = _options.mode ?? "text"
     this._effort = _options.reasoningEffort
+    toolInstructionService.registerBundledTools(_workspace.tools)
+    this._effectiveTools = _workspace.tools.map((tool) => {
+      const instruction = toolInstructionService.applyToTool(tool, _options.provider ?? "", _options.model ?? "")
+      return { ...tool, ...instruction }
+    })
   }
 
   async *run(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> {
+    this._workspace.invalidateRepairs?.()
     try {
       yield* this.steps(request, options)
     } finally {
+      this._workspace.invalidateRepairs?.()
       // However the reply ends (answered, stopped, failed), what the tools
       // did is kept for the next turn and the host is told it is over.
       this._options.onNotes?.(this.notes())
@@ -752,7 +804,8 @@ class ToolLoop {
   }
 
   private prompt(request: ChatRequest) {
-    const { tools, orientation, instructions } = this._workspace
+    const { orientation, instructions } = this._workspace
+    const tools = this._effectiveTools
     const abe = this._options.abe ?? DEFAULT_ABE_POLICY
     const abeInstruction = abe.enabled ? this._options.abeInstruction ?? "" : ""
     this._sections = [toolInstructions(tools, orientation, this._mode === "native", abeInstruction), ...(instructions ? [instructionsSection(instructions)] : [])]
@@ -811,7 +864,7 @@ class ToolLoop {
       ? Math.min(MAX_NO_PROGRESS_STEPS_SETTING, Math.max(MIN_NO_PROGRESS_STEPS, Math.floor(configuredNoProgress)))
       : DEFAULT_NO_PROGRESS_STEPS
     const outer = options?.signal
-    const definitions = this._workspace.tools.map(toolDefinition)
+    const definitions = this._effectiveTools.map(toolDefinition)
     const definitionChars = JSON.stringify(definitions).length
     this._messages = this.prompt(request)
     this._turn = []
@@ -998,6 +1051,14 @@ class ToolLoop {
       let finishReason: ChatFinishReason | undefined
       let promptTokens: number | undefined
       let completionTokens: number | undefined
+      let currentTokens: number | undefined
+      let tokenLimit: number | undefined
+      let systemTokens: number | undefined
+      let conversationTokens: number | undefined
+      let toolDefinitionsTokens: number | undefined
+      let aiCredits: ToolLoopUsage["aiCredits"]
+      let premiumRequestCost: number | undefined
+      let itemized: ToolLoopUsage["itemized"]
       let processedPromptTokens: number | undefined
       let cachedPromptTokens: number | undefined
       const watch = monitor.timed
@@ -1125,6 +1186,14 @@ class ToolLoop {
           }
           if (chunk.usage?.promptTokens) promptTokens = chunk.usage.promptTokens
           if (chunk.usage?.completionTokens) completionTokens = chunk.usage.completionTokens
+          if (chunk.usage?.currentTokens) currentTokens = chunk.usage.currentTokens
+          if (chunk.usage?.tokenLimit) tokenLimit = chunk.usage.tokenLimit
+          if (chunk.usage?.systemTokens) systemTokens = chunk.usage.systemTokens
+          if (chunk.usage?.conversationTokens) conversationTokens = chunk.usage.conversationTokens
+          if (chunk.usage?.toolDefinitionsTokens) toolDefinitionsTokens = chunk.usage.toolDefinitionsTokens
+          if (chunk.usage?.aiCredits) aiCredits = chunk.usage.aiCredits
+          if (chunk.usage?.premiumRequestCost !== undefined) premiumRequestCost = chunk.usage.premiumRequestCost
+          if (chunk.usage?.itemized) itemized = chunk.usage.itemized
           if (chunk.usage) diagnosticEvent("transport", "provider.usage", {
             operationId,
             requestId,
@@ -1294,7 +1363,16 @@ class ToolLoop {
         else stepAbort.abort()
       }
 
-      this.count(promptChars, promptTokens, completionTokens)
+      this.count(promptChars, promptTokens, completionTokens, {
+        currentTokens,
+        tokenLimit,
+        systemTokens,
+        conversationTokens,
+        toolDefinitionsTokens,
+        aiCredits,
+        premiumRequestCost,
+        itemized
+      })
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
       if (this._options.promptContinuityDiagnostics) {
         diagnosticEvent("prompts", "provider.prompt_continuity.cache", {
@@ -1486,7 +1564,7 @@ class ToolLoop {
                     "so it was not run again: its result is above. Use that, or try something different.",
                   summary: `${repeated.summary} · repeated, not run again`
                 }
-              : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1 })
+              : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
         // A read that failed (a search that ran out of time, a language
         // server still starting) is worth trying again, so it is not kept.
         if (ran.failed && failureKey) {
@@ -1717,7 +1795,7 @@ class ToolLoop {
   private async runCall(
     call: ToolCall,
     signal?: AbortSignal,
-    diagnostic?: { operationId?: string; requestId?: string; step?: number }
+    diagnostic?: { operationId?: string; requestId?: string; step?: number; invocationId?: string }
   ): Promise<ToolResult> {
     // Checked before dispatch: a stop during an earlier call must not start a later one.
     if (signal?.aborted) throw cancelled(signal.reason)
@@ -1738,11 +1816,29 @@ class ToolLoop {
   }
 
   /** What the server counted for a request: corrects the estimates and adds to the reply's totals. */
-  private count(promptChars: number, promptTokens?: number, completionTokens?: number) {
+  private count(
+    promptChars: number,
+    promptTokens?: number,
+    completionTokens?: number,
+    contextUsage?: Omit<ToolLoopUsage, "promptTokens" | "completionTokens">
+  ) {
     this._estimator.observe(promptChars, promptTokens)
-    if (!promptTokens && !completionTokens) return
+    if (!promptTokens && !completionTokens &&
+      contextUsage?.currentTokens === undefined &&
+      contextUsage?.tokenLimit === undefined &&
+      contextUsage?.aiCredits === undefined &&
+      contextUsage?.premiumRequestCost === undefined &&
+      contextUsage?.itemized === undefined) return
     if (promptTokens) this._usage.promptTokens = Math.max(this._usage.promptTokens ?? 0, promptTokens)
     if (completionTokens) this._usage.completionTokens = (this._usage.completionTokens ?? 0) + completionTokens
+    if (contextUsage?.currentTokens !== undefined) this._usage.currentTokens = contextUsage.currentTokens
+    if (contextUsage?.tokenLimit !== undefined) this._usage.tokenLimit = contextUsage.tokenLimit
+    if (contextUsage?.systemTokens !== undefined) this._usage.systemTokens = contextUsage.systemTokens
+    if (contextUsage?.conversationTokens !== undefined) this._usage.conversationTokens = contextUsage.conversationTokens
+    if (contextUsage?.toolDefinitionsTokens !== undefined) this._usage.toolDefinitionsTokens = contextUsage.toolDefinitionsTokens
+    if (contextUsage?.aiCredits !== undefined) this._usage.aiCredits = contextUsage.aiCredits
+    if (contextUsage?.premiumRequestCost !== undefined) this._usage.premiumRequestCost = contextUsage.premiumRequestCost
+    if (contextUsage?.itemized !== undefined) this._usage.itemized = contextUsage.itemized
     this._options.onUsage?.({ ...this._usage })
   }
 
@@ -1762,7 +1858,13 @@ class ToolLoop {
     }
     const capacity = toCapacity(raw)
     const limits = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
-    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, limits.maxOutputTokens) : undefined
+    const outputCap =
+      limits.maxOutputTokens > 0
+        ? limits.maxOutputTokens
+        : capacity?.outputTokens && capacity.outputTokens > 0
+          ? capacity.outputTokens
+          : 0
+    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, outputCap) : undefined
     const plan = this._plan
     if (!capacity || !plan) return
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
@@ -1978,18 +2080,7 @@ class ToolLoop {
   }
 
   private nativeCalls(toolCalls: ChatToolCall[] | undefined): PendingCall[] {
-    const assembled: ChatToolCall[] = []
-    for (const fragment of toolCalls ?? []) {
-      const existing = fragment.id
-        ? assembled.find((call) => call.id === fragment.id)
-        : undefined
-      if (existing) {
-        existing.name += fragment.name
-        existing.arguments += fragment.arguments
-      } else {
-        assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
-      }
-    }
+    const assembled = assembleNativeToolCallFragments(toolCalls)
     return assembled.slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
       const call = parseArguments(raw, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What goes back to the server must parse there too: fluency.js and

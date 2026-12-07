@@ -9,6 +9,7 @@
  * is held to the same rules as everything else: a place outside the
  * workspace, or in a file `.gitignore` ignores, is named but never read.
  */
+import { toolInstructionCatalog } from "./tool-instructions"
 import fs from "fs"
 import path from "path"
 
@@ -104,11 +105,11 @@ const globWords = (glob: string) =>
   )
 
 export const findFiles = (view: WorkspaceView, search?: WorkspaceSearchProvider): Tool => ({
-  name: "find_files",
+  ...toolInstructionCatalog.lookupRequired("find_files"),
+
   readOnly: true,
-  description:
-    "Find files and folders by path or glob. In automatic mode, a plain-text query with no path match may also find source symbols or content; that fallback is labeled. Use mode=path to keep the search filename-only.",
-  parameters: [{ name: "pattern", description: "A filename or path glob, or a plain-text discovery query." }, { name: "mode", description: "auto (default) or path to disable symbol/content fallback.", optional: true }],
+
+
   async run(raw) {
     const a = argumentReader("find_files", raw)
     const pattern = a.text("pattern")
@@ -400,30 +401,13 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
   }
 
   return {
-    name: "git",
+  ...toolInstructionCatalog.lookupRequired("git"),
+
     readOnly: true,
     readOnlyFor: gitCallIsReadOnly,
-    description:
-      "Run useful repository-inspection commands or typed Git operations. Read-only args can use status, diff, log, show, blame, branch, tag, remote, config, reflog, ls-files, rev-parse, rev-list, merge-base, ls-tree, cat-file, worktree, stash, submodule, grep, notes and ls-remote forms. Typed operations cover status, inspect, prepare_commit, commit, push, recover, create_branch and switch_branch.",
-    guidance:
-      "Use git args for direct read-only commands such as `remote -v`, `remote get-url origin`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `log -5 --oneline -- path`, `diff --stat` and `ls-remote origin`. Use operation status or inspect for Moriarty's structured repository state. Mutating command families stay handled by the existing typed Git operations or an existing explicit authorization route.",
-    parameters: [
-      { name: "args", description: "A read-only git command without `git`, passed as literal arguments, e.g. `remote -v`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `diff --stat` or `log -5 --oneline -- src/a.ts`.", optional: true },
-      { name: "operation", description: "A typed operation instead of args: status, inspect, prepare_commit, commit, push, recover, create_branch or switch_branch.", optional: true },
-      { name: "repository", description: "A repository to read when it is not the workspace folder itself; it must be inside the workspace or granted.", optional: true },
-      { name: "paths", description: "The paths an operation answers for; every change this workspace may show when left out, and the exact scope a prepare_commit call stages.", optional: true, type: "array" },
-      { name: "hunks", description: "For prepare_commit: the exact hunks to stage, each as { path, patch }, only where the host proved this session made the change.", optional: true, type: "array" },
-      { name: "explicitChoice", description: "Explicitly authorize committing the exact named paths, including mixed, unknown, pre-existing or inherited working-tree changes; ownership is retained for inspection, not used to override authorization.", optional: true, type: "boolean" },
-      { name: "includeExisting", description: "Alias for explicitChoice: include existing working-tree changes within the exact named paths.", optional: true, type: "boolean" },
-      { name: "adoptExisting", description: "Alias for explicitChoice: adopt and commit existing working-tree changes within the exact named paths.", optional: true, type: "boolean" },
-      { name: "message", description: "For prepare_commit: the message the commit will carry.", optional: true },
-      { name: "operationId", description: "For commit, push and recover: the operation id a prepare_commit call gave.", optional: true },
-      { name: "branch", description: "For create_branch or switch_branch: the exact local branch name.", optional: true },
-      { name: "remote", description: "For push: only as the effective config names it. A call cannot choose a remote, and force is refused.", optional: true },
-      { name: "branch", description: "For push: only as the effective config names it, or the branch HEAD is on when it says current.", optional: true },
-      { name: "setUpstream", description: "For push: upstream is set only as the project configured it.", optional: true, type: "boolean" },
-      { name: "commitSha", description: "For push: the commit this stage published, checked against what the operation recorded.", optional: true }
-    ],
+
+
+
     async run(raw, context) {
       const a = argumentReader("git", raw)
       const operation = a.text("operation")
@@ -515,18 +499,13 @@ const symbolAt = async (view: WorkspaceView, file: string | undefined, symbol: s
   return { absolute, rel: view.relative(absolute), wanted, ...at }
 }
 
-const SYMBOL_PARAMETERS = [
-  { name: "path", description: "A file where the symbol appears." },
-  { name: "symbol", description: "The symbol's name." },
-  { name: "line", description: "The line it is on, when the name appears more than once.", optional: true, type: "integer" as const }
-]
 
 export const diagnostics = (view: WorkspaceView, editor: EditorSink): Tool => ({
-  name: "diagnostics",
-  description:
-    "The errors and warnings the editor's language servers report for a file. Without a path: for every file the editor has checked, which is usually the open ones.",
-  guidance: "After editing, call diagnostics on the files you changed to catch errors before you finish.",
-  parameters: [{ name: "path", description: "A file; everything the editor has checked when left out.", optional: true }],
+  ...toolInstructionCatalog.lookupRequired("diagnostics"),
+
+
+
+
   async run(raw) {
       const a = argumentReader("diagnostics", raw)
       const file = a.text("path")
@@ -549,10 +528,11 @@ export const diagnostics = (view: WorkspaceView, editor: EditorSink): Tool => ({
 })
 
 export const findReferences = (view: WorkspaceView, editor: EditorSink): Tool => ({
-  name: "find_references",
+  ...toolInstructionCatalog.lookupRequired("find_references"),
+
   readOnly: true,
-  description: "Every place a function, class, variable or type is used, from the language server; exact, unlike grep.",
-  parameters: SYMBOL_PARAMETERS,
+
+
   async run(raw) {
     const a = argumentReader("find_references", raw)
     const file = a.text("path")
@@ -569,10 +549,11 @@ export const findReferences = (view: WorkspaceView, editor: EditorSink): Tool =>
 })
 
 export const goToDefinition = (view: WorkspaceView, editor: EditorSink): Tool => ({
-  name: "go_to_definition",
+  ...toolInstructionCatalog.lookupRequired("go_to_definition"),
+
   readOnly: true,
-  description: "Where the symbol used at a place is defined, from the language server; follows imports.",
-  parameters: SYMBOL_PARAMETERS,
+
+
   async run(raw) {
     const a = argumentReader("go_to_definition", raw)
     const file = a.text("path")
@@ -592,9 +573,10 @@ export const goToDefinition = (view: WorkspaceView, editor: EditorSink): Tool =>
 })
 
 export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: AccessPreflight): Tool => ({
-  name: "rename_symbol",
-  description: "Rename a function, class, variable or type everywhere it is used, through the language server. Better than editing each use.",
-  parameters: [...SYMBOL_PARAMETERS.slice(0, 2), { name: "new_name", description: "The new name." }, SYMBOL_PARAMETERS[2]],
+  ...toolInstructionCatalog.lookupRequired("rename_symbol"),
+
+
+
   async run(raw, context) {
     const a = argumentReader("rename_symbol", raw)
     const file = a.text("path")
@@ -632,9 +614,10 @@ export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: A
 })
 
 export const editorContext = (view: WorkspaceView, editor: EditorSink): Tool => ({
-  name: "editor_context",
-  description: "What the user is looking at now: the active file, the cursor line, the selected text and the other open files.",
-  parameters: [],
+  ...toolInstructionCatalog.lookupRequired("editor_context"),
+
+
+
   async run() {
     const context = await editor.context()
     const active = context.activeFile && view.visible(context.activeFile) ? view.relative(context.activeFile) : undefined
@@ -658,9 +641,10 @@ export const editorContext = (view: WorkspaceView, editor: EditorSink): Tool => 
 })
 
 export const deleteFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
-  name: "delete_file",
-  description: "Delete a file in the workspace.",
-  parameters: [{ name: "path", description: "The file to delete." }],
+  ...toolInstructionCatalog.lookupRequired("delete_file"),
+
+
+
   async run(raw, context) {
     const a = argumentReader("delete_file", raw)
     const file = a.text("path")
@@ -676,13 +660,10 @@ export const deleteFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
 })
 
 export const moveFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
-  name: "move_file",
-  description:
-    "Move or rename a file; missing folders are made. Imports of it elsewhere are not rewritten for you: find them with find_references or grep and fix them.",
-  parameters: [
-    { name: "from", description: "The file now." },
-    { name: "to", description: "Where it goes; must not exist yet." }
-  ],
+  ...toolInstructionCatalog.lookupRequired("move_file"),
+
+
+
   async run(raw, context) {
     const a = argumentReader("move_file", raw)
     const from = a.text("from")

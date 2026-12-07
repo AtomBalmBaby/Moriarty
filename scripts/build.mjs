@@ -5,10 +5,26 @@ import { copy } from "esbuild-plugin-copy";
 import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 
 const gitRevision = (() => {
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+    const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+    const status = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+    if (!status) return revision
+    const diff = execFileSync("git", ["diff", "--binary", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .trim().split("\n").filter(Boolean)
+    const hash = crypto.createHash("sha256")
+    hash.update(revision)
+    hash.update(diff)
+    for (const file of untracked) {
+      hash.update(file)
+      if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+        hash.update(fs.readFileSync(file))
+      }
+    }
+    return `${revision}-${hash.digest("hex").slice(0, 12)}-dirty`
   } catch {
     return "unknown"
   }
@@ -36,13 +52,23 @@ const lanceGlibcCheck = {
 };
 
 (async () => {
+  const rootPackage = JSON.parse(fs.readFileSync("package.json", "utf8"))
   const extensionConfig = {
     bundle: true,
     entryPoints: ["src/index.ts", "src/extension/embeddings/rerank-worker.ts"],
     define: {
-      __TWINNY_BUILD_REVISION__: JSON.stringify(gitRevision)
+      __TWINNY_BUILD_REVISION__: JSON.stringify(gitRevision),
+      __TWINNY_PACKAGE_VERSION__: JSON.stringify(rootPackage.version)
     },
-    external: ["vscode", "esbuild", "./xhr-sync-worker.js", "sodium-native", "udx-native", "b4a", "better-sqlite3"],
+    external: [
+      "vscode",
+      "esbuild",
+      "./xhr-sync-worker.js",
+      "sodium-native",
+      "udx-native",
+      "b4a",
+      "better-sqlite3",
+    ],
     format: "cjs",
     outdir: "out",
     platform: "node",

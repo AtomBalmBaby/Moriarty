@@ -4,6 +4,7 @@ import { EVENT_NAME, PROVIDER_EVENT_NAME } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import {
   ChatGPTPlanStatus,
+  CopilotSdkStatus,
   ContextUsageStatus,
   ContextWindowStatus,
   ProviderModelList,
@@ -178,6 +179,22 @@ export const useProviders = () => {
       bridge.request(PROVIDER_EVENT_NAME.signInChatGPTPlan),
     signOutChatGPTPlan: (): Promise<ChatGPTPlanStatus> =>
       bridge.request(PROVIDER_EVENT_NAME.signOutChatGPTPlan),
+    getCopilotSdkStatus: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.getCopilotSdkStatus),
+    signInCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.signInCopilotSdk),
+    pollCopilotSdkSignIn: (flowId: string): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.pollCopilotSdkSignIn, { flowId }),
+    cancelCopilotSdkSignIn: (flowId: string): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn, { flowId }),
+    respondCopilotSdkConsent: (flowId: string, allow: boolean): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.respondCopilotSdkConsent, { flowId, allow }),
+    installCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.installCopilotSdk),
+    updateCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.updateCopilotSdk),
+    uninstallCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.uninstallCopilotSdk),
     /** Sends one real request to the provider and reports what happened. */
     testProvider: (p: TwinnyProvider): Promise<ProviderTestResult> =>
       bridge.request(PROVIDER_EVENT_NAME.testProvider, p).catch(failed),

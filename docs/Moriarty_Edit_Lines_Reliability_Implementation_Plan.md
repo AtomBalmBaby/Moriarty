@@ -2,6 +2,9 @@
 
 ## Completed
 
+1. Added short-lived, batch-scoped targeted repair of failed tool calls through `repair_tool_call`.
+2. Added database-backed hash-only `edit_lines` resolution through the unified project SQLite fingerprint index.
+
 1. Preserved and integrity-checked a separate SQLite research snapshot.
 2. Verified both remotes and created the implementation branch from published `week49`.
 3. Traced native/text/SSE tool-call parsing and the edit planning/application pipeline.
@@ -9,6 +12,12 @@
 5. Added uniquely identifiable `path` quote repair; valid/conflicting forms remain rejected.
 6. Added exact complex-content and streaming-boundary regressions.
 7. Verified standard JSON remains lossless through native argument readers and line patching.
+
+## Tool-call repair and database hash resolution
+
+Validation failures retain the complete available original invocation and expose a stable `repair_call_id`. The model submits a small correction map through `repair_tool_call`; the retained invocation is reconstructed only from explicit corrections, revalidated, and passed through authorization and source-fingerprint checks. Repairs remain valid only in the immediate recovery sequence and are consumed or invalidated at successful execution, task/conversation/cancellation boundaries and subsequent unrelated success. Historical evidence remains independent of repair eligibility.
+
+Hash-only `edit_lines` resolution uses the unified project SQLite database and the indexed `documents.fingerprint` column. Coverage is calculated from applicable project records and affected dirty/pending/deleted paths, not aggregate synchronization health. Intentionally skipped or failed records are distinguished from eligible records with unknown fingerprints. A unique live target resolves automatically; duplicate live matches require `path`; no database-backed resolution enumerates or rehashes the whole workspace.
 
 ## Standard JSON improvements
 

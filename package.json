@@ -32,7 +32,7 @@
   "license": "MIT",
   "publisher": "rjmacarthy",
   "engines": {
-    "vscode": "^1.93.0"
+    "vscode": "^1.95.0"
   },
   "bugs": {
     "url": "https://github.com/twinnydotdev/twinny/issues"
@@ -971,6 +971,20 @@
           "scope": "resource",
           "markdownDescription": "Provider/model ABE overrides. Format follows `.twinny/tool-descriptions.json`-style provider and model scopes."
         },
+        "twinny.toolInstructions": {
+          "order": 20,
+          "type": "object",
+          "default": {},
+          "scope": "resource",
+          "markdownDescription": "User overrides for model-facing native and external tool instructions. JSON schema 1; tool descriptions and parameter descriptions are stored here, never executable validation or authorization constraints."
+        },
+        "twinny.toolInstructionsProjectOverridesEnabled": {
+          "order": 20,
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Allow an authorized workspace to override model-facing tool instructions from `.twinny/tool-instructions.json`."
+        },
         "twinny.experimentalAbeDiagnostics": {
           "order": 20,
           "type": "boolean",
@@ -1505,6 +1519,7 @@
     "clean": "node -e \"require('fs').rmSync('out',{recursive:true,force:true})\"",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
+    "migrate-tool-instructions": "node scripts/migrate-tool-instructions.mjs",
     "node": "node ./out/node/cli.js",
     "package": "node scripts/build.mjs",
     "pretest": "npm run clean && npm run build-tests && npm run build && npm run lint",
@@ -1517,7 +1532,7 @@
     "test:list": "node ./scripts/test-harness.mjs --list",
     "test:status": "node ./scripts/test-harness.mjs --status",
     "test:cancel": "node ./scripts/test-harness.mjs --cancel",
-    "vscode:package": "npm run build && npm exec vsce -- package --allow-missing-repository --out moriarty.vsix",
+    "vscode:package": "node scripts/package-vscode.mjs",
     "vscode:prepublish": "npm run package",
     "vscode:publish": "npm exec vsce publish",
     "watch-tests": "tsc -p . -w --outDir out",
@@ -1534,7 +1549,7 @@
     "@types/react-dom": "^18.2.18",
     "@types/react-syntax-highlighter": "^15.5.11",
     "@types/uuid": "^9.0.8",
-    "@types/vscode": "^1.93.0",
+    "@types/vscode": "1.95.0",
     "@typescript-eslint/eslint-plugin": "^8.21.0",
     "@typescript-eslint/parser": "^8.21.0",
     "@vscode/test-cli": "^0.0.6",

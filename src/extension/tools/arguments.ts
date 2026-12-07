@@ -18,6 +18,19 @@
 /** A call's arguments: JSON values with their JSON types. */
 export type ToolArguments = Record<string, unknown>
 
+export type ToolArgumentNormalizer = (args: ToolArguments) => ToolArguments
+
+const toolArgumentNormalizers = new Map<string, ToolArgumentNormalizer>()
+
+/** Register tool-specific structural normalization at the shared argument boundary. */
+export const registerToolArgumentNormalizer = (tool: string, normalizer: ToolArgumentNormalizer): void => {
+  toolArgumentNormalizers.set(tool, normalizer)
+}
+
+/** Run registered structural normalization without changing scalar or replacement content. */
+export const normalizeToolArguments = (tool: string, args: ToolArguments): ToolArguments =>
+  toolArgumentNormalizers.get(tool)?.(args) ?? args
+
 /** Why a call was refused. `invalid_range` is kept for coordinates, because existing consumers read that code. */
 export type ToolErrorCode =
   | "missing_target"
@@ -41,8 +54,8 @@ export type ToolErrorCode =
 export interface ToolErrorDetail {
   code: ToolErrorCode
   message: string
-  /** Always false here: a refused call never claims it executed. */
-  executed: false
+  /** Whether the refused or failed invocation executed, partially or completely. */
+  executed: boolean
   /** The fingerprint the file has now, when a mismatch is what the model must act on. */
   current_hash?: string
   /** The argument the call was missing or sent with the wrong type. */
@@ -62,7 +75,14 @@ export interface ToolErrorDetail {
   /** Whether JSON or ABE encoding is active for this repair. */
   encoding_policy?: "json" | "abe" | "mixed"
   /** No mutation is claimed for argument reconstruction failures. */
-  mutation_occurred?: false
+  mutation_occurred?: boolean
+  source_version?: "changed" | "unchanged"
+  /** A complete failed invocation can be corrected without repeating its payload. */
+  repair_call_id?: string
+  /** The smallest correction map accepted by repair_tool_call. */
+  repair_corrections?: Record<string, unknown>
+  repair_instructions?: string
+  original_arguments_available?: boolean
 }
 
 export const argumentFailure = (
@@ -78,6 +98,11 @@ export const argumentFailure = (
     excerpt?: string
     encoding_policy?: "json" | "abe" | "mixed"
     mutation_occurred?: false
+    source_version?: "changed" | "unchanged"
+    repair_call_id?: string
+    repair_corrections?: Record<string, unknown>
+    repair_instructions?: string
+    original_arguments_available?: boolean
   } = {}
 ): ToolErrorDetail => ({ code, message, executed: false, ...extra })
 
@@ -849,6 +874,9 @@ export const normalizeDeclaredArguments = (
           direct = JSON.parse(direct)
         }
         direct = normalizeEditLinesRanges(tool, direct)
+        if (tool === "edit_lines" && Array.isArray(direct)) {
+          direct = normalizeToolArguments(tool, { ...result, edits: direct }).edits
+        }
         validateArgumentSchema(tool, parameter.name, direct, declared)
         result[parameter.name] = direct
         continue
@@ -880,7 +908,10 @@ export const normalizeDeclaredArguments = (
         )
     }
 
-    const normalizedValue = normalizeEditLinesRanges(tool, value)
+    let normalizedValue = normalizeEditLinesRanges(tool, value)
+    if (tool === "edit_lines" && parameter.name === "edits" && Array.isArray(normalizedValue)) {
+      normalizedValue = normalizeToolArguments(tool, { ...result, edits: normalizedValue }).edits
+    }
     result[parameter.name] = normalizedValue
     validateArgumentSchema(tool, parameter.name, normalizedValue, declared)
   }

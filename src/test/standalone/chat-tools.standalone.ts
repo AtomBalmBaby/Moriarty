@@ -613,7 +613,7 @@ test("native calls go out as tools and come back as tool messages; the last requ
     shown,
     "> looked up `ModelWarmer` · 1 definition\n\n> read `src/warmer.ts:1–1`\n\n> tool call not understood · the arguments were not valid JSON\n\nIn src/warmer.ts:1."
   )
-  assert.deepStrictEqual(requests[0].tools?.map((t) => t.name), ["list_dir", "find_files", "read_file", "grep", "find_symbol"])
+  assert.deepStrictEqual(requests[0].tools?.map((t) => t.name), ["list_dir", "find_files", "read_file", "grep", "find_symbol", "repair_tool_call"])
   assert.doesNotMatch(requests[0].messages[0].content as string, /```tool/)
   const second = requests[1].messages
   assert.deepStrictEqual(
@@ -1340,7 +1340,7 @@ test("the loop reports each call before and after it runs, and can leave step li
 
 test("hosted providers use native tools when supported; Perplexity and QVAC use text", () => {
   const modes = Object.fromEntries(
-    ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
+    ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "copilot", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
   )
   assert.deepStrictEqual(modes, {
     anthropic: "native",
@@ -1350,6 +1350,7 @@ test("hosted providers use native tools when supported; Perplexity and QVAC use 
     openrouter: "native",
     openai: "native",
     "openai-chatgpt-plan": "native",
+    copilot: "native",
     ollama: "native",
     lmstudio: "native",
     perplexity: "text",

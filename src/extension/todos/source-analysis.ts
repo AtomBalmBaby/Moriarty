@@ -182,14 +182,34 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
       && propertyName(candidate.name) === key)
     const run = member("run")
     const nameMember = object.properties.find((candidate): candidate is ts.PropertyAssignment => ts.isPropertyAssignment(candidate) && propertyName(candidate.name) === "name")
-    if (!run || !nameMember) return
-    const value = nameMember.initializer
-    const nameLine = lineOf(nameMember.getStart(file))
-    if (!ts.isStringLiteral(value) && !ts.isNoSubstitutionTemplateLiteral(value)) {
-      dynamicRegistrations.push({ line: nameLine, reason: "the tool name is computed, so the verifier cannot establish which tool this registers" })
+    if (!run) return
+    if (nameMember) {
+      const value = nameMember.initializer
+      const nameLine = lineOf(nameMember.getStart(file))
+      if (!ts.isStringLiteral(value) && !ts.isNoSubstitutionTemplateLiteral(value)) {
+        dynamicRegistrations.push({ line: nameLine, reason: "the tool name is computed, so the verifier cannot establish which tool this registers" })
+        return
+      }
+      pending.push({ toolName: value.text, nameLine, ...spanOf(object), run, producer: producerOf(object) })
       return
     }
-    pending.push({ toolName: value.text, nameLine, ...spanOf(object), run, producer: producerOf(object) })
+    const catalogueSpread = object.properties.find((candidate): candidate is ts.SpreadAssignment =>
+      ts.isSpreadAssignment(candidate) &&
+      ts.isCallExpression(candidate.expression) &&
+      candidate.expression.expression.getText(file).endsWith("toolInstructionCatalog.lookupRequired") &&
+      candidate.expression.arguments.length === 1 &&
+      ts.isStringLiteral(candidate.expression.arguments[0])
+    )
+    if (!catalogueSpread) return
+    const nameArgument = catalogueSpread.expression as ts.CallExpression
+    const value = nameArgument.arguments[0] as ts.StringLiteral
+    pending.push({
+      toolName: value.text,
+      nameLine: lineOf(catalogueSpread.getStart(file)),
+      ...spanOf(object),
+      run,
+      producer: producerOf(object)
+    })
   }
 
   const visit = (node: ts.Node): void => {

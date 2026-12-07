@@ -15,6 +15,7 @@ export const OPEN_AI_COMPATIBLE_PROVIDERS = {
 
 export const API_PROVIDERS = {
   Anthropic: "anthropic",
+  Copilot: "copilot",
   OpenAI: "openai",
   ChatGPTPlan: "openai-chatgpt-plan",
   Mistral: "mistral",
@@ -34,6 +35,7 @@ export const DEFAULT_GATEWAY_PORT = 8765
 /** How each provider is named in the UI. */
 export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   [API_PROVIDERS.Anthropic]: "Anthropic",
+  [API_PROVIDERS.Copilot]: "GitHub Copilot",
   [API_PROVIDERS.Cohere]: "Cohere",
   [API_PROVIDERS.Deepseek]: "DeepSeek",
   [API_PROVIDERS.DemonRoute]: "DemonRoute",

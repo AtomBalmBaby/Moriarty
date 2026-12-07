@@ -12,6 +12,7 @@ import {
   API_PROVIDERS,
   ASSISTANT,
   CONTINUATION_PREFIX,
+  CONVERSATION_EVENT_NAME,
   EVENT_NAME,
   EXTENSION_CONTEXT_NAME,
   GLOBAL_STORAGE_KEY,
@@ -39,6 +40,7 @@ import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../comm
 import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
+import { selectLowestCopilotModel } from "../../common/copilot-model-pricing"
 import type { TodoListSnapshot } from "../../common/types"
 import {
   ChatCompletionMessage,
@@ -83,6 +85,7 @@ import {
   contextCapacityOf,
   forgetContextWindows,
   knownContextCapacity,
+  rememberContextProbe,
   serverProbeOf
 } from "../inference/context-window"
 import { ExtensionBridge } from "../messaging/bridge"
@@ -105,6 +108,7 @@ import { SourceValidityBoundary } from "../todos/source-validity"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
 import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
+import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
@@ -447,6 +451,7 @@ export class Chat extends Base {
   /** Identifies the edits this controller dispatches; defaults to the extension host. */
   private readonly _editOwnerId: string
   private _activeConversationId?: string
+  private readonly _conversationModelSelections = new Map<string, { providerId: string; modelName: string }>()
   /** Explicit draft rewriting; independent of Feedback and of sending. */
   private readonly _promptCompiler: PromptCompiler
   /** TODO planning on the Feedback provider, alongside each agent turn. */
@@ -517,6 +522,19 @@ export class Chat extends Base {
     this._editCommands = editCommands
     this._editOwnerId = editOwnerId
     this._promptInstructions = new PromptInstructionResolver(extensionContext)
+    void this.loadToolInstructionOverrides()
+    extensionContext.subscriptions.push(
+      workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("twinny.toolInstructions") || event.affectsConfiguration("twinny.toolInstructionsProjectOverridesEnabled")) {
+          void this.loadToolInstructionOverrides()
+        }
+      })
+    )
+    const instructionWatcher = workspace.createFileSystemWatcher("**/.twinny/tool-instructions.json")
+    instructionWatcher.onDidCreate(() => void this.loadToolInstructionOverrides())
+    instructionWatcher.onDidChange(() => void this.loadToolInstructionOverrides())
+    instructionWatcher.onDidDelete(() => void this.loadToolInstructionOverrides())
+    extensionContext.subscriptions.push(instructionWatcher)
     this._bridge = bridge
     this._search = search
     this._agents = agents
@@ -1391,7 +1409,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._evidencePreflightCheck = undefined
     /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
     await this.captureGitBaseline(conversationId)
-    const provider = this.start()
+    const provider = await this.startForConversation(conversationId)
     const executionId = `execution-${randomUUID()}`
     const initialRequestId = `request-${randomUUID()}`
     const initialRequestText = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n\n")
@@ -1739,6 +1757,93 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const operationId = this._lifecycle.contextOperationId
     if (!operationId || this._interrupted !== operationId) return undefined
     return { operationId, state: "paused" }
+  }
+
+  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined> {
+    const base = this.start()
+    if (!base || base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true) {
+      return base
+    }
+    if (!conversationId) return base
+
+    const bound = this._conversationModelSelections.get(conversationId)
+    if (bound?.providerId === base.id) {
+      return { ...base, modelName: bound.modelName }
+    }
+
+    const active = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
+    if (
+      active?.id === conversationId &&
+      active.modelSelectionMode === "automatic" &&
+      active.providerId === base.id &&
+      active.modelName
+    ) {
+      this._conversationModelSelections.set(conversationId, {
+        providerId: base.id,
+        modelName: active.modelName
+      })
+      return { ...base, modelName: active.modelName }
+    }
+
+    try {
+      const listed = await resolveInferenceProvider(base).models()
+      const selected = selectLowestCopilotModel(
+        listed.map((model) => ({
+          id: model.id,
+          name: model.name,
+          contextWindow: model.contextWindow,
+          promptContextWindow: model.promptContextWindow,
+          totalContextWindow: model.totalContextWindow,
+          capabilities: model.capabilities,
+          billing: model.billing
+        })),
+        65536
+      )
+      if (!selected) {
+        throw new Error("No Copilot model has a known comparable cost and at least 65,536 usable prompt tokens.")
+      }
+      this._conversationModelSelections.set(conversationId, {
+        providerId: base.id,
+        modelName: selected.id
+      })
+      const savedActive = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
+      if (savedActive?.id === conversationId) {
+        const updated = {
+          ...savedActive,
+          providerId: base.id,
+          modelName: selected.id,
+          modelSelectionMode: "automatic"
+        } as Conversation
+        await this._extensionContext.globalState.update(ACTIVE_CONVERSATION_STORAGE_KEY, updated)
+        this._bridge.emit(CONVERSATION_EVENT_NAME.setActiveConversation, updated)
+      }
+      diagnosticEvent("transport", "copilot.sdk.auto_model.selected", {
+        provider: base.provider,
+        model: selected.id,
+        operationId: this._lifecycle.operationId,
+        conversationId
+      }, {
+        minimumContextTokens: 65536,
+        pricingRefreshed: true,
+        manualPreferencePreserved: base.modelName
+      })
+      this._bridge.emit(EVENT_NAME.twinnyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
+      return { ...base, modelName: selected.id }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.warn(`[Copilot] automatic lowest-cost model refresh failed conversation=${conversationId}: ${message}`)
+      diagnosticEvent("transport", "copilot.sdk.auto_model.refresh_failed", {
+        provider: base.provider,
+        model: base.modelName,
+        operationId: this._lifecycle.operationId,
+        conversationId
+      }, { message, manualPreferencePreserved: base.modelName })
+      this._bridge.emit(
+        EVENT_NAME.twinnyNotification,
+        `Could not refresh Copilot pricing. Using your saved manual model ${base.modelName || "preference"}; retry or select a model manually.`
+      )
+      return base
+    }
   }
 
   /** Common preamble: clear the stop flag, tell the webview the language. */
@@ -3146,7 +3251,52 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const hooks = {
       onNotes: (notes: string | undefined) => (toolNotes = notes),
       onTranscript: (messages: ChatCompletionMessage[]) => (toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined),
-      onUsage: (counted: ToolLoopUsage) => Object.assign(usage, counted),
+      onUsage: (counted: ToolLoopUsage) => {
+        Object.assign(usage, counted)
+        if (provider.provider === API_PROVIDERS.Copilot && counted.currentTokens !== undefined) {
+          this._contextUsage.record(this._activeConversationId, {
+            tokens: counted.currentTokens,
+            counted: true,
+            ...(counted.tokenLimit !== undefined ? { tokenLimit: counted.tokenLimit } : {}),
+            ...(counted.systemTokens !== undefined ? { systemTokens: counted.systemTokens } : {}),
+            ...(counted.conversationTokens !== undefined ? { conversationTokens: counted.conversationTokens } : {}),
+            ...(counted.toolDefinitionsTokens !== undefined ? { toolDefinitionsTokens: counted.toolDefinitionsTokens } : {})
+          })
+        }
+        if (
+          provider.provider === API_PROVIDERS.Copilot &&
+          counted.tokenLimit !== undefined
+        ) {
+          rememberContextProbe(provider, {
+            confirmed: [{
+              source: "runtime",
+              tokens: counted.tokenLimit
+            }],
+            advertised: counted.tokenLimit,
+            promptTokens: counted.tokenLimit,
+            totalTokens: counted.tokenLimit
+          })
+        }
+        if (provider.provider === API_PROVIDERS.Copilot) {
+          diagnosticEvent("transport", "copilot.sdk.request_usage", {
+            conversationId: this._activeConversationId,
+            operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId,
+            provider: provider.provider,
+            model: provider.modelName
+          }, {
+            promptTokens: counted.promptTokens,
+            completionTokens: counted.completionTokens,
+            currentTokens: counted.currentTokens,
+            tokenLimit: counted.tokenLimit,
+            systemTokens: counted.systemTokens,
+            conversationTokens: counted.conversationTokens,
+            toolDefinitionsTokens: counted.toolDefinitionsTokens,
+            aiCredits: counted.aiCredits,
+            premiumRequestCost: counted.premiumRequestCost,
+            itemized: counted.itemized
+          })
+        }
+      },
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),
       onOutOfSteps: () => {
@@ -3360,6 +3510,26 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       this._bridge.emit(EVENT_NAME.twinnyNotification, notice)
     }
     return limit.effective
+  }
+
+  private async loadToolInstructionOverrides(): Promise<void> {
+    const user = this.config.get<unknown>("toolInstructions", {})
+    toolInstructionCatalog.applyLoadedDocument(user, "user")
+    const root = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (!root || !workspace.isTrusted || !this.config.get<boolean>("toolInstructionsProjectOverridesEnabled", false)) {
+      toolInstructionCatalog.applyLoadedDocument([], "project")
+      return
+    }
+    try {
+      const raw = await fs.readFile(path.join(root, ".twinny", "tool-instructions.json"), "utf8")
+      toolInstructionCatalog.applyLoadedDocument(JSON.parse(raw), "project")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        logger.warn(`[ToolInstructions] project file rejected: ${error instanceof Error ? error.message : String(error)}; retaining last valid project configuration`)
+      } else {
+        toolInstructionCatalog.applyLoadedDocument([], "project")
+      }
+    }
   }
 
   private clampedNoProgressSteps(): number {
