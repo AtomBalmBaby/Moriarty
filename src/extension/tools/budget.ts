@@ -37,6 +37,12 @@ export interface ContextCapacity {
   confirmed: boolean
   advertised?: number
   slots?: number
+  /** Combined provider context capacity, when exposed separately from usable input. */
+  totalTokens?: number
+  /** Usable prompt/input allowance, when provider exposes it separately. */
+  promptTokens?: number
+  /** Maximum provider output/completion allowance. */
+  outputTokens?: number
   considered: ConfirmedCapacity[]
   warning?: string
 }
@@ -288,6 +294,10 @@ export const trimmedResult = (output: string): string => {
 export interface ContextUsage {
   tokens: number
   counted: boolean
+  tokenLimit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
 }
 
 /** Holds live usage for the conversation that is running. Another conversation reads as no usage. */

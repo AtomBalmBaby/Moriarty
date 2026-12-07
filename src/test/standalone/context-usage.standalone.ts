@@ -664,6 +664,26 @@ test("live usage is the estimate until the server counts, the count replaces it,
   assert.deepStrictEqual(store.read("chat-b"), { tokens: 3_000, counted: false })
 })
 
+test("provider usage retains authoritative context breakdown fields", () => {
+  const store = new ContextUsageStore()
+  store.record("chat-c", {
+    tokens: 1691,
+    counted: true,
+    tokenLimit: 128000,
+    systemTokens: 1691,
+    conversationTokens: 0,
+    toolDefinitionsTokens: 0
+  })
+  assert.deepStrictEqual(store.read("chat-c"), {
+    tokens: 1691,
+    counted: true,
+    tokenLimit: 128000,
+    systemTokens: 1691,
+    conversationTokens: 0,
+    toolDefinitionsTokens: 0
+  })
+})
+
 test("live usage without a conversation id is kept under the empty key, not mistaken for a named conversation", () => {
   const store = new ContextUsageStore()
   store.record(undefined, { tokens: 900, counted: false })

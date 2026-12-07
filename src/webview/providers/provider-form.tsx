@@ -90,6 +90,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
 
   const [models, setModels] = useState<string[]>([])
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({})
+  const [modelContextTiers, setModelContextTiers] = useState<Record<string, string[]>>({})
   const [modelsError, setModelsError] = useState<string | undefined>()
   const [modelsLoading, setModelsLoading] = useState(false)
   const [customModel, setCustomModel] = useState(false)
@@ -213,12 +214,14 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     if (isChatGPTPlan && !planStatus?.sharing) {
       setModels([])
       setModelLabels({})
+      setModelContextTiers({})
       setModelsError(undefined)
       setModelsLoading(false)
       return
     }
     if ((showEndpointFields && !probe.apiHostname) || (isP2p && !probe.deviceId)) {
       setModels([])
+      setModelContextTiers({})
       return
     }
     setModelsLoading(true)
@@ -227,6 +230,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
         if (cancelled) return
         setModels(result.models)
         setModelLabels(result.labels || {})
+        setModelContextTiers(result.contextTiers || {})
         setModelsError(result.error)
         setModelsLoading(false)
         // A preset leaves the model blank so the first thing the server
@@ -456,6 +460,22 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
             </VSCodeDropdown>,
             "Auto uses the SDK when authenticated, otherwise VS Code LM. An active request never changes transport."
           )}
+          {modelContextTiers[draft.modelName]?.includes("long_context") &&
+            field(
+              "copilotContextTier",
+              "Context tier",
+              <VSCodeDropdown
+                id="copilotContextTier"
+                value={draft.copilotContextTier || "default"}
+                onChange={(e) => update({
+                  copilotContextTier: valueOf(e) === "long_context" ? "long_context" : "default"
+                })}
+              >
+                <VSCodeOption value="default">Default</VSCodeOption>
+                <VSCodeOption value="long_context">Long context</VSCodeOption>
+              </VSCodeDropdown>,
+              "Uses the selected model's SDK-advertised long-context tier."
+            )}
           <div className={styles.field}>
             <label>Universal SDK authentication</label>
             <div className={styles.inlineControl}>

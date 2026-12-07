@@ -17,6 +17,7 @@ import {
   InferenceCapability,
   InferenceModel,
   InferenceOptions,
+  InferenceUsage,
   InferenceProvider
 } from "../types"
 
@@ -124,12 +125,34 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         throw new InferenceError("cancelled", "Copilot SDK model discovery was cancelled.")
       }
       const models = await client.listModels()
-      return models.map((model) => ({
-        id: model.id,
-        name: model.name,
-        capabilities: ["chat"] as InferenceCapability[],
-        contextWindow: model.capabilities?.limits?.max_prompt_tokens
-      }))
+      return models.map((model) => {
+        const billing = model.billing as
+          | { tokenPrices?: { longContext?: { maxPromptTokens?: number } } }
+          | undefined
+        const longPrompt = billing?.tokenPrices?.longContext?.maxPromptTokens
+        const selectedPrompt =
+          this._config.copilotContextTier === "long_context"
+            ? longPrompt ?? model.capabilities?.limits?.max_prompt_tokens
+            : model.capabilities?.limits?.max_prompt_tokens
+        const supportedContextTiers =
+          model.supportedContextTiers?.length
+            ? model.supportedContextTiers
+            : longPrompt !== undefined
+              ? ["default", "long_context"]
+              : undefined
+        return {
+          id: model.id,
+          name: model.name,
+          capabilities: ["chat"] as InferenceCapability[],
+          contextWindow:
+            selectedPrompt ??
+            model.capabilities?.limits?.max_context_window_tokens,
+          promptContextWindow: selectedPrompt,
+          totalContextWindow: model.capabilities?.limits?.max_context_window_tokens,
+          maxOutputTokens: model.capabilities?.limits?.max_output_tokens,
+          supportedContextTiers
+        }
+      })
     } catch (error) {
       throw sdkError(error)
     } finally {
@@ -167,6 +190,10 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
 
       session = await client.createSession({
         model: request.model,
+        inference:
+          this._config.copilotContextTier === "long_context"
+            ? { contextTier: "long_context" }
+            : { contextTier: "default" },
         systemMessage: {
           mode: "append",
           content: systemPrompt(request.messages)
@@ -191,14 +218,14 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         | { kind: "text"; text: string }
         | { kind: "reasoning"; text: string }
         | { kind: "tool"; call: { id: string; name: string; arguments: string } }
-        | { kind: "usage"; usage: { promptTokens?: number; completionTokens?: number } }
+        | { kind: "usage"; usage: InferenceUsage }
         | { kind: "terminal"; error?: string }
 
       const queue: QueueItem[] = []
       const waiters: Array<(item: QueueItem) => void> = []
       let terminal = false
       let toolCallSeen = false
-      let finalUsage: { promptTokens?: number; completionTokens?: number } | undefined
+      let finalUsage: InferenceUsage | undefined
       let finalAssistantText = ""
 
       const push = (item: QueueItem) => {
@@ -248,9 +275,46 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           push({ kind: "usage", usage })
         }
       })
+      const unsubscribeUsageInfo = session.on("session.usage_info", (event) => {
+        const usage: InferenceUsage = {
+          promptTokens: event.data.currentTokens,
+          currentTokens: event.data.currentTokens,
+          tokenLimit: event.data.tokenLimit,
+          systemTokens: event.data.systemTokens,
+          conversationTokens: event.data.conversationTokens,
+          toolDefinitionsTokens: event.data.toolDefinitionsTokens
+        }
+        finalUsage = {
+          ...finalUsage,
+          ...usage
+        }
+        push({ kind: "usage", usage })
+      })
       const unsubscribeIdle = session.on("session.idle", () => {
-        terminal = true
-        push({ kind: "terminal" })
+        if (!session) return
+        void session.rpc.metadata.contextInfo({
+          promptTokenLimit: 0,
+          outputTokenLimit: 0,
+          resolveOutputTokenLimit: false,
+          selectedModel: request.model
+        }).then((result) => {
+          const info = result.contextInfo
+          if (info) {
+            const usage: InferenceUsage = {
+            promptTokens: info.totalTokens,
+            currentTokens: info.totalTokens,
+              tokenLimit: info.limit,
+              systemTokens: info.systemTokens,
+              conversationTokens: info.conversationTokens,
+              toolDefinitionsTokens: info.toolDefinitionsTokens
+            }
+            finalUsage = { ...finalUsage, ...usage }
+            push({ kind: "usage", usage })
+          }
+        }).catch(() => undefined).finally(() => {
+          terminal = true
+          push({ kind: "terminal" })
+        })
       })
       const unsubscribeFailure = session.on("model.call_failure", (event) => {
         terminal = true
@@ -303,6 +367,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       unsubscribeReasoning()
       unsubscribeTool()
       unsubscribeUsage()
+      unsubscribeUsageInfo()
       unsubscribeIdle()
       unsubscribeFailure()
       void finalAssistantText

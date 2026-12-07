@@ -354,6 +354,9 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     normalized.apiKey = ""
     normalized.apiProtocol = "https"
     normalized.fimTemplate = undefined
+    const contextTier = (input as TwinnyProvider & { copilotContextTier?: unknown }).copilotContextTier
+    normalized.copilotContextTier =
+      contextTier === "long_context" ? "long_context" : "default"
     const transport = (input as TwinnyProvider & { copilotTransport?: unknown }).copilotTransport
     normalized.copilotTransport =
       transport === "sdk" || transport === "lm" ? transport : "auto"

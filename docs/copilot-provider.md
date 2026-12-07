@@ -114,6 +114,26 @@ Koffi package and native runtime files are present in the VSIX. It also supports
 the VSCE target families for Linux, macOS and Windows. Users should install the
 VSIX built for their own platform/architecture.
 
+## Context limits and usage
+
+The SDK and VS Code LM transports discover model limits without sending inference:
+SDK `client.listModels()` provides total context, prompt/input, output and
+advertised context-tier fields. Moriarty retains both the combined context
+window and the usable prompt allowance, and uses the prompt allowance for agent
+context planning. The existing 65,536-token minimum warning remains in force.
+
+SDK sessions subscribe to `session.usage_info` and record `currentTokens`,
+`tokenLimit`, system, conversation and tool-definition counts through Moriarty's
+existing live-context telemetry. Sessions also query
+`session.rpc.metadata.contextInfo` at idle time for authoritative token
+breakdowns. These values refine Moriarty-owned context usage; Moriarty remains
+responsible for truncation and compression.
+
+Where SDK model catalog or billing metadata advertises a long-context tier,
+the provider form exposes a Default/Long context selector. The SDK receives
+`inference.contextTier` on new sessions; model and tier changes invalidate
+Moriarty's cached context probe.
+
 ## Known limitations
 
 - VS Code LM remains optional; VSCodium uses the SDK transport.

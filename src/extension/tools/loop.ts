@@ -265,6 +265,16 @@ export interface ToolLoopUsage {
   promptTokens?: number
   /** Every request's output together. */
   completionTokens?: number
+  /** Authoritative current context usage reported by provider. */
+  currentTokens?: number
+  /** Authoritative context token limit reported by provider. */
+  tokenLimit?: number
+  /** Provider-reported system prompt token count. */
+  systemTokens?: number
+  /** Provider-reported conversation token count. */
+  conversationTokens?: number
+  /** Provider-reported tool-definition token count. */
+  toolDefinitionsTokens?: number
 }
 
 export interface ToolLoopOptions {
@@ -1008,6 +1018,11 @@ class ToolLoop {
       let finishReason: ChatFinishReason | undefined
       let promptTokens: number | undefined
       let completionTokens: number | undefined
+      let currentTokens: number | undefined
+      let tokenLimit: number | undefined
+      let systemTokens: number | undefined
+      let conversationTokens: number | undefined
+      let toolDefinitionsTokens: number | undefined
       let processedPromptTokens: number | undefined
       let cachedPromptTokens: number | undefined
       const watch = monitor.timed
@@ -1135,6 +1150,11 @@ class ToolLoop {
           }
           if (chunk.usage?.promptTokens) promptTokens = chunk.usage.promptTokens
           if (chunk.usage?.completionTokens) completionTokens = chunk.usage.completionTokens
+          if (chunk.usage?.currentTokens) currentTokens = chunk.usage.currentTokens
+          if (chunk.usage?.tokenLimit) tokenLimit = chunk.usage.tokenLimit
+          if (chunk.usage?.systemTokens) systemTokens = chunk.usage.systemTokens
+          if (chunk.usage?.conversationTokens) conversationTokens = chunk.usage.conversationTokens
+          if (chunk.usage?.toolDefinitionsTokens) toolDefinitionsTokens = chunk.usage.toolDefinitionsTokens
           if (chunk.usage) diagnosticEvent("transport", "provider.usage", {
             operationId,
             requestId,
@@ -1304,7 +1324,13 @@ class ToolLoop {
         else stepAbort.abort()
       }
 
-      this.count(promptChars, promptTokens, completionTokens)
+      this.count(promptChars, promptTokens, completionTokens, {
+        currentTokens,
+        tokenLimit,
+        systemTokens,
+        conversationTokens,
+        toolDefinitionsTokens
+      })
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
       if (this._options.promptContinuityDiagnostics) {
         diagnosticEvent("prompts", "provider.prompt_continuity.cache", {
@@ -1703,11 +1729,23 @@ class ToolLoop {
   }
 
   /** What the server counted for a request: corrects the estimates and adds to the reply's totals. */
-  private count(promptChars: number, promptTokens?: number, completionTokens?: number) {
+  private count(
+    promptChars: number,
+    promptTokens?: number,
+    completionTokens?: number,
+    contextUsage?: Omit<ToolLoopUsage, "promptTokens" | "completionTokens">
+  ) {
     this._estimator.observe(promptChars, promptTokens)
-    if (!promptTokens && !completionTokens) return
+    if (!promptTokens && !completionTokens &&
+      contextUsage?.currentTokens === undefined &&
+      contextUsage?.tokenLimit === undefined) return
     if (promptTokens) this._usage.promptTokens = Math.max(this._usage.promptTokens ?? 0, promptTokens)
     if (completionTokens) this._usage.completionTokens = (this._usage.completionTokens ?? 0) + completionTokens
+    if (contextUsage?.currentTokens !== undefined) this._usage.currentTokens = contextUsage.currentTokens
+    if (contextUsage?.tokenLimit !== undefined) this._usage.tokenLimit = contextUsage.tokenLimit
+    if (contextUsage?.systemTokens !== undefined) this._usage.systemTokens = contextUsage.systemTokens
+    if (contextUsage?.conversationTokens !== undefined) this._usage.conversationTokens = contextUsage.conversationTokens
+    if (contextUsage?.toolDefinitionsTokens !== undefined) this._usage.toolDefinitionsTokens = contextUsage.toolDefinitionsTokens
     this._options.onUsage?.({ ...this._usage })
   }
 
@@ -1727,7 +1765,13 @@ class ToolLoop {
     }
     const capacity = toCapacity(raw)
     const limits = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
-    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, limits.maxOutputTokens) : undefined
+    const outputCap =
+      limits.maxOutputTokens > 0
+        ? limits.maxOutputTokens
+        : capacity?.outputTokens && capacity.outputTokens > 0
+          ? capacity.outputTokens
+          : 0
+    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, outputCap) : undefined
     const plan = this._plan
     if (!capacity || !plan) return
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)

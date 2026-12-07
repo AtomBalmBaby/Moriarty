@@ -26,6 +26,14 @@ export interface InferenceModel {
   name: string
   capabilities: InferenceCapability[]
   contextWindow?: number
+  /** Provider-reported combined context capacity, distinct from usable prompt input. */
+  totalContextWindow?: number
+  /** Provider-reported usable prompt/input allowance after output reservation. */
+  promptContextWindow?: number
+  /** Provider-reported maximum output/completion allowance. */
+  maxOutputTokens?: number
+  /** Provider-advertised context tiers, for example default and long_context. */
+  supportedContextTiers?: string[]
   /**
    * The backend model behind a gateway alias, when the listing comes from a
    * gateway. The alias can be called anything; this is what decides the
@@ -97,6 +105,11 @@ export interface FimRequest {
 export interface InferenceUsage {
   promptTokens?: number
   completionTokens?: number
+  currentTokens?: number
+  tokenLimit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
 }
 
 /** Provider-reported prompt progress carried by llama.cpp-compatible `prompt_progress` events. */

@@ -146,10 +146,16 @@ export const listProviderModels = async (
         .filter((model) => model.name && model.name !== model.id)
         .map((model) => [model.id, model.name])
     )
+    const contextTiers = Object.fromEntries(
+      models
+        .filter((model) => model.supportedContextTiers?.length)
+        .map((model) => [model.id, model.supportedContextTiers as string[]])
+    )
     return models.length
       ? {
           models: models.map((model) => model.id),
-          ...(Object.keys(labels).length ? { labels } : {})
+          ...(Object.keys(labels).length ? { labels } : {}),
+          ...(Object.keys(contextTiers).length ? { contextTiers } : {})
         }
       : { models: [], error: "The server did not list any models." }
   } catch (error) {

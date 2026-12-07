@@ -83,6 +83,7 @@ import {
   contextCapacityOf,
   forgetContextWindows,
   knownContextCapacity,
+  rememberContextProbe,
   serverProbeOf
 } from "../inference/context-window"
 import { ExtensionBridge } from "../messaging/bridge"
@@ -3054,7 +3055,33 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const hooks = {
       onNotes: (notes: string | undefined) => (toolNotes = notes),
       onTranscript: (messages: ChatCompletionMessage[]) => (toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined),
-      onUsage: (counted: ToolLoopUsage) => Object.assign(usage, counted),
+      onUsage: (counted: ToolLoopUsage) => {
+        Object.assign(usage, counted)
+        if (provider.provider === API_PROVIDERS.Copilot && counted.currentTokens !== undefined) {
+          this._contextUsage.record(this._activeConversationId, {
+            tokens: counted.currentTokens,
+            counted: true,
+            ...(counted.tokenLimit !== undefined ? { tokenLimit: counted.tokenLimit } : {}),
+            ...(counted.systemTokens !== undefined ? { systemTokens: counted.systemTokens } : {}),
+            ...(counted.conversationTokens !== undefined ? { conversationTokens: counted.conversationTokens } : {}),
+            ...(counted.toolDefinitionsTokens !== undefined ? { toolDefinitionsTokens: counted.toolDefinitionsTokens } : {})
+          })
+        }
+        if (
+          provider.provider === API_PROVIDERS.Copilot &&
+          counted.tokenLimit !== undefined
+        ) {
+          rememberContextProbe(provider, {
+            confirmed: [{
+              source: "runtime",
+              tokens: counted.tokenLimit
+            }],
+            advertised: counted.tokenLimit,
+            promptTokens: counted.tokenLimit,
+            totalTokens: counted.tokenLimit
+          })
+        }
+      },
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),
       onOutOfSteps: () => {

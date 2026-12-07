@@ -302,6 +302,8 @@ export interface ProviderModelList {
   models: string[]
   /** Optional human-facing names keyed by the callable model id. */
   labels?: Record<string, string>
+  /** Provider-advertised context tiers keyed by model id. */
+  contextTiers?: Record<string, string[]>
   /** Set when the endpoint could not be listed; `models` is then empty. */
   error?: string
 }
@@ -591,6 +593,10 @@ export interface ContextWindowStatus {
 export interface ContextUsageStatus {
   tokens: number
   counted: boolean
+  tokenLimit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
 }
 
 export interface ClientEvents {
