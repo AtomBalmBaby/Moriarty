@@ -620,7 +620,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const slotKey = operationKey(options)
       const poolSlot = sessionSlots.get(slotKey)
       const prompt = resolvedToolResult
-        ? ""
+        ? "Continue from the delivered tool result. Do not call the same tool again unless Moriarty explicitly needs it."
         : poolSlot
           ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
           : promptForRequest(request.messages)
