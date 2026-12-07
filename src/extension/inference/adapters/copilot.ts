@@ -109,8 +109,47 @@ export class CopilotInferenceProvider implements InferenceProvider {
           : ""
       if (role === "system") {
         systemParts.push(content)
+      } else if (role === "tool") {
+        const toolCallId = (message as { tool_call_id?: string }).tool_call_id
+        if (toolCallId) {
+          converted.push(vscode.LanguageModelChatMessage.User([
+            new vscode.LanguageModelToolResultPart(toolCallId, [
+              new vscode.LanguageModelTextPart(content)
+            ])
+          ]))
+        }
       } else if (role === "assistant") {
-        converted.push(vscode.LanguageModelChatMessage.Assistant(content))
+        const calls = (
+          message as {
+            tool_calls?: Array<{
+              id: string
+              function: { name: string; arguments: string }
+            }>
+          }
+        ).tool_calls
+        if (calls?.length) {
+          const parts: Array<
+            import("vscode").LanguageModelTextPart |
+            import("vscode").LanguageModelToolCallPart
+          > = []
+          if (content) parts.push(new vscode.LanguageModelTextPart(content))
+          for (const call of calls) {
+            let input: object = {}
+            try {
+              input = JSON.parse(call.function.arguments) as object
+            } catch {
+              input = { input: call.function.arguments }
+            }
+            parts.push(new vscode.LanguageModelToolCallPart(
+              call.id,
+              call.function.name,
+              input
+            ))
+          }
+          converted.push(vscode.LanguageModelChatMessage.Assistant(parts))
+        } else {
+          converted.push(vscode.LanguageModelChatMessage.Assistant(content))
+        }
       } else {
         converted.push(vscode.LanguageModelChatMessage.User(content))
       }
@@ -136,15 +175,43 @@ export class CopilotInferenceProvider implements InferenceProvider {
       const response = await model.sendRequest(
         converted,
         {
-          justification: "Moriarty agent request"
+          justification: "Moriarty agent request",
+          ...(request.tools?.length
+            ? {
+                tools: request.tools.map((tool) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  inputSchema: tool.parameters
+                })),
+                toolMode: vscode.LanguageModelChatToolMode.Auto
+              }
+            : {})
         },
         source.token
       )
-      for await (const text of response.text) {
+      const toolCalls: import("../types").ChatToolCall[] = []
+      for await (const part of response.stream) {
         if (options?.signal?.aborted) throw new InferenceError("cancelled", "Copilot request was cancelled.")
-        if (text) yield { content: text }
+        if (part instanceof vscode.LanguageModelTextPart) {
+          if (part.value) yield { content: part.value }
+        } else if (part instanceof vscode.LanguageModelToolCallPart) {
+          const call = {
+            id: part.callId,
+            name: part.name,
+            arguments: JSON.stringify(part.input)
+          }
+          toolCalls.push(call)
+          yield {
+            content: "",
+            toolCallPreparations: [call]
+          }
+        }
       }
-      yield { content: "", finishReason: "stop" }
+      yield {
+        content: "",
+        finishReason: "stop",
+        ...(toolCalls.length ? { toolCalls } : {})
+      }
     } catch (error) {
       if (options?.signal?.aborted) {
         throw new InferenceError("cancelled", "Copilot request was cancelled.", { cause: error })

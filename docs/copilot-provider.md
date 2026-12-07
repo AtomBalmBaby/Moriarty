@@ -2,11 +2,17 @@
 
 ## Selected integration
 
-The initial implementation uses the stable VS Code Language Model API exposed by
+The implementation uses the stable VS Code Language Model API exposed by
 `vscode.lm`. Moriarty queries models with `vendor: "copilot"`, uses the selected
 model's opaque ID, and streams `LanguageModelChatResponse.text`. The model
 advertises `maxInputTokens`; Moriarty preserves that value as the provider-reported
 context window.
+
+VS Code 1.95 introduced the stable native tool parts used here. Moriarty sends
+its effective tool inventory as `LanguageModelChatTool` entries, converts
+`LanguageModelToolCallPart` values into Moriarty tool calls, executes them in
+Moriarty's ordinary dispatcher, and returns `LanguageModelToolResultPart`
+messages. It does not invoke a Copilot-owned tool loop.
 
 This integration requires the host IDE to implement the Language Model API and
 to have GitHub Copilot model access available. VS Code is supported. VSCodium
@@ -25,10 +31,12 @@ The `@types/vscode` 1.93 API used by this branch provides:
 - `CancellationTokenSource`
 - model name, ID, vendor, family, version and `maxInputTokens`
 
-The stable typings used here do not expose structured native tool calls,
-tool-result messages, reasoning chunks, usage metadata, token generation rates,
-quota events or billing values. Moriarty therefore exposes text-tool fallback
-for Copilot, not native tool calls. Tool execution remains entirely in Moriarty's
+The VS Code 1.93 typings used by this branch initially did not expose native
+tool declarations. VS Code 1.95 typings add `LanguageModelChatRequestOptions.tools`,
+`LanguageModelToolCallPart`, `LanguageModelToolResultPart`, and
+`LanguageModelChatResponse.stream`. The implementation now requires VS Code 1.95
+or later and exposes native tools through the stable API. Moriarty retains the
+text-mode fallback for hosts or models that do not accept native tool calls. Tool execution remains entirely in Moriarty's
 ordinary tool dispatcher and authorization boundary.
 
 System instructions are not a separate role in this API version. Moriarty merges
@@ -80,3 +88,8 @@ Deterministic coverage is present for provider registration, capability discover
 provider normalization and exactly-once stream completion patterns through the
 existing inference suite. Live VS Code model discovery and a bounded subscription
 smoke test remain separate maintainer-operated verification steps.
+
+A live smoke test is included behind `TWINNY_LIVE=1`. It performs one harmless
+native `add_one` tool-call round trip and reports 42. The isolated harness run
+found no `vendor: "copilot"` models, so it could not consume subscription usage;
+a real VS Code host with the Copilot model provider must run this test.

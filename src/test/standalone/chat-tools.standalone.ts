@@ -1340,7 +1340,7 @@ test("the loop reports each call before and after it runs, and can leave step li
 
 test("hosted providers use native tools when supported; Perplexity and QVAC use text", () => {
   const modes = Object.fromEntries(
-    ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
+    ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "copilot", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
   )
   assert.deepStrictEqual(modes, {
     anthropic: "native",
@@ -1350,6 +1350,7 @@ test("hosted providers use native tools when supported; Perplexity and QVAC use 
     openrouter: "native",
     openai: "native",
     "openai-chatgpt-plan": "native",
+    copilot: "native",
     ollama: "native",
     lmstudio: "native",
     perplexity: "text",

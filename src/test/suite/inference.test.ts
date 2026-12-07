@@ -280,6 +280,65 @@ suite("Inference layer", function () {
       assert.deepStrictEqual(capabilities(API_PROVIDERS.Copilot), ["chat"])
     })
 
+    test("live Copilot native tool round trip", async function () {
+      if (process.env.TWINNY_LIVE !== "1") this.skip()
+      const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
+      assert.ok(models.length, "no Copilot models were available")
+      const model = models[0]
+      const source = new vscode.CancellationTokenSource()
+      try {
+        const first = await model.sendRequest(
+          [vscode.LanguageModelChatMessage.User(
+            "Call the deterministic add_one tool once with 41. Do not answer without calling it."
+          )],
+          {
+            justification: "Moriarty bounded live Copilot native-tool smoke test",
+            tools: [{
+              name: "add_one",
+              description: "Add one to an integer",
+              inputSchema: {
+                type: "object",
+                properties: { value: { type: "integer" } },
+                required: ["value"],
+                additionalProperties: false
+              }
+            }]
+          },
+          source.token
+        )
+        let call: vscode.LanguageModelToolCallPart | undefined
+        for await (const part of first.stream) {
+          if (part instanceof vscode.LanguageModelToolCallPart) call = part
+        }
+        assert.ok(call, "Copilot did not return a native tool call")
+        assert.strictEqual(call.name, "add_one")
+        assert.deepStrictEqual(call.input, { value: 41 })
+
+        const second = await model.sendRequest(
+          [
+            vscode.LanguageModelChatMessage.Assistant([call]),
+            vscode.LanguageModelChatMessage.User([
+              new vscode.LanguageModelToolResultPart(call.callId, [
+                new vscode.LanguageModelTextPart("42")
+              ])
+            ]),
+            vscode.LanguageModelChatMessage.User("Report the tool result as an integer.")
+          ],
+          {
+            justification: "Moriarty bounded live Copilot native-tool smoke test"
+          },
+          source.token
+        )
+        let text = ""
+        for await (const part of second.stream) {
+          if (part instanceof vscode.LanguageModelTextPart) text += part.value
+        }
+        assert.match(text, /\b42\b/)
+      } finally {
+        source.dispose()
+      }
+    }).timeout(30_000)
+
     test("an unknown kind fails as provider-unavailable", () => {
       assert.throws(
         () => providerRegistry.resolve({ ...fakeChatConfig, provider: "nope" }),
