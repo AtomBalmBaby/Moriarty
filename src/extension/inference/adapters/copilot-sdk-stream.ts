@@ -27,3 +27,22 @@ export class CopilotSdkTextAggregator {
     else this.states.clear()
   }
 }
+
+export class CopilotSdkEventDeduper {
+  private readonly ids = new Set<string>()
+
+  public first(eventId: unknown): boolean {
+    if (typeof eventId !== "string" || !eventId) return true
+    if (this.ids.has(eventId)) return false
+    this.ids.add(eventId)
+    if (this.ids.size > 4096) {
+      const oldest = this.ids.values().next().value as string | undefined
+      if (oldest) this.ids.delete(oldest)
+    }
+    return true
+  }
+
+  public reset(): void {
+    this.ids.clear()
+  }
+}

@@ -4,7 +4,7 @@ import * as path from "path"
 import { TwinnyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import { OptionalComponentInstaller, sharedCopilotSdkClient } from "../../optional/component-installer"
-import { CopilotSdkTextAggregator } from "./copilot-sdk-stream"
+import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "./copilot-sdk-stream"
 import { InferenceError } from "../errors"
 import {
   ChatChunk,
@@ -277,6 +277,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     let rawTextDeltaCount = 0
     let rawReasoningDeltaCount = 0
     let completedSnapshotCount = 0
+    const textEventDeduper = new CopilotSdkEventDeduper()
+    const reasoningEventDeduper = new CopilotSdkEventDeduper()
     const shared = this.client()
     const client = shared.client
     let session: any | undefined
@@ -358,6 +360,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
 
       const unsubscribeDelta = session.on("assistant.message_delta", (event: any) => {
         rawTextDeltaCount++
+        if (!textEventDeduper.first(event.id)) return
         const text = textAggregator.delta(event.data.messageId || "default", event.data.deltaContent)
         if (text) {
           if (firstEventAt === undefined) firstEventAt = Date.now()
@@ -373,6 +376,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       })
       const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event: any) => {
         rawReasoningDeltaCount++
+        if (!reasoningEventDeduper.first(event.id)) return
         const text = textAggregator.delta(
           `reasoning:${event.data.reasoningId || "default"}`,
           event.data.deltaContent

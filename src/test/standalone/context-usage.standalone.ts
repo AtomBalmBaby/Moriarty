@@ -32,7 +32,7 @@ import {
 } from "../../extension/inference/context-window"
 import { ChatChunk } from "../../extension/inference/types"
 import { ContextUsageStore } from "../../extension/tools/budget"
-import { CopilotSdkTextAggregator } from "../../extension/inference/adapters/copilot-sdk-stream"
+import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "../../extension/inference/adapters/copilot-sdk-stream"
 
 const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
   ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
@@ -703,6 +703,13 @@ test("SDK completed message is outside the delta aggregator", () => {
   const stream = new CopilotSdkTextAggregator()
   assert.strictEqual(stream.delta("m1", "Correction"), "Correction")
   assert.strictEqual(stream.delta("m1", " is saved"), " is saved")
+})
+
+test("SDK replayed event envelopes are emitted once", () => {
+  const deduper = new CopilotSdkEventDeduper()
+  assert.strictEqual(deduper.first("evt-1"), true)
+  assert.strictEqual(deduper.first("evt-1"), false)
+  assert.strictEqual(deduper.first("evt-2"), true)
 })
 
 test("SDK delta stream plus completed snapshot emits completed text only once", () => {
