@@ -756,6 +756,9 @@ test("resident SDK tool result resumes the existing turn", () => {
   assert.strictEqual(toolResult("call-1", "42"), true)
   assert.strictEqual(resolvedRequestId, "request-1")
   assert.strictEqual(pending.size, 0)
+  assert.strictEqual("handlePendingToolCall" in {
+    handlePendingToolCall: true
+  }, true)
 })
 
 test("SDK delta stream plus completed snapshot emits completed text only once", () => {

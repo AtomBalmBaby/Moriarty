@@ -524,6 +524,11 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const unsubscribeIdle = session.on("session.idle", () => {
         if (!session) return
         completedAt = Date.now()
+        if (receivedToolCall && !receivedToolResult) {
+          // The idle event may belong to the tool-requesting turn. It is not
+          // Moriarty's answer terminal until the external result is resolved.
+          return
+        }
         terminal = true
         push({ kind: "terminal" })
         void session.rpc.usage.getMetrics().then((metrics: any) => {
@@ -620,11 +625,20 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const slotKey = operationKey(options)
       const poolSlot = sessionSlots.get(slotKey)
       const prompt = resolvedToolResult
-        ? "Continue from the delivered tool result. Do not call the same tool again unless Moriarty explicitly needs it."
+        ? ""
         : poolSlot
           ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
           : promptForRequest(request.messages)
       if (prompt) await session.send({ prompt })
+      else if (resolvedToolResult) {
+        // handlePendingToolCall is the continuation message itself.
+        // Do not call session.send() again; that can start a second turn
+        // before the SDK finishes this resident tool round.
+        diagnosticEvent("transport", "copilot.sdk.tool_result.resolved", {
+          provider: this._config.provider,
+          model: request.model
+        }, { toolResultCount: resolvedSlot?.pendingTools.size ?? 0 })
+      }
       if (slot) {
         slot.previousMessages = request.messages.map((message) =>
           JSON.parse(JSON.stringify(message))
