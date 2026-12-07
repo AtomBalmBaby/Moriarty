@@ -702,6 +702,24 @@ test("SDK prompt reuse sends only new Moriarty messages", () => {
   assert.strictEqual(promptDeltaForRequest(first, first), "")
 })
 
+test("SDK resident tool result does not replay the full conversation", () => {
+  const previous = [
+    { role: "user" as const, content: "Call add_one" }
+  ]
+  const withToolResult = [
+    ...previous,
+    { role: "assistant" as const, content: "", tool_calls: [{
+      id: "call-1",
+      type: "function" as const,
+      function: { name: "add_one", arguments: "{\"value\":41}" }
+    }] },
+    { role: "tool" as const, content: "42", tool_call_id: "call-1" }
+  ]
+  const delta = promptDeltaForRequest(withToolResult, previous)
+  assert.doesNotMatch(delta, /Call add_one/)
+  assert.match(delta, /42/)
+})
+
 test("SDK incremental text deltas are emitted once", () => {
   const stream = new CopilotSdkTextAggregator()
   assert.strictEqual(stream.delta("m1", "alpha"), "alpha")

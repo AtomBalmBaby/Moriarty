@@ -408,7 +408,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const queue: QueueItem[] = []
       const waiters: Array<(item: QueueItem) => void> = []
       let terminal = false
-      let toolCallSeen = false
+      let receivedToolCall = false
       let finalUsage: InferenceUsage | undefined
       let finalAssistantText = ""
       const textAggregator = new CopilotSdkTextAggregator()
@@ -452,8 +452,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
       })
       const unsubscribeTool = session.on("external_tool.requested", (event: any) => {
-        if (toolCallSeen) return
-        toolCallSeen = true
+        receivedToolCall = true
         const call = {
           id: event.data.toolCallId,
           name: event.data.toolName,
@@ -597,6 +596,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       if (options?.signal?.aborted) abort()
 
       const resolvedSlot = sessionSlots.get(operationKey(options))
+      let resolvedToolResult = false
       if (resolvedSlot) {
         for (const message of request.messages) {
           if (message.role !== "tool") continue
@@ -611,14 +611,17 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             result: content
           }).catch(() => undefined)
           resolvedSlot.pendingTools.delete(toolCallId as string)
+          resolvedToolResult = true
         }
       }
 
       const slotKey = operationKey(options)
       const poolSlot = sessionSlots.get(slotKey)
-      const prompt = poolSlot
-        ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
-        : promptForRequest(request.messages)
+      const prompt = resolvedToolResult
+        ? ""
+        : poolSlot
+          ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
+          : promptForRequest(request.messages)
       if (prompt) await session.send({ prompt })
       if (slot) {
         slot.previousMessages = request.messages.map((message) =>
@@ -650,7 +653,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
       }
 
-      if (!toolCallSeen) {
+      if (!receivedToolCall) {
         yield {
           content: "",
           finishReason: "stop",
