@@ -14,6 +14,13 @@ its effective tool inventory as `LanguageModelChatTool` entries, converts
 Moriarty's ordinary dispatcher, and returns `LanguageModelToolResultPart`
 messages. It does not invoke a Copilot-owned tool loop.
 
+For hosts that do not implement the VS Code Language Model API, including
+ordinary VSCodium installations, the same `copilot` provider falls back to the
+official `@microsoft/copilot-sdk` transport. The SDK runtime is optional and
+requires an existing supported GitHub Copilot authentication method: signed-in
+Copilot CLI credentials, a supported GitHub token, or another SDK-supported
+credential source. It does not require the GitHub Copilot IDE extension.
+
 This integration requires the host IDE to implement the Language Model API and
 to have GitHub Copilot model access available. VS Code is supported. VSCodium
 requires a compatible model provider implementation, because the Copilot IDE
@@ -58,9 +65,12 @@ and permission handlers, but Moriarty cannot delegate tool execution or workspac
 authority to that runtime without weakening its architectural boundary.
 
 The SDK can use signed-in Copilot CLI credentials, supported GitHub tokens or
-BYOK. It is independently usable on Linux, but its agent/runtime behavior and
-managed in-process resource model make it unsuitable for the initial Moriarty
-provider. It is not installed as a dependency for this implementation.
+BYOK. It is independently usable on Linux and VSCodium. Moriarty uses `"empty"`
+mode, a fresh in-memory session per inference round, no infinite-session state,
+no cross-session retrieval, no built-in or MCP tools, and no SDK-owned tool
+handler. Model tool calls arrive through `external_tool.requested`; Moriarty
+executes them and returns evidence through its own tool loop. The SDK runtime
+uses the native platform package and does not require the Copilot IDE extension.
 
 ## Authentication and security
 
@@ -81,6 +91,9 @@ No credentials or model metadata are written to provider configuration.
   overhead is unknown.
 - Live model inventory is discovery-based and changes with host and subscription.
 - Live smoke tests require maintainer consent and are not run automatically.
+- The SDK transport currently depends on SDK-supported authentication in the
+  host environment. The isolated test environment reported "Not authenticated"
+  and therefore could not perform a live subscription round trip.
 
 ## Verification
 

@@ -9,6 +9,11 @@ import { AddressInfo } from "net"
 import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
+import {
+  CopilotClient,
+  defineTool,
+  RuntimeConnection
+} from "@microsoft/copilot-sdk"
 
 import {
   ACTIVE_CHAT_PROVIDER_STORAGE_KEY,
@@ -338,6 +343,102 @@ suite("Inference layer", function () {
         source.dispose()
       }
     }).timeout(30_000)
+
+    test("live Copilot SDK native tool round trip", async function () {
+      if (process.env.TWINNY_LIVE !== "1") this.skip()
+      const client = new CopilotClient({
+        mode: "empty",
+        runtime: RuntimeConnection.forInProcess({
+          baseDirectory: path.join(os.homedir(), ".copilot")
+        })
+      })
+      let firstSession: Awaited<ReturnType<CopilotClient["createSession"]>> | undefined
+      let secondSession: Awaited<ReturnType<CopilotClient["createSession"]>> | undefined
+      try {
+        await client.start()
+        const auth = await client.getAuthStatus()
+        if (!auth.isAuthenticated) this.skip()
+        const models = await client.listModels()
+        assert.ok(models.length, "no Copilot SDK models were available")
+        firstSession = await client.createSession({
+          model: models[0].id,
+          systemMessage: {
+            mode: "append",
+            content: "You are being used for Moriarty's bounded SDK transport test."
+          },
+          tools: {
+            definitions: [defineTool("add_one", {
+              description: "Add one to an integer",
+              parameters: {
+                type: "object",
+                properties: { value: { type: "integer" } },
+                required: ["value"],
+                additionalProperties: false
+              },
+              defer: "never"
+            })],
+            availableTools: ["custom:*"],
+            excludedTools: ["builtin:*", "mcp:*"]
+          },
+          permissions: { mode: "allow-all" },
+          events: { streaming: true },
+          state: {
+            infiniteSessions: { enabled: false },
+            enableCrossSessionStore: false,
+            embeddingCacheStorage: "in-memory"
+          }
+        })
+        const requested = new Promise<{ name: string; arguments: unknown }>((resolve, reject) => {
+          const unsubscribe = firstSession?.on("external_tool.requested", (event) => {
+            unsubscribe?.()
+            resolve({
+              name: event.data.toolName,
+              arguments: event.data.arguments
+            })
+          })
+          setTimeout(() => reject(new Error("Copilot SDK did not issue a tool call")), 20_000)
+        })
+        await firstSession.send({
+          prompt: "Call add_one exactly once with value 41. Do not answer without the tool result."
+        })
+        const call = await requested
+        assert.strictEqual(call.name, "add_one")
+        assert.deepStrictEqual(call.arguments, { value: 41 })
+        const toolResult = 42
+
+        await firstSession.abort()
+        await firstSession.disconnect()
+        await client.deleteSession(firstSession.sessionId)
+        firstSession = undefined
+
+        secondSession = await client.createSession({
+          model: models[0].id,
+          systemMessage: {
+            mode: "append",
+            content: "Report only the integer tool result."
+          },
+          tools: {
+            availableTools: [],
+            excludedTools: ["builtin:*", "mcp:*"]
+          },
+          permissions: { mode: "allow-all" },
+          events: { streaming: true },
+          state: {
+            infiniteSessions: { enabled: false },
+            enableCrossSessionStore: false,
+            embeddingCacheStorage: "in-memory"
+          }
+        })
+        const reply = await secondSession.sendAndWait({
+          prompt: `Moriarty executed add_one outside the SDK runtime. The tool result was ${toolResult}. Report the result.`
+        }, 20_000)
+        assert.match(reply?.data.content || "", /\b42\b/)
+      } finally {
+        if (firstSession) await firstSession.disconnect().catch(() => undefined)
+        if (secondSession) await secondSession.disconnect().catch(() => undefined)
+        await client.stop().catch(() => undefined)
+      }
+    }).timeout(45_000)
 
     test("an unknown kind fails as provider-unavailable", () => {
       assert.throws(

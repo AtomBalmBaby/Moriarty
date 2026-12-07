@@ -1549,6 +1549,7 @@
     "web-tree-sitter": "^0.22.1"
   },
   "dependencies": {
+    "@microsoft/copilot-sdk": "^2.0.8",
     "@lancedb/lancedb": "^0.19.1",
     "@modelcontextprotocol/sdk": "^1.20.0",
     "@tiptap/extension-image": "^2.11.7",

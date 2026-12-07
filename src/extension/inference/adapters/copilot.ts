@@ -1,5 +1,6 @@
 import { TwinnyProvider } from "../../../common/types"
 import { InferenceError } from "../errors"
+import { CopilotSdkInferenceProvider } from "./copilot-sdk"
 import {
   ChatChunk,
   ChatRequest,
@@ -45,9 +46,11 @@ const lmError = (error: unknown): InferenceError => {
 
 export class CopilotInferenceProvider implements InferenceProvider {
   public readonly id: string
+  private readonly _sdk: CopilotSdkInferenceProvider
 
   constructor(private readonly _config: TwinnyProvider) {
     this.id = _config.provider
+    this._sdk = new CopilotSdkInferenceProvider(_config)
   }
 
   public capabilities(): InferenceCapability[] {
@@ -55,21 +58,26 @@ export class CopilotInferenceProvider implements InferenceProvider {
   }
 
   public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
-    const vscode = vscodeRuntime()
     try {
+      const vscode = vscodeRuntime()
       const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
       if (options?.signal?.aborted) {
         throw new InferenceError("cancelled", "Copilot model discovery was cancelled.")
       }
-      return models.map((model) => ({
-        id: model.id,
-        name: model.name,
-        capabilities: ["chat"] as InferenceCapability[],
-        contextWindow: model.maxInputTokens
-      }))
+      if (models.length) {
+        return models.map((model) => ({
+          id: model.id,
+          name: model.name,
+          capabilities: ["chat"] as InferenceCapability[],
+          contextWindow: model.maxInputTokens
+        }))
+      }
     } catch (error) {
-      throw lmError(error)
+      if (!(error instanceof InferenceError) || error.kind !== "provider-unavailable") {
+        throw lmError(error)
+      }
     }
+    return this._sdk.models(options)
   }
 
   private async resolveModel(model: string) {
@@ -93,8 +101,24 @@ export class CopilotInferenceProvider implements InferenceProvider {
     request: ChatRequest,
     options?: InferenceOptions
   ): AsyncGenerator<ChatChunk> {
-    const vscode = vscodeRuntime()
-    const model = await this.resolveModel(request.model)
+    let vscode: typeof import("vscode")
+    try {
+      vscode = vscodeRuntime()
+    } catch {
+      yield* this._sdk.chat(request, options)
+      return
+    }
+    let model: import("vscode").LanguageModelChat
+    try {
+      model = await this.resolveModel(request.model)
+    } catch (error) {
+      if (error instanceof InferenceError &&
+        (error.kind === "model-unavailable" || error.kind === "provider-unavailable")) {
+        yield* this._sdk.chat(request, options)
+        return
+      }
+      throw lmError(error)
+    }
 
     const systemParts: string[] = []
     const converted: import("vscode").LanguageModelChatMessage[] = []
@@ -216,7 +240,14 @@ export class CopilotInferenceProvider implements InferenceProvider {
       if (options?.signal?.aborted) {
         throw new InferenceError("cancelled", "Copilot request was cancelled.", { cause: error })
       }
-      throw lmError(error)
+      const mapped = lmError(error)
+      if (mapped.kind === "authentication" ||
+        mapped.kind === "model-unavailable" ||
+        mapped.kind === "provider-unavailable") {
+        yield* this._sdk.chat(request, options)
+        return
+      }
+      throw mapped
     } finally {
       options?.signal?.removeEventListener("abort", abort)
       source.dispose()
