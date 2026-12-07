@@ -274,6 +274,9 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     let submittedAt: number | undefined
     let firstEventAt: number | undefined
     let completedAt: number | undefined
+    let rawTextDeltaCount = 0
+    let rawReasoningDeltaCount = 0
+    let completedSnapshotCount = 0
     const shared = this.client()
     const client = shared.client
     let session: any | undefined
@@ -354,6 +357,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           : new Promise((resolve) => waiters.push(resolve))
 
       const unsubscribeDelta = session.on("assistant.message_delta", (event: any) => {
+        rawTextDeltaCount++
         const text = textAggregator.delta(event.data.messageId || "default", event.data.deltaContent)
         if (text) {
           if (firstEventAt === undefined) firstEventAt = Date.now()
@@ -362,12 +366,13 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
       })
       const unsubscribeCompletedMessage = session.on("assistant.message", (event: any) => {
-        textAggregator.completed(
-          event.data.messageId || "default",
-          typeof event.data.content === "string" ? event.data.content : ""
-        )
+        completedSnapshotCount++
+        // assistant.message is a completed snapshot. It is not a stream delta
+        // and must not be appended to the Moriarty answer text.
+        void event
       })
       const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event: any) => {
+        rawReasoningDeltaCount++
         const text = textAggregator.delta(
           `reasoning:${event.data.reasoningId || "default"}`,
           event.data.deltaContent
@@ -583,7 +588,10 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         firstEventMs: firstEventAt === undefined ? undefined : firstEventAt - startedAt,
         completedMs: completedAt === undefined ? undefined : completedAt - startedAt,
         cleanupMs: cleanupFinishedAt - cleanupStartedAt,
-        totalMs: cleanupFinishedAt - startedAt
+        totalMs: cleanupFinishedAt - startedAt,
+        rawTextDeltaCount,
+        rawReasoningDeltaCount,
+        completedSnapshotCount
       })
     }
   }

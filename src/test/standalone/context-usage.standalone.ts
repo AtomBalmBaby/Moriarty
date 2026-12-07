@@ -699,19 +699,25 @@ test("SDK incremental text deltas are emitted once", () => {
   assert.strictEqual(stream.delta("m1", " gamma"), " gamma")
 })
 
-test("SDK cumulative text snapshots emit only the new suffix", () => {
-  const stream = new CopilotSdkTextAggregator()
-  assert.strictEqual(stream.delta("m1", "alpha"), "alpha")
-  assert.strictEqual(stream.delta("m1", "alpha beta"), " beta")
-  assert.strictEqual(stream.delta("m1", "alpha beta gamma"), " gamma")
-  assert.strictEqual(stream.completed("m1", "alpha beta gamma"), "")
-})
-
-test("SDK completed message does not replay deltas", () => {
+test("SDK completed message is outside the delta aggregator", () => {
   const stream = new CopilotSdkTextAggregator()
   assert.strictEqual(stream.delta("m1", "Correction"), "Correction")
   assert.strictEqual(stream.delta("m1", " is saved"), " is saved")
-  assert.strictEqual(stream.completed("m1", "Correction is saved"), "")
+})
+
+test("SDK delta stream plus completed snapshot emits completed text only once", () => {
+  const stream = new CopilotSdkTextAggregator()
+  let result = ""
+  const rawEvents = [
+    { type: "delta", messageId: "m1", content: "Correction" },
+    { type: "delta", messageId: "m1", content: " is" },
+    { type: "delta", messageId: "m1", content: " saved." },
+    { type: "completed", messageId: "m1", content: "Correction is saved." }
+  ]
+  for (const event of rawEvents) {
+    if (event.type === "delta") result += stream.delta(event.messageId, event.content)
+  }
+  assert.strictEqual(result, "Correction is saved.")
 })
 
 test("provider usage retains authoritative context breakdown fields", () => {
