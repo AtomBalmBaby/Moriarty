@@ -103,6 +103,20 @@ export class CopilotSdkAuth {
     }
     const { client, session } = entry
     try {
+      const initialAuth = await client.getAuthStatus()
+      if (initialAuth.isAuthenticated) {
+        this.flows.delete(flowId)
+        await session.disconnect().catch(() => undefined)
+        await client.stop().catch(() => undefined)
+        return {
+          connected: true,
+          authType: initialAuth.authType,
+          login: initialAuth.login,
+          signInFlowId: flowId,
+          signInStep: "connected",
+          statusMessage: "GitHub Copilot authentication completed."
+        }
+      }
       const step = await session.rpc.accounts.login.advance({ flowId })
       if (step.kind === "open-url") {
         await env.openExternal(Uri.parse(step.url))
@@ -130,6 +144,22 @@ export class CopilotSdkAuth {
             signInStep: "connected"
           }
         }
+        if (step.result.status === "needs-plaintext-consent") {
+          return {
+            connected: false,
+            signInFlowId: flowId,
+            signInStep: "awaiting",
+            statusMessage: "The SDK requires plaintext credential-storage consent."
+          }
+        }
+        if (step.result.status === "needs-account-selection") {
+          return {
+            connected: false,
+            signInFlowId: flowId,
+            signInStep: "awaiting",
+            statusMessage: "The SDK received credentials but needs account selection."
+          }
+        }
       }
       return {
         connected: false,
@@ -138,6 +168,20 @@ export class CopilotSdkAuth {
         statusMessage: "Waiting for GitHub authorization."
       }
     } catch (error) {
+      const auth = await client.getAuthStatus().catch(() => undefined)
+      if (auth?.isAuthenticated) {
+        this.flows.delete(flowId)
+        await session.disconnect().catch(() => undefined)
+        await client.stop().catch(() => undefined)
+        return {
+          connected: true,
+          authType: auth.authType,
+          login: auth.login,
+          signInFlowId: flowId,
+          signInStep: "connected",
+          statusMessage: "GitHub Copilot authentication completed."
+        }
+      }
       return {
         connected: false,
         signInFlowId: flowId,
