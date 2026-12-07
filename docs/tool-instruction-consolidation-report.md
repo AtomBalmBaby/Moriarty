@@ -10,7 +10,10 @@
 - Added VS Code settings and project-file hot reload in
   `twinny.toolInstructions` and `.twinny/tool-instructions.json`.
 - Added a TypeScript AST migration utility:
-  `npm run migrate-tool-instructions -- --write`.
+  `npm run migrate-tool-instructions -- --write`,
+  `--transform-source`, `--verify-source`, and `--verify`.
+- Native tool objects spread `toolInstructionCatalog.lookupRequired(name)`; executable
+  handlers, runtime mode properties and authorization remain local.
 - Tool-loop instructions are snapshotted in the loop constructor. Overrides do
   not mutate execution, validation, authorization, or request objects already
   in progress.
@@ -21,8 +24,29 @@
 - The migration report identified 8 dynamic/manual cases, including `SYMBOL_PARAMETERS`,
   dynamically composed edit schemas, and runtime mode descriptions.
 - The utility reports rather than guesses dynamic expressions.
-- Bundled definitions do not replace source tools unless a real override exists,
-  preserving runtime-specific and maintainer-modified semantics.
+- Migrated source tools retain only executable handlers and runtime-dependent
+  properties; static names, descriptions, parameters, guidance and schemas come
+  from the JSON catalogue.
+
+### Manual exception review
+
+1. `find_references` and `go_to_definition`: parameter lists alias `SYMBOL_PARAMETERS`,
+   so the catalogue cannot safely copy them without also duplicating its mutation-free
+   source constants. Runtime behaviour remains in the implementation.
+2. `rename_symbol`: combines slices and indexed elements of `SYMBOL_PARAMETERS`; the
+   spread shape is declarative but requires source-side constant extraction before a
+   mechanically complete catalogue entry can be generated.
+3. `twinny_todo_update`: status and priority enums are spread from shared arrays. The
+   authoritative enum constants remain with the executable implementation.
+4. `create_file`: description and guidance change with the edit sink mode.
+   Runtime mode selection remains authoritative.
+5. `edit_lines`: combines concatenated guidance, examples, dynamic operation schemas,
+   and fingerprint constraints. These values are best preserved in executable source
+   until an AST evaluator can safely expand all shared constants.
+6. `edit_file`: description and guidance index `sink.mode`; legacy implementation
+   metadata remains runtime-dependent.
+7. `run_command`: description varies with ask/apply command approval mode.
+   Approval remains independent of instruction text.
 
 ## Verification
 

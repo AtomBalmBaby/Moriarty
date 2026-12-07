@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T22:08:03.111Z",
+  "generatedAt": "2026-12-07T00:04:58.674Z",
   "sourceFiles": [
     "abe.ts",
     "access-grants.ts",
@@ -28,67 +28,7 @@
     "view.ts",
     "workspace.ts"
   ],
-  "extractedToolCount": 32,
-  "exceptionCount": 8,
-  "exceptions": [
-    {
-      "file": "more.ts",
-      "name": "find_references",
-      "exceptions": [
-        "dynamic expression: SYMBOL_PARAMETERS"
-      ]
-    },
-    {
-      "file": "more.ts",
-      "name": "go_to_definition",
-      "exceptions": [
-        "dynamic expression: SYMBOL_PARAMETERS"
-      ]
-    },
-    {
-      "file": "more.ts",
-      "name": "rename_symbol",
-      "exceptions": [
-        "unsupported expression SpreadElement: ...SYMBOL_PARAMETERS.slice(0, 2); unsupported expression ElementAccessExpression: SYMBOL_PARAMETERS[2]"
-      ]
-    },
-    {
-      "file": "todos.ts",
-      "name": "twinny_todo_update",
-      "exceptions": [
-        "properties: status: enum: unsupported expression SpreadElement: ...statuses; priority: enum: unsupported expression SpreadElement: ...priorities"
-      ]
-    },
-    {
-      "file": "workspace.ts",
-      "name": "create_file",
-      "exceptions": [
-        "unsupported expression ParenthesizedExpression: (sink.mode === \"apply\"\n      ? \"Create a new file with the given content, or replace the entire contents of an existing file. Missing folders are made and changes are written straight away.\"\n      : \"Propose a new file with the given content, or replace the entire contents of an existing file. The user reviews the change before it is saved.\")"
-      ]
-    },
-    {
-      "file": "workspace.ts",
-      "name": "edit_lines",
-      "exceptions": [
-        "dynamic expression: \"Change an existing source file atomically with the whole-file expected_hash from read_file. \" +\n    \"Do not reproduce the complete line. \" +\n    \"Do not retype a long line wholesale; use replace_text for a surgical substring change. \" +\n    \"Send edits as a direct JSON array of operation objects. Encode source-code strings normally in JSON; do not double-serialize the edits array. \" +\n    \"expected_hash is mandatory and both identifies the target and proves the source snapshot. \" +\n    \"A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. \" +\n    \"Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. \" +\n    \"Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. \" +\n    \"Whole-line/line-block operations: replace needs start_line/end_line or start_line alone or line plus content; delete needs start_line/end_line or start_line alone or line and forbids content. When start_line is supplied and end_line is omitted for replace/delete, end_line defaults to start_line. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. \" +\n    \"Surgical replace_text needs line, old_text and content, or match_scope=\\\"unique\\\" with old_text/content without line. content is a string. An empty replacement removes old_text. \" +\n    \"Ranges are inclusive. replace_text content is a replacement string, including \\\"\\\" to remove the match; line-based replace/insert content is an array of newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. \" +\n    \"A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is allowed only when the task explicitly requests unsaved changes and the existing visible-editor requirements are satisfied; it leaves disk unchanged. background editing avoids taking focus. \" +\n    \"persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. \" +\n    \"Uses existing permissions and workspace scope; protected/review files require approval.\"",
-        "dynamic expression: \"Do not reproduce the complete line. \" +\n    \"Read read_file first and send its content_hash as expected_hash. \" +\n    \"expected_hash is mandatory and both the target identifier and source-version precondition. \" +\n    \"If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. \" +\n    \"Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. \" +\n    \"For replace/delete, use line alone for a one-line range, use start_line/end_line together, or use start_line alone to default end_line to start_line; never combine line with either range field. \" +\n    \"Examples: {\\\"operation\\\":\\\"replace\\\",\\\"start_line\\\":10,\\\"end_line\\\":12,\\\"content\\\":[\\\"one\\\",\\\"two\\\"]}; {\\\"operation\\\":\\\"delete\\\",\\\"line\\\":3}; {\\\"operation\\\":\\\"insert_before\\\",\\\"line\\\":4,\\\"content\\\":[\\\"before\\\"]}; {\\\"operation\\\":\\\"insert_after\\\",\\\"line\\\":4,\\\"content\\\":[\\\"after\\\"]}; line-specific {\\\"operation\\\":\\\"replace_text\\\",\\\"line\\\":8,\\\"old_text\\\":\\\"oldName\\\",\\\"content\\\":\\\"newName\\\"}; unique {\\\"operation\\\":\\\"replace_text\\\",\\\"match_scope\\\":\\\"unique\\\",\\\"old_text\\\":\\\"timeout = 500\\\",\\\"content\\\":\\\"timeout = 2000\\\"}. \" +\n    \"Empty content removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. old_text and replacement strings cannot contain newline/CR. \" +\n    \"Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. \" +\n    \"save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. \" +\n    \"A file may be named by path or uniquely resolved by expected_hash. When more than one file matches, ambiguous_hash is returned and no file is chosen.\"",
-        "properties: edits: items: properties: operation: enum: dynamic expression: LINE_EDIT_OPERATIONS; oneOf: dynamic expression: LINE_EDIT_OPERATIONS.map((operation) => {\n            const insertion = operation.startsWith(\"insert_\")\n            const substring = operation === \"replace_text\"\n            return {\n              type: \"object\", additionalProperties: false,\n              required: [\"operation\", ...(substring ? [\"old_text\", \"content\"] : insertion ? [\"line\"] : []), ...(operation === \"delete\" || substring ? [] : [\"content\"])],\n              properties: {\n                operation: { type: \"string\", enum: [operation] },\n                ...(substring ? {\n                  line: { type: \"integer\", minimum: 1 },\n                  old_text: { type: \"string\", minLength: 1, pattern: \"^[^\\\\r\\\\n]+$\" },\n                  content: { type: \"string\", pattern: \"^[^\\\\r\\\\n]*$\", description: \"Preferred replacement text. An empty string removes old_text.\" },\n                  match_scope: { type: \"string\", enum: [\"unique\"] }\n                } : insertion ? { line: { type: \"integer\", minimum: operation === \"insert_after\" ? 0 : 1 } } : {\n                  line: { type: \"integer\", minimum: 1, description: \"Shorthand for start_line and end_line for one line.\" },\n                  start_line: { type: \"integer\", minimum: 1 }, end_line: { type: \"integer\", minimum: 1 }\n                }),\n                ...(operation === \"delete\" || substring ? {} : { content: { type: \"array\", minItems: 1, items: { type: \"string\", pattern: \"^[^\\\\r\\\\n]*$\" } } })\n              },\n              ...(substring ? {\n                allOf: [\n                  {\n                    anyOf: [\n                      { required: [\"line\"] },\n                      { required: [\"match_scope\"] }\n                    ],\n                    not: { required: [\"line\", \"match_scope\"] }\n                  }\n                ]\n              } : insertion ? {} : {\n                anyOf: [\n                  { required: [\"line\"] },\n                  { required: [\"start_line\", \"end_line\"] },\n                  { required: [\"start_line\"] }\n                ],\n                not: {\n                  anyOf: [\n                    { required: [\"line\", \"start_line\"] },\n                    { required: [\"line\", \"end_line\"] }\n                  ]\n                }\n              })\n            }\n          })"
-      ]
-    },
-    {
-      "file": "workspace.ts",
-      "name": "edit_file",
-      "exceptions": [
-        "dynamic template: `${EDIT_DESCRIPTION[sink.mode]} Copy find from read_file output, without the line numbers, with enough lines that it matches once.`",
-        "unsupported expression ElementAccessExpression: EDIT_GUIDANCE[sink.mode]"
-      ]
-    },
-    {
-      "file": "workspace.ts",
-      "name": "run_command",
-      "exceptions": [
-        "dynamic expression: \"Run a managed shell command with independent stdout/stderr, persistent session state and actual exit status: tests, builds, type checks.\" +\n    (sink.mode === \"ask\" ? \" The user is asked before it runs and may skip it.\" : \" It runs straight away.\")"
-      ]
-    }
-  ]
+  "extractedToolCount": 0,
+  "exceptionCount": 0,
+  "exceptions": []
 }

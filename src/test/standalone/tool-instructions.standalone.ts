@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict"
 import { test } from "node:test"
 
-import type { ToolSpec } from "../../extension/tools/protocol"
+import { toolDefinition, type ToolSpec } from "../../extension/tools/protocol"
 import { ToolInstructionService } from "../../extension/tools/tool-instructions"
 
 const tool = (): ToolSpec => ({
@@ -9,7 +9,7 @@ const tool = (): ToolSpec => ({
   description: "Read lines from a file.",
   guidance: "Use start_line and end_line.",
   parameters: [
-    { name: "path", description: "Workspace file." },
+    { name: "path", description: "Workspace file.", type: "string" },
     { name: "start_line", description: "First line.", optional: true, type: "integer" }
   ],
   schema: {
@@ -25,6 +25,16 @@ const tool = (): ToolSpec => ({
       }
     }
   }
+})
+
+test("catalogue edits change effective provider tool definitions", () => {
+  const service = new ToolInstructionService()
+  service.applyValidatedDocument([
+    { name: "read_file", description: "Provider-facing catalogue description.", parameters: [] }
+  ], "user")
+  const effective = service.applyToTool(tool(), "ollama", "model")
+  assert.equal(effective.description, "Provider-facing catalogue description.")
+  assert.equal(toolDefinition(effective).description, "Provider-facing catalogue description.")
 })
 
 test("bundled parity is established from native ToolSpec values", () => {
@@ -68,6 +78,28 @@ test("nested parameter instruction descriptions do not alter executable constrai
   assert.equal(properties.options.type, "object")
   assert.equal(properties.options.description, "Read options.")
   assert.equal(effective.parameters.length, 2)
+})
+
+test("editable instructions cannot change executable parameter types", () => {
+  const service = new ToolInstructionService()
+  service.applyValidatedDocument([
+    { name: "read_file", description: "Changed.", parameters: [
+      { name: "path", description: "Changed path.", type: "boolean" }
+    ] }
+  ], "user")
+  const effective = service.applyToTool(tool(), "ollama", "model")
+  assert.equal(effective.parameters.find((parameter) => parameter.name === "path")?.type, "string")
+  assert.equal(effective.parameters.find((parameter) => parameter.name === "start_line")?.type, "integer")
+})
+
+test("an empty user setting clears the previous override", () => {
+  const service = new ToolInstructionService()
+  service.applyValidatedDocument([
+    { name: "read_file", description: "Override.", parameters: [] }
+  ], "user")
+  assert.equal(service.resolve("read_file", "ollama", "model").entry.description, "Override.")
+  assert.deepEqual(service.applyLoadedDocument({}, "user"), [])
+  assert.equal(service.resolve("read_file", "ollama", "model").entry.description, "Read a file or a specified range of lines. Returns numbered source lines and the current whole-file fingerprint, including unsaved editor changes. Prefer whole-file reads when investigating a file. A unique current fingerprint may be supplied instead of a path.")
 })
 
 test("runtime substitution reports unknown variables and does not invent values", () => {

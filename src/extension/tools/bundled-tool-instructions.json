@@ -1,6 +1,8 @@
 [
   {
     "name": "create_file",
+    "description": "Create or replace a workspace file.",
+    "guidance": "Use only for a file that is intended to be created or replaced.",
     "parameters": [
       {
         "name": "path",
@@ -36,6 +38,8 @@
   },
   {
     "name": "edit_file",
+    "description": "Replace an exact piece of an existing file.",
+    "guidance": "Read the lines first and copy the exact text to replace.",
     "parameters": [
       {
         "name": "path",
@@ -53,6 +57,8 @@
   },
   {
     "name": "edit_lines",
+    "description": "Change an existing source file atomically with the whole-file expected_hash from read_file. Do not reproduce the complete line. Do not retype a long line wholesale; use replace_text for a surgical substring change. Send edits as a direct JSON array of operation objects. Encode source-code strings normally in JSON; do not double-serialize the edits array. expected_hash is mandatory and both identifies the target and proves the source snapshot. A valid hash that uniquely identifies one current authorized file is sufficient without path; duplicate content requires path disambiguation. Reuse returned content_hash/next_expected_hash for later edits; reread only after stale_hash or missing source lines. Coordinates are 1-based on the original snapshot, listed in any order and applied bottom-to-top. A terminal newline is not a source line; EOF insertion preserves the existing final-newline convention. Whole-line/line-block operations: replace needs start_line/end_line or start_line alone or line plus content; delete needs start_line/end_line or start_line alone or line and forbids content. When start_line is supplied and end_line is omitted for replace/delete, end_line defaults to start_line. The line shorthand and start_line/end_line representation are mutually exclusive. insert_before/insert_after need line and content. insert_before accepts 1 through total_lines+1; insert_after accepts 1 through total_lines or 0 for an empty file. Surgical replace_text needs line, old_text and content, or match_scope=\"unique\" with old_text/content without line. content is a string. An empty replacement removes old_text. Ranges are inclusive. replace_text content is a replacement string, including \"\" to remove the match; line-based replace/insert content is an array of newline-free complete lines (use [''] for a blank line). Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. A stale_hash leaves the file unchanged and returns current_hash. save defaults true. save false is allowed only when the task explicitly requests unsaved changes and the existing visible-editor requirements are satisfied; it leaves disk unchanged. background editing avoids taking focus. persisted and content_source distinguish disk from unsaved buffer state. save_failed means the buffer may contain unpersisted changes; current_hash identifies that buffer. Uses existing permissions and workspace scope; protected/review files require approval.",
+    "guidance": "Do not reproduce the complete line. Read read_file first and send its content_hash as expected_hash. expected_hash is mandatory and both the target identifier and source-version precondition. If it uniquely identifies one current authorized indexed file, path is unnecessary. Supply path only to disambiguate duplicate fingerprints or to state the target explicitly. Reuse content_hash/next_expected_hash later and reread only after stale_hash or unavailable source lines. For replace/delete, use line alone for a one-line range, use start_line/end_line together, or use start_line alone to default end_line to start_line; never combine line with either range field. Examples: {\"operation\":\"replace\",\"start_line\":10,\"end_line\":12,\"content\":[\"one\",\"two\"]}; {\"operation\":\"delete\",\"line\":3}; {\"operation\":\"insert_before\",\"line\":4,\"content\":[\"before\"]}; {\"operation\":\"insert_after\",\"line\":4,\"content\":[\"after\"]}; line-specific {\"operation\":\"replace_text\",\"line\":8,\"old_text\":\"oldName\",\"content\":\"newName\"}; unique {\"operation\":\"replace_text\",\"match_scope\":\"unique\",\"old_text\":\"timeout = 500\",\"content\":\"timeout = 2000\"}. Empty content removes old_text. Line-specific replace_text targets the named original-snapshot line; unique replace_text targets exactly one document-wide match. old_text and replacement strings cannot contain newline/CR. Terminal newline is not a source line; EOF insertion preserves the final-newline convention. Adjacent non-overlapping ranges are allowed; overlaps and same/touching insertion boundaries are refused. save false leaves disk unchanged. persisted/content_source distinguish disk/buffer results; save_failed means unpersisted buffer changes and current_hash identifies the buffer. background editing does not take focus. A file may be named by path or uniquely resolved by expected_hash. When more than one file matches, ambiguous_hash is returned and no file is chosen.",
     "parameters": [
       {
         "name": "path",
@@ -79,12 +85,185 @@
     ],
     "schema": {
       "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "expected_hash": {
+          "type": "string",
+          "pattern": "^(xxh64:[a-f0-9]{16}|xxh3_128:[a-f0-9]{32}|sha256:[a-f0-9]{64}|[a-f0-9]{64})$",
+          "description": "Full-document content_hash from read_file."
+        },
+        "save": {
+          "type": "boolean",
+          "description": "Default true. false leaves the edit unsaved in the editor."
+        },
+        "edits": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Line operations in any order, all against the original snapshot.",
+          "items": {
+            "type": "object",
+            "description": "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both; never combine line with start_line or end_line. insert_before and insert_after use line. replace_text is line-specific (line plus exact old_text/content) or document-wide unique (match_scope=\"unique\" plus exact old_text/content without line). replace and inserts require content, an array of complete lines.",
+            "required": [
+              "operation"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "replace",
+                  "delete",
+                  "insert_before",
+                  "insert_after",
+                  "replace_text"
+                ],
+                "description": "The change to make; this key is required."
+              },
+              "start_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "replace or delete: first line, 1-based."
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "replace or delete: optional last line, 1-based, inclusive."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "insert_before: insert before this line (1 or more). insert_after: insert after this line (0 inserts at top)."
+              },
+              "old_text": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\r\\n]+$",
+                "description": "replace_text: exact substring to replace."
+              },
+              "content": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[^\\r\\n]*$"
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[^\\r\\n]*$"
+                    }
+                  }
+                ],
+                "description": "Preferred replacement text for replace_text (string), or complete lines for replace/insert (array)."
+              },
+              "match_scope": {
+                "type": "string",
+                "enum": [
+                  "unique"
+                ],
+                "description": "replace_text only: unique searches the fingerprint-verified document for exactly one exact substring match and does not use line. Omit for line-specific replacement."
+              }
+            },
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["operation", "content"],
+                "properties": {
+                  "operation": { "type": "string", "enum": ["replace"] },
+                  "line": { "type": "integer", "minimum": 1 },
+                  "start_line": { "type": "integer", "minimum": 1 },
+                  "end_line": { "type": "integer", "minimum": 1 },
+                  "content": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[^\\r\\n]*$" } }
+                },
+                "additionalProperties": false,
+                "anyOf": [
+                  { "required": ["line"] },
+                  { "required": ["start_line", "end_line"] },
+                  { "required": ["start_line"] }
+                ],
+                "not": {
+                  "anyOf": [
+                    { "required": ["line", "start_line"] },
+                    { "required": ["line", "end_line"] }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "required": ["operation"],
+                "properties": {
+                  "operation": { "type": "string", "enum": ["delete"] },
+                  "line": { "type": "integer", "minimum": 1 },
+                  "start_line": { "type": "integer", "minimum": 1 },
+                  "end_line": { "type": "integer", "minimum": 1 }
+                },
+                "additionalProperties": false,
+                "anyOf": [
+                  { "required": ["line"] },
+                  { "required": ["start_line", "end_line"] },
+                  { "required": ["start_line"] }
+                ],
+                "not": {
+                  "anyOf": [
+                    { "required": ["line", "start_line"] },
+                    { "required": ["line", "end_line"] }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "required": ["operation", "line", "content"],
+                "properties": {
+                  "operation": { "type": "string", "enum": ["insert_before"] },
+                  "line": { "type": "integer", "minimum": 1 },
+                  "content": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[^\\r\\n]*$" } }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["operation", "line", "content"],
+                "properties": {
+                  "operation": { "type": "string", "enum": ["insert_after"] },
+                  "line": { "type": "integer", "minimum": 0 },
+                  "content": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[^\\r\\n]*$" } }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": ["operation", "old_text", "content"],
+                "properties": {
+                  "operation": { "type": "string", "enum": ["replace_text"] },
+                  "line": { "type": "integer", "minimum": 1 },
+                  "old_text": { "type": "string", "minLength": 1, "pattern": "^[^\\r\\n]+$" },
+                  "content": { "type": "string", "pattern": "^[^\\r\\n]*$" },
+                  "match_scope": { "type": "string", "enum": ["unique"] }
+                },
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "anyOf": [
+                      { "required": ["line"] },
+                      { "required": ["match_scope"] }
+                    ],
+                    "not": { "required": ["line", "match_scope"] }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
       "required": [
         "expected_hash",
         "edits"
       ],
       "additionalProperties": false
-    }
+    },
+    "hashAddressable": true
   },
   {
     "name": "editor_context",
@@ -104,12 +283,29 @@
         "description": "auto (default) or path to disable symbol/content fallback.",
         "optional": true
       }
-    ]
+    ],
+    "readOnly": true
   },
   {
     "name": "find_references",
     "description": "Every place a function, class, variable or type is used, from the language server; exact, unlike grep.",
-    "parameters": []
+    "readOnly": true,
+    "parameters": [
+      {
+        "name": "path",
+        "description": "A file where the symbol appears."
+      },
+      {
+        "name": "symbol",
+        "description": "The symbol's name."
+      },
+      {
+        "name": "line",
+        "description": "The line it is on, when the name appears more than once.",
+        "optional": true,
+        "type": "integer"
+      }
+    ]
   },
   {
     "name": "find_symbol",
@@ -119,7 +315,8 @@
         "name": "name",
         "description": "The symbol's name, exactly as written in code."
       }
-    ]
+    ],
+    "readOnly": true
   },
   {
     "name": "git",
@@ -207,12 +404,29 @@
         "optional": true
       }
     ],
-    "guidance": "Use git args for direct read-only commands such as `remote -v`, `remote get-url origin`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `log -5 --oneline -- path`, `diff --stat` and `ls-remote origin`. Use operation status or inspect for Moriarty's structured repository state. Mutating command families stay handled by the existing typed Git operations or an existing explicit authorization route."
+    "guidance": "Use git args for direct read-only commands such as `remote -v`, `remote get-url origin`, `branch --list`, `tag --list`, `config --get user.name`, `for-each-ref --format=%(refname)`, `log -5 --oneline -- path`, `diff --stat` and `ls-remote origin`. Use operation status or inspect for Moriarty's structured repository state. Mutating command families stay handled by the existing typed Git operations or an existing explicit authorization route.",
+    "readOnly": true
   },
   {
     "name": "go_to_definition",
     "description": "Where the symbol used at a place is defined, from the language server; follows imports.",
-    "parameters": []
+    "readOnly": true,
+    "parameters": [
+      {
+        "name": "path",
+        "description": "A file where the symbol appears."
+      },
+      {
+        "name": "symbol",
+        "description": "The symbol's name."
+      },
+      {
+        "name": "line",
+        "description": "The line it is on, when the name appears more than once.",
+        "optional": true,
+        "type": "integer"
+      }
+    ]
   },
   {
     "name": "grep",
@@ -227,7 +441,8 @@
         "description": "A directory to search under, or one file; the whole workspace by default.",
         "optional": true
       }
-    ]
+    ],
+    "readOnly": true
   },
   {
     "name": "list_dir",
@@ -238,7 +453,8 @@
         "description": "The directory; the workspace root by default.",
         "optional": true
       }
-    ]
+    ],
+    "readOnly": true
   },
   {
     "name": "move_file",
@@ -300,15 +516,31 @@
         "optional": true,
         "type": "string"
       }
-    ]
+    ],
+    "readOnly": true,
+    "hashAddressable": true
   },
   {
     "name": "rename_symbol",
     "description": "Rename a function, class, variable or type everywhere it is used, through the language server. Better than editing each use.",
     "parameters": [
       {
+        "name": "path",
+        "description": "A file where the symbol appears."
+      },
+      {
+        "name": "symbol",
+        "description": "The symbol's name."
+      },
+      {
         "name": "new_name",
         "description": "The new name."
+      },
+      {
+        "name": "line",
+        "description": "The line it is on, when the name appears more than once.",
+        "optional": true,
+        "type": "integer"
       }
     ]
   },
@@ -345,10 +577,12 @@
           "minProperties": 1
         }
       }
-    }
+    },
+    "readOnly": true
   },
   {
     "name": "run_command",
+    "description": "Run an approved shell command through the managed execution engine.",
     "parameters": [
       {
         "name": "command",
@@ -545,7 +779,8 @@
         "description": "What the code does, in a few words."
       }
     ],
-    "guidance": "Start with search_code when you do not know where something lives; it finds code by meaning."
+    "guidance": "Start with search_code when you do not know where something lives; it finds code by meaning.",
+    "readOnly": true
   },
   {
     "name": "search_workspace",
@@ -617,7 +852,8 @@
           "default": 0
         }
       }
-    }
+    },
+    "readOnly": true
   },
   {
     "name": "twinny_evidence_lookup",
@@ -662,7 +898,8 @@
           ]
         }
       ]
-    }
+    },
+    "readOnly": true
   },
   {
     "name": "twinny_todo_create",
@@ -822,7 +1059,8 @@
         "name": "item_id",
         "description": "ID of the TODO item."
       }
-    ]
+    ],
+    "readOnly": true
   },
   {
     "name": "twinny_todo_list",
@@ -839,7 +1077,8 @@
         "optional": true
       }
     ],
-    "guidance": "Use this before creating or changing tasks. The conversation and project scope are supplied by Twinny and cannot be changed by the model. For every mutation, generate a non-empty unique request_id and reuse it only for an exact retry."
+    "guidance": "Use this before creating or changing tasks. The conversation and project scope are supplied by Twinny and cannot be changed by the model. For every mutation, generate a non-empty unique request_id and reuse it only for an exact retry.",
+    "readOnly": true
   },
   {
     "name": "twinny_todo_update",
@@ -886,6 +1125,51 @@
     ],
     "schema": {
       "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Generate a non-empty unique ID; reuse only for an exact retry."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "in_progress",
+            "blocked",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
+        },
+        "blocked_reason": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
       "required": [
         "item_id",
         "expected_version",

@@ -22,6 +22,7 @@ import {
 } from "../../extension/tools/context-breakdown"
 import { steeringMessage, ToolMode, withTools } from "../../extension/tools/loop"
 import { FINAL_ANSWER_PROMPT, toolDefinition } from "../../extension/tools/protocol"
+import { toolInstructionCatalog } from "../../extension/tools/tool-instructions"
 import { workspaceTools } from "../../extension/tools/workspace"
 
 type Call = { id: string; name: string; arguments: string }
@@ -121,7 +122,8 @@ test("a native request names its system prompt, schemas, context, history, calls
 
   assert.strictEqual(chars(first, "system"), "You are twinny.".length + 2, "agent instructions, and the separator after them")
   assert.strictEqual(chars(first, "context"), 0, "dynamic TODO state is conversation history, not a rewritten system prompt")
-  assert.strictEqual(chars(first, "schemas"), JSON.stringify(tools.tools.map(toolDefinition)).length, "the schemas the loop sends")
+  const effectiveTools = tools.tools.map((tool) => toolInstructionCatalog.applyToTool(tool))
+  assert.strictEqual(chars(first, "schemas"), JSON.stringify(effectiveTools.map(toolDefinition)).length, "the schemas the loop sends")
   assert.strictEqual(chars(first, "history"), "Read a.ts.".length + context.length, "the question and appended state are history")
   assert.strictEqual(chars(first, "results"), 0)
 

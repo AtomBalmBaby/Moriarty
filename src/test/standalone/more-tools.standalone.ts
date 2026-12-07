@@ -154,7 +154,8 @@ test("read_file obeys the configured line cap and advertises it", async () => {
   assert.match(read.output, /lines 1–120 of 250/)
   assert.strictEqual(read.summary, "read `src/many-lines.ts:1–120`")
   const desc = tools.tools.find((tool) => tool.name === "read_file")?.description
-  assert.match(desc ?? "", /longer than 120 lines is refused/)
+  assert.match(desc ?? "", /Read a file or a specified range of lines/)
+  assert.doesNotMatch(desc ?? "", /refused|longer than/)
 })
 
 test("grep tries the pattern as plain text when it matches nothing as a regex", async () => {

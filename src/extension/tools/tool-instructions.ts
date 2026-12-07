@@ -17,11 +17,14 @@ export interface DeclarativeTool {
   usage?: string
   examples?: string[]
   parameters: DeclarativeParameter[]
+  schema?: Record<string, unknown>
   errors?: Record<string, string>
   continuation?: Record<string, string>
   provider?: string
   model?: string
   variables?: Record<string, unknown>
+  readOnly?: boolean
+  hashAddressable?: boolean
 }
 
 export interface InstructionDiagnostic {
@@ -43,6 +46,13 @@ export class ToolInstructionCatalog {
 
   lookup(name: string): DeclarativeTool | undefined {
     return this.bundled.find((entry) => entry.name === name)
+  }
+
+  lookupRequired(name: string): DeclarativeTool & { description: string } {
+    const entry = this.lookup(name)
+    if (!entry) throw new Error(`Missing bundled tool instruction definition: ${name}`)
+    if (!entry.description) throw new Error(`Bundled tool instruction definition has no description: ${name}`)
+    return clone(entry) as DeclarativeTool & { description: string }
   }
 
   list(): DeclarativeTool[] {
@@ -133,19 +143,13 @@ export class ToolInstructionCatalog {
   }
 
   applyToTool(tool: ToolSpec, provider = "", model = "", variables: Record<string, unknown> = {}): ToolSpec {
-    const hasOverride = [...this.user, ...this.project].some((entry) =>
-      entry.name === tool.name &&
-      (!entry.provider || entry.provider === provider) &&
-      (!entry.model || entry.model === model)
-    )
-    if (!hasOverride) return tool
     const resolved = this.resolve(tool.name, provider, model, variables).entry
     const parameterMap = new Map(resolved.parameters.map((parameter) => [parameter.name, parameter]))
     const parameters = tool.parameters.map((parameter) => {
       const override = parameterMap.get(parameter.name)
-      return override ? { ...parameter, description: override.description, ...(override.type ? { type: override.type } : {}) } : parameter
+      return override ? { ...parameter, description: override.description } : parameter
     })
-    let schema = tool.schema
+    let schema = (this.lookup(tool.name)?.schema as Record<string, unknown> | undefined) ?? tool.schema
     if (schema && resolved.parameters.length) {
       const properties = schema.properties
       if (properties && typeof properties === "object" && !Array.isArray(properties)) {
@@ -187,6 +191,7 @@ export class ToolInstructionCatalog {
     if (Array.isArray(document)) entries = document
     else if (document && typeof document === "object") {
       const object = document as { schemaVersion?: unknown; tools?: unknown; variables?: Record<string, unknown> }
+      if (Object.keys(object).length === 0) return []
       if (object.schemaVersion !== 1) throw new Error(`${source}: unsupported schemaVersion; expected 1`)
       if (object.tools && typeof object.tools === "object" && !Array.isArray(object.tools)) {
         entries = Object.entries(object.tools as Record<string, unknown>).map(([name, rawEntry]) => {
@@ -200,7 +205,11 @@ export class ToolInstructionCatalog {
             ...(rawEntry as Partial<DeclarativeTool>)
           }
         })
-      } else entries = object.tools
+      } else if (object.tools === undefined) {
+        entries = []
+      } else {
+        entries = object.tools
+      }
     }
     if (!Array.isArray(entries)) throw new Error(`${source}: instruction document must be a JSON array or have a tools object`)
     for (const entry of entries) {
