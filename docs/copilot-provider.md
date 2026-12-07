@@ -98,6 +98,22 @@ token.
 
 No credentials or model metadata are written to provider configuration.
 
+## VSIX packaging
+
+The SDK main package and JSON-RPC dependencies are externalized so Node.js can
+resolve them from the extension's `node_modules`. The package command prepares
+the SDK and Koffi native package for the requested VSCE target, not only Linux
+x64. Example:
+
+```text
+npm run vscode:package -- --target linux-x64 --out moriarty-copilot-linux-x64.vsix
+```
+
+The package command verifies that the SDK package, target platform package,
+Koffi package and native runtime files are present in the VSIX. It also supports
+the VSCE target families for Linux, macOS and Windows. Users should install the
+VSIX built for their own platform/architecture.
+
 ## Known limitations
 
 - VS Code LM remains optional; VSCodium uses the SDK transport.

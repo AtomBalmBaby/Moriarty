@@ -42,7 +42,19 @@ const lanceGlibcCheck = {
     define: {
       __TWINNY_BUILD_REVISION__: JSON.stringify(gitRevision)
     },
-    external: ["vscode", "esbuild", "./xhr-sync-worker.js", "sodium-native", "udx-native", "b4a", "better-sqlite3"],
+    external: [
+      "vscode",
+      "esbuild",
+      "./xhr-sync-worker.js",
+      "sodium-native",
+      "udx-native",
+      "b4a",
+      "better-sqlite3",
+      "@microsoft/copilot-sdk",
+      "@microsoft/copilot-sdk-*",
+      "koffi",
+      "@koromix/koffi-*"
+    ],
     format: "cjs",
     outdir: "out",
     platform: "node",
