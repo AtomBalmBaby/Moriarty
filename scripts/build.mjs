@@ -50,10 +50,6 @@ const lanceGlibcCheck = {
       "udx-native",
       "b4a",
       "better-sqlite3",
-      "@microsoft/copilot-sdk",
-      "@microsoft/copilot-sdk-*",
-      "koffi",
-      "@koromix/koffi-*"
     ],
     format: "cjs",
     outdir: "out",

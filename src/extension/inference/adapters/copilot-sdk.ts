@@ -1,14 +1,9 @@
 import * as os from "os"
 import * as path from "path"
 
-import {
-  CopilotClient,
-  defineTool,
-  RuntimeConnection
-} from "@microsoft/copilot-sdk"
-
 import { TwinnyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
+import { OptionalComponentInstaller } from "../../optional/component-installer"
 import { InferenceError } from "../errors"
 import {
   ChatChunk,
@@ -167,6 +162,7 @@ const sdkError = (error: unknown): InferenceError => {
 
 export class CopilotSdkInferenceProvider implements InferenceProvider {
   public readonly id: string
+  private readonly _installer = new OptionalComponentInstaller()
 
   constructor(private readonly _config: TwinnyProvider) {
     this.id = _config.provider
@@ -188,11 +184,12 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     }
   }
 
-  private client(): CopilotClient {
+  private client(): any {
+    const sdk = this._installer.loadSdk()
     const baseDirectory = path.join(os.homedir(), ".copilot")
-    return new CopilotClient({
+    return new sdk.CopilotClient({
       mode: "empty",
-      runtime: RuntimeConnection.forInProcess({ baseDirectory })
+      runtime: sdk.RuntimeConnection.forInProcess({ baseDirectory })
     })
   }
 
@@ -210,7 +207,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       if (options?.signal?.aborted) {
         throw new InferenceError("cancelled", "Copilot SDK model discovery was cancelled.")
       }
-      const listed = await client.rpc.models.list({})
+      const listed: any = await client.rpc.models.list({})
       const priceUnits = await client.rpc.models.listTokenPriceUnits({}).catch(() => ({
         units: []
       }))
@@ -223,16 +220,16 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }, quota)
       }
       const unitByModel = new Map(
-        (priceUnits.units || []).map((entry) => [entry.modelId, entry.unit])
+        ((priceUnits as any).units || []).map((entry: any) => [entry.modelId, entry.unit])
       )
       const models = listed.models
       diagnosticEvent("transport", "copilot.sdk.models", {
         provider: this._config.provider
       }, {
         count: models.length,
-        billingCount: models.filter((model) => !!model.billing).length
+        billingCount: (models as any[]).filter((model: any) => !!model.billing).length
       })
-      return models.map((model) => {
+      return (models as any[]).map((model: any) => {
         const billing = model.billing as
           | { tokenPrices?: { longContext?: { maxPromptTokens?: number } } }
           | undefined
@@ -258,7 +255,10 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           totalContextWindow: model.capabilities?.limits?.max_context_window_tokens,
           maxOutputTokens: model.capabilities?.limits?.max_output_tokens,
           supportedContextTiers,
-          billing: normalizeCopilotBilling(model, unitByModel.get(model.id))
+          billing: normalizeCopilotBilling(
+            model,
+            unitByModel.get(model.id) as "ai_credits" | "nano_aiu" | undefined
+          )
         }
       })
     } catch (error) {
@@ -273,7 +273,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     options?: InferenceOptions
   ): AsyncGenerator<ChatChunk> {
     const client = this.client()
-    let session: Awaited<ReturnType<CopilotClient["createSession"]>> | undefined
+    let session: any | undefined
     let stopRequested = false
     let abort: (() => void) | undefined
 
@@ -287,8 +287,9 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         )
       }
 
+      const sdk = this._installer.loadSdk()
       const tools = (request.tools || []).map((tool) =>
-        defineTool(tool.name, {
+        sdk.defineTool(tool.name, {
           description: tool.description,
           parameters: tool.parameters,
           defer: "never",
@@ -346,18 +347,18 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           ? Promise.resolve(queue.shift() as QueueItem)
           : new Promise((resolve) => waiters.push(resolve))
 
-      const unsubscribeDelta = session.on("assistant.message_delta", (event) => {
+      const unsubscribeDelta = session.on("assistant.message_delta", (event: any) => {
         const text = event.data.deltaContent
         if (text) {
           finalAssistantText += text
           push({ kind: "text", text })
         }
       })
-      const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event) => {
+      const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event: any) => {
         const text = event.data.deltaContent
         if (text) push({ kind: "reasoning", text })
       })
-      const unsubscribeTool = session.on("external_tool.requested", (event) => {
+      const unsubscribeTool = session.on("external_tool.requested", (event: any) => {
         if (toolCallSeen) return
         toolCallSeen = true
         const call = {
@@ -369,7 +370,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         terminal = true
         void session?.abort()
       })
-      const unsubscribeUsage = session.on("assistant.usage", (event) => {
+      const unsubscribeUsage = session.on("assistant.usage", (event: any) => {
         const usage: InferenceUsage = {
           ...(typeof event.data.inputTokens === "number"
             ? { promptTokens: event.data.inputTokens }
@@ -406,7 +407,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           push({ kind: "usage", usage })
         }
       })
-      const unsubscribeUsageInfo = session.on("session.usage_info", (event) => {
+      const unsubscribeUsageInfo = session.on("session.usage_info", (event: any) => {
         const usage: InferenceUsage = {
           promptTokens: event.data.currentTokens,
           currentTokens: event.data.currentTokens,
@@ -423,9 +424,9 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       })
       const unsubscribeIdle = session.on("session.idle", () => {
         if (!session) return
-        void session.rpc.usage.getMetrics().then((metrics) => {
+        void session.rpc.usage.getMetrics().then((metrics: any) => {
           const itemized = Object.entries(metrics.tokenDetails || {}).flatMap(
-            ([tokenType, detail]) =>
+            ([tokenType, detail]: [string, any]) =>
               detail
                 ? [{
                     tokenType,
@@ -451,7 +452,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             modelMetrics: metrics.modelMetrics
           })
         }).catch(() => undefined)
-        void session.rpc.quota.get().then((quota) => {
+        void session.rpc.quota.get().then((quota: any) => {
           diagnosticEvent("transport", "copilot.sdk.quota", {
             provider: this._config.provider,
             model: request.model
@@ -462,7 +463,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           outputTokenLimit: 0,
           resolveOutputTokenLimit: false,
           selectedModel: request.model
-        }).then((result) => {
+        }).then((result: any) => {
           const info = result.contextInfo
           if (info) {
             const usage: InferenceUsage = {
@@ -481,7 +482,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           push({ kind: "terminal" })
         })
       })
-      const unsubscribeFailure = session.on("model.call_failure", (event) => {
+      const unsubscribeFailure = session.on("model.call_failure", (event: any) => {
         terminal = true
         push({
           kind: "terminal",

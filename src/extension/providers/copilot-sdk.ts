@@ -1,65 +1,121 @@
 import * as os from "os"
 import * as path from "path"
 
-import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk"
 import { env, Uri } from "vscode"
-import type { CopilotSession } from "@microsoft/copilot-sdk"
 
-import { CopilotSdkStatus } from "../../common/messaging/protocol"
 import { logger } from "../../common/logger"
+import { CopilotSdkStatus } from "../../common/messaging/protocol"
+import { COPILOT_SDK_VERSION, OptionalComponentInstaller } from "../optional/component-installer"
 
-const clientForSdk = () =>
-  new CopilotClient({
-    mode: "empty",
-    runtime: RuntimeConnection.forInProcess({
-      baseDirectory: path.join(os.homedir(), ".copilot")
-    })
-  })
+const statusWithComponent = (
+  connected: boolean,
+  installer: OptionalComponentInstaller,
+  extra: Partial<CopilotSdkStatus> = {}
+): CopilotSdkStatus => {
+  const component = installer.status()
+  return {
+    connected,
+    sdkInstalled: component.installed,
+    sdkInstalledVersion: component.installedVersion,
+    sdkPinnedVersion: COPILOT_SDK_VERSION,
+    sdkState: component.state,
+    sdkProgress: component.progress,
+    sdkPhase: component.phase,
+    statusMessage: extra.statusMessage ?? component.message,
+    ...extra
+  }
+}
 
 export class CopilotSdkAuth {
   private readonly flows = new Map<
     string,
-    { client: CopilotClient; session: CopilotSession; browserOpened: boolean }
+    { client: any; session: any; browserOpened: boolean }
   >()
 
-  public async status(): Promise<CopilotSdkStatus> {
-    logger.info("[Copilot SDK] Checking authentication status")
-    const client = clientForSdk()
-    try {
-      await client.start()
+  constructor(
+    private readonly _installer: OptionalComponentInstaller =
+      new OptionalComponentInstaller()
+  ) {}
+
+  public status(): Promise<CopilotSdkStatus> {
+    const component = this._installer.status()
+    if (!component.installed) {
+      return Promise.resolve(statusWithComponent(false, this._installer))
+    }
+    return this.withClient(async (client) => {
       const auth = await client.getAuthStatus()
-      let quota: unknown
-      if (auth.isAuthenticated) {
-        quota = await client.rpc.account.getQuota({}).catch(() => undefined)
-      }
-      logger.info(`[Copilot SDK] Authentication status: ${auth.isAuthenticated ? "connected" : "not connected"}${auth.login ? ` (${auth.login})` : ""}`)
-      return {
-        connected: auth.isAuthenticated,
+      return statusWithComponent(auth.isAuthenticated, this._installer, {
         authType: auth.authType,
         login: auth.login,
-        statusMessage: auth.statusMessage,
-        ...(quota !== undefined ? { quota } : {})
-      }
+        statusMessage: auth.statusMessage
+      })
+    }).catch((error) => statusWithComponent(false, this._installer, {
+      signInStep: "error",
+      statusMessage: error instanceof Error ? error.message : String(error)
+    }))
+  }
+
+  public install(): Promise<CopilotSdkStatus> {
+    return this._installer.install(false).then(() =>
+      statusWithComponent(false, this._installer)
+    )
+  }
+
+  public update(): Promise<CopilotSdkStatus> {
+    return this._installer.install(true).then(() =>
+      statusWithComponent(false, this._installer)
+    )
+  }
+
+  public uninstall(): Promise<CopilotSdkStatus> {
+    return this._installer.uninstall().then(() =>
+      statusWithComponent(false, this._installer)
+    )
+  }
+
+  private async withClient<T>(run: (client: any) => Promise<T>): Promise<T> {
+    const sdk = this._installer.loadSdk()
+    const client = new sdk.CopilotClient({
+      mode: "empty",
+      runtime: sdk.RuntimeConnection.forInProcess({
+        baseDirectory: path.join(os.homedir(), ".copilot")
+      })
+    })
+    await client.start()
+    try {
+      return await run(client)
     } finally {
       await client.stop().catch(() => undefined)
     }
   }
 
   public async signIn(): Promise<CopilotSdkStatus> {
+    const component = this._installer.status()
+    if (!component.installed) {
+      return statusWithComponent(false, this._installer, {
+        signInStep: "error",
+        statusMessage: "Install the Copilot SDK before starting authentication."
+      })
+    }
     logger.info("[Copilot SDK] Starting GitHub browser sign-in")
-    const client = clientForSdk()
+    const sdk = this._installer.loadSdk()
+    const client = new sdk.CopilotClient({
+      mode: "empty",
+      runtime: sdk.RuntimeConnection.forInProcess({
+        baseDirectory: path.join(os.homedir(), ".copilot")
+      })
+    })
     await client.start()
     try {
-      const status = await client.getAuthStatus()
-      if (status.isAuthenticated) {
+      const auth = await client.getAuthStatus()
+      if (auth.isAuthenticated) {
         await client.stop().catch(() => undefined)
-        return {
-          connected: true,
-          authType: status.authType,
-          login: status.login,
-          statusMessage: status.statusMessage,
-          signInStep: "connected"
-        }
+        return statusWithComponent(true, this._installer, {
+          authType: auth.authType,
+          login: auth.login,
+          signInStep: "connected",
+          statusMessage: "GitHub Copilot authentication completed."
+        })
       }
       const session = await client.createSession({
         tools: { availableTools: [], excludedTools: ["builtin:*", "mcp:*"] },
@@ -70,7 +126,6 @@ export class CopilotSdkAuth {
         kind: "gitHub",
         method: "web"
       })
-      logger.info(`[Copilot SDK] Login flow started: ${begun.step.kind}`)
       this.flows.set(begun.flowId, {
         client,
         session,
@@ -79,35 +134,18 @@ export class CopilotSdkAuth {
       if (begun.step.kind === "open-url") {
         logger.info("[Copilot SDK] Opening GitHub authorization URL")
         await env.openExternal(Uri.parse(begun.step.url))
-        return {
-          connected: false,
+        return statusWithComponent(false, this._installer, {
           signInFlowId: begun.flowId,
           signInStep: "open-url",
           signInUrl: begun.step.url,
           statusMessage: "Complete GitHub authorization in your browser."
-        }
+        })
       }
-      if (begun.step.kind === "completed") {
-        const auth = await client.getAuthStatus()
-        if (auth.isAuthenticated) {
-          this.flows.delete(begun.flowId)
-          await session.disconnect().catch(() => undefined)
-          await client.stop().catch(() => undefined)
-          return {
-            connected: true,
-            authType: auth.authType,
-            login: auth.login,
-            signInFlowId: begun.flowId,
-            signInStep: "connected"
-          }
-        }
-      }
-      return {
-        connected: false,
+      return statusWithComponent(false, this._installer, {
         signInFlowId: begun.flowId,
         signInStep: begun.step.kind === "awaiting" ? "awaiting" : "awaiting",
         statusMessage: "Complete the Copilot SDK authorization flow."
-      }
+      })
     } catch (error) {
       logger.error(`[Copilot SDK] Sign-in failed: ${error instanceof Error ? error.message : String(error)}`)
       await client.stop().catch(() => undefined)
@@ -118,175 +156,116 @@ export class CopilotSdkAuth {
   public async poll(flowId: string): Promise<CopilotSdkStatus> {
     const entry = this.flows.get(flowId)
     if (!entry) {
-      return { connected: false, signInStep: "cancelled", statusMessage: "Sign-in flow is not active." }
+      return statusWithComponent(false, this._installer, {
+        signInStep: "cancelled",
+        statusMessage: "Sign-in flow is not active."
+      })
     }
     const { client, session } = entry
     try {
-      const initialAuth = await client.getAuthStatus()
-      if (initialAuth.isAuthenticated) {
+      const auth = await client.getAuthStatus()
+      if (auth.isAuthenticated) {
         this.flows.delete(flowId)
         await session.disconnect().catch(() => undefined)
         await client.stop().catch(() => undefined)
-        return {
-          connected: true,
-          authType: initialAuth.authType,
-          login: initialAuth.login,
+        return statusWithComponent(true, this._installer, {
           signInFlowId: flowId,
           signInStep: "connected",
+          authType: auth.authType,
+          login: auth.login,
           statusMessage: "GitHub Copilot authentication completed."
-        }
+        })
       }
       const step = await session.rpc.accounts.login.advance({ flowId })
       logger.info(`[Copilot SDK] Login advance step: ${step.kind}`)
-      if (step.kind === "open-url") {
-        await env.openExternal(Uri.parse(step.url))
-        return {
-          connected: false,
-          signInFlowId: flowId,
-          signInStep: "open-url",
-          signInUrl: step.url
-        }
-      }
-      if (step.kind === "awaiting") {
-        return { connected: false, signInFlowId: flowId, signInStep: "awaiting" }
-      }
       if (step.kind === "completed") {
-        const auth = await client.getAuthStatus()
-        if (auth.isAuthenticated) {
-          this.flows.delete(flowId)
-          await session.disconnect().catch(() => undefined)
-          await client.stop().catch(() => undefined)
-          return {
-            connected: true,
-            authType: auth.authType,
-            login: auth.login,
-            signInFlowId: flowId,
-            signInStep: "connected"
-          }
-        }
         if (step.result.status === "needs-plaintext-consent") {
-          logger.info("[Copilot SDK] Plaintext credential-storage consent is required")
-          return {
-            connected: false,
+          return statusWithComponent(false, this._installer, {
             signInFlowId: flowId,
             signInStep: "awaiting",
             needsPlaintextConsent: true,
-            statusMessage: "Allow Moriarty to store the Copilot SDK credential in plaintext?"
-          }
+            statusMessage: "Allow Moriarty to store the Copilot SDK credential?"
+          })
         }
         if (step.result.status === "needs-account-selection") {
-          return {
-            connected: false,
+          return statusWithComponent(false, this._installer, {
             signInFlowId: flowId,
             signInStep: "awaiting",
             statusMessage: "The SDK received credentials but needs account selection."
+          })
+        }
+        if (step.result.status === "completed") {
+          const refreshed = await client.getAuthStatus()
+          if (refreshed.isAuthenticated) {
+            this.flows.delete(flowId)
+            await session.disconnect().catch(() => undefined)
+            await client.stop().catch(() => undefined)
+            return statusWithComponent(true, this._installer, {
+              signInFlowId: flowId,
+              signInStep: "connected",
+              authType: refreshed.authType,
+              login: refreshed.login
+            })
           }
         }
       }
-      return {
-        connected: false,
+      return statusWithComponent(false, this._installer, {
         signInFlowId: flowId,
         signInStep: "awaiting",
         statusMessage: "Waiting for GitHub authorization."
-      }
+      })
     } catch (error) {
-      logger.error(`[Copilot SDK] Login polling failed: ${error instanceof Error ? error.message : String(error)}`)
-      const auth = await client.getAuthStatus().catch(() => undefined)
-      if (auth?.isAuthenticated) {
-        this.flows.delete(flowId)
-        await session.disconnect().catch(() => undefined)
-        await client.stop().catch(() => undefined)
-        return {
-          connected: true,
-          authType: auth.authType,
-          login: auth.login,
-          signInFlowId: flowId,
-          signInStep: "connected",
-          statusMessage: "GitHub Copilot authentication completed."
-        }
-      }
-      if (
-        error instanceof Error &&
-        /unknown|completed login flow/i.test(error.message)
-      ) {
-        entry.browserOpened = true
-        return {
-          connected: false,
-          signInFlowId: flowId,
-          signInStep: "awaiting",
-          statusMessage: "Waiting for the SDK to finish storing GitHub authorization."
-        }
-      }
-      return {
-        connected: false,
+      const message = error instanceof Error ? error.message : String(error)
+      logger.error(`[Copilot SDK] Login polling failed: ${message}`)
+      return statusWithComponent(false, this._installer, {
         signInFlowId: flowId,
         signInStep: "error",
-        statusMessage: error instanceof Error ? error.message : String(error)
-      }
+        statusMessage: message
+      })
     }
   }
 
-  public async respondConsent(
-    flowId: string,
-    allow: boolean
-  ): Promise<CopilotSdkStatus> {
+  public async respondConsent(flowId: string, allow: boolean): Promise<CopilotSdkStatus> {
     const entry = this.flows.get(flowId)
     if (!entry) {
-      return {
-        connected: false,
+      return statusWithComponent(false, this._installer, {
+        signInFlowId: flowId,
+        signInStep: "cancelled"
+      })
+    }
+    const step = await entry.session.rpc.accounts.login.advance({
+      flowId,
+      input: allow ? "allow" : "decline"
+    })
+    if (step.kind === "completed" && step.result.status === "completed") {
+      const auth = await entry.client.getAuthStatus()
+      if (auth.isAuthenticated) {
+        this.flows.delete(flowId)
+        await entry.session.disconnect().catch(() => undefined)
+        await entry.client.stop().catch(() => undefined)
+        return statusWithComponent(true, this._installer, {
+          signInFlowId: flowId,
+          signInStep: "connected",
+          authType: auth.authType,
+          login: auth.login
+        })
+      }
+    }
+    if (step.kind === "completed" && step.result.status === "declined") {
+      return statusWithComponent(false, this._installer, {
         signInFlowId: flowId,
         signInStep: "cancelled",
-        statusMessage: "Sign-in flow is no longer active."
-      }
-    }
-    try {
-      logger.info(`[Copilot SDK] Plaintext credential-storage consent: ${allow ? "allowed" : "declined"}`)
-      const step = await entry.session.rpc.accounts.login.advance({
-        flowId,
-        input: allow ? "allow" : "decline"
+        statusMessage: "Plaintext credential storage was declined."
       })
-      if (step.kind === "completed" && step.result.status === "completed") {
-        const auth = await entry.client.getAuthStatus()
-        if (auth.isAuthenticated) {
-          this.flows.delete(flowId)
-          await entry.session.disconnect().catch(() => undefined)
-          await entry.client.stop().catch(() => undefined)
-          return {
-            connected: true,
-            authType: auth.authType,
-            login: auth.login,
-            signInFlowId: flowId,
-            signInStep: "connected",
-            statusMessage: "GitHub Copilot authentication completed."
-          }
-        }
-      }
-      if (step.kind === "completed" && step.result.status === "declined") {
-        return {
-          connected: false,
-          signInFlowId: flowId,
-          signInStep: "cancelled",
-          statusMessage: "Plaintext credential storage was declined."
-        }
-      }
-      return {
-        connected: false,
-        signInFlowId: flowId,
-        signInStep: "awaiting",
-        needsPlaintextConsent: allow === false,
-        statusMessage: allow
-          ? "Waiting for the SDK to finish authentication."
-          : "Plaintext credential storage was declined."
-      }
-    } catch (error) {
-      logger.error(`[Copilot SDK] Consent response failed: ${error instanceof Error ? error.message : String(error)}`)
-      return {
-        connected: false,
-        signInFlowId: flowId,
-        signInStep: "error",
-        statusMessage: error instanceof Error ? error.message : String(error)
-      }
     }
+    return statusWithComponent(false, this._installer, {
+      signInFlowId: flowId,
+      signInStep: "awaiting",
+      needsPlaintextConsent: allow === false,
+      statusMessage: allow
+        ? "Waiting for the SDK to finish authentication."
+        : "Plaintext credential storage was declined."
+    })
   }
 
   public async cancel(flowId: string): Promise<CopilotSdkStatus> {
@@ -297,6 +276,9 @@ export class CopilotSdkAuth {
       this.flows.delete(flowId)
       await entry.client.stop().catch(() => undefined)
     }
-    return { connected: false, signInFlowId: flowId, signInStep: "cancelled" }
+    return statusWithComponent(false, this._installer, {
+      signInFlowId: flowId,
+      signInStep: "cancelled"
+    })
   }
 }

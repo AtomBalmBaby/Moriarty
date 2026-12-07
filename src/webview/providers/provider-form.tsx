@@ -71,7 +71,10 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     signInCopilotSdk,
     pollCopilotSdkSignIn,
     cancelCopilotSdkSignIn,
-    respondCopilotSdkConsent
+    respondCopilotSdkConsent,
+    installCopilotSdk,
+    updateCopilotSdk,
+    uninstallCopilotSdk
   } = useProviders()
   const { devices } = useDevices()
   const isEditing = !!initial.id
@@ -311,6 +314,54 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     setCopilotStatus(await cancelCopilotSdkSignIn(flowId))
   }
 
+  const handleCopilotSdkInstall = async () => {
+    setCopilotAuthLoading(true)
+    setCopilotStatus((current) => ({
+      ...current,
+      connected: false,
+      sdkState: "installing",
+      sdkProgress: 5,
+      statusMessage: "Installing the Copilot SDK..."
+    }))
+    try {
+      setCopilotStatus(await installCopilotSdk())
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotSdkUpdate = async () => {
+    setCopilotAuthLoading(true)
+    setCopilotStatus((current) => ({
+      ...current,
+      connected: false,
+      sdkState: "updating",
+      sdkProgress: 5,
+      statusMessage: "Updating the Copilot SDK..."
+    }))
+    try {
+      setCopilotStatus(await updateCopilotSdk())
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotSdkUninstall = async () => {
+    setCopilotAuthLoading(true)
+    setCopilotStatus((current) => ({
+      ...current,
+      connected: false,
+      sdkState: "uninstalling",
+      sdkProgress: 50,
+      statusMessage: "Uninstalling the Copilot SDK..."
+    }))
+    try {
+      setCopilotStatus(await uninstallCopilotSdk())
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
   const handleCopilotConsent = async (allow: boolean) => {
     const flowId = copilotStatus?.signInFlowId
     if (!flowId) return
@@ -331,6 +382,22 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     }, 1500)
     return () => window.clearInterval(timer)
   }, [isCopilot, copilotStatus?.signInFlowId, copilotStatus?.signInStep, copilotStatus?.needsPlaintextConsent])
+
+  useEffect(() => {
+    if (
+      !isCopilot ||
+      (copilotStatus?.sdkState !== "installing" &&
+        copilotStatus?.sdkState !== "updating")
+    ) return
+    const timer = window.setInterval(async () => {
+      const status = await getCopilotSdkStatus().catch(() => undefined)
+      if (status) setCopilotStatus((current) => ({
+        ...current,
+        ...status
+      }))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isCopilot, copilotStatus?.sdkState])
 
   const handleTest = async () => {
     setSubmitted(true)
@@ -478,6 +545,56 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
             )}
           <div className={styles.field}>
             <label>Universal SDK authentication</label>
+            <div className={styles.inlineControl}>
+              <span className={styles.staticValue}>
+                <i className={`codicon codicon-${copilotStatus?.sdkInstalled ? "package" : "cloud-download"}`} />
+                <span>
+                  {copilotStatus?.sdkInstalled
+                    ? `SDK ${copilotStatus.sdkInstalledVersion || "installed"}`
+                    : copilotStatus?.sdkState === "installing" || copilotStatus?.sdkState === "updating"
+                      ? `Installing SDK${copilotStatus.sdkProgress ? ` (${copilotStatus.sdkProgress}%)` : ""}`
+                      : "SDK not installed"}
+                </span>
+              </span>
+              {!copilotStatus?.sdkInstalled && (
+                <VSCodeButton
+                  appearance="primary"
+                  disabled={copilotAuthLoading || copilotStatus?.sdkState === "installing"}
+                  onClick={handleCopilotSdkInstall}
+                >
+                  Install SDK
+                </VSCodeButton>
+              )}
+              {copilotStatus?.sdkInstalled && (
+                <>
+                  {copilotStatus.sdkInstalledVersion !== copilotStatus.sdkPinnedVersion && (
+                    <VSCodeButton
+                      appearance="primary"
+                      disabled={copilotAuthLoading}
+                      onClick={handleCopilotSdkUpdate}
+                    >
+                      Update SDK
+                    </VSCodeButton>
+                  )}
+                  {copilotStatus.sdkState === "error" && (
+                    <VSCodeButton
+                      appearance="primary"
+                      disabled={copilotAuthLoading}
+                      onClick={handleCopilotSdkUpdate}
+                    >
+                      Repair SDK
+                    </VSCodeButton>
+                  )}
+                  <VSCodeButton
+                    appearance="secondary"
+                    disabled={copilotAuthLoading || !copilotStatus?.sdkInstalled}
+                    onClick={handleCopilotSdkUninstall}
+                  >
+                    Uninstall SDK
+                  </VSCodeButton>
+                </>
+              )}
+            </div>
             <div className={styles.inlineControl}>
               {copilotStatus?.connected ? (
                 <>

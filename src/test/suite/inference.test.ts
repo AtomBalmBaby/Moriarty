@@ -9,11 +9,6 @@ import { AddressInfo } from "net"
 import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
-import {
-  CopilotClient,
-  defineTool,
-  RuntimeConnection
-} from "@microsoft/copilot-sdk"
 
 import {
   ACTIVE_CHAT_PROVIDER_STORAGE_KEY,
@@ -47,6 +42,7 @@ import { buildBlockingRequest, buildStreamingRequest } from "../../extension/inf
 import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { describeProviderError } from "../../extension/providers/errors"
 import { listProviderModels, testProvider } from "../../extension/providers/probe"
+import { OptionalComponentInstaller } from "../../extension/optional/component-installer"
 import { TemplateProvider } from "../../extension/templates/provider"
 import { withTools } from "../../extension/tools/loop"
 import { WorkspaceTools } from "../../extension/tools/workspace"
@@ -346,14 +342,17 @@ suite("Inference layer", function () {
 
     test("live Copilot SDK native tool round trip", async function () {
       if (process.env.TWINNY_LIVE !== "1") this.skip()
-      const client = new CopilotClient({
+      const installer = new OptionalComponentInstaller()
+      if (!installer.status().installed) this.skip()
+      const sdk = installer.loadSdk()
+      const client = new sdk.CopilotClient({
         mode: "empty",
-        runtime: RuntimeConnection.forInProcess({
+        runtime: sdk.RuntimeConnection.forInProcess({
           baseDirectory: path.join(os.homedir(), ".copilot")
         })
       })
-      let firstSession: Awaited<ReturnType<CopilotClient["createSession"]>> | undefined
-      let secondSession: Awaited<ReturnType<CopilotClient["createSession"]>> | undefined
+      let firstSession: any | undefined
+      let secondSession: any | undefined
       try {
         await client.start()
         const auth = await client.getAuthStatus()
@@ -367,7 +366,7 @@ suite("Inference layer", function () {
             content: "You are being used for Moriarty's bounded SDK transport test."
           },
           tools: {
-            definitions: [defineTool("add_one", {
+            definitions: [sdk.defineTool("add_one", {
               description: "Add one to an integer",
               parameters: {
                 type: "object",
@@ -389,7 +388,7 @@ suite("Inference layer", function () {
           }
         })
         const requested = new Promise<{ name: string; arguments: unknown }>((resolve, reject) => {
-          const unsubscribe = firstSession?.on("external_tool.requested", (event) => {
+          const unsubscribe = firstSession?.on("external_tool.requested", (event: any) => {
             unsubscribe?.()
             resolve({
               name: event.data.toolName,

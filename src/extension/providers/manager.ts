@@ -231,6 +231,12 @@ export class ProviderManager {
         this._copilotSdk.cancel(input.flowId),
       [PROVIDER_EVENT_NAME.respondCopilotSdkConsent]: (input) =>
         this._copilotSdk.respondConsent(input.flowId, input.allow),
+      [PROVIDER_EVENT_NAME.installCopilotSdk]: () =>
+        this._copilotSdk.install(),
+      [PROVIDER_EVENT_NAME.updateCopilotSdk]: () =>
+        this._copilotSdk.update(),
+      [PROVIDER_EVENT_NAME.uninstallCopilotSdk]: () =>
+        this._copilotSdk.uninstall(),
       [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: async () => {
         for (const controller of this._chatGPTPlanRequests) controller.abort()
         this._hooks.chatGPTPlanSigningOut?.()

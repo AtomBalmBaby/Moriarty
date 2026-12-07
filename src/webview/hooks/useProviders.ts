@@ -189,6 +189,12 @@ export const useProviders = () => {
       bridge.request(PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn, { flowId }),
     respondCopilotSdkConsent: (flowId: string, allow: boolean): Promise<CopilotSdkStatus> =>
       bridge.request(PROVIDER_EVENT_NAME.respondCopilotSdkConsent, { flowId, allow }),
+    installCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.installCopilotSdk),
+    updateCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.updateCopilotSdk),
+    uninstallCopilotSdk: (): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.uninstallCopilotSdk),
     /** Sends one real request to the provider and reports what happened. */
     testProvider: (p: TwinnyProvider): Promise<ProviderTestResult> =>
       bridge.request(PROVIDER_EVENT_NAME.testProvider, p).catch(failed),

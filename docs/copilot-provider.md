@@ -114,6 +114,22 @@ Koffi package and native runtime files are present in the VSIX. It also supports
 the VSCE target families for Linux, macOS and Windows. Users should install the
 VSIX built for their own platform/architecture.
 
+## Optional SDK installation
+
+The VSIX does not contain the Copilot SDK or native runtime binaries. Moriarty
+uses a persistent user-local optional-component directory on Linux:
+`~/.local/share/moriarty/optional-components/copilot-sdk`. It may use the
+platform data directory on supported operating systems in future releases.
+
+The provider form reports missing, installed, installing, updating, error and
+uninstall states. Install and update use npm against the pinned SDK version
+without administrator privileges. An external npm executable or npm CLI is used
+when available; Moriarty does not download the SDK during startup.
+
+Installation is staged and locked by a user-local lock file to prevent concurrent
+Moriarty instances from replacing the same package. Updating preserves SDK
+authentication stored by the runtime outside the optional-component directory.
+
 ## Pricing and usage
 
 The SDK model catalogue retains provider-reported billing snapshots. Moriarty
