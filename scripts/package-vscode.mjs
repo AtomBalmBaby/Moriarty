@@ -82,9 +82,13 @@ execFileSync(
 const out = flag("--out") ||
   (target ? `moriarty-copilot-${target}.vsix` : `moriarty-copilot-${sdkPlatform}.vsix`)
 const listing = execFileSync("unzip", ["-l", out], { encoding: "utf8" })
+const wrapperName = sdkPlatform.startsWith("win32")
+  ? "copilot-runtime.exe"
+  : "copilot-runtime"
 const required = [
   `extension/node_modules/@microsoft/copilot-sdk/package.json`,
   `extension/node_modules/@microsoft/copilot-sdk-${sdkPlatform}/package.json`,
+  `extension/node_modules/@microsoft/copilot-sdk-${sdkPlatform}/prebuilds/${sdkPlatform}/${wrapperName}`,
   `extension/node_modules/@microsoft/copilot-sdk-${sdkPlatform}/prebuilds/${sdkPlatform}/runtime.node`,
   `extension/node_modules/${koffiPackage}/package.json`,
   `extension/node_modules/koffi/package.json`
