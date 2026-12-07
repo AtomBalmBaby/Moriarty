@@ -3,6 +3,7 @@ import * as assert from "assert"
 import { API_PROVIDERS, FIM_TEMPLATE_FORMAT } from "../../common/constants"
 import {
   describeProviderEndpoint,
+  expectsApiKey,
   getEndpointDefaults,
   hasConfigurableEndpoint,
   isProviderLike,
@@ -276,6 +277,30 @@ suite("Provider validation", () => {
       assert.strictEqual(usesEndpoint(API_PROVIDERS.OpenAI, "chat"), false)
       assert.strictEqual(usesEndpoint(API_PROVIDERS.OpenAI, "embedding"), true)
       assert.strictEqual(usesEndpoint(API_PROVIDERS.Ollama, "chat"), true)
+    })
+
+    test("GitHub Copilot uses VS Code LM and needs no endpoint or API key", () => {
+      assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "chat"), true)
+      assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "intent"), true)
+      assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "fim"), false)
+      assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "embedding"), false)
+      assert.strictEqual(hasConfigurableEndpoint(API_PROVIDERS.Copilot, "chat"), false)
+      assert.strictEqual(expectsApiKey(API_PROVIDERS.Copilot), false)
+
+      const normalized = normalizeProvider({
+        ...ollamaChat,
+        provider: API_PROVIDERS.Copilot,
+        label: "GitHub Copilot",
+        modelName: "copilot-test",
+        apiHostname: "must-not-survive",
+        apiPort: 9999,
+        apiPath: "/private",
+        apiKey: "must-not-survive"
+      })
+      assert.strictEqual(normalized.apiHostname, "")
+      assert.strictEqual(normalized.apiPort, undefined)
+      assert.strictEqual(normalized.apiPath, "")
+      assert.strictEqual(normalized.apiKey, "")
     })
 
     test("ChatGPT Plan supports chat and FIM without a user-configurable endpoint", () => {

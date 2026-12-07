@@ -36,7 +36,8 @@ export const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|\[::1\])
 export const leavesMachine = (provider: TwinnyProvider): boolean => {
   if (
     HOSTED_PROVIDERS.includes(provider.provider) ||
-    provider.provider === API_PROVIDERS.ChatGPTPlan
+    provider.provider === API_PROVIDERS.ChatGPTPlan ||
+    provider.provider === API_PROVIDERS.Copilot
   ) {
     return true
   }

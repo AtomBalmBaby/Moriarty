@@ -72,6 +72,8 @@ export const describeProviderError = (
             "Enter a current gateway key on the provider."
           : provider.provider === API_PROVIDERS.ChatGPTPlan
             ? `${name} could not use the connected ChatGPT session. Sign in again.`
+          : provider.provider === API_PROVIDERS.Copilot
+            ? `${name} needs GitHub Copilot access and consent in this IDE. Sign in or enable Copilot, then try again.`
           : `${name} rejected the request as unauthorised. ` +
             "Check the API key on the provider."
       break

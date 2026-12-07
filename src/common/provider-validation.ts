@@ -54,6 +54,9 @@ export const isHostedProvider = (provider: string) =>
 export const isChatGPTPlanProvider = (provider: string) =>
   provider === API_PROVIDERS.ChatGPTPlan
 
+export const isCopilotProvider = (provider: string) =>
+  provider === API_PROVIDERS.Copilot
+
 export const isOpenAICompatibleProvider = (provider: string) =>
   (Object.values(OPEN_AI_COMPATIBLE_PROVIDERS) as string[]).includes(provider)
 
@@ -81,6 +84,7 @@ export const isRemoteProvider = (provider: string) =>
  */
 export const usesEndpoint = (provider: string, type: string) =>
   !isChatGPTPlanProvider(provider) &&
+  !isCopilotProvider(provider) &&
   ((type !== "chat" && type !== "intent") || !isHostedProvider(provider))
 
 /** Whether the person configures the hostname / port / path themselves. */
@@ -93,6 +97,8 @@ export const expectsApiKey = (provider: string) =>
 export const supportsType = (provider: string, type: string) =>
   isChatGPTPlanProvider(provider)
     ? type === "chat" || type === "intent" || type === "fim"
+    : isCopilotProvider(provider)
+      ? type === "chat" || type === "intent"
     : type === "chat" || type === "intent" || !CHAT_ONLY_PROVIDERS.includes(provider)
 
 export interface EndpointDefaults {
@@ -333,6 +339,15 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     // This provider is a fixed OpenAI service authenticated through
     // Sign in with ChatGPT. Endpoint and bearer credentials never belong
     // in exported TwinnyProvider configuration.
+    normalized.apiHostname = ""
+    normalized.apiPort = undefined
+    normalized.apiPath = ""
+    normalized.apiKey = ""
+    normalized.apiProtocol = "https"
+    normalized.fimTemplate = undefined
+  }
+
+  if (isCopilotProvider(providerName)) {
     normalized.apiHostname = ""
     normalized.apiPort = undefined
     normalized.apiPath = ""

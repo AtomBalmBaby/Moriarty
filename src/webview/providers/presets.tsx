@@ -120,6 +120,12 @@ export const PRESETS: ProviderPreset[] = [
   local(API_PROVIDERS.Oobabooga, "chat"),
   gateway("chat"),
   hosted(
+    API_PROVIDERS.Copilot,
+    "GitHub Copilot",
+    codicon("github"),
+    ""
+  ),
+  hosted(
     API_PROVIDERS.ChatGPTPlan,
     "ChatGPT Plan",
     <SvgOpenAI />,
@@ -160,6 +166,13 @@ export const PRESETS: ProviderPreset[] = [
   local(API_PROVIDERS.LiteLLM, "intent"),
   local(API_PROVIDERS.Oobabooga, "intent"),
   gateway("intent"),
+  hosted(
+    API_PROVIDERS.Copilot,
+    "GitHub Copilot",
+    codicon("github"),
+    "",
+    "intent"
+  ),
   hosted(
     API_PROVIDERS.ChatGPTPlan,
     "ChatGPT Plan",

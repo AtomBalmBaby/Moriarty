@@ -1,0 +1,165 @@
+import { TwinnyProvider } from "../../../common/types"
+import { InferenceError } from "../errors"
+import {
+  ChatChunk,
+  ChatRequest,
+  FimChunk,
+  InferenceCapability,
+  InferenceModel,
+  InferenceOptions,
+  InferenceProvider
+} from "../types"
+
+const vscodeRuntime = (): typeof import("vscode") => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("vscode") as typeof import("vscode")
+  } catch {
+    throw new InferenceError(
+      "provider-unavailable",
+      "GitHub Copilot is available only inside VS Code or an IDE that implements the VS Code Language Model API."
+    )
+  }
+}
+
+const lmError = (error: unknown): InferenceError => {
+  if (error instanceof InferenceError) return error
+  const code = typeof error === "object" && error && "code" in error
+    ? String((error as { code?: unknown }).code)
+    : ""
+  const message = error instanceof Error ? error.message : String(error)
+  if (/NoPermissions|permission/i.test(code + " " + message)) {
+    return new InferenceError("authentication", message, { cause: error })
+  }
+  if (/Blocked/i.test(code)) {
+    return new InferenceError("rate-limited", message, { cause: error })
+  }
+  if (/NotFound/i.test(code)) {
+    return new InferenceError("model-unavailable", message, { cause: error })
+  }
+  if (/cancel/i.test(message)) {
+    return new InferenceError("cancelled", message, { cause: error })
+  }
+  return new InferenceError("provider-unavailable", message, { cause: error })
+}
+
+export class CopilotInferenceProvider implements InferenceProvider {
+  public readonly id: string
+
+  constructor(private readonly _config: TwinnyProvider) {
+    this.id = _config.provider
+  }
+
+  public capabilities(): InferenceCapability[] {
+    return ["chat"]
+  }
+
+  public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
+    const vscode = vscodeRuntime()
+    try {
+      const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
+      if (options?.signal?.aborted) {
+        throw new InferenceError("cancelled", "Copilot model discovery was cancelled.")
+      }
+      return models.map((model) => ({
+        id: model.id,
+        name: model.name,
+        capabilities: ["chat"] as InferenceCapability[],
+        contextWindow: model.maxInputTokens
+      }))
+    } catch (error) {
+      throw lmError(error)
+    }
+  }
+
+  private async resolveModel(model: string) {
+    const vscode = vscodeRuntime()
+    let models: import("vscode").LanguageModelChat[]
+    try {
+      models = await vscode.lm.selectChatModels({ vendor: "copilot", id: model })
+    } catch (error) {
+      throw lmError(error)
+    }
+    if (!models.length) {
+      throw new InferenceError(
+        "model-unavailable",
+        `GitHub Copilot did not provide model "${model}".`
+      )
+    }
+    return models[0]
+  }
+
+  public async *chat(
+    request: ChatRequest,
+    options?: InferenceOptions
+  ): AsyncGenerator<ChatChunk> {
+    const vscode = vscodeRuntime()
+    const model = await this.resolveModel(request.model)
+
+    const systemParts: string[] = []
+    const converted: import("vscode").LanguageModelChatMessage[] = []
+    for (const message of request.messages || []) {
+      const role = String(message.role || "user")
+      const content = typeof message.content === "string"
+        ? message.content
+        : Array.isArray(message.content)
+          ? message.content.map((part) =>
+              typeof part === "string" ? part : JSON.stringify(part)
+            ).join("\n")
+          : ""
+      if (role === "system") {
+        systemParts.push(content)
+      } else if (role === "assistant") {
+        converted.push(vscode.LanguageModelChatMessage.Assistant(content))
+      } else {
+        converted.push(vscode.LanguageModelChatMessage.User(content))
+      }
+    }
+    if (systemParts.length) {
+      const instruction = systemParts.join("\n\n")
+      if (converted.length && converted[0].role === vscode.LanguageModelChatMessageRole.User) {
+        const first = converted[0]
+        converted[0] = vscode.LanguageModelChatMessage.User(
+          `${instruction}\n\n${first.content}`
+        )
+      } else {
+        converted.unshift(vscode.LanguageModelChatMessage.User(instruction))
+      }
+    }
+
+    const source = new vscode.CancellationTokenSource()
+    const abort = () => source.cancel()
+    options?.signal?.addEventListener("abort", abort, { once: true })
+    if (options?.signal?.aborted) abort()
+
+    try {
+      const response = await model.sendRequest(
+        converted,
+        {
+          justification: "Moriarty agent request"
+        },
+        source.token
+      )
+      for await (const text of response.text) {
+        if (options?.signal?.aborted) throw new InferenceError("cancelled", "Copilot request was cancelled.")
+        if (text) yield { content: text }
+      }
+      yield { content: "", finishReason: "stop" }
+    } catch (error) {
+      if (options?.signal?.aborted) {
+        throw new InferenceError("cancelled", "Copilot request was cancelled.", { cause: error })
+      }
+      throw lmError(error)
+    } finally {
+      options?.signal?.removeEventListener("abort", abort)
+      source.dispose()
+    }
+  }
+
+  public fim(): AsyncGenerator<FimChunk> {
+    throw new InferenceError(
+      "unsupported-capability",
+      "GitHub Copilot does not expose a Moriarty fill-in-the-middle endpoint."
+    )
+  }
+}
