@@ -146,6 +146,25 @@ const promptForRequest = (messages: ChatRequest["messages"]): string =>
     })
     .join("\n\n")
 
+const prefixStable = (
+  previous: ChatRequest["messages"],
+  current: ChatRequest["messages"]
+): boolean =>
+  previous.length <= current.length &&
+  previous.every((message, index) =>
+    JSON.stringify(message) === JSON.stringify(current[index])
+  )
+
+export const promptDeltaForRequest = (
+  messages: ChatRequest["messages"],
+  previous: ChatRequest["messages"]
+): string => {
+  if (!previous.length) return promptForRequest(messages)
+  if (!prefixStable(previous, messages)) return promptForRequest(messages)
+  if (previous.length === messages.length) return ""
+  return promptForRequest(messages.slice(previous.length))
+}
+
 const sdkError = (error: unknown): InferenceError => {
   if (error instanceof InferenceError) return error
   const message = error instanceof Error ? error.message : String(error)
@@ -159,6 +178,37 @@ const sdkError = (error: unknown): InferenceError => {
     return new InferenceError("cancelled", message, { cause: error })
   }
   return new InferenceError("provider-unavailable", message, { cause: error })
+}
+
+interface CopilotSdkSessionSlot {
+  session: any
+  client: any
+  lastUsedAt: number
+  previousMessages: ChatRequest["messages"]
+  pendingTools: Map<string, { requestId: string; toolCallId: string }>
+}
+
+const sessionSlots = new Map<string, CopilotSdkSessionSlot>()
+
+const operationKey = (options?: InferenceOptions): string =>
+  options?.trace?.operationId || "standalone"
+
+const pruneSessionSlots = () => {
+  const now = Date.now()
+  for (const [key, slot] of sessionSlots) {
+    if (now - slot.lastUsedAt > 10 * 60 * 1000) {
+      void slot.session.disconnect?.().catch(() => undefined)
+      sessionSlots.delete(key)
+    }
+  }
+  while (sessionSlots.size > 8) {
+    const oldest = [...sessionSlots.entries()].sort(
+      (a, b) => a[1].lastUsedAt - b[1].lastUsedAt
+    )[0]
+    if (!oldest) break
+    void oldest[1].session.disconnect?.().catch(() => undefined)
+    sessionSlots.delete(oldest[0])
+  }
 }
 
 export class CopilotSdkInferenceProvider implements InferenceProvider {
@@ -306,32 +356,47 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         })
       )
 
-      session = await client.createSession({
-        model: request.model,
-        inference:
-          this._config.copilotContextTier === "long_context"
-            ? { contextTier: "long_context" }
-            : { contextTier: "default" },
-        systemMessage: {
-          mode: "append",
-          content: systemPrompt(request.messages)
-        },
-        tools: {
-          definitions: tools,
-          availableTools: tools.length ? ["custom:*"] : [],
-          excludedTools: ["builtin:*", "mcp:*"]
-        },
-        permissions: {
-          mode: "allow-all"
-        },
-        events: { streaming: true },
-        state: {
-          infiniteSessions: { enabled: false },
-          enableCrossSessionStore: false,
-          embeddingCacheStorage: "in-memory"
+      pruneSessionSlots()
+      const key = operationKey(options)
+      let slot = key !== "standalone" ? sessionSlots.get(key) : undefined
+      if (!slot) {
+        session = await client.createSession({
+          model: request.model,
+          inference:
+            this._config.copilotContextTier === "long_context"
+              ? { contextTier: "long_context" }
+              : { contextTier: "default" },
+          systemMessage: {
+            mode: "append",
+            content: systemPrompt(request.messages)
+          },
+          tools: {
+            definitions: tools,
+            availableTools: tools.length ? ["custom:*"] : [],
+            excludedTools: ["builtin:*", "mcp:*"]
+          },
+          permissions: {
+            mode: "allow-all"
+          },
+          events: { streaming: true },
+          state: {
+            infiniteSessions: { enabled: false },
+            enableCrossSessionStore: false,
+            embeddingCacheStorage: "in-memory"
+          }
+        })
+        slot = {
+          session,
+          client,
+          lastUsedAt: Date.now(),
+          previousMessages: [],
+          pendingTools: new Map()
         }
-      })
-      sessionCreatedAt = Date.now()
+        if (key !== "standalone") sessionSlots.set(key, slot)
+        sessionCreatedAt = Date.now()
+      } else {
+        session = slot.session
+      }
 
       type QueueItem =
         | { kind: "text"; text: string }
@@ -394,9 +459,15 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           name: event.data.toolName,
           arguments: JSON.stringify(event.data.arguments || {})
         }
+        const slot = sessionSlots.get(operationKey(options))
+        if (slot) {
+          slot.pendingTools.set(call.id, {
+            requestId: event.data.requestId,
+            toolCallId: call.id
+          })
+        }
         push({ kind: "tool", call })
         terminal = true
-        void session?.abort()
       })
       const unsubscribeUsage = session.on("assistant.usage", (event: any) => {
         const usage: InferenceUsage = {
@@ -453,6 +524,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const unsubscribeIdle = session.on("session.idle", () => {
         if (!session) return
         completedAt = Date.now()
+        terminal = true
+        push({ kind: "terminal" })
         void session.rpc.usage.getMetrics().then((metrics: any) => {
           const itemized = Object.entries(metrics.tokenDetails || {}).flatMap(
             ([tokenType, detail]: [string, any]) =>
@@ -506,10 +579,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             finalUsage = { ...finalUsage, ...usage }
             push({ kind: "usage", usage })
           }
-        }).catch(() => undefined).finally(() => {
-          terminal = true
-          push({ kind: "terminal" })
-        })
+        }).catch(() => undefined)
       })
       const unsubscribeFailure = session.on("model.call_failure", (event: any) => {
         terminal = true
@@ -526,7 +596,36 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       options?.signal?.addEventListener("abort", abort, { once: true })
       if (options?.signal?.aborted) abort()
 
-      await session.send({ prompt: promptForRequest(request.messages) })
+      const resolvedSlot = sessionSlots.get(operationKey(options))
+      if (resolvedSlot) {
+        for (const message of request.messages) {
+          if (message.role !== "tool") continue
+          const toolCallId = (message as { tool_call_id?: string }).tool_call_id
+          const pending = toolCallId ? resolvedSlot.pendingTools.get(toolCallId) : undefined
+          if (!pending) continue
+          const content = typeof message.content === "string"
+            ? message.content
+            : JSON.stringify(message.content)
+          await session.rpc.tools.handlePendingToolCall({
+            requestId: pending.requestId,
+            result: content
+          }).catch(() => undefined)
+          resolvedSlot.pendingTools.delete(toolCallId as string)
+        }
+      }
+
+      const slotKey = operationKey(options)
+      const poolSlot = sessionSlots.get(slotKey)
+      const prompt = poolSlot
+        ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
+        : promptForRequest(request.messages)
+      if (prompt) await session.send({ prompt })
+      if (slot) {
+        slot.previousMessages = request.messages.map((message) =>
+          JSON.parse(JSON.stringify(message))
+        )
+        slot.lastUsedAt = Date.now()
+      }
       submittedAt = Date.now()
 
       while (!terminal) {
@@ -578,8 +677,14 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       if (abort) options?.signal?.removeEventListener("abort", abort)
       if (session) {
         const sessionId = session.sessionId
-        await session.disconnect().catch(() => undefined)
-        await client.deleteSession(sessionId).catch(() => undefined)
+        if (operationKey(options) === "standalone") {
+          sessionSlots.delete("standalone")
+          await session.disconnect().catch(() => undefined)
+          await client.deleteSession(sessionId).catch(() => undefined)
+        } else {
+          const slot = sessionSlots.get(operationKey(options))
+          if (slot) slot.lastUsedAt = Date.now()
+        }
       }
       const cleanupFinishedAt = Date.now()
       diagnosticEvent("transport", "copilot.sdk.request.timing", {

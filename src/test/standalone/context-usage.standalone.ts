@@ -20,7 +20,7 @@ import {
   fluencyChat,
   parsableToolArguments
 } from "../../extension/inference/adapters/fluency"
-import { normalizeCopilotBilling } from "../../extension/inference/adapters/copilot-sdk"
+import { normalizeCopilotBilling, promptDeltaForRequest } from "../../extension/inference/adapters/copilot-sdk"
 import {
   contextCapacityOf,
   forgetContextWindows,
@@ -690,6 +690,16 @@ test("Copilot billing normalization preserves raw prices and reports per-million
     cacheRead: 10
   })
   assert.strictEqual(billing?.discountPercent, 50)
+})
+
+test("SDK prompt reuse sends only new Moriarty messages", () => {
+  const first = [
+    { role: "user" as const, content: "Read file" },
+    { role: "assistant" as const, content: "I will read it" }
+  ]
+  assert.match(promptDeltaForRequest(first, []), /Read file/)
+  assert.match(promptDeltaForRequest([...first, { role: "tool" as const, content: "file contents", tool_call_id: "call-1" }], first), /file contents/)
+  assert.strictEqual(promptDeltaForRequest(first, first), "")
 })
 
 test("SDK incremental text deltas are emitted once", () => {
