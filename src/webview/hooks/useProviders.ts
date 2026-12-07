@@ -187,6 +187,8 @@ export const useProviders = () => {
       bridge.request(PROVIDER_EVENT_NAME.pollCopilotSdkSignIn, { flowId }),
     cancelCopilotSdkSignIn: (flowId: string): Promise<CopilotSdkStatus> =>
       bridge.request(PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn, { flowId }),
+    respondCopilotSdkConsent: (flowId: string, allow: boolean): Promise<CopilotSdkStatus> =>
+      bridge.request(PROVIDER_EVENT_NAME.respondCopilotSdkConsent, { flowId, allow }),
     /** Sends one real request to the provider and reports what happened. */
     testProvider: (p: TwinnyProvider): Promise<ProviderTestResult> =>
       bridge.request(PROVIDER_EVENT_NAME.testProvider, p).catch(failed),

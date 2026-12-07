@@ -229,6 +229,8 @@ export class ProviderManager {
         this._copilotSdk.poll(input.flowId),
       [PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn]: (input) =>
         this._copilotSdk.cancel(input.flowId),
+      [PROVIDER_EVENT_NAME.respondCopilotSdkConsent]: (input) =>
+        this._copilotSdk.respondConsent(input.flowId, input.allow),
       [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: async () => {
         for (const controller of this._chatGPTPlanRequests) controller.abort()
         this._hooks.chatGPTPlanSigningOut?.()

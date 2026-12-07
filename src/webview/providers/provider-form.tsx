@@ -70,7 +70,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     getCopilotSdkStatus,
     signInCopilotSdk,
     pollCopilotSdkSignIn,
-    cancelCopilotSdkSignIn
+    cancelCopilotSdkSignIn,
+    respondCopilotSdkConsent
   } = useProviders()
   const { devices } = useDevices()
   const isEditing = !!initial.id
@@ -289,6 +290,12 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     setCopilotAuthLoading(true)
     try {
       setCopilotStatus(await signInCopilotSdk())
+    } catch (error) {
+      setCopilotStatus({
+        connected: false,
+        signInStep: "error",
+        statusMessage: error instanceof Error ? error.message : String(error)
+      })
     } finally {
       setCopilotAuthLoading(false)
     }
@@ -300,15 +307,26 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     setCopilotStatus(await cancelCopilotSdkSignIn(flowId))
   }
 
+  const handleCopilotConsent = async (allow: boolean) => {
+    const flowId = copilotStatus?.signInFlowId
+    if (!flowId) return
+    setCopilotAuthLoading(true)
+    try {
+      setCopilotStatus(await respondCopilotSdkConsent(flowId, allow))
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
   useEffect(() => {
     const flowId = copilotStatus?.signInFlowId
-    if (!isCopilot || !flowId || copilotStatus.signInStep === "connected") return
+    if (!isCopilot || !flowId || copilotStatus.signInStep === "connected" || copilotStatus.needsPlaintextConsent) return
     const timer = window.setInterval(async () => {
       const status = await pollCopilotSdkSignIn(flowId).catch(() => undefined)
       if (status) setCopilotStatus(status)
     }, 1500)
     return () => window.clearInterval(timer)
-  }, [isCopilot, copilotStatus?.signInFlowId, copilotStatus?.signInStep])
+  }, [isCopilot, copilotStatus?.signInFlowId, copilotStatus?.signInStep, copilotStatus?.needsPlaintextConsent])
 
   const handleTest = async () => {
     setSubmitted(true)
@@ -478,6 +496,24 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
                     >
                       Cancel
                     </VSCodeButton>
+                  )}
+                  {copilotStatus?.needsPlaintextConsent && (
+                    <>
+                      <VSCodeButton
+                        appearance="primary"
+                        disabled={copilotAuthLoading}
+                        onClick={() => handleCopilotConsent(true)}
+                      >
+                        Allow storage
+                      </VSCodeButton>
+                      <VSCodeButton
+                        appearance="secondary"
+                        disabled={copilotAuthLoading}
+                        onClick={() => handleCopilotConsent(false)}
+                      >
+                        Decline
+                      </VSCodeButton>
+                    </>
                   )}
                 </>
               )}

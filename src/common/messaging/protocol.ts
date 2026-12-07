@@ -322,6 +322,7 @@ export interface CopilotSdkStatus {
   signInFlowId?: string
   signInStep?: "open-url" | "awaiting" | "connected" | "cancelled" | "error"
   signInUrl?: string
+  needsPlaintextConsent?: boolean
 }
 
 /** Reply to add/update: either the stored provider or the field errors. */
@@ -708,6 +709,7 @@ export interface ClientEvents {
   [PROVIDER_EVENT_NAME.signInCopilotSdk]: Channel<void, CopilotSdkStatus>
   [PROVIDER_EVENT_NAME.pollCopilotSdkSignIn]: Channel<{ flowId: string }, CopilotSdkStatus>
   [PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn]: Channel<{ flowId: string }, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.respondCopilotSdkConsent]: Channel<{ flowId: string; allow: boolean }, CopilotSdkStatus>
   [PROVIDER_EVENT_NAME.previewTeam]: Channel<TeamConnectionRequest, TeamPreview>
   [PROVIDER_EVENT_NAME.applyTeam]: Channel<TeamApplyRequest, TeamApplyResult>
   [PROVIDER_EVENT_NAME.cancelTeam]: Channel

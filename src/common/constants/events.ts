@@ -123,6 +123,7 @@ export const PROVIDER_EVENT_NAME = {
   signInCopilotSdk: "twinny.sign-in-copilot-sdk",
   pollCopilotSdkSignIn: "twinny.poll-copilot-sdk-sign-in",
   cancelCopilotSdkSignIn: "twinny.cancel-copilot-sdk-sign-in",
+  respondCopilotSdkConsent: "twinny.respond-copilot-sdk-consent",
   previewTeam: "twinny.preview-team",
   applyTeam: "twinny.apply-team",
   cancelTeam: "twinny.cancel-team",

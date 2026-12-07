@@ -6,6 +6,7 @@ import { env, Uri } from "vscode"
 import type { CopilotSession } from "@microsoft/copilot-sdk"
 
 import { CopilotSdkStatus } from "../../common/messaging/protocol"
+import { logger } from "../../common/logger"
 
 const clientForSdk = () =>
   new CopilotClient({
@@ -22,10 +23,12 @@ export class CopilotSdkAuth {
   >()
 
   public async status(): Promise<CopilotSdkStatus> {
+    logger.info("[Copilot SDK] Checking authentication status")
     const client = clientForSdk()
     try {
       await client.start()
       const auth = await client.getAuthStatus()
+      logger.info(`[Copilot SDK] Authentication status: ${auth.isAuthenticated ? "connected" : "not connected"}${auth.login ? ` (${auth.login})` : ""}`)
       return {
         connected: auth.isAuthenticated,
         authType: auth.authType,
@@ -38,6 +41,7 @@ export class CopilotSdkAuth {
   }
 
   public async signIn(): Promise<CopilotSdkStatus> {
+    logger.info("[Copilot SDK] Starting GitHub browser sign-in")
     const client = clientForSdk()
     await client.start()
     try {
@@ -61,12 +65,14 @@ export class CopilotSdkAuth {
         kind: "gitHub",
         method: "web"
       })
+      logger.info(`[Copilot SDK] Login flow started: ${begun.step.kind}`)
       this.flows.set(begun.flowId, {
         client,
         session,
         browserOpened: begun.step.kind === "open-url"
       })
       if (begun.step.kind === "open-url") {
+        logger.info("[Copilot SDK] Opening GitHub authorization URL")
         await env.openExternal(Uri.parse(begun.step.url))
         return {
           connected: false,
@@ -98,6 +104,7 @@ export class CopilotSdkAuth {
         statusMessage: "Complete the Copilot SDK authorization flow."
       }
     } catch (error) {
+      logger.error(`[Copilot SDK] Sign-in failed: ${error instanceof Error ? error.message : String(error)}`)
       await client.stop().catch(() => undefined)
       throw error
     }
@@ -124,15 +131,8 @@ export class CopilotSdkAuth {
           statusMessage: "GitHub Copilot authentication completed."
         }
       }
-      if (entry.browserOpened) {
-        return {
-          connected: false,
-          signInFlowId: flowId,
-          signInStep: "awaiting",
-          statusMessage: "Waiting for the SDK to finish storing GitHub authorization."
-        }
-      }
       const step = await session.rpc.accounts.login.advance({ flowId })
+      logger.info(`[Copilot SDK] Login advance step: ${step.kind}`)
       if (step.kind === "open-url") {
         await env.openExternal(Uri.parse(step.url))
         return {
@@ -160,11 +160,13 @@ export class CopilotSdkAuth {
           }
         }
         if (step.result.status === "needs-plaintext-consent") {
+          logger.info("[Copilot SDK] Plaintext credential-storage consent is required")
           return {
             connected: false,
             signInFlowId: flowId,
             signInStep: "awaiting",
-            statusMessage: "The SDK requires plaintext credential-storage consent."
+            needsPlaintextConsent: true,
+            statusMessage: "Allow Moriarty to store the Copilot SDK credential in plaintext?"
           }
         }
         if (step.result.status === "needs-account-selection") {
@@ -183,6 +185,7 @@ export class CopilotSdkAuth {
         statusMessage: "Waiting for GitHub authorization."
       }
     } catch (error) {
+      logger.error(`[Copilot SDK] Login polling failed: ${error instanceof Error ? error.message : String(error)}`)
       const auth = await client.getAuthStatus().catch(() => undefined)
       if (auth?.isAuthenticated) {
         this.flows.delete(flowId)
@@ -209,6 +212,69 @@ export class CopilotSdkAuth {
           statusMessage: "Waiting for the SDK to finish storing GitHub authorization."
         }
       }
+      return {
+        connected: false,
+        signInFlowId: flowId,
+        signInStep: "error",
+        statusMessage: error instanceof Error ? error.message : String(error)
+      }
+    }
+  }
+
+  public async respondConsent(
+    flowId: string,
+    allow: boolean
+  ): Promise<CopilotSdkStatus> {
+    const entry = this.flows.get(flowId)
+    if (!entry) {
+      return {
+        connected: false,
+        signInFlowId: flowId,
+        signInStep: "cancelled",
+        statusMessage: "Sign-in flow is no longer active."
+      }
+    }
+    try {
+      logger.info(`[Copilot SDK] Plaintext credential-storage consent: ${allow ? "allowed" : "declined"}`)
+      const step = await entry.session.rpc.accounts.login.advance({
+        flowId,
+        input: allow ? "allow" : "decline"
+      })
+      if (step.kind === "completed" && step.result.status === "completed") {
+        const auth = await entry.client.getAuthStatus()
+        if (auth.isAuthenticated) {
+          this.flows.delete(flowId)
+          await entry.session.disconnect().catch(() => undefined)
+          await entry.client.stop().catch(() => undefined)
+          return {
+            connected: true,
+            authType: auth.authType,
+            login: auth.login,
+            signInFlowId: flowId,
+            signInStep: "connected",
+            statusMessage: "GitHub Copilot authentication completed."
+          }
+        }
+      }
+      if (step.kind === "completed" && step.result.status === "declined") {
+        return {
+          connected: false,
+          signInFlowId: flowId,
+          signInStep: "cancelled",
+          statusMessage: "Plaintext credential storage was declined."
+        }
+      }
+      return {
+        connected: false,
+        signInFlowId: flowId,
+        signInStep: "awaiting",
+        needsPlaintextConsent: allow === false,
+        statusMessage: allow
+          ? "Waiting for the SDK to finish authentication."
+          : "Plaintext credential storage was declined."
+      }
+    } catch (error) {
+      logger.error(`[Copilot SDK] Consent response failed: ${error instanceof Error ? error.message : String(error)}`)
       return {
         connected: false,
         signInFlowId: flowId,
