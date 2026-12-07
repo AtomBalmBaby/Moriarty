@@ -6,6 +6,7 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 import { findOrphanTestArtifacts, findStaleCompiledArtifacts } from "./test-artifacts.mjs"
+import { MoriartyDebugLock } from "./moriarty-debug-lock.mjs"
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repositoryRoot = path.resolve(scriptDir, "..")
@@ -30,7 +31,6 @@ const timeoutMs = Number(optionValue("timeout") || process.env.TWINNY_TEST_TIMEO
 const scratchRoot = path.resolve(optionValue("scratch-root") || process.env.TWINNY_TEST_SCRATCH_ROOT || path.join(os.tmpdir(), "moriarty-tests"))
 const reportRoot = path.resolve(optionValue("report-root") || process.env.TWINNY_TEST_REPORT_ROOT || path.join(repositoryRoot, "test-results"))
 const retainFailed = hasOption("retain-failed")
-const allowParallel = hasOption("parallel")
 const statusRunId = optionValue("status")
 const cancelRunId = optionValue("cancel")
 const jsonOnly = hasOption("json")
@@ -142,6 +142,10 @@ if (!["all", "standalone", "vscode", "live"].includes(mode)) {
   console.error(`Invalid mode: ${mode}`)
   process.exit(2)
 }
+if (hasOption("parallel")) {
+  console.error("--parallel is not supported: Moriarty test and debug harness operations use one host-wide lock.")
+  process.exit(2)
+}
 
 fs.mkdirSync(runScratch, { recursive: true })
 fs.mkdirSync(runReport, { recursive: true })
@@ -155,11 +159,19 @@ fs.mkdirSync(path.join(runScratch, "logs"), { recursive: true })
 fs.mkdirSync(path.join(runScratch, "repos"), { recursive: true })
 fs.mkdirSync(path.join(runScratch, "providers"), { recursive: true })
 
-const existingLocks = fs.readdirSync(activeDir).filter((file) => file.endsWith(".lock")).map((file) => readJson(path.join(activeDir, file))).filter(Boolean)
-if (!allowParallel) {
-  const active = existingLocks.find((lock) => processAlive(lock.pid))
-  if (active) {
-    console.error(`Another test run is active: ${active.runId} (PID ${active.pid}). Use --parallel only for deliberately isolated runs.`)
+let debugLock
+if (process.env.TWINNY_TEST_LOCKED !== "1") {
+  debugLock = new MoriartyDebugLock({
+    repositoryRoot,
+    operation: `${mode} test harness${repeatedOption("file").length ? `: ${repeatedOption("file").join(", ")}` : ""}${optionValue("grep") ? ` (${optionValue("grep")})` : ""}`
+  })
+  const lockResult = debugLock.acquire()
+  if (!lockResult.ok) {
+    if (lockResult.locked) {
+      console.error(lockResult.message)
+      process.exit(3)
+    }
+    console.error(lockResult.error)
     process.exit(3)
   }
 }
@@ -519,6 +531,7 @@ const cleanup = () => {
   } catch (error) {
     manifest.infrastructureErrors.push(`Lock cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
   }
+  if (debugLock) debugLock.release()
   manifest.cleanup = {
     status: cleanupError ? "failed" : "complete",
     removed,
@@ -546,6 +559,9 @@ const onSignal = (signal) => {
 }
 process.on("SIGINT", () => onSignal("SIGINT"))
 process.on("SIGTERM", () => onSignal("SIGTERM"))
+process.on("exit", () => {
+  if (debugLock) debugLock.release()
+})
 
 try {
   let finalExitCode = 0
