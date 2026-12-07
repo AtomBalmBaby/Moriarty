@@ -32,6 +32,7 @@ import {
 } from "../../extension/inference/context-window"
 import { ChatChunk } from "../../extension/inference/types"
 import { ContextUsageStore } from "../../extension/tools/budget"
+import { CopilotSdkTextAggregator } from "../../extension/inference/adapters/copilot-sdk-stream"
 
 const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
   ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
@@ -689,6 +690,28 @@ test("Copilot billing normalization preserves raw prices and reports per-million
     cacheRead: 10
   })
   assert.strictEqual(billing?.discountPercent, 50)
+})
+
+test("SDK incremental text deltas are emitted once", () => {
+  const stream = new CopilotSdkTextAggregator()
+  assert.strictEqual(stream.delta("m1", "alpha"), "alpha")
+  assert.strictEqual(stream.delta("m1", " beta"), " beta")
+  assert.strictEqual(stream.delta("m1", " gamma"), " gamma")
+})
+
+test("SDK cumulative text snapshots emit only the new suffix", () => {
+  const stream = new CopilotSdkTextAggregator()
+  assert.strictEqual(stream.delta("m1", "alpha"), "alpha")
+  assert.strictEqual(stream.delta("m1", "alpha beta"), " beta")
+  assert.strictEqual(stream.delta("m1", "alpha beta gamma"), " gamma")
+  assert.strictEqual(stream.completed("m1", "alpha beta gamma"), "")
+})
+
+test("SDK completed message does not replay deltas", () => {
+  const stream = new CopilotSdkTextAggregator()
+  assert.strictEqual(stream.delta("m1", "Correction"), "Correction")
+  assert.strictEqual(stream.delta("m1", " is saved"), " is saved")
+  assert.strictEqual(stream.completed("m1", "Correction is saved"), "")
 })
 
 test("provider usage retains authoritative context breakdown fields", () => {

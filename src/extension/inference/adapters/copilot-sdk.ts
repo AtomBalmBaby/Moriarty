@@ -3,7 +3,8 @@ import * as path from "path"
 
 import { TwinnyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
-import { OptionalComponentInstaller } from "../../optional/component-installer"
+import { OptionalComponentInstaller, sharedCopilotSdkClient } from "../../optional/component-installer"
+import { CopilotSdkTextAggregator } from "./copilot-sdk-stream"
 import { InferenceError } from "../errors"
 import {
   ChatChunk,
@@ -173,30 +174,25 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
   }
 
   public async authenticated(): Promise<boolean> {
-    const client = this.client()
+    const shared = sharedCopilotSdkClient(this._installer)
+    const client = shared.client
     try {
-      await client.start()
+      await shared.startPromise
       return (await client.getAuthStatus()).isAuthenticated
     } catch {
       return false
-    } finally {
-      await client.stop().catch(() => undefined)
     }
   }
 
-  private client(): any {
-    const sdk = this._installer.loadSdk()
-    const baseDirectory = path.join(os.homedir(), ".copilot")
-    return new sdk.CopilotClient({
-      mode: "empty",
-      runtime: sdk.RuntimeConnection.forInProcess({ baseDirectory })
-    })
+  private client(): { client: any; startPromise: Promise<void> } {
+    return sharedCopilotSdkClient(this._installer)
   }
 
   public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
-    const client = this.client()
+    const shared = this.client()
+    const client = shared.client
     try {
-      await client.start()
+      await shared.startPromise
       const auth = await client.getAuthStatus()
       if (!auth.isAuthenticated) {
         throw new InferenceError(
@@ -264,7 +260,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     } catch (error) {
       throw sdkError(error)
     } finally {
-      await client.stop()
+      // The shared client remains resident for the VS Code process.
     }
   }
 
@@ -272,13 +268,21 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     request: ChatRequest,
     options?: InferenceOptions
   ): AsyncGenerator<ChatChunk> {
-    const client = this.client()
+    const startedAt = Date.now()
+    let clientReadyAt: number | undefined
+    let sessionCreatedAt: number | undefined
+    let submittedAt: number | undefined
+    let firstEventAt: number | undefined
+    let completedAt: number | undefined
+    const shared = this.client()
+    const client = shared.client
     let session: any | undefined
     let stopRequested = false
     let abort: (() => void) | undefined
 
     try {
-      await client.start()
+      await shared.startPromise
+      clientReadyAt = Date.now()
       const auth = await client.getAuthStatus()
       if (!auth.isAuthenticated) {
         throw new InferenceError(
@@ -322,6 +326,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           embeddingCacheStorage: "in-memory"
         }
       })
+      sessionCreatedAt = Date.now()
 
       type QueueItem =
         | { kind: "text"; text: string }
@@ -336,6 +341,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       let toolCallSeen = false
       let finalUsage: InferenceUsage | undefined
       let finalAssistantText = ""
+      const textAggregator = new CopilotSdkTextAggregator()
 
       const push = (item: QueueItem) => {
         queue.push(item)
@@ -348,15 +354,28 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           : new Promise((resolve) => waiters.push(resolve))
 
       const unsubscribeDelta = session.on("assistant.message_delta", (event: any) => {
-        const text = event.data.deltaContent
+        const text = textAggregator.delta(event.data.messageId || "default", event.data.deltaContent)
         if (text) {
+          if (firstEventAt === undefined) firstEventAt = Date.now()
           finalAssistantText += text
           push({ kind: "text", text })
         }
       })
+      const unsubscribeCompletedMessage = session.on("assistant.message", (event: any) => {
+        textAggregator.completed(
+          event.data.messageId || "default",
+          typeof event.data.content === "string" ? event.data.content : ""
+        )
+      })
       const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event: any) => {
-        const text = event.data.deltaContent
-        if (text) push({ kind: "reasoning", text })
+        const text = textAggregator.delta(
+          `reasoning:${event.data.reasoningId || "default"}`,
+          event.data.deltaContent
+        )
+        if (text) {
+          if (firstEventAt === undefined) firstEventAt = Date.now()
+          push({ kind: "reasoning", text })
+        }
       })
       const unsubscribeTool = session.on("external_tool.requested", (event: any) => {
         if (toolCallSeen) return
@@ -424,6 +443,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       })
       const unsubscribeIdle = session.on("session.idle", () => {
         if (!session) return
+        completedAt = Date.now()
         void session.rpc.usage.getMetrics().then((metrics: any) => {
           const itemized = Object.entries(metrics.tokenDetails || {}).flatMap(
             ([tokenType, detail]: [string, any]) =>
@@ -498,6 +518,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       if (options?.signal?.aborted) abort()
 
       await session.send({ prompt: promptForRequest(request.messages) })
+      submittedAt = Date.now()
 
       while (!terminal) {
         const item = await next()
@@ -530,6 +551,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       }
 
       unsubscribeDelta()
+      unsubscribeCompletedMessage()
       unsubscribeReasoning()
       unsubscribeTool()
       unsubscribeUsage()
@@ -543,13 +565,26 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       }
       throw sdkError(error)
     } finally {
+      const cleanupStartedAt = Date.now()
       if (abort) options?.signal?.removeEventListener("abort", abort)
       if (session) {
         const sessionId = session.sessionId
         await session.disconnect().catch(() => undefined)
         await client.deleteSession(sessionId).catch(() => undefined)
       }
-      await client.stop().catch(() => undefined)
+      const cleanupFinishedAt = Date.now()
+      diagnosticEvent("transport", "copilot.sdk.request.timing", {
+        provider: this._config.provider,
+        model: request.model
+      }, {
+        clientReadyMs: clientReadyAt === undefined ? undefined : clientReadyAt - startedAt,
+        sessionCreatedMs: sessionCreatedAt === undefined ? undefined : sessionCreatedAt - startedAt,
+        submittedMs: submittedAt === undefined ? undefined : submittedAt - startedAt,
+        firstEventMs: firstEventAt === undefined ? undefined : firstEventAt - startedAt,
+        completedMs: completedAt === undefined ? undefined : completedAt - startedAt,
+        cleanupMs: cleanupFinishedAt - cleanupStartedAt,
+        totalMs: cleanupFinishedAt - startedAt
+      })
     }
   }
 

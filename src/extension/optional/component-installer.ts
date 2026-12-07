@@ -194,6 +194,34 @@ export interface LoadedCopilotSdk {
   approveAll: unknown
 }
 
+interface SharedSdkClient {
+  client: any
+  startPromise: Promise<void>
+}
+
+const sharedSdkClients = new Map<string, SharedSdkClient>()
+
+export const sharedCopilotSdkClient = (
+  installer: OptionalComponentInstaller
+): SharedSdkClient => {
+  const key = copilotSdkInstallRoot()
+  const existing = sharedSdkClients.get(key)
+  if (existing) return existing
+  const sdk = installer.loadSdk()
+  const os = require("node:os") as typeof import("node:os")
+  const path = require("node:path") as typeof import("node:path")
+  const client = new sdk.CopilotClient({
+    mode: "empty",
+    runtime: sdk.RuntimeConnection.forInProcess({
+      baseDirectory: path.join(os.homedir(), ".copilot")
+    })
+  })
+  const startPromise = client.start()
+  const shared = { client, startPromise }
+  sharedSdkClients.set(key, shared)
+  return shared
+}
+
 export class OptionalComponentInstaller {
   constructor(private readonly root = copilotSdkInstallRoot()) {}
 
