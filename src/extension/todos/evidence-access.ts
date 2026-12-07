@@ -36,6 +36,7 @@ import { MAX_INDEXED_LINES, type StoredOutcome, storedOutcomeForObservation, typ
 import { PROJECT_TODO_DIRECTORY } from "./project-home"
 import { toPosixPath } from "./source-roots"
 import type { SourceValidityBoundary } from "./source-validity"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 import { type Database, SqliteFile } from "./sqlite"
 import type {
   ByteRange, EvidenceAccess, EvidenceAccessScope, EvidenceFilter, EvidenceMatch, EvidenceObservation,
@@ -614,6 +615,23 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     await this.sqlite.write((database) => {
       // `execution_id` stays unset: a retrieval runs nothing, and no identity is invented for it.
       execute(database, "INSERT INTO evidence_access_events(id, project_id, observation_id, operation, arguments_json, outcome, execution_id, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)", [randomUUID(), project, observationId, operation, JSON.stringify(args), outcome, new Date().toISOString()])
+    })
+    uiFrameworkPipeline.publish({
+      source: "live",
+      producerId: `evidence-retrieval:${observationId}:${operation}:${outcome}`,
+      category: "evidence.retrieval",
+      role: "notification",
+      lifecycle: outcome === "denied" || outcome === "not_retrievable" || outcome === "evicted"
+        ? "failed"
+        : "completed",
+      title: "Evidence retrieval",
+      description: `${operation}:${outcome}`,
+      payload: {
+        observationId,
+        projectId: project,
+        operation,
+        outcome
+      }
     })
   }
 

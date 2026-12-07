@@ -54,6 +54,12 @@ export class UiLabProvider {
     this._bridge.handle(EVENT_NAME.twinnyUiFrameworkGetMetrics, () =>
       uiFrameworkPipeline.metrics()
     )
+    this._bridge.handle(EVENT_NAME.twinnyUiFrameworkBenchmark, (benchmark) =>
+      uiFrameworkPipeline.benchmark(
+        benchmark.eventCount,
+        benchmark.payloadBytes
+      )
+    )
     this._bridge.handle(EVENT_NAME.twinnyUiFrameworkRequest, async (request) => {
       try {
         return {

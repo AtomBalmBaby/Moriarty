@@ -86,9 +86,28 @@ export interface UiFrameworkPipelineMetrics {
   deliveredCount: number
   droppedCount: number
   slowSubscriberCount: number
+  undeliveredEnvelopeCount: number
+  unrecordedEnvelopeCount: number
   serializedPayloadBytes: number
   estimatedPublisherCopyBytes: number
   pendingRequestCount: number
+  unavailable: string[]
+}
+
+export interface UiFrameworkBenchmarkResult {
+  measured: {
+    eventCount: number
+    elapsedMs: number
+    producerThroughputPerSecond: number
+    peakQueueDepth: number
+    currentQueueDepth: number
+    serializedPayloadBytes: number
+    estimatedPublisherCopyBytes: number
+    subscriberLagCount: number
+  }
+  estimates: {
+    copyBytes: number
+  }
   unavailable: string[]
 }
 

@@ -33,6 +33,7 @@ import { verifyContentFingerprint } from "../tools/fingerprint"
 
 import type { ObservedSourceReference, ObservedVersion } from "./evidence"
 import type { SourceRoots } from "./source-roots"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 /** `valid`, `stale` and `invalid` are §2.6. `unverifiable` is not a state: it is the existing error path. */
 export type SourceValidity = "valid" | "stale" | "invalid" | "unverifiable"
@@ -227,6 +228,33 @@ export const aggregateValidity = (references: readonly CheckedSourceReference[])
 export class SourceValidityBoundary {
   constructor(private readonly options: SourceBoundaryOptions = {}) {}
 
+  private publishValidity(
+    reference: RecordedSourceReference,
+    result: CheckedSourceReference
+  ): void {
+    uiFrameworkPipeline.publish({
+      source: "live",
+      producerId: `source-validity:${reference.path}:${reference.contentHash ?? "no-fingerprint"}:${result.validity}`,
+      category: "evidence.validity",
+      role: "notification",
+      lifecycle: result.validity === "valid"
+        ? "completed"
+        : result.validity === "invalid"
+          ? "failed"
+          : "updated",
+      title: "Evidence validity",
+      description: result.validity,
+      payload: {
+        path: reference.path,
+        role: reference.role,
+        observedVersion: reference.observedVersion,
+        validity: result.validity,
+        persistedSource: result.persistedSource,
+        decidedBy: result.decidedBy
+      }
+    })
+  }
+
   /** The recorded context this boundary reads through, when the repository gave it one. It is a report, not a decider. */
   recorded(): RecordedContextSource | undefined {
     return this.options.recorded
@@ -241,23 +269,45 @@ export class SourceValidityBoundary {
   async check(reference: RecordedSourceReference, cache?: Map<string, SourceRead>): Promise<CheckedSourceReference> {
     const canonical = reference.path.trim()
     const checked = { ...reference, path: canonical }
-    if (!canonical) return { ...checked, checkedAgainst: reference.observedVersion, persistedSource: true, validity: "unverifiable", decidedBy: DECIDED_BY, reason: "the reference names no path" }
-    if (!reference.contentHash) return { ...checked, checkedAgainst: reference.observedVersion, persistedSource: true, validity: "unverifiable", decidedBy: DECIDED_BY, reason: "no fingerprint was recorded for this reference" }
+    if (!canonical) {
+      const result = { ...checked, checkedAgainst: reference.observedVersion, persistedSource: true, validity: "unverifiable" as const, decidedBy: DECIDED_BY, reason: "the reference names no path" }
+      this.publishValidity(reference, result)
+      return result
+    }
+    if (!reference.contentHash) {
+      const result = { ...checked, checkedAgainst: reference.observedVersion, persistedSource: true, validity: "unverifiable" as const, decidedBy: DECIDED_BY, reason: "no fingerprint was recorded for this reference" }
+      this.publishValidity(reference, result)
+      return result
+    }
     const read = await this.read(canonical, reference.observedVersion, cache)
     const from = "from" in read ? read.from : reference.observedVersion
     const result = { ...checked, checkedAgainst: from, persistedSource: from === "disk", decidedBy: DECIDED_BY }
-    if ("missing" in read) return { ...result, validity: "invalid", reason: "the file the reference names no longer exists" }
-    if ("error" in read) return { ...result, validity: "unverifiable", reason: `the current source could not be read: ${read.error}` }
+    if ("missing" in read) {
+      const checkedResult = { ...result, validity: "invalid" as const, reason: "the file the reference names no longer exists" }
+      this.publishValidity(reference, checkedResult)
+      return checkedResult
+    }
+    if ("error" in read) {
+      const checkedResult = { ...result, validity: "unverifiable" as const, reason: `the current source could not be read: ${read.error}` }
+      this.publishValidity(reference, checkedResult)
+      return checkedResult
+    }
     let matches = false
     try {
       matches = await verifyContentFingerprint(read.text, reference.contentHash)
     } catch (error) {
-      return { ...result, validity: "unverifiable", reason: `the recorded fingerprint is not a valid fingerprint: ${error instanceof Error ? error.message : String(error)}` }
+      const checkedResult = { ...result, validity: "unverifiable" as const, reason: `the recorded fingerprint is not a valid fingerprint: ${error instanceof Error ? error.message : String(error)}` }
+      this.publishValidity(reference, checkedResult)
+      return checkedResult
     }
     if (matches) {
-      return { ...result, validity: "valid", reason: from === "buffer" ? "the recorded fingerprint matches the text the editor has open" : "the recorded fingerprint matches the current source" }
+      const checkedResult = { ...result, validity: "valid" as const, reason: from === "buffer" ? "the recorded fingerprint matches the text the editor has open" : "the recorded fingerprint matches the current source" }
+      this.publishValidity(reference, checkedResult)
+      return checkedResult
     }
-    return { ...result, validity: "stale", reason: "the file exists with content that no longer matches the recorded fingerprint" }
+    const checkedResult = { ...result, validity: "stale" as const, reason: "the file exists with content that no longer matches the recorded fingerprint" }
+    this.publishValidity(reference, checkedResult)
+    return checkedResult
   }
 
   /**

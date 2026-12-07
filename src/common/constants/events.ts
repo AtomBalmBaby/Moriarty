@@ -84,6 +84,7 @@ export const EVENT_NAME = {
   twinnyUiLabSetPresentationState: "twinny-ui-lab-set-presentation-state",
   twinnyUiFrameworkGetSnapshot: "twinny-ui-framework-get-snapshot",
   twinnyUiFrameworkGetMetrics: "twinny-ui-framework-get-metrics",
+  twinnyUiFrameworkBenchmark: "twinny-ui-framework-benchmark",
   twinnyUiFrameworkRequest: "twinny-ui-framework-request",
   twinnyUiFrameworkEvent: "twinny-ui-framework-event",
   twinnyStopGeneration: "twinny-stop-generation",

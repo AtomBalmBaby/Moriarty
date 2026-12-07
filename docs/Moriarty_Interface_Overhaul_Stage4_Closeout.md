@@ -28,6 +28,10 @@ was implemented.
   - inference request, progress, reasoning and response;
   - tool-call composition and tool results;
   - managed command lifecycle and output;
+  - Git operation facts;
+  - evidence acquisition/outcome/reconciliation;
+  - evidence retrieval and source validity;
+  - operation notification facts;
   - operation lifecycle and tool timeline presentation;
   - approval requests and responses;
   - TODO snapshots;
@@ -45,6 +49,20 @@ facts are additive and do not replace or execute legacy presentation channels.
 - Synthetic generation/import is published with the `synthetic` source.
 - Synthetic clearing removes synthetic pipeline retention and fixtures.
 - Replay/synthetic pipeline envelopes cannot use live request handlers.
+
+## Dropped and unrecorded event accounting
+
+The pipeline exposes `droppedCount`, `undeliveredEnvelopeCount` and
+`unrecordedEnvelopeCount` in its metrics. A queue overflow increments
+`droppedCount` and removes the oldest queued envelope before adding the newest.
+The dropped event is counted and can be observed by metrics; it is not silently
+lost. Retained history and live replay remain separate from queued delivery:
+dropping a webview delivery queue entry does not claim to drop or reconcile the
+producer fact at its source.
+
+Subscriber exceptions increment `slowSubscriberCount`; they do not interrupt
+other subscribers or producer callbacks. The event remains retained in the
+in-memory snapshot, subject to the bounded 10,000-envelope retention limit.
 - Pipeline requests require explicit correlated responses.
 
 ## Measurements
@@ -64,6 +82,27 @@ The pipeline records:
 The Stage 4 suite includes a 10,000-event benchmark publish and source isolation,
 duplicate delivery, request correlation and slow-subscriber tests.
 
+### Numerical benchmark run
+
+Measured with the host Node pipeline benchmark on a 10,000-event, 128-byte payload
+fixture. The serialized payload size is 1,548,890 bytes per run.
+
+| Run | Publisher elapsed | Publisher throughput | Peak/current queue | Serialized bytes | Estimated copied bytes | Subscriber lag |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 31.95 ms | 312,971 events/s | 4096/4096 | 1,548,890 | 1,548,890 | 0 |
+| 2 | 502.10 ms | 19,916 events/s | 4096/4096 | 1,548,890 | 1,548,890 | 0 |
+| 3 | 593.72 ms | 16,843 events/s | 4096/4096 | 1,548,890 | 1,548,890 | 0 |
+
+These values are measured Node-host results. Throughput varied substantially
+because repeated queue-saturation runs compete with timer and event-loop
+scheduling. The serialized and copied values are measured or directly derived
+from JSON serialization, respectively. Copied payload bytes are an estimate,
+not a runtime heap measurement.
+
+Browser DOM node count, browser heap, layout/long-task cost, subscriber
+wall-clock delivery latency and renderer frame latency remain unavailable from
+this host-only benchmark. They are not estimated in this report.
+
 Browser DOM, heap, layout and real 10-minute workload measurement remain Stage
 10 work. No renderer selection was made.
 
@@ -80,10 +119,23 @@ Completed verification targets:
 - Git attribution and approval attribution regressions.
 - Full standalone harness.
 - Final focused UI Lab/pipeline suite: 37 passing.
+- Final upstream-coverage/pipeline suite: 39 passing.
 - Final managed-command adapter suite: 37 passing.
 - Final tool-loop suite: 94 passing.
 - Final full standalone harness: 1380 passing.
 - Final targeted VS Code UI Lab integration: 3 passing.
+- Git attribution: 14 passing.
+- Git approval attribution: 6 passing.
+- Git Stage 8: 36 passing.
+- Clean rerun of the full standalone harness: 1382 passing.
+
+The clean rerun is the final full-harness result. Two prior full-run
+failures reproduced in neither focused rerun nor the clean rerun:
+`ToolSteps suppresses duplicate unchanged snapshots` and
+`the rendered view is moved by one authority, and only when it must`.
+- Git attribution: 14 passing.
+- Git approval attribution: 6 passing.
+- Git Stage 8: 36 passing.
 - Targeted VS Code UI Lab integration.
 
 ## Limitations

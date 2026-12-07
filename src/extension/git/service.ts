@@ -42,6 +42,7 @@ import { fingerprintContent } from "../tools/fingerprint"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
 import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 import { resolveGitCredentials } from "./auth"
 import { ABSENT_INDEX_DIGEST, contentDigest, GitBaselineStore, GitChangeStatus, GitRefusal, parsePorcelain, refuse, STATUS_OF_CODE } from "./baseline"
@@ -498,6 +499,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
   const runGit = async (top: string, args: string[], signal?: AbortSignal, childEnv?: Record<string, string>, timeoutMs?: number): Promise<GitRunAnswer> =>
     new Promise<GitRunAnswer>((resolveAnswer) => {
+      const started = Date.now()
+      const operationArgs = args.filter((arg) => arg !== "--no-pager")
       const child = execFile(
         "git",
         [...GIT_PINNED, ...args],
@@ -515,7 +518,27 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
           const err = String(stderr ?? "")
           const code = error ? (typeof error.code === "number" ? error.code : 1) : 0
           const lost = error !== null && ((error as { killed?: boolean }).killed === true || (error as { code?: unknown }).code === "ETIMEDOUT")
-          resolveAnswer({ stdout: Buffer.from(out, "utf8"), ok: !error, exitCode: code, lost, output: `${out}${err ? `${out ? "\n" : ""}${err}` : ""}` })
+          const answer: GitRunAnswer = { stdout: Buffer.from(out, "utf8"), ok: !error, exitCode: code, lost, output: `${out}${err ? `${out ? "\n" : ""}${err}` : ""}` }
+          uiFrameworkPipeline.publish({
+            source: "live",
+            category: "git.operation",
+            role: "lifecycle",
+            lifecycle: lost
+              ? "cancelled"
+              : answer.ok
+                ? "completed"
+                : "failed",
+            title: "Git operation",
+            description: operationArgs[0] ?? "git",
+            payload: {
+              args: operationArgs,
+              exitCode: answer.exitCode,
+              lost: !!lost,
+              durationMs: Date.now() - started,
+              outputBytes: Buffer.byteLength(answer.output, "utf8")
+            }
+          })
+          resolveAnswer(answer)
         }
       )
       child.stdin?.end()

@@ -42,6 +42,8 @@ The existing interface-overhaul plan and `docs/Moriarty_UI_Framework_Event_Infra
 ```mermaid
 flowchart TD
     S[Existing Moriarty producers and services] --> P[Common bidirectional pipeline]
+    FB[Provider functional backends] --> P
+    P --> FB
     P --> S
     S --> L[Existing Classic mechanisms retained]
     P --> Z[Widget Zero: session journal and blob registry]
@@ -228,7 +230,78 @@ Capabilities may include supported canvases, minimum dimensions, multiplicity/cl
 
 Widget Zero is the foundational nonvisual processor. Widget One is the foundational generic tree representation. Establish reusable representation contracts and base behaviour; specialized widgets extend the relevant type presentation and share the framework rather than inheriting unnecessary tree-specific rendering. Exact class inheritance is not frozen by this document.
 
+### 6.4 Functional widgets and provider widgets
+
+Widgets are not exclusively visual components. A widget type may include a
+headless functional backend, an optional visual representation and multiple
+visual representations that share the same backend.
+
+Provider widgets are the primary example of this architecture. Group providers
+by common protocol, SDK or implementation requirements rather than by provider
+brand alone. Initial reusable families may include OpenAI-compatible providers,
+GitHub Copilot, ChatGPT Plan, Anthropic and Ollama-style providers, while
+compatible services reuse common types wherever practical.
+
+Provider-specific extensions use capability discovery and extensible metadata.
+They must not require a closed provider catalogue or a unique pipeline category
+for every provider.
+
+The provider functional backend is independently lifecycle-managed. It remains
+operational without an associated visual instance and is governed by configured
+provider usage and operational requirements rather than widget mount state.
+
+Multiple visual instances of one configured provider share the appropriate
+functional backend. Opening another representation must not unnecessarily create
+another SDK client, authentication session, network connection or polling loop.
+Closing the last representation must not interrupt active inference,
+authentication or required telemetry.
+
+Heavy optional SDKs and runtimes are not eagerly loaded for unused providers.
+Provider widget initialization and retirement are evidence-driven and
+capability-driven.
+
+### 6.5 Provider functional responsibilities
+
+Depending on available capabilities, a provider functional backend may integrate:
+
+- provider-specific SDK or LM transport implementation;
+- authentication and credential lifecycle;
+- connection establishment and diagnostics;
+- optional runtime dependency detection and management;
+- model discovery, selection and capability discovery;
+- context window and input/output limit discovery;
+- reasoning configuration;
+- inference request/response translation;
+- streaming and cancellation;
+- provider-specific progress and usage telemetry;
+- token consumption and context utilization;
+- pricing and consumption reporting;
+- subscription allowances and quotas;
+- provider-specific operational errors and status.
+
+These responsibilities are progressive encapsulation of existing provider
+infrastructure. Moriarty's common engine remains authoritative over agent
+operations, context management, tools, authorization and evidence.
+
+Provider backends produce facts and consume requests through the common
+bidirectional pipeline. They do not require other widgets to access SDKs,
+credentials or transport internals. A provider backend may remain active for
+authentication, active inference or required telemetry without visible
+representations.
+
 ## 7. Presentation interactions
+
+### 7.0 Provider visual representations
+
+Provider widgets are capability-driven visual representations of provider
+functional backends. They may expose connection and authentication status,
+runtime installation, model discovery and selection, model capabilities,
+context limits, reasoning configuration, pricing and consumption, subscription
+allowance and provider diagnostics.
+
+A provider representation must not require identical controls or data for every
+provider. It renders only capabilities and values that the backend reports or
+derives from authoritative configuration.
 
 ### 7.1 Independent references
 
@@ -249,6 +322,11 @@ Single-click selection, Escape returning from inspection and optional hover dela
 The Flex Widget is a host for interchangeable specialized representations. Resolve the appropriate widget for the bound object/category via registration, with a generic inspector fallback. Examples include command output, edit diff, tool arguments, reasoning, prefill progress and context details.
 
 Multiple Flex instances may exist with different bindings. Moving between types or selecting an older object must not discard the underlying event history. The detailed inspector may expose raw, decoded/normalized, effective and delivered tool data where those forms actually exist, including malformed JSON, and must distinguish them accurately. Large payloads are retrieved lazily and can be copied without forcing all widgets to load them.
+
+Provider backends may also use Flex or specialized representations for model
+diagnostics, usage, pricing, context and subscription data. The Flex widget
+binds to backend facts through normal pipeline subscriptions; it never reads
+provider SDK internals directly.
 
 ## 8. Canvases and Widget Manager
 
@@ -302,10 +380,23 @@ The inventory is a starting point, not an exhaustive commitment. Add widgets whe
 | Operational | Status line, conversation, composer, TODO, reasoning, tool call, command, edit, approval |
 | Metrics | Prefill, throughput/token generation, context utilization and pruning |
 | Diagnostics | Event Journal, Resource Monitor, Pipeline Monitor, Recording Manager, Playback Controller, Synthetic Generator |
+| Providers | Common protocol providers, provider-specific visual representations, model/context/pricing/usage/diagnostic widgets |
 
 Extract and reuse existing representations where practical. One widget can offer several representations of related types, and multiple widgets can represent one type. New widgets must not necessitate changes to the generic pipeline or Widget Zero merely because they consume new domain data.
 
 ## 10. Performance and resource management
+
+### 10.1 Provider telemetry semantics
+
+Provider facts distinguish measured, provider-reported, estimated, configured,
+advertised, effective and unavailable values. An unavailable value is not
+represented as zero. Original units and provider-reported values remain alongside
+normalized representations.
+
+For pricing and consumption, distinguish published rates, estimated costs,
+reported credit consumption, included subscription allowance and actual
+additional monetary charges. Provider, model, transport, request, operation and
+session identities are retained where available.
 
 Keep retained history on disk; keep active data, pending writes and bounded caches in RAM. Avoid repeated full-stream reconstruction, duplicate payload copies, unbounded subscriptions and DOM growth. Use lazy expansion/payload retrieval, incremental tree updates, viewport virtualization where measurements justify it, and rendering cadence independent of ingestion rate. A hidden widget may suspend expensive rendering without suspending journal ingestion; when visible it obtains current data.
 
@@ -321,6 +412,13 @@ Recordings preserve ordered retained events, category metadata/version, timing, 
 
 Support exports appropriate to the user task: ordinary conversation Markdown, structured session history, timed replay recording and selected object/payload. Existing export functionality should be reused. Preserve credential redaction and distinguish retained history from reconstructed or unavailable content. Avoid silently treating bounded legacy recordings as complete upstream captures.
 
+Provider credentials, SDK secrets and sensitive authentication state are not
+ordinary journal, evidence or recording payloads. Historical and synthetic
+provider telemetry must never initiate authentication, inference, runtime
+installation or provider-side billing operations. Provider control requests
+use the existing authorization and execution boundaries and remain separate
+from ordinary telemetry subscriptions.
+
 ## 12. Implementation direction and migration boundaries
 
 The following is dependency order, not a replacement numbered plan. Three's completed Stages 0–3 are preserved. The detailed plan must reconcile the remaining original stages with this architecture and specify their gates.
@@ -332,6 +430,12 @@ The following is dependency order, not a replacement numbered plan. Three's comp
 5. Reconstruct Agent Bench using the framework and validate realistic live/replay/synthetic workloads, memory consumption, recovery and query behaviour. Use findings to choose rendering and optimization techniques.
 6. Extract operational widgets and assemble the new Classic and Dashboard presets while retaining the current production Classic interface.
 7. Verify cross-interface behaviour, tool requests, evidence/context presentation and host portability. Defer retirement of legacy mechanisms to an explicit maintainer decision.
+
+8. Provider functional widgets should be integrated as a coordinated dependency
+   after the common pipeline and provider capability contract exist. GitHub
+   Copilot IDE-independent SDK/LM transport work may proceed independently,
+   but its adapter should reuse the common provider backend contract rather than
+   creating a separate provider event or execution bus.
 
 The ordering may be subdivided for testable increments. Do not require all future event types or widgets to be implemented before proving the foundations. ACP integration and future Alice/C++ portability are architectural considerations, not authorization to expand this implementation into a host rewrite.
 
@@ -347,6 +451,10 @@ The staged plan should specify actual commands, test cases, measured outcomes an
 - Moving, cloning, closing or reloading a widget does not duplicate subscriptions or interrupt inference/playback.
 - Requests and responses correlate correctly and use existing tool semantics. Replay/synthetic imports cannot dispatch live mutations; no accidental duplicate execution on retry/reconnect.
 - Journal recovery after actual abrupt host termination preserves committed history; incomplete operations remain interrupted/unknown where appropriate. Cleanup cannot touch unrelated or permanent project data.
+- Provider functional backends remain active independently of visual representations.
+- Provider visual widgets share functional backend state and do not duplicate SDK,
+  authentication or polling state.
+- Provider replay/synthetic data cannot authenticate, infer or install dependencies.
 - Long histories and large payloads remain inspectable with bounded RAM and responsive UI. Measure database growth, queue/backlog, subscription and renderer costs rather than asserting efficiency without evidence.
 - Agent Bench functionality is preserved and recreated on the shared framework before production replacement. Classic and Dashboard are demonstrably compositions of reusable components.
 

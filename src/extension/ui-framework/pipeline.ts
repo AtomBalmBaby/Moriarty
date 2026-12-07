@@ -34,6 +34,7 @@ export class UiFrameworkPipeline {
   private serializedPayloadBytes = 0
   private estimatedPublisherCopyBytes = 0
   private deliveryScheduled = false
+  private peakQueueDepth = 0
 
   public constructor(private readonly defaultWorkSessionId = "moriarty-default-session") {}
 
@@ -81,6 +82,7 @@ export class UiFrameworkPipeline {
       this.droppedCount++
     }
     this.queue.push(envelope)
+    this.peakQueueDepth = Math.max(this.peakQueueDepth, this.queue.length)
     this.scheduleDelivery()
     return envelope
   }
@@ -156,6 +158,8 @@ export class UiFrameworkPipeline {
       deliveredCount: this.deliveredCount,
       droppedCount: this.droppedCount,
       slowSubscriberCount: this.slowSubscriberCount,
+      undeliveredEnvelopeCount: this.queue.length + this.droppedCount,
+      unrecordedEnvelopeCount: this.droppedCount,
       serializedPayloadBytes: this.serializedPayloadBytes,
       estimatedPublisherCopyBytes: this.estimatedPublisherCopyBytes,
       pendingRequestCount: this.pendingRequests.size,
@@ -177,6 +181,46 @@ export class UiFrameworkPipeline {
       if (key.startsWith(`${source}:`)) this.seenProducerIds.delete(key)
     }
     return removed
+  }
+
+  public benchmark(eventCount: number, payloadBytes = 128): import("../../common/ui-framework/pipeline").UiFrameworkBenchmarkResult {
+    const count = Math.max(1, Math.floor(eventCount))
+    const payload = "x".repeat(Math.max(1, Math.floor(payloadBytes)))
+    const started = performance.now()
+    for (let index = 0; index < count; index++) {
+      this.publish({
+        source: "live",
+        category: "benchmark.event",
+        role: "fragment",
+        lifecycle: "updated",
+        producerId: `benchmark:${index}`,
+        payload: { index, payload }
+      })
+    }
+    const elapsedMs = performance.now() - started
+    const metrics = this.metrics()
+    return {
+      measured: {
+        eventCount: count,
+        elapsedMs,
+        producerThroughputPerSecond: count / (elapsedMs / 1000),
+        peakQueueDepth: this.peakQueueDepth,
+        currentQueueDepth: metrics.queueDepth,
+        serializedPayloadBytes: metrics.serializedPayloadBytes,
+        estimatedPublisherCopyBytes: metrics.estimatedPublisherCopyBytes,
+        subscriberLagCount: metrics.slowSubscriberCount
+      },
+      estimates: {
+        copyBytes: metrics.estimatedPublisherCopyBytes
+      },
+      unavailable: [
+        "DOM node count",
+        "browser heap",
+        "layout/long-task cost",
+        "subscriber wall-clock delivery latency",
+        "renderer frame latency"
+      ]
+    }
   }
 
   private envelope(

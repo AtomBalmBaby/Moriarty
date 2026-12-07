@@ -21,6 +21,7 @@ import { containsProviderCredential } from "../../common/secret-shield"
 import { redactEvidence } from "./evidence"
 import type { EvidenceStoragePolicy, PolicyReading, PolicySource } from "./evidence-config"
 import { type Database, SqliteFile } from "./sqlite"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 type SqlValue = string | number | bigint | Buffer | null
 
@@ -288,6 +289,50 @@ export class ProjectEvidenceStore implements EvidenceStore {
     this.options = options
   }
 
+  private publishEvidenceOutcome(
+    captured: CapturedResult,
+    scope: CaptureScope | undefined,
+    outcome: StoredOutcome
+  ): void {
+    uiFrameworkPipeline.publish({
+      source: "live",
+      producerId: `evidence-outcome:${captured.invocationId}:${outcome.observationId}`,
+      category: "evidence.outcome",
+      role: "lifecycle",
+      lifecycle: outcome.state === "storage_error"
+        ? "failed"
+        : outcome.pending
+          ? "created"
+          : "completed",
+      invocationId: captured.invocationId,
+      executionId: captured.executionId,
+      title: "Evidence acquisition",
+      description: captured.toolName,
+      payload: {
+        invocationId: captured.invocationId,
+        executionId: captured.executionId,
+        observationId: outcome.observationId,
+        toolName: captured.toolName,
+        executed: captured.executed,
+        state: outcome.state,
+        storageComplete: outcome.storageComplete,
+        gapReason: outcome.gapReason,
+        capturedComplete: outcome.capturedComplete,
+        lineIndex: outcome.lineIndex,
+        streamStates: outcome.streams.map((stream) => ({
+          stream: stream.stream,
+          storageKind: stream.storageKind,
+          storageComplete: stream.storageComplete,
+          capturedBytes: stream.capturedBytes,
+          storedBytes: stream.storedBytes,
+          originalBytes: stream.originalBytes,
+          gapReason: stream.gapReason
+        })),
+        projectId: scope?.projectId
+      }
+    })
+  }
+
   /** What the next write would use: the file is read again only when it has changed. */
   policy(): Promise<PolicyReading> {
     return this.policySource.effective()
@@ -295,13 +340,23 @@ export class ProjectEvidenceStore implements EvidenceStore {
 
   async record(captured: CapturedResult, scope?: CaptureScope): Promise<StoredOutcome> {
     const reading = await this.policySource.effective()
-    if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
-    if (!scope?.projectId) return unrecorded(captured, scope, "the capture names no project to record in")
-    return this.sqlite.write((database) => {
+    if (reading.state === "invalid") {
+      const result = unrecorded(captured, scope, reading.reason)
+      this.publishEvidenceOutcome(captured, scope, result)
+      return result
+    }
+    if (!scope?.projectId) {
+      const result = unrecorded(captured, scope, "the capture names no project to record in")
+      this.publishEvidenceOutcome(captured, scope, result)
+      return result
+    }
+    const result = await this.sqlite.write((database) => {
       const resolved = this.resolveScope(database, scope)
       if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
       return this.recordInTransaction(database, captured, resolved, reading.reading.policy)
     })
+    this.publishEvidenceOutcome(captured, scope, result)
+    return result
   }
 
   /**
@@ -408,7 +463,22 @@ export class ProjectEvidenceStore implements EvidenceStore {
       }
       const referenced = new Set(pointers.map((blob) => blob.relative_path))
       const listed = fsSync.existsSync(this.blobsDirectory) ? fsSync.readdirSync(this.blobsDirectory).sort() : []
-      return { settled, byteObjectsChecked: pointers.length, byteObjectsUnverified: unverified, orphanFiles: listed.filter((name) => !referenced.has(name)) }
+      const report: ReconciliationReport = {
+        settled,
+        byteObjectsChecked: pointers.length,
+        byteObjectsUnverified: unverified,
+        orphanFiles: listed.filter((name) => !referenced.has(name))
+      }
+      uiFrameworkPipeline.publish({
+        source: "live",
+        producerId: `evidence-reconcile:${Date.now().toString(36)}`,
+        category: "evidence.reconciliation",
+        role: "lifecycle",
+        lifecycle: settled.length || unverified.length || report.orphanFiles.length ? "completed" : "updated",
+        title: "Evidence reconciliation",
+        payload: report
+      })
+      return report
     })
   }
 

@@ -46,6 +46,7 @@ import type {
 import type {
   UiFrameworkEnvelope,
   UiFrameworkPipelineMetrics,
+  UiFrameworkBenchmarkResult,
   UiFrameworkRequestInput,
   UiFrameworkResponseInput,
   UiFrameworkSource
@@ -679,6 +680,7 @@ export interface ContextUsageStatus {
 export interface ClientEvents {
   [EVENT_NAME.twinnyUiFrameworkGetSnapshot]: Channel<{ source?: UiFrameworkSource }, UiFrameworkEnvelope[]>
   [EVENT_NAME.twinnyUiFrameworkGetMetrics]: Channel<void, UiFrameworkPipelineMetrics>
+  [EVENT_NAME.twinnyUiFrameworkBenchmark]: Channel<{ eventCount: number; payloadBytes?: number }, UiFrameworkBenchmarkResult>
   [EVENT_NAME.twinnyUiFrameworkRequest]: Channel<UiFrameworkRequestInput, UiFrameworkResponseInput | { error: string }>
   [EVENT_NAME.twinnyUiLabReady]: Channel<void, UiLabObservationEntry[]>
   [EVENT_NAME.twinnyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>

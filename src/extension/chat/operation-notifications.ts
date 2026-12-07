@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process"
 import { spawn } from "node:child_process"
 
 import type { Logger } from "../../common/logger"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 export type OperationNotificationEvent = "completed" | "failed" | "step-limit" | "approval-required" | "paused"
 
@@ -103,6 +104,30 @@ export class OperationNotifier {
     const settings = this.config()
     const key = `${occurrenceId}:${event}`
     if (this.delivered.has(key)) return
+    uiFrameworkPipeline.publish({
+      source: "live",
+      producerId: `notification:${key}`,
+      category: "operation.notification",
+      role: "notification",
+      lifecycle: event === "completed"
+        ? "completed"
+        : event === "failed"
+          ? "failed"
+          : "updated",
+      title: "Operation notification",
+      description: event,
+      payload: {
+        event,
+        projectId,
+        conversationId,
+        status,
+        deliveredExternally: settings.enabled && !!settings.executable.trim() && settings.events.includes(event),
+        deliveredDesktop: settings.desktopMode !== undefined &&
+          settings.desktopMode !== "off" &&
+          !!settings.desktopEvents?.includes(event) &&
+          (settings.desktopMode === "always" || settings.windowFocused === false)
+      }
+    })
     const external = settings.enabled && !!settings.executable.trim() && settings.events.includes(event)
     const desktop = settings.desktopMode !== undefined && settings.desktopMode !== "off" &&
       settings.desktopEvents?.includes(event) && (settings.desktopMode === "always" || settings.windowFocused === false)

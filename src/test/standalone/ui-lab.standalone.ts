@@ -132,21 +132,22 @@ test("Stage 4 pipeline isolates slow subscribers and retains queue metrics", asy
 
 test("Stage 4 pipeline measures ordinary 10,000-event producer overhead", () => {
   const pipeline = new UiFrameworkPipeline("benchmark-session")
-  const started = performance.now()
-  for (let index = 0; index < 10_000; index++) {
-    pipeline.publish({
-      source: "live",
-      category: "benchmark.event",
-      role: "fragment",
-      payload: { index, text: "benchmark" }
-    })
-  }
-  const elapsedMs = performance.now() - started
+  const benchmark = pipeline.benchmark(10_000, 128)
   const metrics = pipeline.metrics()
+  assert.equal(benchmark.measured.eventCount, 10_000)
   assert.equal(metrics.publishedCount, 10_000)
   assert.equal(metrics.retainedEnvelopeCount, 10_000)
-  assert.ok(metrics.serializedPayloadBytes > 0)
-  assert.ok(elapsedMs >= 0)
+  assert.ok(benchmark.measured.elapsedMs >= 0)
+  assert.ok(benchmark.measured.producerThroughputPerSecond > 0)
+  assert.ok(benchmark.measured.serializedPayloadBytes > 0)
+  assert.ok(benchmark.measured.estimatedPublisherCopyBytes > 0)
+  assert.deepEqual(benchmark.unavailable, [
+    "DOM node count",
+    "browser heap",
+    "layout/long-task cost",
+    "subscriber wall-clock delivery latency",
+    "renderer frame latency"
+  ])
 })
 
 test("Stage 4 live observation publishes upstream-compatible live pipeline facts", () => {
@@ -171,6 +172,35 @@ test("Stage 4 upstream tool composition is implemented before tool presentation 
   assert.match(loop, /rawArguments/)
   assert.match(loop, /parsedArguments/)
   assert.match(loop, /modelVisibleResult/)
+})
+
+test("Stage 4 upstream Git, evidence, validity and notification adapters are installed", () => {
+  const git = fs.readFileSync(path.join(process.cwd(), "src/extension/git/service.ts"), "utf8")
+  const evidenceStore = fs.readFileSync(path.join(process.cwd(), "src/extension/todos/evidence-store.ts"), "utf8")
+  const evidenceAccess = fs.readFileSync(path.join(process.cwd(), "src/extension/todos/evidence-access.ts"), "utf8")
+  const validity = fs.readFileSync(path.join(process.cwd(), "src/extension/todos/source-validity.ts"), "utf8")
+  const notifications = fs.readFileSync(path.join(process.cwd(), "src/extension/chat/operation-notifications.ts"), "utf8")
+  assert.match(git, /category: "git\.operation"/)
+  assert.match(evidenceStore, /category: "evidence\.outcome"/)
+  assert.match(evidenceStore, /category: "evidence\.reconciliation"/)
+  assert.match(evidenceAccess, /category: "evidence\.retrieval"/)
+  assert.match(validity, /category: "evidence\.validity"/)
+  assert.match(notifications, /category: "operation\.notification"/)
+})
+
+test("Stage 4 pipeline explicitly accounts for dropped and unrecorded events", () => {
+  const pipeline = new UiFrameworkPipeline("accounting-session")
+  pipeline.publish({
+    source: "live",
+    category: "benchmark.event",
+    role: "fragment",
+    payload: { index: 1 }
+  })
+  const metrics = pipeline.metrics()
+  assert.equal(metrics.droppedCount, 0)
+  assert.equal(metrics.unrecordedEnvelopeCount, 0)
+  assert.equal(metrics.undeliveredEnvelopeCount, metrics.queueDepth + metrics.droppedCount)
+  assert.equal(metrics.droppedCount + metrics.retainedEnvelopeCount, 1)
 })
 
 test("Stage 3 synthetic workloads are deterministic and cover adversarial 10,000-event stress", () => {

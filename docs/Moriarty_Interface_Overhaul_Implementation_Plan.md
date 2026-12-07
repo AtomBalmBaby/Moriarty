@@ -151,6 +151,14 @@ Classic is the first production restoration target. Dashboard and Lab mature wit
 | R48 | Missing mandatory visual verification prevents visual acceptance | UI Framework Specification §13 | 10-12 |
 | R49 | Repository portability and assigned-worktree isolation apply to all implementation and validation | Plan Hard Rules | All stages |
 | R50 | Completed stages require authorization before commit/push; merges and cross-checkout synchronization are prohibited | Plan Hard Rules | All stages |
+| R51 | Provider widgets are protocol/SDK families with extensible capability metadata, not a closed per-service catalogue | UI Framework Specification §§6.4, 9.4 | 7, 13 |
+| R52 | A provider widget may include a headless functional backend with optional visual representations | UI Framework Specification §6.4 | 7, 9, 13 |
+| R53 | Configured provider visual instances share one appropriate functional backend and avoid duplicate SDK/auth/polling state | UI Framework Specification §6.4 | 7, 9 |
+| R54 | Removing provider visuals must not interrupt active inference, authentication or required telemetry | UI Framework Specification §6.4 | 7, 13 |
+| R55 | Provider telemetry distinguishes measured, reported, estimated, configured, advertised, effective and unavailable values | UI Framework Specification §10.1 | 13 |
+| R56 | Provider credentials and sensitive SDK state remain outside ordinary journals, evidence and recordings | UI Framework Specification §11 | 4, 13 |
+| R57 | Historical/synthetic provider telemetry cannot authenticate, infer, install runtimes or initiate charges | UI Framework Specification §§11, 13 | 8, 13 |
+| R58 | GitHub Copilot SDK/LM/runtime work coordinates with provider widgets without duplicate implementations or separate provider buses | UI Framework Specification §12, provider feature-branch dependency | 13 and later provider gate |
 
 ### 1.3.1 Stage-number reconciliation
 
@@ -309,6 +317,10 @@ Communication boundary
   stable identities and sequence numbers
   correlated replies and explicit errors
 
+Provider functional backends
+  authentication, runtime, model discovery and provider telemetry
+  independent of visual widget mount lifetime
+
 Application state
   active conversation
   operation state
@@ -347,6 +359,7 @@ Viewport/layout
 | Operation and tool lifecycle truth | Host Chat/tool/managed-execution services | Host session; persisted where already durable |
 | Context inclusion and eviction facts | Context-management service | Backend-authoritative |
 | Evidence validity and source identity | Evidence/validity service | Durable backend |
+| Provider functional backend state | Provider functional backend with existing provider services as authority | Backend/host session lifetime; visual instances do not own it |
 | Active conversation selection | Host plus conversation adapter | Persisted host state |
 | Prompt draft | Webview draft/editor service | Explicitly persisted/recovered by UI policy |
 | Scroll/follow state | Viewport controller | View transient, with optional restore policy |
@@ -456,6 +469,8 @@ The host remains the source of truth for:
 - Authorization and approval state.
 - Prompt and tool transcripts.
 - Context usage and context-management contracts.
+- Provider capability, model, authentication status, runtime, usage, pricing,
+  quota and effective-limit facts owned by provider functional backends.
 
 The webview must not mutate these facts to make UI behavior appear successful.
 
@@ -701,7 +716,7 @@ No service is to be copied into webview state or adapted as a replacement just t
 | TODO | TODO bridge/repository | Reuse; Dashboard and Classic adapter |
 | Review | review service/change types | Reuse Keep/Undo truth; no UI-only availability |
 | Search | workspace search/embeddings | Reuse; add stable navigation |
-| Provider | provider manager/hooks | Reuse provider UI or split route |
+| Provider | provider manager/hooks, SDK/LM adapters and provider feature branch | Reuse existing provider services; add capability adapters and shared functional provider backends; do not duplicate provider buses or SDK state |
 | Team/P2P | existing bridges/services | Retain outside replacement core |
 | Notifications | existing notification service | Integrate, do not duplicate |
 
@@ -1074,6 +1089,9 @@ public SDK/general capability freezing.
 6. Implement Flex Widget binding and specialized representation resolution.
 7. Keep raw, decoded/normalized, effective and delivered payload stages distinct.
 
+8. Add provider-widget registration only as an extensible backend/visualization
+   family capability, not as a closed provider catalogue.
+
 **Reuse:** existing Agent Bench evidence metadata, tool/payload inspector concepts
 and bounded payload retrieval.
 
@@ -1086,11 +1104,16 @@ and bounded payload retrieval.
 - Hot preview restores prior binding; Escape/Return behavior is stable.
 - Closing/cloning/recreating a widget does not duplicate subscriptions.
 - Slow/no widgets do not affect execution or journal ingestion.
+- Provider backends may exist as headless registered widgets; removing their
+  visual representation must not retire the backend while it is in use.
+- Provider widget types use capability metadata and protocol/SDK families
+  rather than a closed provider catalogue.
 
 **Regression tests:**
 
 - Registration, duplicate ID, dispose, clone and independent binding tests.
 - Unknown category, malformed JSON, ABE and 2 MB payload inspector tests.
+- Provider capability, headless lifecycle and visual-cloning tests.
 - Follow/Inspect/Hot preview and keyboard tests.
 - Agent Bench 10,000-event and 2 MB payload fixtures.
 
@@ -1155,6 +1178,8 @@ preserving completed Bench behavior.
 3. Persist layout/presentation settings independently from journal/session data.
 4. Preserve instance selection and relevant inspection/playback state on move.
 5. Run a separate floating/fifth-canvas feasibility experiment.
+6. Add provider visual representations to canvas/move/clone/layout tests only
+   after the provider capability contract is available.
 
 **Acceptance:**
 
@@ -1171,6 +1196,10 @@ preserving completed Bench behavior.
 - Move/clone/hide/reopen/reload.
 - Relocation during active capture/playback.
 - Source editor remains accessible with lower-panel Bench compositions.
+- Provider visual clones share one functional backend and do not duplicate
+  SDK/authentication/polling state.
+- Provider visual representations remain capability-driven and can expose
+  connection, model, context, pricing, quota or diagnostics only when available.
 
 **Measurements:**
 
@@ -1197,6 +1226,8 @@ prematurely selecting or freezing a framework.
 5. Record retain/revise/discard evidence.
 6. Do not authorize a production framework or virtualization replacement solely
    from unit tests.
+7. Measure provider functional-backend telemetry and resource sharing separately
+   from visual widget rendering.
 
 **Acceptance:**
 
@@ -1304,6 +1335,12 @@ notification services.
    pipeline facts/requests.
 4. Keep context/evidence policy in the host.
 5. Display stale/evicted/partial/unavailable states truthfully.
+6. Integrate provider telemetry and controls only through existing provider
+   service adapters and pipeline facts.
+7. Preserve provider/model/transport/request/operation/session identity and
+   original reported units.
+8. Integrate provider capability discovery and functional backend lifecycle
+   without duplicating the existing provider infrastructure.
 
 **Acceptance:**
 
@@ -1312,15 +1349,47 @@ notification services.
 - Search navigates stable objects or reports missing retained content.
 - Context updates do not change durable historical truth.
 - Attachment identity/incorporation is backend-authoritative.
+- Provider credentials never enter ordinary journals, evidence or recordings.
+- Provider telemetry distinguishes measured, reported, estimated, configured,
+  advertised, effective and unavailable values.
+- Historical/synthetic provider telemetry cannot authenticate, infer, install
+  runtimes or initiate charging actions.
+- Provider backend visual representations share SDK/authentication/polling state
+  and remain independent of visual mount lifetime.
+- GitHub Copilot SDK/LM/runtime work is integrated by capability adapters rather
+  than a separate provider event bus or duplicate implementation.
+- Replay/synthetic provider telemetry cannot authenticate or run provider work.
 
 **Regression tests:**
 
 - Context/evidence/TODO/Git/provider contract matrices.
 - Eviction/compaction/recovery/stale evidence tests.
 - Cross-canvas attachment and context update tests.
+- Provider identity, credential secrecy, replay/synthetic isolation and
+  capability-matrix tests.
 
 **Closeout:** record context-management dependency readiness and unresolved
 backend contracts.
+
+### Provider functional-widget implementation gate
+
+Provider widgets are not assigned to a core stage before a provider feature
+branch establishes its independently usable SDK/transport backend.
+
+The appropriate implementation sequence is:
+
+1. Complete core pipeline/source/registration foundations.
+2. Preserve existing provider infrastructure and add pipeline adapters.
+3. Introduce one common provider protocol backend family.
+4. Integrate provider-specific SDK/VS Code LM/IDE-independent transports behind
+   capability metadata.
+5. Add provider visual representations after canvas and Widget Manager
+   acceptance.
+6. Integrate provider pricing, usage, allowance and diagnostic telemetry only
+   when the provider authoritatively exposes or estimates it.
+
+GitHub Copilot work on a provider feature branch is a dependency to coordinate,
+not a reason to delay or duplicate the framework foundations.
 
 ### Stage 14 - Cross-interface acceptance
 
@@ -1907,7 +1976,7 @@ Never retire host services merely because an interface no longer calls them dire
 | 1 — UI Lab shell/live observation | complete, pending review | `4a936cde4b6` / `interface-overhaul` implementation work uncommitted | 4/4 acceptance gates | Targeted standalone 2/2; targeted VS Code 1/1; full standalone 1361/1361 | Started 2026-12-04 in `/home/stark/source/moriarty-three`; worktree was clean before implementation; full VS Code suite run was interrupted and recorded below; no commit, push or merge |
 | 2 — Lab history/replay | complete | `23497a63` / `interface-overhaul` | 4/4 acceptance gates | Lab/recording standalone 10/10; evidence 21/21; targeted VS Code 1/1; maintainer import/playback confirmed | Agent Bench export/import, clipboard export, native import and isolated replay verified; no Stage 3 implementation started |
 | 3 — Lab synthetic isolation | complete, maintainer accepted | `a6493655` / `interface-overhaul` | 4/4 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage3_Closeout.md`; deterministic standalone 30/30; targeted UI Lab integration 3/3; build passed; 10-minute manual playback accepted | Seeded synthetic catalog, isolated recording identity, green Matrix border, alternate panel/editor placement and 10,000-event stress evidence |
-| 4 — Bidirectional pipeline foundation | complete, pending maintainer review | implementation work uncommitted on `interface-overhaul` | 7/7 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage4_Closeout.md`; standalone pipeline/UI Lab/managed/tool suites; build/lint; full standalone harness | Independent bounded pipeline, source isolation, upstream adapters and legacy compatibility |
+| 4 — Bidirectional pipeline foundation | complete, pending maintainer review | implementation work uncommitted on `interface-overhaul` | 7/7 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage4_Closeout.md`; pipeline/UI Lab/managed/tool/Git/evidence suites; build/lint; clean full standalone harness 1382/1382; targeted VS Code UI Lab 3/3 | Independent bounded pipeline, source isolation, upstream adapters, dropped-event accounting and legacy compatibility |
 | 5 — Session SQLite journal and Widget Zero | planned | — | 0/7 acceptance gates | — | Journal independent of permanent project database |
 | 6 — Reactive SQL subscriptions | planned | — | 0/6 acceptance gates | — | Read-only subscriptions; no widget implementation yet |
 | 7 — Widget runtime, Widget One, Inspector and Flex | planned | — | 0/7 acceptance gates | — | Generic widget foundations; no exhaustive capability freeze |
@@ -2197,6 +2266,8 @@ Readiness:
 | Custom themes/SiC format | Early format could become irreversible | Stage 12 uses only Dark/Light; defer SiC and SDK work |
 | 2 MB tool response budget | Browser and memory risk | Lazy detail plus bounded renderer; record measured baseline |
 | Visual verification availability | Automated geometry may not cover host integration | Report limitation and retain maintainer acceptance gate |
+| Provider SDKs and runtimes | Duplicate clients, auth state or polling loops | Stage 13 shares one functional backend per configured provider and coordinates the Copilot feature branch |
+| Provider credentials and telemetry | Sensitive data could enter replay/evidence | Keep credentials outside data payloads and mark live-only operations in the pipeline |
 
 ---
 
@@ -2214,6 +2285,7 @@ Readiness:
 10. **Coexistence is indefinite.** Existing, Classic and Dashboard surfaces may remain together until a separate retirement decision.
 11. **UI Lab is first.** Baseline precedes an independent Lab shell; replacement work begins there.
 12. **Dark and Light are initial themes.** SiC, LCARS reference material and public SDK work are deferred.
+13. **Provider widgets are functional widgets.** Visual representations share provider backends and never own provider SDK/auth/transport state.
 
 ---
 
@@ -2230,6 +2302,9 @@ Readiness:
 9. Which provider/project telemetry widgets are required for the initial Dashboard, and what data is genuinely available?
 10. What final numeric DOM, memory, update and geometry budgets are acceptable after baseline measurement?
 11. If and when retirement is later authorized, which exact interfaces or mechanisms should enter the decision scope?
+12. Which provider protocol/SDK families should share the initial provider backend types, and which capabilities justify provider extensions?
+13. How should Copilot SDK, VS Code LM and IDE-independent transports share authentication and runtime state?
+14. Which provider pricing, allowance, usage and quota values are authoritative, provider-reported or estimated?
 12. Should maximized composer persistence restore per conversation, placement or only as transient presentation state?
 13. Which optional native-editor-drafting experiments are worth pursuing, and which interaction risks are unacceptable?
 
