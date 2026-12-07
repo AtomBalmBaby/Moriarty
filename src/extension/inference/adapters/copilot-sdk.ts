@@ -409,6 +409,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const waiters: Array<(item: QueueItem) => void> = []
       let terminal = false
       let receivedToolCall = false
+      let receivedToolResult = false
       let finalUsage: InferenceUsage | undefined
       let finalAssistantText = ""
       const textAggregator = new CopilotSdkTextAggregator()
@@ -612,6 +613,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           }).catch(() => undefined)
           resolvedSlot.pendingTools.delete(toolCallId as string)
           resolvedToolResult = true
+          receivedToolResult = true
         }
       }
 
@@ -653,7 +655,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
       }
 
-      if (!receivedToolCall) {
+      if (!receivedToolCall && !receivedToolResult) {
         yield {
           content: "",
           finishReason: "stop",

@@ -740,6 +740,24 @@ test("SDK replayed event envelopes are emitted once", () => {
   assert.strictEqual(deduper.first("evt-2"), true)
 })
 
+test("resident SDK tool result resumes the existing turn", () => {
+  const pending = new Map<string, { requestId: string }>([
+    ["call-1", { requestId: "request-1" }]
+  ])
+  let resolvedRequestId: string | undefined
+  const toolResult = (toolCallId: string, value: string) => {
+    const pendingCall = pending.get(toolCallId)
+    if (!pendingCall) return false
+    resolvedRequestId = pendingCall.requestId
+    pending.delete(toolCallId)
+    assert.strictEqual(value, "42")
+    return true
+  }
+  assert.strictEqual(toolResult("call-1", "42"), true)
+  assert.strictEqual(resolvedRequestId, "request-1")
+  assert.strictEqual(pending.size, 0)
+})
+
 test("SDK delta stream plus completed snapshot emits completed text only once", () => {
   const stream = new CopilotSdkTextAggregator()
   let result = ""
