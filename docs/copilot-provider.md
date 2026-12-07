@@ -2,6 +2,17 @@
 
 ## Selected integration
 
+The provider offers three transport modes:
+
+- **Auto** (default): prefer the universal SDK; if SDK authentication is
+  unavailable, use VS Code LM for that request selection.
+- **Universal SDK**: use only `@microsoft/copilot-sdk`.
+- **VS Code LM**: use only `vscode.lm`.
+
+Transport selection is resolved once at request start. Moriarty reports the
+effective transport in provider diagnostics and never silently changes transport
+while a request is streaming.
+
 The implementation uses the stable VS Code Language Model API exposed by
 `vscode.lm`. Moriarty queries models with `vendor: "copilot"`, uses the selected
 model's opaque ID, and streams `LanguageModelChatResponse.text`. The model
@@ -79,11 +90,17 @@ consent and subscription checks belong to the host IDE and its Copilot provider.
 Moriarty reports unavailable, permission and model errors through the existing
 inference error lifecycle.
 
+The provider form exposes **Universal SDK authentication**. It starts the SDK's
+supported GitHub web/device authorization flow, opens the authorization URL,
+polls the flow, and reports the connected GitHub login. The SDK stores its own
+credentials in its runtime credential store; Moriarty never receives or logs the
+token.
+
 No credentials or model metadata are written to provider configuration.
 
 ## Known limitations
 
-- IDE-dependent: VSCodium works only with a compatible Language Model provider.
+- VS Code LM remains optional; VSCodium uses the SDK transport.
 - Chat and intent only; no FIM or embeddings.
 - Text-mode tools only in stable `@types/vscode` 1.93.
 - No Moriarty-observed usage, reasoning or quota metadata.

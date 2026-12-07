@@ -15,7 +15,11 @@ import {
   FIM_TEMPLATE_FORMAT,
   PROVIDER_DISPLAY_NAMES
 } from "../../common/constants"
-import { ChatGPTPlanStatus, ProviderTestResult } from "../../common/messaging/protocol"
+import {
+  ChatGPTPlanStatus,
+  CopilotSdkStatus,
+  ProviderTestResult
+} from "../../common/messaging/protocol"
 import { pickModel } from "../../common/model-pick"
 import {
   describeProviderEndpoint,
@@ -23,6 +27,7 @@ import {
   getEndpointDefaults,
   hasConfigurableEndpoint,
   isChatGPTPlanProvider,
+  isCopilotProvider,
   isP2pProvider,
   isRemoteProvider,
   normalizeProvider,
@@ -61,7 +66,11 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     listModels,
     getChatGPTPlanStatus,
     signInChatGPTPlan,
-    signOutChatGPTPlan
+    signOutChatGPTPlan,
+    getCopilotSdkStatus,
+    signInCopilotSdk,
+    pollCopilotSdkSignIn,
+    cancelCopilotSdkSignIn
   } = useProviders()
   const { devices } = useDevices()
   const isEditing = !!initial.id
@@ -89,6 +98,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const [planStatus, setPlanStatus] = useState<ChatGPTPlanStatus | null>(null)
   const [planAuthLoading, setPlanAuthLoading] = useState(false)
   const [planAuthError, setPlanAuthError] = useState<string | undefined>()
+  const [copilotStatus, setCopilotStatus] = useState<CopilotSdkStatus | null>(null)
+  const [copilotAuthLoading, setCopilotAuthLoading] = useState(false)
 
   const normalized = useMemo(() => normalizeProvider(draft), [draft])
   const validation = useMemo(() => validateProvider(normalized), [normalized])
@@ -96,6 +107,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const isP2p = isP2pProvider(draft.provider)
   const isRemote = isRemoteProvider(draft.provider)
   const isChatGPTPlan = isChatGPTPlanProvider(draft.provider)
+  const isCopilot = isCopilotProvider(draft.provider)
   const showEndpointFields = hasConfigurableEndpoint(draft.provider, draft.type)
   const device = isP2p ? devices.find((d) => d.id === draft.deviceId) : undefined
 
@@ -120,6 +132,22 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       cancelled = true
     }
   }, [isChatGPTPlan])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!isCopilot) {
+      setCopilotStatus(null)
+      return
+    }
+    getCopilotSdkStatus()
+      .then((status) => {
+        if (!cancelled) setCopilotStatus(status)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [isCopilot])
 
   const errorFor = (field: ProviderField) =>
     serverErrors[field] ||
@@ -257,6 +285,31 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     }
   }
 
+  const handleCopilotSignIn = async () => {
+    setCopilotAuthLoading(true)
+    try {
+      setCopilotStatus(await signInCopilotSdk())
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotCancel = async () => {
+    const flowId = copilotStatus?.signInFlowId
+    if (!flowId) return
+    setCopilotStatus(await cancelCopilotSdkSignIn(flowId))
+  }
+
+  useEffect(() => {
+    const flowId = copilotStatus?.signInFlowId
+    if (!isCopilot || !flowId || copilotStatus.signInStep === "connected") return
+    const timer = window.setInterval(async () => {
+      const status = await pollCopilotSdkSignIn(flowId).catch(() => undefined)
+      if (status) setCopilotStatus(status)
+    }, 1500)
+    return () => window.clearInterval(timer)
+  }, [isCopilot, copilotStatus?.signInFlowId, copilotStatus?.signInStep])
+
   const handleTest = async () => {
     setSubmitted(true)
     if (!validation.valid || planModelUnavailable) return
@@ -368,6 +421,73 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
           </VSCodeDropdown>
         )}
       </div>
+
+      {isCopilot && (
+        <>
+          {field(
+            "copilotTransport",
+            "Copilot transport",
+            <VSCodeDropdown
+              id="copilotTransport"
+              value={draft.copilotTransport || "auto"}
+              onChange={(e) => update({ copilotTransport: valueOf(e) as "auto" | "sdk" | "lm" })}
+            >
+              <VSCodeOption value="auto">Auto (SDK preferred)</VSCodeOption>
+              <VSCodeOption value="sdk">Universal SDK</VSCodeOption>
+              <VSCodeOption value="lm">VS Code LM</VSCodeOption>
+            </VSCodeDropdown>,
+            "Auto uses the SDK when authenticated, otherwise VS Code LM. An active request never changes transport."
+          )}
+          <div className={styles.field}>
+            <label>Universal SDK authentication</label>
+            <div className={styles.inlineControl}>
+              {copilotStatus?.connected ? (
+                <>
+                  <span className={styles.staticValue}>
+                    <i className="codicon codicon-pass-filled" />
+                    <span>Connected</span>
+                    {copilotStatus.login && (
+                      <span className={styles.fieldHint}>{copilotStatus.login}</span>
+                    )}
+                  </span>
+                  <VSCodeButton
+                    appearance="secondary"
+                    disabled={copilotAuthLoading}
+                    onClick={async () => setCopilotStatus(await getCopilotSdkStatus())}
+                  >
+                    Refresh
+                  </VSCodeButton>
+                </>
+              ) : (
+                <>
+                  <span className={styles.staticValue}>
+                    <i className="codicon codicon-circle-outline" />
+                    <span>Not connected</span>
+                  </span>
+                  <VSCodeButton
+                    appearance="secondary"
+                    disabled={copilotAuthLoading}
+                    onClick={handleCopilotSignIn}
+                  >
+                    Sign in with GitHub
+                  </VSCodeButton>
+                  {copilotStatus?.signInFlowId && (
+                    <VSCodeButton
+                      appearance="secondary"
+                      onClick={handleCopilotCancel}
+                    >
+                      Cancel
+                    </VSCodeButton>
+                  )}
+                </>
+              )}
+            </div>
+            {copilotStatus?.statusMessage && (
+              <div className={styles.fieldHint}>{copilotStatus.statusMessage}</div>
+            )}
+          </div>
+        </>
+      )}
 
       {isChatGPTPlan && (
         <div className={styles.field}>

@@ -354,6 +354,9 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     normalized.apiKey = ""
     normalized.apiProtocol = "https"
     normalized.fimTemplate = undefined
+    const transport = (input as TwinnyProvider & { copilotTransport?: unknown }).copilotTransport
+    normalized.copilotTransport =
+      transport === "sdk" || transport === "lm" ? transport : "auto"
   }
 
   if (supportsReasoningEffort(providerName)) {

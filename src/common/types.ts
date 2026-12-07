@@ -606,6 +606,8 @@ export interface TwinnyProvider {
   apiPath?: string
   apiPort?: number
   apiProtocol?: string
+  /** Copilot transport selection. Auto prefers the SDK and can use LM only before a request starts. */
+  copilotTransport?: "auto" | "sdk" | "lm"
   /** For `twinny-p2p` providers: the public key of the paired device. */
   deviceId?: string
   features?: string[]

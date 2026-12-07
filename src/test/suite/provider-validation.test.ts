@@ -301,6 +301,16 @@ suite("Provider validation", () => {
       assert.strictEqual(normalized.apiPort, undefined)
       assert.strictEqual(normalized.apiPath, "")
       assert.strictEqual(normalized.apiKey, "")
+      assert.strictEqual(normalized.copilotTransport, "auto")
+
+      assert.strictEqual(normalizeProvider({
+        ...normalized,
+        copilotTransport: "sdk"
+      }).copilotTransport, "sdk")
+      assert.strictEqual(normalizeProvider({
+        ...normalized,
+        copilotTransport: "lm"
+      }).copilotTransport, "lm")
     })
 
     test("ChatGPT Plan supports chat and FIM without a user-configurable endpoint", () => {

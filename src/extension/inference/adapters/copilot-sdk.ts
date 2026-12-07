@@ -89,6 +89,18 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     return ["chat"]
   }
 
+  public async authenticated(): Promise<boolean> {
+    const client = this.client()
+    try {
+      await client.start()
+      return (await client.getAuthStatus()).isAuthenticated
+    } catch {
+      return false
+    } finally {
+      await client.stop().catch(() => undefined)
+    }
+  }
+
   private client(): CopilotClient {
     const baseDirectory = path.join(os.homedir(), ".copilot")
     return new CopilotClient({

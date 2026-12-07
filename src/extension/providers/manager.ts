@@ -21,6 +21,7 @@ import {
 import type { TeamOpen } from "../../common/team"
 import { TwinnyProvider } from "../../common/types"
 import { ChatGPTPlanSession } from "../chatgpt-plan/session"
+import { CopilotSdkAuth } from "./copilot-sdk"
 import { ExtensionBridge } from "../messaging/bridge"
 
 import { RemoteCredentials } from "./credentials"
@@ -80,6 +81,7 @@ export class ProviderManager {
   private readonly _bridge: ExtensionBridge
   private readonly _credentials: RemoteCredentials
   private readonly _chatGPTPlan: ChatGPTPlanSession
+  private readonly _copilotSdk: CopilotSdkAuth
   private readonly _chatGPTPlanRequests: Set<AbortController>
   private readonly _team: TeamConnection
   /** What an opened link asked the tab to show, until the tab collects it. */
@@ -96,6 +98,7 @@ export class ProviderManager {
     this._bridge = bridge
     this._credentials = new RemoteCredentials(context)
     this._chatGPTPlan = ChatGPTPlanSession.shared(context)
+    this._copilotSdk = new CopilotSdkAuth()
     this._policy = new TeamPolicyStore(context.globalState)
     this._team = new TeamConnection(
       this._store,
@@ -218,6 +221,14 @@ export class ProviderManager {
         this._chatGPTPlan.status(),
       [PROVIDER_EVENT_NAME.signInChatGPTPlan]: () =>
         this._chatGPTPlan.signIn(),
+      [PROVIDER_EVENT_NAME.getCopilotSdkStatus]: () =>
+        this._copilotSdk.status(),
+      [PROVIDER_EVENT_NAME.signInCopilotSdk]: () =>
+        this._copilotSdk.signIn(),
+      [PROVIDER_EVENT_NAME.pollCopilotSdkSignIn]: (input) =>
+        this._copilotSdk.poll(input.flowId),
+      [PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn]: (input) =>
+        this._copilotSdk.cancel(input.flowId),
       [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: async () => {
         for (const controller of this._chatGPTPlanRequests) controller.abort()
         this._hooks.chatGPTPlanSigningOut?.()

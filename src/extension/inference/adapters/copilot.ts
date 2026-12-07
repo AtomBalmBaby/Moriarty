@@ -1,4 +1,5 @@
 import { TwinnyProvider } from "../../../common/types"
+import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
 import { CopilotSdkInferenceProvider } from "./copilot-sdk"
 import {
@@ -58,26 +59,51 @@ export class CopilotInferenceProvider implements InferenceProvider {
   }
 
   public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
-    try {
+    const selected = this._config.copilotTransport || "auto"
+    const lmModels = async () => {
       const vscode = vscodeRuntime()
       const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
       if (options?.signal?.aborted) {
         throw new InferenceError("cancelled", "Copilot model discovery was cancelled.")
       }
-      if (models.length) {
-        return models.map((model) => ({
-          id: model.id,
-          name: model.name,
-          capabilities: ["chat"] as InferenceCapability[],
-          contextWindow: model.maxInputTokens
-        }))
-      }
-    } catch (error) {
-      if (!(error instanceof InferenceError) || error.kind !== "provider-unavailable") {
+      return models.map((model) => ({
+        id: model.id,
+        name: model.name,
+        capabilities: ["chat"] as InferenceCapability[],
+        contextWindow: model.maxInputTokens
+      }))
+    }
+
+    if (selected === "lm") {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id
+      }, { selected: "lm", effective: "lm" })
+      try {
+        return await lmModels()
+      } catch (error) {
         throw lmError(error)
       }
     }
-    return this._sdk.models(options)
+    if (selected === "sdk") {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id
+      }, { selected: "sdk", effective: "sdk" })
+      return this._sdk.models(options)
+    }
+    if (await this._sdk.authenticated()) {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id
+      }, { selected: "auto", effective: "sdk" })
+      return this._sdk.models(options)
+    }
+    diagnosticEvent("transport", "copilot.transport", {
+      provider: this.id
+    }, { selected: "auto", effective: "lm", reason: "sdk-not-authenticated" })
+    try {
+      return await lmModels()
+    } catch (error) {
+      throw lmError(error)
+    }
   }
 
   private async resolveModel(model: string) {
@@ -101,22 +127,47 @@ export class CopilotInferenceProvider implements InferenceProvider {
     request: ChatRequest,
     options?: InferenceOptions
   ): AsyncGenerator<ChatChunk> {
+    const selected = this._config.copilotTransport || "auto"
+    if (selected === "sdk") {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id,
+        model: request.model
+      }, { selected: "sdk", effective: "sdk" })
+      yield* this._sdk.chat(request, options)
+      return
+    }
+    if (selected === "auto" && await this._sdk.authenticated()) {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id,
+        model: request.model
+      }, { selected: "auto", effective: "sdk" })
+      yield* this._sdk.chat(request, options)
+      return
+    }
+    if (selected === "auto") {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id,
+        model: request.model
+      }, { selected: "auto", effective: "lm", reason: "sdk-not-authenticated" })
+    } else {
+      diagnosticEvent("transport", "copilot.transport", {
+        provider: this.id,
+        model: request.model
+      }, { selected: "lm", effective: "lm" })
+    }
     let vscode: typeof import("vscode")
     try {
       vscode = vscodeRuntime()
     } catch {
-      yield* this._sdk.chat(request, options)
-      return
+      throw new InferenceError(
+        "provider-unavailable",
+        "VS Code LM transport is unavailable in this host."
+      )
     }
     let model: import("vscode").LanguageModelChat
     try {
       model = await this.resolveModel(request.model)
     } catch (error) {
-      if (error instanceof InferenceError &&
-        (error.kind === "model-unavailable" || error.kind === "provider-unavailable")) {
-        yield* this._sdk.chat(request, options)
-        return
-      }
       throw lmError(error)
     }
 
@@ -241,12 +292,6 @@ export class CopilotInferenceProvider implements InferenceProvider {
         throw new InferenceError("cancelled", "Copilot request was cancelled.", { cause: error })
       }
       const mapped = lmError(error)
-      if (mapped.kind === "authentication" ||
-        mapped.kind === "model-unavailable" ||
-        mapped.kind === "provider-unavailable") {
-        yield* this._sdk.chat(request, options)
-        return
-      }
       throw mapped
     } finally {
       options?.signal?.removeEventListener("abort", abort)
