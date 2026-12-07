@@ -85,6 +85,7 @@ const listing = execFileSync("unzip", ["-l", out], { encoding: "utf8" })
 const required = [
   `extension/node_modules/@microsoft/copilot-sdk/package.json`,
   `extension/node_modules/@microsoft/copilot-sdk-${sdkPlatform}/package.json`,
+  `extension/node_modules/@microsoft/copilot-sdk-${sdkPlatform}/prebuilds/${sdkPlatform}/runtime.node`,
   `extension/node_modules/${koffiPackage}/package.json`,
   `extension/node_modules/koffi/package.json`
 ]

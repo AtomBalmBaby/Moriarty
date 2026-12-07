@@ -16,7 +16,10 @@ const clientForSdk = () =>
   })
 
 export class CopilotSdkAuth {
-  private readonly flows = new Map<string, { client: CopilotClient; session: CopilotSession }>()
+  private readonly flows = new Map<
+    string,
+    { client: CopilotClient; session: CopilotSession; browserOpened: boolean }
+  >()
 
   public async status(): Promise<CopilotSdkStatus> {
     const client = clientForSdk()
@@ -58,7 +61,11 @@ export class CopilotSdkAuth {
         kind: "gitHub",
         method: "web"
       })
-      this.flows.set(begun.flowId, { client, session })
+      this.flows.set(begun.flowId, {
+        client,
+        session,
+        browserOpened: begun.step.kind === "open-url"
+      })
       if (begun.step.kind === "open-url") {
         await env.openExternal(Uri.parse(begun.step.url))
         return {
@@ -115,6 +122,14 @@ export class CopilotSdkAuth {
           signInFlowId: flowId,
           signInStep: "connected",
           statusMessage: "GitHub Copilot authentication completed."
+        }
+      }
+      if (entry.browserOpened) {
+        return {
+          connected: false,
+          signInFlowId: flowId,
+          signInStep: "awaiting",
+          statusMessage: "Waiting for the SDK to finish storing GitHub authorization."
         }
       }
       const step = await session.rpc.accounts.login.advance({ flowId })
@@ -180,6 +195,18 @@ export class CopilotSdkAuth {
           signInFlowId: flowId,
           signInStep: "connected",
           statusMessage: "GitHub Copilot authentication completed."
+        }
+      }
+      if (
+        error instanceof Error &&
+        /unknown|completed login flow/i.test(error.message)
+      ) {
+        entry.browserOpened = true
+        return {
+          connected: false,
+          signInFlowId: flowId,
+          signInStep: "awaiting",
+          statusMessage: "Waiting for the SDK to finish storing GitHub authorization."
         }
       }
       return {
