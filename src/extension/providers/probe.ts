@@ -151,11 +151,17 @@ export const listProviderModels = async (
         .filter((model) => model.supportedContextTiers?.length)
         .map((model) => [model.id, model.supportedContextTiers as string[]])
     )
+    const billing = Object.fromEntries(
+      models
+        .filter((model) => model.billing)
+        .map((model) => [model.id, model.billing as NonNullable<typeof model.billing>])
+    )
     return models.length
       ? {
           models: models.map((model) => model.id),
           ...(Object.keys(labels).length ? { labels } : {}),
-          ...(Object.keys(contextTiers).length ? { contextTiers } : {})
+          ...(Object.keys(contextTiers).length ? { contextTiers } : {}),
+          ...(Object.keys(billing).length ? { billing } : {})
         }
       : { models: [], error: "The server did not list any models." }
   } catch (error) {

@@ -114,6 +114,26 @@ Koffi package and native runtime files are present in the VSIX. It also supports
 the VSCE target families for Linux, macOS and Windows. Users should install the
 VSIX built for their own platform/architecture.
 
+## Pricing and usage
+
+The SDK model catalogue retains provider-reported billing snapshots. Moriarty
+preserves the original batch prices, batch size, AI-credit/nano-AIU unit and
+discount/multiplier values, and also exposes an informational per-million-token
+view for input, output and cache usage. Missing prices remain missing.
+
+No legacy premium-request multiplier or cost field is presented as a monetary
+price. Provider-reported AI-credit consumption and nano-AIU totals are reported
+as reported consumption; estimated token prices are labeled as estimates.
+Subscription entitlement, used allowance and overage remain separate quota
+facts.
+
+When available, `assistant.usage` events add provider-reported token and credit
+consumption to Moriarty inference diagnostics. The SDK session
+`usage.getMetrics()` RPC supplies accumulated session/model usage and
+`quota.get()` supplies the live subscription projection. `account.getQuota()`
+supplies account-level quota snapshots. Provider quota observations are
+diagnostic events; unavailable quantities are never converted to zero.
+
 ## Context limits and usage
 
 The SDK and VS Code LM transports discover model limits without sending inference:

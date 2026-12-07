@@ -28,12 +28,17 @@ export class CopilotSdkAuth {
     try {
       await client.start()
       const auth = await client.getAuthStatus()
+      let quota: unknown
+      if (auth.isAuthenticated) {
+        quota = await client.rpc.account.getQuota({}).catch(() => undefined)
+      }
       logger.info(`[Copilot SDK] Authentication status: ${auth.isAuthenticated ? "connected" : "not connected"}${auth.login ? ` (${auth.login})` : ""}`)
       return {
         connected: auth.isAuthenticated,
         authType: auth.authType,
         login: auth.login,
-        statusMessage: auth.statusMessage
+        statusMessage: auth.statusMessage,
+        ...(quota !== undefined ? { quota } : {})
       }
     } finally {
       await client.stop().catch(() => undefined)

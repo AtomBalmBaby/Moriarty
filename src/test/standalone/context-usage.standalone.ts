@@ -20,6 +20,7 @@ import {
   fluencyChat,
   parsableToolArguments
 } from "../../extension/inference/adapters/fluency"
+import { normalizeCopilotBilling } from "../../extension/inference/adapters/copilot-sdk"
 import {
   contextCapacityOf,
   forgetContextWindows,
@@ -662,6 +663,32 @@ test("live usage is the estimate until the server counts, the count replaces it,
   store.record("chat-b", { tokens: 3_000, counted: false })
   assert.strictEqual(store.read("chat-a"), undefined)
   assert.deepStrictEqual(store.read("chat-b"), { tokens: 3_000, counted: false })
+})
+
+test("Copilot billing normalization preserves raw prices and reports per-million AI credits", () => {
+  const billing = normalizeCopilotBilling({
+    billing: {
+      multiplier: 1,
+      discountPercent: 50,
+      tokenPrices: {
+        inputPrice: 200,
+        outputPrice: 1000,
+        cacheReadPrice: 10,
+        batchSize: 1_000_000
+      }
+    }
+  }, "ai_credits")
+  assert.deepStrictEqual(billing?.raw, {
+    inputPrice: 200,
+    outputPrice: 1000,
+    cacheReadPrice: 10
+  })
+  assert.deepStrictEqual(billing?.perMillion, {
+    input: 200,
+    output: 1000,
+    cacheRead: 10
+  })
+  assert.strictEqual(billing?.discountPercent, 50)
 })
 
 test("provider usage retains authoritative context breakdown fields", () => {

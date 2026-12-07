@@ -25,6 +25,7 @@ export interface InferenceModel {
   id: string
   name: string
   capabilities: InferenceCapability[]
+  model?: string
   contextWindow?: number
   /** Provider-reported combined context capacity, distinct from usable prompt input. */
   totalContextWindow?: number
@@ -34,6 +35,38 @@ export interface InferenceModel {
   maxOutputTokens?: number
   /** Provider-advertised context tiers, for example default and long_context. */
   supportedContextTiers?: string[]
+  billing?: CopilotModelBilling
+}
+
+export interface CopilotModelBilling {
+  unit?: "ai_credits" | "nano_aiu"
+  batchSize?: number
+  raw: {
+    inputPrice?: number
+    outputPrice?: number
+    cacheReadPrice?: number
+    cacheWritePrice?: number
+    cacheWrite1hPrice?: number
+  }
+  perMillion?: {
+    input?: number
+    output?: number
+    cacheRead?: number
+    cacheWrite?: number
+    cacheWrite1h?: number
+  }
+  longContext?: {
+    batchSize?: number
+    raw: {
+      inputPrice?: number
+      outputPrice?: number
+      cacheReadPrice?: number
+      cacheWritePrice?: number
+      cacheWrite1hPrice?: number
+    }
+  }
+  multiplier?: number
+  discountPercent?: number
   /**
    * The backend model behind a gateway alias, when the listing comes from a
    * gateway. The alias can be called anything; this is what decides the
@@ -110,6 +143,22 @@ export interface InferenceUsage {
   systemTokens?: number
   conversationTokens?: number
   toolDefinitionsTokens?: number
+  /** Provider-reported AI-credit or nano-AIU consumption. Never convert into USD. */
+  aiCredits?: {
+    status?: string
+    nanoAiu?: number
+    totalNanoAiu?: number
+  }
+  /** Legacy premium-request accounting only; never interpret as monetary cost. */
+  premiumRequestCost?: number
+  /** Itemized provider usage details, when reported. */
+  itemized?: Array<{
+    model?: string
+    tokenType: string
+    tokenCount: number
+    batchSize?: number
+    costPerBatch?: number
+  }>
 }
 
 /** Provider-reported prompt progress carried by llama.cpp-compatible `prompt_progress` events. */

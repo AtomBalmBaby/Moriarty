@@ -3081,6 +3081,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             totalTokens: counted.tokenLimit
           })
         }
+        if (provider.provider === API_PROVIDERS.Copilot) {
+          diagnosticEvent("transport", "copilot.sdk.request_usage", {
+            conversationId: this._activeConversationId,
+            operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId,
+            provider: provider.provider,
+            model: provider.modelName
+          }, {
+            promptTokens: counted.promptTokens,
+            completionTokens: counted.completionTokens,
+            currentTokens: counted.currentTokens,
+            tokenLimit: counted.tokenLimit,
+            systemTokens: counted.systemTokens,
+            conversationTokens: counted.conversationTokens,
+            toolDefinitionsTokens: counted.toolDefinitionsTokens,
+            aiCredits: counted.aiCredits,
+            premiumRequestCost: counted.premiumRequestCost,
+            itemized: counted.itemized
+          })
+        }
       },
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),

@@ -275,6 +275,19 @@ export interface ToolLoopUsage {
   conversationTokens?: number
   /** Provider-reported tool-definition token count. */
   toolDefinitionsTokens?: number
+  aiCredits?: {
+    status?: string
+    nanoAiu?: number
+    totalNanoAiu?: number
+  }
+  premiumRequestCost?: number
+  itemized?: Array<{
+    model?: string
+    tokenType: string
+    tokenCount: number
+    batchSize?: number
+    costPerBatch?: number
+  }>
 }
 
 export interface ToolLoopOptions {
@@ -1023,6 +1036,9 @@ class ToolLoop {
       let systemTokens: number | undefined
       let conversationTokens: number | undefined
       let toolDefinitionsTokens: number | undefined
+      let aiCredits: ToolLoopUsage["aiCredits"]
+      let premiumRequestCost: number | undefined
+      let itemized: ToolLoopUsage["itemized"]
       let processedPromptTokens: number | undefined
       let cachedPromptTokens: number | undefined
       const watch = monitor.timed
@@ -1155,6 +1171,9 @@ class ToolLoop {
           if (chunk.usage?.systemTokens) systemTokens = chunk.usage.systemTokens
           if (chunk.usage?.conversationTokens) conversationTokens = chunk.usage.conversationTokens
           if (chunk.usage?.toolDefinitionsTokens) toolDefinitionsTokens = chunk.usage.toolDefinitionsTokens
+          if (chunk.usage?.aiCredits) aiCredits = chunk.usage.aiCredits
+          if (chunk.usage?.premiumRequestCost !== undefined) premiumRequestCost = chunk.usage.premiumRequestCost
+          if (chunk.usage?.itemized) itemized = chunk.usage.itemized
           if (chunk.usage) diagnosticEvent("transport", "provider.usage", {
             operationId,
             requestId,
@@ -1329,7 +1348,10 @@ class ToolLoop {
         tokenLimit,
         systemTokens,
         conversationTokens,
-        toolDefinitionsTokens
+        toolDefinitionsTokens,
+        aiCredits,
+        premiumRequestCost,
+        itemized
       })
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
       if (this._options.promptContinuityDiagnostics) {
@@ -1738,7 +1760,10 @@ class ToolLoop {
     this._estimator.observe(promptChars, promptTokens)
     if (!promptTokens && !completionTokens &&
       contextUsage?.currentTokens === undefined &&
-      contextUsage?.tokenLimit === undefined) return
+      contextUsage?.tokenLimit === undefined &&
+      contextUsage?.aiCredits === undefined &&
+      contextUsage?.premiumRequestCost === undefined &&
+      contextUsage?.itemized === undefined) return
     if (promptTokens) this._usage.promptTokens = Math.max(this._usage.promptTokens ?? 0, promptTokens)
     if (completionTokens) this._usage.completionTokens = (this._usage.completionTokens ?? 0) + completionTokens
     if (contextUsage?.currentTokens !== undefined) this._usage.currentTokens = contextUsage.currentTokens
@@ -1746,6 +1771,9 @@ class ToolLoop {
     if (contextUsage?.systemTokens !== undefined) this._usage.systemTokens = contextUsage.systemTokens
     if (contextUsage?.conversationTokens !== undefined) this._usage.conversationTokens = contextUsage.conversationTokens
     if (contextUsage?.toolDefinitionsTokens !== undefined) this._usage.toolDefinitionsTokens = contextUsage.toolDefinitionsTokens
+    if (contextUsage?.aiCredits !== undefined) this._usage.aiCredits = contextUsage.aiCredits
+    if (contextUsage?.premiumRequestCost !== undefined) this._usage.premiumRequestCost = contextUsage.premiumRequestCost
+    if (contextUsage?.itemized !== undefined) this._usage.itemized = contextUsage.itemized
     this._options.onUsage?.({ ...this._usage })
   }
 

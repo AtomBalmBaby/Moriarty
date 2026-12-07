@@ -304,6 +304,7 @@ export interface ProviderModelList {
   labels?: Record<string, string>
   /** Provider-advertised context tiers keyed by model id. */
   contextTiers?: Record<string, string[]>
+  billing?: Record<string, import("../../extension/inference/types").CopilotModelBilling>
   /** Set when the endpoint could not be listed; `models` is then empty. */
   error?: string
 }
@@ -325,6 +326,7 @@ export interface CopilotSdkStatus {
   signInStep?: "open-url" | "awaiting" | "connected" | "cancelled" | "error"
   signInUrl?: string
   needsPlaintextConsent?: boolean
+  quota?: unknown
 }
 
 /** Reply to add/update: either the stored provider or the field errors. */

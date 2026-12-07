@@ -8,6 +8,7 @@ import {
 } from "@microsoft/copilot-sdk"
 
 import { TwinnyProvider } from "../../../common/types"
+import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
 import {
   ChatChunk,
@@ -18,8 +19,93 @@ import {
   InferenceModel,
   InferenceOptions,
   InferenceUsage,
-  InferenceProvider
+  InferenceProvider,
+  CopilotModelBilling
 } from "../types"
+
+const finite = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined
+
+const perMillion = (
+  price: number | undefined,
+  batchSize: number | undefined,
+  unit: "ai_credits" | "nano_aiu" | undefined
+): number | undefined => {
+  if (price === undefined || batchSize === undefined || batchSize <= 0 || unit === undefined) return undefined
+  if (unit === "nano_aiu") return (price / 1_000_000_000) * 1_000_000 / batchSize
+  return (price * 1_000_000) / batchSize
+}
+
+export const normalizeCopilotBilling = (
+  model: {
+    billing?: {
+      multiplier?: number
+      discountPercent?: number
+      tokenPrices?: {
+        inputPrice?: number
+        outputPrice?: number
+        cacheReadPrice?: number
+        cacheWritePrice?: number
+        cacheWrite1hPrice?: number
+        batchSize?: number
+        longContext?: {
+          inputPrice?: number
+          outputPrice?: number
+          cacheReadPrice?: number
+          cacheWritePrice?: number
+          cacheWrite1hPrice?: number
+          batchSize?: number
+        }
+      }
+    }
+  },
+  unit?: "ai_credits" | "nano_aiu"
+): CopilotModelBilling | undefined => {
+  const billing = model.billing
+  const prices = billing?.tokenPrices
+  if (!billing && unit === undefined) return undefined
+  const batchSize = finite(prices?.batchSize)
+  const raw = {
+    ...(finite(prices?.inputPrice) !== undefined ? { inputPrice: finite(prices?.inputPrice) } : {}),
+    ...(finite(prices?.outputPrice) !== undefined ? { outputPrice: finite(prices?.outputPrice) } : {}),
+    ...(finite(prices?.cacheReadPrice) !== undefined ? { cacheReadPrice: finite(prices?.cacheReadPrice) } : {}),
+    ...(finite(prices?.cacheWritePrice) !== undefined ? { cacheWritePrice: finite(prices?.cacheWritePrice) } : {}),
+    ...(finite(prices?.cacheWrite1hPrice) !== undefined ? { cacheWrite1hPrice: finite(prices?.cacheWrite1hPrice) } : {})
+  }
+  const perMillionRaw = {
+    input: perMillion(finite(prices?.inputPrice), batchSize, unit),
+    output: perMillion(finite(prices?.outputPrice), batchSize, unit),
+    cacheRead: perMillion(finite(prices?.cacheReadPrice), batchSize, unit),
+    cacheWrite: perMillion(finite(prices?.cacheWritePrice), batchSize, unit),
+    cacheWrite1h: perMillion(finite(prices?.cacheWrite1hPrice), batchSize, unit)
+  }
+  const normalizedPerMillion: NonNullable<CopilotModelBilling["perMillion"]> = Object.fromEntries(
+    Object.entries(perMillionRaw).filter(([, value]) => value !== undefined)
+  ) as NonNullable<CopilotModelBilling["perMillion"]>
+  const long = prices?.longContext
+  return {
+    unit,
+    batchSize,
+    raw,
+    ...(Object.keys(normalizedPerMillion).length ? { perMillion: normalizedPerMillion } : {}),
+    ...(long
+      ? {
+          longContext: {
+            batchSize: finite(long.batchSize),
+            raw: {
+              ...(finite(long.inputPrice) !== undefined ? { inputPrice: finite(long.inputPrice) } : {}),
+              ...(finite(long.outputPrice) !== undefined ? { outputPrice: finite(long.outputPrice) } : {}),
+              ...(finite(long.cacheReadPrice) !== undefined ? { cacheReadPrice: finite(long.cacheReadPrice) } : {}),
+              ...(finite(long.cacheWritePrice) !== undefined ? { cacheWritePrice: finite(long.cacheWritePrice) } : {}),
+              ...(finite(long.cacheWrite1hPrice) !== undefined ? { cacheWrite1hPrice: finite(long.cacheWrite1hPrice) } : {})
+            }
+          }
+        }
+      : {}),
+    ...(finite(billing?.multiplier) !== undefined ? { multiplier: finite(billing?.multiplier) } : {}),
+    ...(finite(billing?.discountPercent) !== undefined ? { discountPercent: finite(billing?.discountPercent) } : {})
+  }
+}
 
 const systemPrompt = (messages: ChatRequest["messages"]): string => {
   const system = messages
@@ -124,7 +210,28 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       if (options?.signal?.aborted) {
         throw new InferenceError("cancelled", "Copilot SDK model discovery was cancelled.")
       }
-      const models = await client.listModels()
+      const listed = await client.rpc.models.list({})
+      const priceUnits = await client.rpc.models.listTokenPriceUnits({}).catch(() => ({
+        units: []
+      }))
+      const quota = auth.isAuthenticated
+        ? await client.rpc.account.getQuota({}).catch(() => undefined)
+        : undefined
+      if (quota !== undefined) {
+        diagnosticEvent("transport", "copilot.sdk.account_quota", {
+          provider: this._config.provider
+        }, quota)
+      }
+      const unitByModel = new Map(
+        (priceUnits.units || []).map((entry) => [entry.modelId, entry.unit])
+      )
+      const models = listed.models
+      diagnosticEvent("transport", "copilot.sdk.models", {
+        provider: this._config.provider
+      }, {
+        count: models.length,
+        billingCount: models.filter((model) => !!model.billing).length
+      })
       return models.map((model) => {
         const billing = model.billing as
           | { tokenPrices?: { longContext?: { maxPromptTokens?: number } } }
@@ -150,7 +257,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           promptContextWindow: selectedPrompt,
           totalContextWindow: model.capabilities?.limits?.max_context_window_tokens,
           maxOutputTokens: model.capabilities?.limits?.max_output_tokens,
-          supportedContextTiers
+          supportedContextTiers,
+          billing: normalizeCopilotBilling(model, unitByModel.get(model.id))
         }
       })
     } catch (error) {
@@ -262,15 +370,38 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         void session?.abort()
       })
       const unsubscribeUsage = session.on("assistant.usage", (event) => {
-        const usage = {
+        const usage: InferenceUsage = {
           ...(typeof event.data.inputTokens === "number"
             ? { promptTokens: event.data.inputTokens }
             : {}),
           ...(typeof event.data.outputTokens === "number"
             ? { completionTokens: event.data.outputTokens }
-            : {})
+            : {}),
+          ...(typeof event.data.cost === "number"
+            ? { premiumRequestCost: event.data.cost }
+            : {}),
+          ...(event.data.copilotUsage || event.data.aiCreditsStatus
+            ? {
+                aiCredits: {
+                  ...(event.data.aiCreditsStatus
+                    ? { status: event.data.aiCreditsStatus }
+                    : {}),
+                  ...(typeof event.data.copilotUsage?.totalNanoAiu === "number"
+                    ? {
+                        nanoAiu: event.data.copilotUsage.totalNanoAiu,
+                        totalNanoAiu: event.data.copilotUsage.totalNanoAiu
+                      }
+                    : {})
+                }
+              }
+            : {}),
         }
-        if (usage.promptTokens !== undefined || usage.completionTokens !== undefined) {
+        if (
+          usage.promptTokens !== undefined ||
+          usage.completionTokens !== undefined ||
+          usage.aiCredits !== undefined ||
+          usage.premiumRequestCost !== undefined
+        ) {
           finalUsage = usage
           push({ kind: "usage", usage })
         }
@@ -292,6 +423,40 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       })
       const unsubscribeIdle = session.on("session.idle", () => {
         if (!session) return
+        void session.rpc.usage.getMetrics().then((metrics) => {
+          const itemized = Object.entries(metrics.tokenDetails || {}).flatMap(
+            ([tokenType, detail]) =>
+              detail
+                ? [{
+                    tokenType,
+                    tokenCount: detail.tokenCount
+                  }]
+                : []
+          )
+          if (itemized.length) {
+            const usage: InferenceUsage = { itemized }
+            finalUsage = { ...finalUsage, ...usage }
+            push({ kind: "usage", usage })
+          }
+          diagnosticEvent("transport", "copilot.sdk.usage.metrics", {
+            provider: this._config.provider,
+            model: request.model
+          }, {
+            aiCreditsStatus: metrics.aiCreditsStatus,
+            totalNanoAiu: metrics.totalNanoAiu,
+            totalPremiumRequestCost: metrics.totalPremiumRequestCost,
+            totalUserRequests: metrics.totalUserRequests,
+            lastCallInputTokens: metrics.lastCallInputTokens,
+            lastCallOutputTokens: metrics.lastCallOutputTokens,
+            modelMetrics: metrics.modelMetrics
+          })
+        }).catch(() => undefined)
+        void session.rpc.quota.get().then((quota) => {
+          diagnosticEvent("transport", "copilot.sdk.quota", {
+            provider: this._config.provider,
+            model: request.model
+          }, quota)
+        }).catch(() => undefined)
         void session.rpc.metadata.contextInfo({
           promptTokenLimit: 0,
           outputTokenLimit: 0,
