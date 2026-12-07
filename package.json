@@ -571,83 +571,15 @@
           "default": true,
           "markdownDescription": "When `true`, Twinny will automatically suggest completions. You can still manually trigger completions using the default shortcut (`Alt+\\`)."
         },
-        "twinny.operationNotifications.enabled": {
-          "type": "boolean",
-          "default": false,
-          "description": "Run an external notification executable for selected Moriarty operation events."
-        },
-        "twinny.operationNotifications.executable": {
-          "type": "string",
-          "default": "",
-          "description": "Executable path for operation notifications; JSON payload is sent on stdin."
-        },
-        "twinny.operationNotifications.args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "Arguments passed directly to the notification executable (no shell is used)."
-        },
-        "twinny.operationNotifications.events": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "completed",
-              "failed",
-              "step-limit",
-              "approval-required",
-              "paused"
-            ]
-          },
-          "default": [
-            "completed",
-            "failed",
-            "step-limit",
-            "approval-required",
-            "paused"
-          ],
-          "description": "Operation lifecycle events that trigger notifications."
-        },
-        "twinny.operationNotifications.desktopMode": {
-          "type": "string",
-          "enum": [
-            "off",
-            "windowNotFocused",
-            "always"
-          ],
-          "default": "off",
-          "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts."
-        },
-        "twinny.operationNotifications.desktopEvents": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "completed",
-              "failed",
-              "step-limit",
-              "approval-required",
-              "paused"
-            ]
-          },
-          "default": [
-            "completed",
-            "failed",
-            "step-limit",
-            "approval-required",
-            "paused"
-          ],
-          "description": "Lifecycle events selected for desktop notifications."
-        },
+        "twinny.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
+        "twinny.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
+        "twinny.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
+        "twinny.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Operation lifecycle events that trigger notifications." },
+        "twinny.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
+        "twinny.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Lifecycle events selected for desktop notifications." },
         "twinny.contentHash.algorithm": {
           "type": "string",
-          "enum": [
-            "xxh64",
-            "xxh3_128",
-            "sha256"
-          ],
+          "enum": ["xxh64", "xxh3_128", "sha256"],
           "default": "xxh64",
           "description": "Algorithm used by editing and workspace indexing for self-describing content fingerprints."
         },
@@ -749,19 +681,13 @@
         },
         "twinny.indexing.include": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [
-            "**/*"
-          ],
+          "items": { "type": "string" },
+          "default": ["**/*"],
           "markdownDescription": "Workspace-relative glob patterns eligible for indexing."
         },
         "twinny.indexing.exclude": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "type": "string" },
           "default": [],
           "markdownDescription": "Additional workspace-relative glob patterns excluded from indexing. Dependencies, generated output, binaries, and common credential files are excluded by default."
         },
@@ -949,66 +875,29 @@
           "properties": {
             "defaultSelection": {
               "type": "string",
-              "enum": [
-                "off",
-                "default"
-              ],
+              "enum": ["off", "default"],
               "default": "off",
               "deprecationMessage": "Deprecated: use twinny.agents.startupSelection to choose the agent a new chat starts with.",
               "description": "Deprecated and no longer read. Use twinny.agents.startupSelection."
             },
-            "autoDiscover": {
-              "type": "boolean",
-              "default": true,
-              "description": "Discover .agent.md profiles in workspace .github/agents and extension global storage."
-            },
-            "searchPaths": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "default": [],
-              "description": "Additional directories containing .agent.md files. Supports ${workspaceFolder}/ and ${extensionGlobalStorage}/ prefixes."
-            },
+            "autoDiscover": { "type": "boolean", "default": true, "description": "Discover .agent.md profiles in workspace .github/agents and extension global storage." },
+            "searchPaths": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Additional directories containing .agent.md files. Supports ${workspaceFolder}/ and ${extensionGlobalStorage}/ prefixes." },
             "definitions": {
               "type": "array",
               "items": {
                 "type": "object",
-                "required": [
-                  "path"
-                ],
+                "required": ["path"],
                 "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  },
-                  "enabled": {
-                    "type": "boolean",
-                    "default": true
-                  },
-                  "scope": {
-                    "type": "string",
-                    "enum": [
-                      "workspace",
-                      "user"
-                    ]
-                  }
+                  "id": { "type": "string" },
+                  "name": { "type": "string" },
+                  "path": { "type": "string" },
+                  "enabled": { "type": "boolean", "default": true },
+                  "scope": { "type": "string", "enum": ["workspace", "user"] }
                 }
               },
               "default": []
             },
-            "excludedPaths": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "default": []
-            },
+            "excludedPaths": { "type": "array", "items": { "type": "string" }, "default": [] },
             "ignoreAgentToolRestrictions": {
               "type": "boolean",
               "default": false,
@@ -1019,11 +908,7 @@
         "twinny.agents.startupSelection": {
           "order": 20,
           "type": "string",
-          "enum": [
-            "off",
-            "default",
-            "lastUsed"
-          ],
+          "enum": ["off", "default", "lastUsed"],
           "enumDescriptions": [
             "Start a new chat with Agent off.",
             "Start a new chat with Default Agent.",
@@ -1043,28 +928,7 @@
         "twinny.experimentalAbeProfile": {
           "order": 20,
           "type": "string",
-          "enum": [
-            "square",
-            "angle",
-            "corner",
-            "guillemet",
-            "jrs-square",
-            "jrs-angle",
-            "jrs-corner",
-            "jrs-guillemet",
-            "abe-single-angle",
-            "abe-white-curly",
-            "abe-white-paren",
-            "abe-image",
-            "abe-binding",
-            "abe-black-tortoise",
-            "abe-lenticular",
-            "abe-cjk-square",
-            "abe-ceiling",
-            "abe-floor",
-            "abe-white-tortoise",
-            "abe-flat-paren"
-          ],
+          "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"],
           "default": "square",
           "scope": "resource",
           "markdownDescription": "Preferred ABE delimiter profile for model-facing guidance."
@@ -1072,34 +936,8 @@
         "twinny.experimentalAbeAcceptedProfiles": {
           "order": 20,
           "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "square",
-              "angle",
-              "corner",
-              "guillemet",
-              "jrs-square",
-              "jrs-angle",
-              "jrs-corner",
-              "jrs-guillemet",
-              "abe-single-angle",
-              "abe-white-curly",
-              "abe-white-paren",
-              "abe-image",
-              "abe-binding",
-              "abe-black-tortoise",
-              "abe-lenticular",
-              "abe-cjk-square",
-              "abe-ceiling",
-              "abe-floor",
-              "abe-white-tortoise",
-              "abe-flat-paren"
-            ]
-          },
-          "default": [
-            "square"
-          ],
+          "items": { "type": "string", "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"] },
+          "default": ["square"],
           "scope": "resource",
           "markdownDescription": "Delimiter profiles accepted by the shared ABE argument decoder."
         },
@@ -1141,11 +979,7 @@
         "twinny.chatBaseInstructionsMode": {
           "order": 20,
           "type": "string",
-          "enum": [
-            "default",
-            "custom",
-            "none"
-          ],
+          "enum": ["default", "custom", "none"],
           "default": "default",
           "markdownDescription": "Select the optional conversational chat base instructions. Custom Markdown is read on each new request; None omits this layer without disabling runtime context, tools, or application policies."
         },
@@ -1196,11 +1030,7 @@
         "twinny.promptCompiler.baseInstructionsMode": {
           "order": 20,
           "type": "string",
-          "enum": [
-            "default",
-            "custom",
-            "none"
-          ],
+          "enum": ["default", "custom", "none"],
           "default": "default",
           "markdownDescription": "Base instructions for the Prompt Compiler, independent of chat instructions. Twinny's response format remains enforced when this is None or customized."
         },
@@ -1471,10 +1301,7 @@
         },
         "twinny.chatContextWindow": {
           "order": 19,
-          "type": [
-            "string",
-            "number"
-          ],
+          "type": ["string", "number"],
           "default": "Auto",
           "markdownDescription": "The context size, in tokens, for chat requests. `Auto` asks the provider's server for the model's context, and uses the smallest size it confirms. A number sets the size yourself and is used as given, which is useful for testing small windows. Agent work needs 65536 tokens; a smaller size is reported with a warning.",
           "scope": "window"
@@ -1589,13 +1416,7 @@
         "twinny.chatToolsGitWorkflow": {
           "order": 24,
           "type": "string",
-          "enum": [
-            "",
-            "manual-approval",
-            "local-commits",
-            "commit-and-push",
-            "autonomous"
-          ],
+          "enum": ["", "manual-approval", "local-commits", "commit-and-push", "autonomous"],
           "enumDescriptions": [
             "Nothing is set for this machine: the project's own setting, or the documented default (manual-approval), decides.",
             "Ask for commit and for push as separate operations, each answered for on its own.",
@@ -1610,11 +1431,7 @@
         "twinny.chatToolsGitPlainCommit": {
           "order": 25,
           "type": "string",
-          "enum": [
-            "",
-            "commit-only",
-            "commit-and-push"
-          ],
+          "enum": ["", "commit-only", "commit-and-push"],
           "enumDescriptions": [
             "Nothing is set for this machine: the project's own setting, or the documented default (commit-only), decides.",
             "An ordinary commit request does not publish.",
@@ -1628,18 +1445,9 @@
           "order": 26,
           "type": "object",
           "properties": {
-            "remote": {
-              "type": "string",
-              "default": ""
-            },
-            "branch": {
-              "type": "string",
-              "default": ""
-            },
-            "setUpstream": {
-              "type": "boolean",
-              "default": false
-            }
+            "remote": { "type": "string", "default": "" },
+            "branch": { "type": "string", "default": "" },
+            "setUpstream": { "type": "boolean", "default": false }
           },
           "default": {},
           "markdownDescription": "The Git destination for this machine: a remote name, and the branch to publish to (`current` publishes the branch HEAD is on). The project's `.twinny/config.json` wins over it. A name here is never a credential.",
@@ -1649,14 +1457,8 @@
           "order": 27,
           "type": "object",
           "properties": {
-            "noCommit": {
-              "type": "boolean",
-              "default": false
-            },
-            "noPush": {
-              "type": "boolean",
-              "default": false
-            }
+            "noCommit": { "type": "boolean", "default": false },
+            "noPush": { "type": "boolean", "default": false }
           },
           "default": {},
           "markdownDescription": "An explicit restriction the host holds for this project: no commit, no push. It reads above every workflow preset, and nothing a model writes can lift it. Force, amend, rebase and reset are refused by native Git whatever is set here.",
