@@ -28,8 +28,8 @@ export const authoritativeExecutionReport = (outline: IntentPlanOutline, failedO
     `Authoritative TODO status for plan ${outline.planId} (revision ${outline.revision}). This overrides any progress claimed in the reply above.`,
     section("Verified complete", groups.verified),
     section("Awaiting dependencies", groups.dependencies),
-    section("Awaiting Feedback review", groups.review),
-    section("Feedback rejected", groups.rejected),
+    section("Awaiting host review", groups.review),
+    section("Rejected completion claims", groups.rejected),
     section("Failed or blocked", groups.blocked),
     section("Not yet verified", groups.pending),
     section("Failed tool operations", failedOperations),
@@ -61,7 +61,7 @@ const renderAcceptedEvidence = (accepted: AcceptedFactStatus[], omitted: number)
 }
 
 /**
- * The plan Feedback synchronized, as the executor must see it on every
+ * The plan the host synchronized, as the executor must see it on every
  * request: stable item IDs, current versions and outstanding evidence.
  */
 export const renderPlanContext = (outline: IntentPlanOutline, accepted: AcceptedFactStatus[] = [], omitted = 0): string => {
@@ -77,8 +77,8 @@ export const renderPlanContext = (outline: IntentPlanOutline, accepted: Accepted
   const omittedTasks = outline.tasks.length - MAX_TASKS
   return [
     `Twinny's native TODO plan for this conversation (plan ${outline.planId}, revision ${outline.revision}). These TODO items already exist.`,
-    "Use twinny_todo_list and twinny_todo_get to read these items, and twinny_todo_update to change them by item_id, passing expected_version from the version above. Item IDs, plan IDs, revisions and versions are TODO repository state, not workspace symbols: never use them as a symbol, path, identity or search term in a source criterion or a file search. Do not create a TODO that repeats one listed here. To add genuinely new work under a listed TODO, call twinny_todo_create with todo_parent_id set to that item, plus details and reason; Feedback decides whether it is created, and a matching or rejected result is the decision to follow.",
-    "A task is complete only when Feedback verifies it from recorded tool results. Setting status to completed submits one completion claim that moves the task to in_review (claim accepted). Submit each claim once: in_review means it was received, so do not retry it. Continue other actionable tasks or finish this turn so Feedback can review. If Feedback rejects a claim, follow its corrective instructions instead of resubmitting an unchanged claim.",
+    "Use twinny_todo_list and twinny_todo_get to read these items, and twinny_todo_update to change them by item_id, passing expected_version from the version above. Item IDs, plan IDs, revisions and versions are TODO repository state, not workspace symbols: never use them as a symbol, path, identity or search term in a source criterion or a file search. Do not create a TODO that repeats one listed here. To add genuinely new work under a listed TODO, call twinny_todo_create with todo_parent_id set to that item, plus details and reason; the host records the creation, and a matching or rejected result is the outcome to follow.",
+    "A task is complete only when the host verifies it from recorded tool results. Setting status to completed submits one completion claim that moves the task to in_review (claim accepted). Submit each claim once: in_review means it was received, so do not retry it. Continue other actionable tasks or finish this turn so the host can review. If a completion claim is rejected, follow its corrective instructions instead of resubmitting an unchanged claim.",
     "For a source-investigation task: search for the exact symbol or registration signature first, then read one substantial range around the match (about 150-250 lines, more if the definition needs it) rather than many small overlapping reads. Check the accepted host evidence above before searching. Once the facts are established, submit one completion claim that cites the observation IDs, then stop; do not write lengthy prose in place of evidence. Twinny records observations and TODO state itself, so do not create TODO entries to document or report this work.",
     ...renderAcceptedEvidence(accepted, omitted),
     ...lines,

@@ -3,6 +3,7 @@ import { diffLines } from "../edit/diff"
 
 import { fingerprintContent, verifyContentFingerprint } from "./fingerprint"
 import { linesOf } from "./view"
+import { staleHashGuidance } from "./response-guidance"
 
 export const contentHash = fingerprintContent
 
@@ -416,7 +417,7 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
   const matches = await verifyContentFingerprint(text, request.expected_hash)
   if (!matches) {
     const hash = await contentHash(text)
-    throw new LineEditError(lineEditFailure("stale_hash", "The file changed. Reread it and use the current expected_hash; no changes were applied.", hash, { total_lines: lines.length }))
+    throw new LineEditError(lineEditFailure("stale_hash", "The file changed. Reread it and use the current expected_hash; no changes were applied.", hash, { total_lines: lines.length, recovery: staleHashGuidance() }))
   }
   if (!Array.isArray(request.edits) || !request.edits.length) {
     throw new LineEditError(lineEditFailure(

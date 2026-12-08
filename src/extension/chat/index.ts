@@ -138,7 +138,7 @@ import { ChatGeneration } from "./generation"
 import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
-import { notifyApprovalRequired, notifyOperationTerminal, OperationNotifier, operationNotificationConfig } from "./operation-notifications"
+import { notifyApprovalRequired, notifyOperationTerminal, operationNotificationConfig,OperationNotifier } from "./operation-notifications"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
 import {
   DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -1177,12 +1177,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return text || undefined
   }
 
+  /** The tools registered for the reply in progress. Guidance names a tool only when it is on this list. */
+  private _registeredTools: readonly string[] = []
   /** Options for the native TODO tools and evidence access. */
   private todoToolOptions(): TodoToolOptions {
     return {
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
-      executionId: this._activeExecution?.executionId
+      executionId: this._activeExecution?.executionId,
+      registeredTools: () => this._registeredTools
     }
   }
 
@@ -3414,6 +3417,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const current = reader === undefined ? undefined : await this.currentResolverFor(scope)
     const writer = reader === undefined ? undefined : await this.favouritesFor(scope)
     const offered = reader ? withEvidenceTools(combined, reader, current, writer) : combined
+    this._registeredTools = offered.tools.map((tool) => tool.name)
     // TODO tools are always offered: agent profile tool restrictions must not hide task tracking.
     logger.debug(`[ToolTrace] outgoing=${offered.tools.length} native TODO tools: ${offered.tools.map((tool) => tool.name).join(", ")}`)
     hooks.onTools(offered)
@@ -3447,6 +3451,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
+      registeredTools: offered.tools.map((tool) => tool.name),
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunction,
       projectionFacts,
@@ -3779,6 +3784,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     if (adaptiveExposure) logger.debug("[ToolTrace] adaptive projection retained " + projection.native.length + " native, " + projection.mcp.length + " MCP; excluded=" + (projection.excluded.map((entry) => entry.name + " (" + entry.reason + ")").join(", ") || "none") + "; schema chars " + beforeSchemaChars + " (~" + Math.ceil(beforeSchemaChars / 4) + " tokens) -> " + outgoingSchemaChars + " (~" + Math.ceil(outgoingSchemaChars / 4) + " tokens)")
     const missingFromOutgoing = [...selectedNames].filter((name) => !outgoingNames.includes(name))
     if (missingFromOutgoing.length) {
+    this._registeredTools = available.tools.map((tool) => tool.name)
       logger.warn(`[ToolTrace] selected tools absent from outgoing definitions: ${missingFromOutgoing.join(", ")}`)
     }
     hooks.onTools(available)
@@ -3790,6 +3796,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      registeredTools: available.tools.map((tool) => tool.name),
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
