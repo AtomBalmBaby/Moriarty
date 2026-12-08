@@ -870,7 +870,7 @@
         "optional": true
       }
     ],
-    "guidance": "Call this before searching or reading source for a fact that a previous task may already have established. A current fact is proven: cite its observation_id in your completion claim instead of searching again, or attach it to the TODO with twinny_todo_evidence using accepted_fact_id set to its evidence_id. A historical fact no longer matches the source; read only the listed lines again. Provide at least one of symbol or path.",
+    "guidance": "Call this before searching or reading source for a fact that a previous task may already have established. A current fact is proven: cite its observation_id in your completion claim instead of searching again, or attach it to the TODO with twinny_todo_evidence using accepted_fact_id set to its evidence_id. Accepted-fact results are separate from recorded tool observations: zero facts does not mean zero retained observations. A historical fact no longer matches the source; read only the listed lines again. Provide at least one of symbol or path.",
     "schema": {
       "type": "object",
       "additionalProperties": false,
