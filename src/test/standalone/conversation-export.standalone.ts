@@ -195,6 +195,29 @@ test("a reply followed by a stall message is exported as stalled, not as Complet
   assert.doesNotMatch(text, /Status:\*\* Completed/)
 })
 
+test("a reply whose generation ended in an engine failure is exported as Failed, not Completed", () => {
+  const text = exportOf([
+    user("check the stream"),
+    assistant("half an answer", {
+      meta: { ended: { outcome: "failed", reason: "the inference engine terminated (500)" } }
+    } as Partial<ChatCompletionMessage>)
+  ])
+  assert.match(text, /Status:\*\* Failed: the inference engine terminated \(500\)/)
+  assert.doesNotMatch(text, /Status:\*\* Completed/)
+})
+
+test("a generation that was cancelled before it finished is not exported as Completed", () => {
+  const text = exportOf([
+    user("check the stream"),
+    assistant("half an answer", {
+      meta: { ended: { outcome: "cancelled" } }
+    } as Partial<ChatCompletionMessage>)
+  ])
+  assert.match(text, /Status:\*\* Cancelled before the generation finished/)
+  assert.doesNotMatch(text, /Status:\*\* Completed/)
+})
+
+
 test("an empty chat exports only its header", () => {
   const text = exportOf([])
   assert.match(text, /^# Twinny chat/)

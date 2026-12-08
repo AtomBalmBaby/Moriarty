@@ -597,9 +597,9 @@
         "twinny.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
         "twinny.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
         "twinny.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
-        "twinny.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Operation lifecycle events that trigger notifications." },
+        "twinny.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Operation lifecycle events that trigger notifications." },
         "twinny.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
-        "twinny.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused"], "description": "Lifecycle events selected for desktop notifications." },
+        "twinny.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Lifecycle events selected for desktop notifications." },
         "twinny.contentHash.algorithm": {
           "type": "string",
           "enum": ["xxh64", "xxh3_128", "sha256"],
@@ -677,6 +677,65 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable provider transport event, stream delta, usage and parser tracing."
+        },
+        "twinny.debug.repetition": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Trace provider-independent repetition diagnostics: channel, pattern, measured overhead and recovery decisions."
+        },
+        "twinny.repetition.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Stop a generated continuation that repeats the same unit, word or block pathologically. Tool results, user input and retrieved evidence are never analysed."
+        },
+        "twinny.repetition.maxWindowChars": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 65536,
+          "default": 8192,
+          "markdownDescription": "Characters the detector keeps per generated channel. Work is incremental over this window, never a rescan of the whole reply."
+        },
+        "twinny.repetition.minRepeatedUnits": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 8,
+          "markdownDescription": "Identical consecutive units before a continuation is called pathological."
+        },
+        "twinny.repetition.minCodeLikeRepeatedUnits": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 24,
+          "markdownDescription": "The same for content that looks like source code, where structural repetition is ordinary."
+        },
+        "twinny.repetition.minToolArgumentRepeatedUnits": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 10,
+          "markdownDescription": "Identical consecutive units in generated tool-call arguments before they are called pathological."
+        },
+        "twinny.repetition.minWordRepetitions": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 12,
+          "markdownDescription": "Occurrences of the same word before reasoning or prose is called pathological."
+        },
+        "twinny.repetition.minRepeatedChars": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 16384,
+          "default": 40,
+          "markdownDescription": "How much content a pattern must cover before it is reported."
+        },
+        "twinny.repetition.maxRecoveryAttempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16,
+          "default": 2,
+          "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and pauses."
         },
         "twinny.debug.traceDirectory": {
           "type": "string",

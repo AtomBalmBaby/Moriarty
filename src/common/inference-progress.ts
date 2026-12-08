@@ -114,6 +114,18 @@ export const formatInferenceProgressStatus = (
     if (rate) parts.push(rate)
     return parts.join(" · ")
   }
+  if (snapshot.phase === "waiting-for-tool-acknowledgement") {
+    return "Waiting for tool-result acknowledgement"
+  }
+  if (snapshot.phase === "waiting-for-provider-output") {
+    return "Waiting for provider output"
+  }
+  if (snapshot.phase === "automatic-retry") {
+    return "Automatic provider retry"
+  }
+  if (snapshot.phase === "timeout") {
+    return "Provider continuation timed out"
+  }
   if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) {
     return "Waiting for model output · Provider progress unavailable"
   }
@@ -190,6 +202,13 @@ const inferenceIcon = (snapshot: InferenceProgressView): string => {
       return "codicon-brain"
     case "generating-tool-call":
       return "codicon-tools"
+    case "waiting-for-tool-acknowledgement":
+      return "codicon-clock"
+    case "waiting-for-provider-output":
+    case "automatic-retry":
+      return "codicon-loading"
+    case "timeout":
+      return "codicon-error"
     case "generating-response":
       return "codicon-comment-discussion"
     case "waiting-for-telemetry":
@@ -293,6 +312,42 @@ export const liveOperationStatusFromInference = (
       snapshot.processingRate > 0
         ? { processingRate: snapshot.processingRate }
         : {})
+    }
+  }
+  if (snapshot.phase === "waiting-for-tool-acknowledgement") {
+    return {
+      ...base,
+      kind: "waiting",
+      name: "Waiting for tool-result acknowledgement",
+      description: "Copilot has not confirmed receipt",
+      icon: "codicon-clock"
+    }
+  }
+  if (snapshot.phase === "waiting-for-provider-output") {
+    return {
+      ...base,
+      kind: "waiting",
+      name: "Waiting for provider output",
+      description: "Tool result acknowledged",
+      icon: "codicon-loading"
+    }
+  }
+  if (snapshot.phase === "automatic-retry") {
+    return {
+      ...base,
+      kind: "processing",
+      name: "Automatic provider retry",
+      description: "The provider turn is being retried",
+      icon: "codicon-refresh"
+    }
+  }
+  if (snapshot.phase === "timeout") {
+    return {
+      ...base,
+      kind: "waiting",
+      name: "Provider continuation timed out",
+      description: "The existing SDK turn produced no resumed output",
+      icon: "codicon-error"
     }
   }
   if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) {

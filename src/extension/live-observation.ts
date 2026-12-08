@@ -13,6 +13,7 @@ import { redactSecrets } from "../common/secret-shield"
 import type { ExtensionContext } from "vscode"
 import type { ExtensionBridge } from "./messaging/bridge"
 import { uiFrameworkPipeline } from "./ui-framework/pipeline-hub"
+import { UiLabReplayStore } from "./ui-lab-replay-store"
 
 export interface LiveObservationEntry {
   type: ServerEventName
@@ -221,6 +222,8 @@ export class LiveObservationHub {
   private _capturedReplayEventCount = 0
   private _droppedReplayEventCount = 0
   private _context?: ExtensionContext
+  private _replayStore?: UiLabReplayStore
+  private readonly _pendingReplayEvents: UiLabReplayEvent[] = []
   private _replayPersistTimer?: ReturnType<typeof setTimeout>
   private _fixtureLoaded = false
   private readonly _lastFullReplayData = new Map<string, unknown>()
@@ -247,10 +250,11 @@ export class LiveObservationHub {
     this._context = context
     if (this._fixtureLoaded) return
     this._fixtureLoaded = true
-    const stored = context.globalState.get<{ events?: UiLabReplayEvent[] }>("twinny.uiLabReplayV1")
-    if (stored?.events?.length) {
-      this._replayEvents.push(...stored.events.slice(-this._replayLimit))
-      this._sequence = Math.max(this._sequence, ...this._replayEvents.map((event) => event.sequence))
+    this._replayStore = new UiLabReplayStore(context)
+    const stored = this._replayStore.load()
+    if (stored.length) {
+      this._replayEvents.push(...stored)
+      this._sequence = Math.max(this._sequence, ...stored.map((event) => event.sequence))
     }
   }
 
@@ -472,13 +476,13 @@ export class LiveObservationHub {
   }
 
   private persistReplay(): void {
-    if (!this._context) return
+    if (!this._context || !this._replayStore) return
     if (this._replayPersistTimer) clearTimeout(this._replayPersistTimer)
     this._replayPersistTimer = setTimeout(() => {
       this._replayPersistTimer = undefined
-      void this._context?.globalState.update("twinny.uiLabReplayV1", {
-        events: this._replayEvents.map((event) => ({ ...event }))
-      })
+      const pending = this._pendingReplayEvents.splice(0)
+      if (pending.length) this._replayStore?.appendBatch(pending)
+      this._replayStore?.flushMeta(this._replayEvents)
     }, 500)
   }
 
@@ -566,6 +570,8 @@ export class LiveObservationHub {
       this._replayEvents.shift()
       this._droppedReplayEventCount++
     }
+    this._pendingReplayEvents.push(this._replayEvents.at(-1)!)
+    if (this._pendingReplayEvents.length > this._replayLimit) this._pendingReplayEvents.shift()
     this.persistReplay()
   }
 

@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
-import { createRequire } from "node:module"
 
 import { logger } from "../../common/logger"
 
@@ -258,15 +258,180 @@ export const ensureSdkRuntimePlatformDetection = (): "glibc" | "musl" | "unknown
   return libc
 }
 
+export interface CopilotSdkEvent {
+  id?: string
+  data: Record<string, unknown>
+}
+
+export interface CopilotSdkPendingToolRequest {
+  requestId: string
+  toolCallId: string
+  toolName?: string
+  arguments?: unknown
+}
+
+export interface CopilotSdkUsageMetrics {
+  tokenDetails?: Record<string, { tokenCount?: number } | undefined>
+  aiCreditsStatus?: unknown
+  totalNanoAiu?: number
+  totalPremiumRequestCost?: number
+  totalUserRequests?: number
+  lastCallInputTokens?: number
+  lastCallOutputTokens?: number
+  modelMetrics?: unknown
+}
+
+export interface CopilotSdkContextInfo {
+  totalTokens?: number
+  limit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
+}
+
+export interface CopilotSdkSessionRpc {
+  tools: {
+    listPendingRequests: () => Promise<{ items?: CopilotSdkPendingToolRequest[] }>
+    handlePendingToolCall: (params: {
+      requestId: string
+      result?: unknown
+      error?: string
+    }) => Promise<{ success?: boolean }>
+  }
+  usage: {
+    getMetrics: () => Promise<CopilotSdkUsageMetrics>
+  }
+  quota: {
+    get: () => Promise<unknown>
+  }
+  metadata: {
+    contextInfo: (params: {
+      promptTokenLimit: number
+      outputTokenLimit: number
+      resolveOutputTokenLimit: boolean
+      selectedModel: string
+    }) => Promise<{ contextInfo?: CopilotSdkContextInfo }>
+  }
+  accounts: {
+    login: {
+      begin: (params: {
+        kind: "gitHub"
+        method: "web"
+      }) => Promise<CopilotSdkLoginBegin>
+      advance: (params: {
+        flowId: string
+        input?: "allow" | "decline"
+      }) => Promise<CopilotSdkLoginAdvance>
+      cancel: (params: { flowId: string }) => Promise<unknown>
+    }
+  }
+}
+
+export interface CopilotSdkLoginBegin {
+  flowId: string
+  step:
+    | { kind: "open-url"; url: string }
+    | { kind: "awaiting" }
+}
+
+export interface CopilotSdkLoginAdvance {
+  kind: "open-url" | "awaiting" | "completed"
+  step?: unknown
+  result?: {
+    status: "needs-plaintext-consent" | "needs-account-selection" | "completed" | "declined"
+  }
+}
+
+export interface CopilotSdkSession {
+  sessionId: string
+  rpc: CopilotSdkSessionRpc
+  on: (type: string, handler: (event: CopilotSdkEvent) => void) => () => void
+  send: (options: { prompt: string }) => Promise<unknown>
+  sendAndWait: (options: { prompt: string }, timeout?: number) => Promise<{
+    data: { content: string }
+  } | undefined>
+  abort: () => Promise<void>
+  disconnect: () => Promise<void>
+}
+
+export interface CopilotSdkAuthStatus {
+  isAuthenticated: boolean
+  authType?: string
+  login?: string
+  statusMessage?: string
+}
+
+export interface CopilotSdkModel {
+  id: string
+  name: string
+  supportedContextTiers?: string[]
+  billing?: {
+    multiplier?: number
+    discountPercent?: number
+    tokenPrices?: {
+      inputPrice?: number
+      outputPrice?: number
+      cacheReadPrice?: number
+      cacheWritePrice?: number
+      cacheWrite1hPrice?: number
+      batchSize?: number
+      longContext?: {
+        inputPrice?: number
+        outputPrice?: number
+        cacheReadPrice?: number
+        cacheWritePrice?: number
+        cacheWrite1hPrice?: number
+        batchSize?: number
+        maxPromptTokens?: number
+      }
+    }
+  }
+  capabilities?: {
+    limits?: {
+      max_prompt_tokens?: number
+      max_context_window_tokens?: number
+      max_output_tokens?: number
+    }
+  }
+}
+
+export interface CopilotSdkClient {
+  start: () => Promise<void>
+  stop: () => Promise<Error[]>
+  getAuthStatus: () => Promise<CopilotSdkAuthStatus>
+  createSession: (config: unknown) => Promise<CopilotSdkSession>
+  deleteSession: (sessionId: string) => Promise<void>
+  listModels: () => Promise<CopilotSdkModel[]>
+  rpc: {
+    models: {
+      list: (params: unknown) => Promise<{ models?: CopilotSdkModel[] }>
+      listTokenPriceUnits: (params: unknown) => Promise<{ units?: Array<{
+        modelId: string
+        unit?: "ai_credits" | "nano_aiu"
+      }> }>
+    }
+    account: {
+      getQuota: () => Promise<unknown>
+    }
+  }
+}
+
+export interface CopilotSdkRuntimeConnection {
+  forSpawnedStdio: (options: {
+    path: string
+    baseDirectory: string
+  }) => unknown
+}
+
 export interface LoadedCopilotSdk {
-  CopilotClient: new (options: unknown) => any
-  RuntimeConnection: any
+  CopilotClient: new (options: unknown) => CopilotSdkClient
+  RuntimeConnection: CopilotSdkRuntimeConnection
   defineTool: (name: string, config: unknown) => unknown
   approveAll: unknown
 }
 
-interface SharedSdkClient {
-  client: any
+export interface SharedSdkClient {
+  client: CopilotSdkClient
   startPromise: Promise<void>
 }
 
@@ -279,10 +444,8 @@ export const sharedCopilotSdkClient = (
   const existing = sharedSdkClients.get(key)
   if (existing) return existing
   const sdk = installer.loadSdk()
-  const os = require("node:os") as typeof import("node:os")
-  const path = require("node:path") as typeof import("node:path")
-  const shared = {
-    client: undefined as any,
+  const shared: SharedSdkClient = {
+    client: undefined as unknown as CopilotSdkClient,
     startPromise: Promise.resolve()
   }
   shared.startPromise = (async () => {
@@ -294,6 +457,7 @@ export const sharedCopilotSdkClient = (
         baseDirectory: path.join(os.homedir(), ".copilot")
       })
     })
+    if (!shared.client.start) throw new Error("The optional Copilot SDK client cannot start.")
     await shared.client.start()
   })()
   sharedSdkClients.set(key, shared)

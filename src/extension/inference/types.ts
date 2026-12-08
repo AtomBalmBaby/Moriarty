@@ -10,6 +10,8 @@
 import type { ShieldReport } from "../../common/secret-shield"
 import { ChatCompletionMessage, FimContextFile } from "../../common/types"
 
+import type { InferencePhase } from "./progress"
+import type { RepetitionConfig } from "./repetition"
 import type { InferenceTraceContext } from "./trace"
 
 export type InferenceCapability = "fim" | "chat" | "embeddings"
@@ -95,6 +97,12 @@ export interface InferenceOptions {
    * the request, with what kinds and how many (never the values).
    */
   onShield?(report: ShieldReport[]): void
+  /**
+   * Thresholds for the provider-independent repetition guard. Left out, the
+   * shared defaults apply; a feature may pass its own without any adapter
+   * knowing about repetition at all.
+   */
+  repetition?: RepetitionConfig
 }
 
 export interface FimStructuredContext {
@@ -233,6 +241,8 @@ export type ChatFinishReason = "stop" | "length"
 
 export interface ChatChunk {
   content: string
+  /** Provider-neutral continuation state used by the live operation widget. */
+  phase?: InferencePhase
   /** Usually on the last chunk, from backends that count. */
   usage?: InferenceUsage
   /** Structured provider prompt progress, used in place of visible output as a health signal. */

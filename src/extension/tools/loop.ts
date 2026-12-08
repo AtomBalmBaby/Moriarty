@@ -34,13 +34,18 @@ import {
   ChatMessage,
   ChatRequest,
   ChatToolCall,
+  DEFAULT_REPETITION_CONFIG,
   InferenceClient,
   InferenceError,
   InferenceOptions,
   inferenceProgressSignature,
   InferenceProgressSnapshot,
   InferenceProgressTracker,
-  isCancelled
+  isCancelled,
+  isRepetition,
+  type RepetitionConfig,
+  type RepetitionDetected,
+  type RepetitionReport,
 } from "../inference"
 import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isRetryableProviderFailure } from "../inference/errors"
@@ -53,7 +58,6 @@ import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "
 import type { StoredResultReader } from "./evidence"
 import { logToolFailure } from "./failure-log"
 import { instructionsSection } from "./instructions"
-import { toolInstructionService } from "./tool-instructions"
 import {
   displayableLength,
   FINAL_ANSWER_PROMPT,
@@ -69,6 +73,7 @@ import {
   toolResultEnd,
   toolResultMessage
 } from "./protocol"
+import { toolInstructionService } from "./tool-instructions"
 import { ToolResult, WorkspaceTools } from "./workspace"
 import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
@@ -360,7 +365,11 @@ export interface ToolLoopOptions {
   /** Called after each request the server counted. */
   onUsage?(usage: ToolLoopUsage): void
   /** Called when native tool-calling, or the reasoning effort, was refused and the loop carried on without it. */
-  onFallback?(reason: string, what: "tools" | "reasoning-effort"): void
+  onFallback?(reason: string, what: "tools" | "reasoning-effort" | "repetition"): void
+  /** Thresholds the provider-independent repetition guard reads before each request. */
+  repetition?(): RepetitionConfig
+  /** What a pathological continuation measured, and whether the loop carried on after it. */
+  onRepetition?(report: RepetitionReport): void
   /** Called when old results were trimmed so the next request fits. */
   onTrim?(results: number, estimatedTokens: number): void
   /** What became of a tool result's text on its way into the conversation, and into the next request. */
@@ -869,6 +878,7 @@ class ToolLoop {
     this._messages = this.prompt(request)
     this._turn = []
 
+    let repetitionRecoveryAttempts = 0
     // Set once a tool's result says to answer now (an edit waits for review).
     let settled = false
     let requestSequence = 0
@@ -1081,6 +1091,7 @@ class ToolLoop {
           },
           {
             ...options,
+            repetition: this._options.repetition?.() ?? DEFAULT_REPETITION_CONFIG,
             signal: stepAbort.signal,
             trace: {
               operationId,
@@ -1096,6 +1107,9 @@ class ToolLoop {
         interruptionContinuation = false
         for await (const chunk of chunks) {
           tracker.communicate()
+          if (chunk.phase) {
+            if (tracker.setPhase(chunk.phase)) emitProgress()
+          }
           interruptionMonitor.updateConfig(
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
@@ -1276,7 +1290,7 @@ class ToolLoop {
           yield* this.stopped(stepAbort.signal.reason)
           return
         }
-        if (this._effort && !reply.text && refusesReasoningEffort(error)) {
+        if (!isRepetition(error) && this._effort && !reply.text && refusesReasoningEffort(error)) {
           inferenceEvent("tool_loop.retry_decision", {
             operation_id: operationId,
             request_id: requestId,
@@ -1289,8 +1303,9 @@ class ToolLoop {
           step--
           continue
         }
-        if (native && !reply.text && refusesNativeTools(error)) {
-          // A server can reject native calls outright or fail to build its
+        // A repetition is the model's own output, not a server refusing tools:
+        // the message names tool arguments, so it must be read before the refusals.
+        if (!isRepetition(error) && native && !reply.text && refusesNativeTools(error)) {
           // tool-schema grammar; either way, no tool ran and text mode is safe.
           if (!this._results.length) {
             inferenceEvent("tool_loop.retry_decision", {
@@ -1327,6 +1342,55 @@ class ToolLoop {
             continue
           }
         }
+        if (isRepetition(error)) {
+          repetitionRecoveryAttempts++
+          const config = this._options.repetition?.() ?? DEFAULT_REPETITION_CONFIG
+          const detected = (error as InferenceError).cause as RepetitionDetected | undefined
+          const recovered = repetitionRecoveryAttempts <= config.maxRecoveryAttempts && !outer?.aborted
+          const report: RepetitionReport = {
+            detection: detected?.detection,
+            metrics: detected?.metrics,
+            attempt: repetitionRecoveryAttempts,
+            maxAttempts: config.maxRecoveryAttempts,
+            recovered,
+            // What had already been shown, reasoned or called before the
+            // stream turned pathological: the call that triggered it is never run.
+            dispatchedBeforeDetection: reply.toolCalls?.length ?? 0,
+            incompleteCallSkipped: detected?.detection.channel === "tool-arguments"
+          }
+          this._options.onRepetition?.(report)
+          diagnosticEvent("repetition", "tool_loop.repetition_recovery", {
+            operationId,
+            requestId,
+            step: step + 1,
+            provider: this._options.provider
+          }, report)
+          if (recovered) {
+            inferenceEvent("tool_loop.retry_decision", {
+              operation_id: operationId,
+              request_id: requestId,
+              tool_loop_step: step + 1,
+              reason: "repetition-detected",
+              attempt: repetitionRecoveryAttempts,
+              max_attempts: config.maxRecoveryAttempts,
+              next_action: "bounded-recovery-without-dispatching-incomplete-call"
+            }, "warn")
+            this._options.onFallback?.("Inference repetition detected; retrying without the pathological output", "repetition")
+            this.keep({ role: "user", content: "Recovery instruction: the previous model continuation was cancelled because it became pathologically repetitive. Produce a concise, original continuation. Do not repeat or reproduce any repeated phrase or tool argument from the cancelled continuation." })
+            step--
+            continue
+          }
+          tracker.providerError(error instanceof Error ? error.message : String(error))
+          emitProgress()
+          throw error
+        }
+        const continuationMessage = error instanceof Error ? error.message : String(error)
+        const continuationTimeout =
+          /did not emit resumed inference|tool-result delivery remains uncertain|tool-result acknowledgement timed out/i.test(continuationMessage)
+        if (continuationTimeout) {
+          tracker.setPhase("timeout")
+          emitProgress()
+        }
         // Nothing was shown, reasoned, or called, so the same request is safe to send again.
         if (
           isRetryableProviderFailure(error) &&
@@ -1349,6 +1413,8 @@ class ToolLoop {
             delay_ms: delay,
             next_action: "re-send-same-request"
           }, "warn")
+          tracker.setPhase("automatic-retry")
+          emitProgress()
           await pause(delay, outer)
           step--
           continue

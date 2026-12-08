@@ -227,7 +227,8 @@ export class ChatGeneration {
     }
     progressTracker.setPhase("connecting")
     emitProgress()
-    let operationState = "completed"
+    let operationState: "completed" | "cancelled" | "failed" = "completed"
+    let terminalReason: string | undefined
     inferenceEvent("operation.started", {
       operation_id: trace.operationId,
       provider: provider.provider,
@@ -287,7 +288,10 @@ export class ChatGeneration {
       ...extras.meta?.(),
       durationMs: Date.now() - started,
       // Stopped by the user; a failure ends the run too, but is not a stop.
-      ...(this._cancelled ? { stopped: true } : {})
+      ...(this._cancelled ? { stopped: true } : {}),
+      ...(operationState === "completed"
+        ? {}
+        : { ended: { outcome: operationState, ...(terminalReason ? { reason: terminalReason.slice(0, 300) } : {}) } })
     })
     const emitReasoning = (force = false) => {
       if (!reasoningPending) return
@@ -485,6 +489,7 @@ export class ChatGeneration {
       return reply
     } catch (error) {
       operationState = run.signal.aborted ? "cancelled" : "failed"
+      terminalReason = error instanceof Error ? error.message : String(error)
       run.finish()
       // Keep whatever streamed before the failure; it is still useful.
       // A bare heading is not.
@@ -496,7 +501,7 @@ export class ChatGeneration {
       if (run.signal.aborted) progressTracker.cancel()
       else progressTracker.providerError(error instanceof Error ? error.message : String(error))
       emitProgress()
-      this.report(error, provider)
+      this.report(error, provider, finish())
       return partial
     } finally {
       run.finish()
@@ -637,9 +642,13 @@ export class ChatGeneration {
   }
 
   /** A stopped request is not an error; anything else gets explained. */
-  private report(error: unknown, provider: TwinnyProvider) {
+  /**
+   * One line saying what went wrong, with the record of how the generation ended: an engine that
+   * stopped on its own is a failure even when part of the answer was written before it stopped.
+   */
+  private report(error: unknown, provider: TwinnyProvider, meta?: ReplyMeta) {
     if (isAbortError(error) || this._cancelled) return
     logger.error(`Chat failed: ${describeProviderErrorPlain(error, provider)}`)
-    this.addMessage(describeProviderError(error, provider))
+    this.addMessage(describeProviderError(error, provider), meta)
   }
 }

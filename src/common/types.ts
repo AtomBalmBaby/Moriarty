@@ -355,6 +355,10 @@ export type InferencePhase =
   | "generating-response"
   | "generating-tool-call"
   | "waiting-for-telemetry"
+  | "waiting-for-provider-output"
+  | "waiting-for-tool-acknowledgement"
+  | "automatic-retry"
+  | "timeout"
   | "completed"
   | "cancelled"
   | "failed"
@@ -458,6 +462,12 @@ export interface ReplyMeta {
    * text only, never a withheld model reply.
    */
   execution?: ExecutionDiagnostic
+  /**
+   * How the reply's generation ended when it did not complete normally. `failed` is a provider or
+   * engine that stopped on its own, even when part of the answer was written first: without this,
+   * a reply that ended in a failure reads as a completed one.
+   */
+  ended?: { outcome: "completed" | "failed" | "cancelled"; reason?: string }
   /**
    * Credentials the secret shield replaced with placeholders before the
    * request left the machine: kinds and counts, never the values.

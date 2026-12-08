@@ -1,18 +1,19 @@
 # Moriarty test harness
 
-Run tests from `/home/stark/source/moriarty-inference` on `test-harness-overhaul`.
+Run all tests in the **current working tree and branch** using the repository-local harness. Never assume a checkout path or switch worktrees.
 
-- Ordinary standalone tests: `npm run test:sqlite`.
-- Ordinary VS Code integration tests: `npm test` or `npm run test:vscode`.
-- List inventory: `npm run test:list`.
-- Target a file: `npm test -- --file=<test-file>`.
-- Target a suite/title pattern: `npm test -- --grep=<pattern>`.
-- Inspect latest progress/results: `npm run test:status --`.
-- Cancel latest run: `npm run test:cancel --`.
-- Worker count: set `TWINNY_TEST_WORKERS=<n>` or use `npm test -- --workers=<n>`.
-- Scratch/report roots: `TWINNY_TEST_SCRATCH_ROOT=<dir>` and `TWINNY_TEST_REPORT_ROOT=<dir>`.
-- Retain failed-run artifacts: `TWINNY_TEST_RETAIN_FAILED=1 npm test`.
-- Timeout: `npm test -- --timeout=<ms>`.
-- Structured report: `<report-root>/<run-id>/run.json`; JSONL: `<report-root>/<run-id>/integration-results.jsonl`.
+- Standalone: `npm run test:sqlite`
+- VS Code integration: `npm test` or `npm run test:vscode`
+- Inventory: `npm run test:list`
+- Select tests: `--file=<file>` or `--grep=<pattern>`
+- Status/results: `npm run test:status --`
+- Cancel own run: `npm run test:cancel --`
+- Options: `--workers=<n>`, `--timeout=<ms>`
+- Storage: `TWINNY_TEST_SCRATCH_ROOT`, `TWINNY_TEST_REPORT_ROOT`
+- Retain failures: `TWINNY_TEST_RETAIN_FAILED=1`
 
-Harness runs use isolated scratch, user-data, extension, workspace, storage and project-home paths. Do not pass or inspect provider credentials. Live inference requires explicit `TWINNY_LIVE=1`, `TWINNY_DEV_PROVIDERS_FILE`, and `TWINNY_DEV_PROVIDERS_OVERRIDE=1`. Do not modify provider JSON fixtures.
+Run focused tests before full suites. Respect the host-wide harness lock. Reuse retained results (`run.json`, `integration-results.jsonl`) instead of unnecessarily repeating tests.
+
+Report actual exit codes and test counts. Timeouts, interrupted runs and zero-test runs are not passes. Never weaken assertions to obtain a pass.
+
+Preserve scratch isolation. Do not modify development databases, provider fixtures or credentials. Live inference requires explicit `TWINNY_LIVE=1`, `TWINNY_DEV_PROVIDERS_FILE` and `TWINNY_DEV_PROVIDERS_OVERRIDE=1`.

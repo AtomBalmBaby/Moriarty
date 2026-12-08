@@ -18,9 +18,11 @@ import { z } from "zod"
 
 import { McpHost } from "../../extension/chat/mcp-host"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceOptions, isCancelled } from "../../extension/inference"
+import type { AbePolicy } from "../../extension/tools/abe"
+import { checkDeclaredArguments, normalizeDeclaredArguments, ToolArgumentError } from "../../extension/tools/arguments"
 import { withTools } from "../../extension/tools/loop"
 import { coerceArguments, McpClient, mcpToolSpecs, qualifiedToolName } from "../../extension/tools/mcp"
-import { toolDefinition } from "../../extension/tools/protocol"
+import { parseLenientJson, toolDefinition } from "../../extension/tools/protocol"
 import { ToolResult, workspaceTools } from "../../extension/tools/workspace"
 
 const fakeServer = { command: process.execPath, args: [path.join(__dirname, "..", "suite", "support", "fake-mcp-server.js")] }
@@ -49,6 +51,8 @@ test("a server is started, shaken hands with, and its tools listed page by page"
     assert.deepStrictEqual(echoed, { text: "hello\n[image]", isError: false }, "text in order, other content named")
     assert.deepStrictEqual(await client.callTool("fail", {}), { text: "no such issue", isError: true })
     assert.ok(stderr.join("").includes("a line on stderr"))
+    const union = await client.callTool("add", { a: 1, b: 2, fields: ["x"], flags: true, nested: { level: 3 } })
+    assert.strictEqual(union.text, "3 (a:number,b:number,fields:array,flags:boolean,nested:object)", "the union branches keep their own types on the wire")
   } finally {
     client.close()
   }
@@ -155,6 +159,115 @@ test("tool names are made safe for every provider and never clash", () => {
   assert.deepStrictEqual(specs.map((spec) => spec.name), ["fake__a_b", "fake__a_b_2", "fake__c"])
   assert.ok(specs[2].description.length < 260, "a long description is cut")
   assert.deepStrictEqual(toolDefinition(specs[0]).parameters, { type: "object" }, "the server's own schema goes to native tool-calling")
+})
+test("a property that names several JSON types is validated against those branches, not one flattened type", () => {
+  const taken = new Set<string>()
+  const union = { anyOf: [{ type: "string" }, { type: "array", items: { type: "string", minLength: 1 } }, { type: "null" }] }
+  const spec = mcpToolSpecs("fake", [{
+    name: "report",
+    description: "Reports what it was given.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fields: union,
+        flags: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+        nested: { type: "object", properties: { level: { type: "integer", minimum: 1 } } }
+      }
+    }
+  }], taken)[0]
+
+  const offered = toolDefinition(spec).parameters as { properties: Record<string, unknown> }
+  assert.deepStrictEqual(offered.properties.fields, union, "the union reaches the provider as the server declared it")
+  const nested = offered.properties.nested as { properties?: Record<string, unknown> }
+  assert.deepStrictEqual(toolDefinition(spec).parameters, spec.schema, "the schema the server sent is what the model is offered")
+  assert.equal(spec.parameters[0].type, undefined, "a property that allows several types is not given one of them")
+  assert.equal(mcpToolSpecs("fake", [{ name: "sizes", inputSchema: { type: "object", properties: { a: { type: "number" } } } }], new Set<string>())[0].parameters[0].type, "integer", "a single type is still named for the model")
+
+  assert.deepStrictEqual(nested.properties?.level, { type: "integer", minimum: 1 }, "nested schemas are kept whole")
+
+  assert.deepStrictEqual(
+    normalizeDeclaredArguments("fake__report", spec.parameters, { fields: ["a"], flags: null, nested: { level: 2 } }, spec.schema),
+    { fields: ["a"], flags: null, nested: { level: 2 } },
+    "an object, a boolean and a null each keep the type one of its branches names"
+  )
+  assert.deepStrictEqual(
+    normalizeDeclaredArguments("fake__report", spec.parameters, { fields: "kept as text", flags: true }, spec.schema),
+    { fields: "kept as text", flags: true },
+    "text that is valid for a text branch is not read into something else"
+  )
+
+  assert.throws(
+    () => checkDeclaredArguments("fake__report", spec.parameters, { fields: 42 }),
+    (error: unknown) => error instanceof ToolArgumentError &&
+      error.detail.code === "invalid_argument_type" &&
+      /string|array|null/.test(error.detail.message),
+    "a value outside every branch is refused by naming the branches, not one invented type"
+  )
+  assert.throws(
+    () => normalizeDeclaredArguments("fake__report", spec.parameters, { nested: { level: 0 } }, spec.schema),
+    (error: unknown) => error instanceof ToolArgumentError && error.detail.code === "invalid_argument_type"
+  )
+
+  const accepted = normalizeDeclaredArguments("fake__report", spec.parameters, { fields: ["a"], flags: null }, spec.schema)
+  checkDeclaredArguments("fake__report", spec.parameters, accepted)
+})
+
+test("a decoded ABE value keeps the type the schema allows, and is read as JSON only when text is not one of them", () => {
+  const policy: AbePolicy = { enabled: true, preferred: "square", accepted: ["square"] }
+  const decoded = parseLenientJson("{\"fields\":⟦x = 1⟧}", policy) as { value: Record<string, unknown> }
+  assert.equal(typeof decoded.value.fields, "string", "the literal decodes to text")
+
+  const union = { type: "object", properties: { fields: { anyOf: [{ type: "string" }, { type: "object" }] } } }
+  assert.deepStrictEqual(
+    normalizeDeclaredArguments("fake__report", [{ name: "fields", schema: union.properties.fields }], decoded.value, union),
+    { fields: "x = 1" },
+    "text is one of the types the union allows, so it stays text"
+  )
+
+  const structureOnly = { type: "object", properties: { fields: { type: "object" } } }
+  assert.deepStrictEqual(
+    normalizeDeclaredArguments("fake__report", [{ name: "fields", schema: structureOnly.properties.fields }], { fields: "{\"a\":1}" }, structureOnly),
+    { fields: { a: 1 } },
+    "when text is not one of the types, the JSON text is read as the structure it spells"
+  )
+})
+
+
+test("an MCP call is validated against the schema its server declared, and a repaired call against it again", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-union-"))
+  const host = new McpHost(() => ({ fake: { ...fakeServer, enabled: true } }), () => root)
+  try {
+    await host.ready()
+    const tools = workspaceTools(root, [], { mcp: host.sink(async () => true) })
+
+    const direct = await tools.run(
+      { name: "fake__add", args: { a: 2, b: 3, fields: ["x"], flags: null } },
+      { diagnostic: { invocationId: "union-direct" } }
+    )
+    assert.equal(direct.failed, undefined, direct.output)
+    assert.match(direct.output, /^5 \(a:number,b:number,fields:array,flags:null\)$/, "the server sees the types the model sent")
+
+    const wrong = await tools.run(
+      { name: "fake__add", args: { a: 2, b: 3, fields: 42 } },
+      { diagnostic: { invocationId: "union-wrong" } }
+    )
+    assert.equal(wrong.failed, true, "a value outside the declared branches is refused before the server is called")
+    const envelope = JSON.parse(wrong.output) as Record<string, unknown>
+    assert.equal(typeof envelope.repair_call_id, "string")
+
+    const repaired = await tools.run({
+      name: "repair_tool_call",
+      args: { repair_call_id: envelope.repair_call_id as string, corrections: { fields: ["x"] } }
+    })
+    assert.equal(repaired.failed, undefined, repaired.output)
+    assert.match(repaired.output, /^5 \(a:number,b:number,fields:array\)$/, "the repaired call is validated against the same branches")
+
+    const asText = await tools.run({ name: "fake__add", args: { a: 2, b: 3, fields: "text" } }, { diagnostic: { invocationId: "union-text" } })
+    assert.equal(asText.failed, undefined, asText.output)
+    assert.match(asText.output, /fields:string/, "a branch that allows text keeps text as text")
+  } finally {
+    host.dispose()
+  }
 })
 
 const scripted = (replies: Array<string | { calls: { id: string; name: string; arguments: string }[] }>) => {

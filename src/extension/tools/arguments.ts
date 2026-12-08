@@ -369,7 +369,73 @@ export const getArgumentRecoveryNotes = (args: ToolArguments): readonly string[]
   argumentRecoveryNotes.get(args) ?? []
 
 const schemaType = (schema: ArgumentJsonSchema | undefined): string | undefined =>
-  typeof schema?.type === "string" ? schema.type : undefined
+  typeof schema?.type === "string" ? (schema.type as string) : undefined
+
+/** The types a schema node names for itself, one or several. What its alternatives allow is counted separately. */
+const nodeTypes = (schema: ArgumentJsonSchema | undefined): string[] => {
+  if (!schema) return []
+  if (typeof schema.type === "string") return [schema.type]
+  if (Array.isArray(schema.type)) return schema.type.filter((entry) => typeof entry === "string")
+  return []
+}
+
+/** A value's own JSON type, as a schema names it: integer and number apart, null its own type. */
+export const valueTypeOf = (value: unknown): string => {
+  if (value === null) return "null"
+  if (Array.isArray(value)) return "array"
+  if (isPlainObject(value)) return "object"
+  if (typeof value === "number") return Number.isSafeInteger(value) ? "integer" : "number"
+  return typeof value
+}
+
+/** The branches a schema allows the value through: anyOf and oneOf name alternatives, allOf names several at once. */
+const unionBranches = (schema: ArgumentJsonSchema | undefined): ArgumentJsonSchema[] => {
+  if (!schema) return []
+  const branches: ArgumentJsonSchema[] = []
+  for (const key of ["anyOf", "oneOf"]) {
+    const named = schema[key]
+    for (const branch of Array.isArray(named) ? named : []) {
+      if (isPlainObject(branch)) branches.push(branch as ArgumentJsonSchema)
+    }
+  }
+  return branches
+}
+
+const allOfBranches = (schema: ArgumentJsonSchema | undefined): ArgumentJsonSchema[] => {
+  if (!schema || !Array.isArray(schema.allOf)) return []
+  return schema.allOf.filter((branch) => isPlainObject(branch)) as ArgumentJsonSchema[]
+}
+
+/**
+ * What a schema allows, counting its own type, its alternatives and a nullable flag.
+ * A property that names several types allows several: nothing here chooses one of them for it.
+ */
+export const permittedSchemaTypes = (schema: ArgumentJsonSchema | undefined): string[] => {
+  if (!schema) return []
+  const types = nodeTypes(schema)
+  for (const branch of unionBranches(schema)) types.push(...permittedSchemaTypes(branch))
+  for (const branch of allOfBranches(schema)) types.push(...permittedSchemaTypes(branch))
+  if (schema.nullable === true) types.push("null")
+  return [...new Set(types)]
+}
+
+const typeLabel = (type: string): string =>
+  type === "string"
+    ? "text"
+    : type === "integer"
+      ? "an integer"
+      : type === "number"
+        ? "a number"
+        : type === "boolean"
+          ? "true or false"
+          : type === "array"
+            ? "an array"
+            : type === "object"
+              ? "an object"
+              : type
+
+const typesPhrase = (types: string[]): string =>
+  types.length === 1 ? typeLabel(types[0]) : `one of ${types.map(typeLabel).join(", ")}`
 
 const invalidSchemaArgument = (
   tool: string,
@@ -387,6 +453,34 @@ const invalidSchemaArgument = (
         recovery: `Send ${name} as a JSON ${expected}.`
       }
     )
+  )
+}
+
+const rejectDeclaredType = (tool: string, name: string, permitted: string[], value: unknown): never => {
+  if (permitted.length === 1) {
+    const type = permitted[0]
+    if (type === "string" && tool === "read_file" && name === "full_file") {
+      throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: full_file must be true or false, got ${describeValue(value)}.`, { required_argument: name, recovery: "Send full_file as true or false." }))
+    }
+    if (type === "string" && tool === "edit_lines" && name.endsWith(".operation")) {
+      throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be a string operation; use "operation", not "type".`, { required_argument: name, recovery: "Send \"operation\" as replace, delete, insert_before, insert_after, or replace_text." }))
+    }
+    if ((type === "integer" || type === "number") && tool === "query_evidence" && name === "start_line") {
+      throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: start_line must be integer, got ${valueTypeOf(value)}.`, { required_argument: name, recovery: "Send start_line as a JSON integer." }))
+    }
+    if ((type === "integer" || type === "number") && tool === "read_file" && name === "start_line") {
+      throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: start_line must be a line number from 1, got ${describeValue(value)}.`, { required_argument: name, recovery: "Send start_line as a JSON integer." }))
+    }
+    if ((type === "integer" || type === "number") && tool === "edit_lines") {
+      throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be an integer or range coordinate, got ${describeValue(value)}.`, { required_argument: name, recovery: "Send 1-based integer coordinates." }))
+    }
+  }
+  const phrase = typesPhrase(permitted)
+  throw new ToolArgumentError(
+    argumentFailure("invalid_argument_type", `${tool}: ${name} must be ${phrase}, got ${jsonType(value)}.`, {
+      required_argument: name,
+      recovery: `Send ${name} as a JSON ${phrase}.`
+    })
   )
 }
 
@@ -536,30 +630,25 @@ const repairUnknownBackslashes = (text: string): string => {
   return out
 }
 
+/** Whether a value can be read as the type a schema node declares: a whole number is both. */
+const fitsType = (declared: string, actual: string): boolean =>
+  declared === actual || (declared === "integer" && actual === "number") || (declared === "number" && actual === "integer")
+
+/**
+ * A value against the schema node that declares it. What the node states for itself is checked
+ * here; a node that only names alternatives accepts any value that fits one of them, and what
+ * those alternatives mean is left to the tool that declared them.
+ */
 const validateArgumentSchema = (
   tool: string,
   name: string,
   value: unknown,
   schema: ArgumentJsonSchema
 ): void => {
-  const type = schemaType(schema)
-  if (type === "string") {
-    if (typeof value !== "string") {
-      if (tool === "read_file" && name === "full_file") {
-        const rendered = typeof value === "string" ? JSON.stringify(value) : describeValue(value)
-        throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: full_file must be true or false, got ${rendered}.`, {
-          required_argument: name,
-          recovery: "Send full_file as true or false."
-        }))
-      }
-      if (tool === "edit_lines" && name.endsWith(".operation")) {
-        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be a string operation; use "operation", not "type".`, {
-          required_argument: name,
-          recovery: 'Send "operation" as replace, delete, insert_before, insert_after, or replace_text.'
-        }))
-      }
-      invalidSchemaArgument(tool, name, "text", value)
-    }
+  const declared = schemaType(schema)
+  if (declared && !fitsType(declared, valueTypeOf(value))) rejectDeclaredType(tool, name, [declared], value)
+
+  if (declared === "string") {
     const textValue = value as string
     if (tool === "edit_lines" && (name.endsWith(".old_text") || name.endsWith(".content"))) {
       if (name.endsWith(".old_text") && (!textValue.length || /[\r\n]/.test(textValue))) {
@@ -585,31 +674,10 @@ const validateArgumentSchema = (
         invalidSchemaArgument(tool, name, "text matching the declared pattern", value)
       }
     }
-  } else if (type === "integer" || type === "number") {
-    if (typeof value !== "number" || !Number.isFinite(value)) {
-      if (tool === "query_evidence" && name === "start_line") {
-        throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: start_line must be integer, got ${typeof value}.`, {
-          required_argument: name,
-          recovery: "Send start_line as a JSON integer."
-        }))
-      }
-      if (tool === "read_file" && name === "start_line") {
-        const rendered = typeof value === "string" ? JSON.stringify(value) : describeValue(value)
-        throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${tool}: start_line must be a line number from 1, got ${rendered}.`, {
-          required_argument: name,
-          recovery: "Send start_line as a JSON integer."
-        }))
-      }
-      if (tool === "edit_lines") {
-        throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be an integer or range coordinate, got ${describeValue(value)}.`, {
-          required_argument: name,
-          recovery: "Send 1-based integer coordinates."
-        }))
-      }
-      invalidSchemaArgument(tool, name, type === "integer" ? "an integer" : "a number", value)
-    }
+  } else if (declared === "integer" || declared === "number") {
     const numberValue = value as number
-    if (type === "integer" && !Number.isSafeInteger(numberValue)) {
+    if (!Number.isFinite(numberValue)) invalidSchemaArgument(tool, name, typeLabel(declared), value)
+    if (declared === "integer" && !Number.isSafeInteger(numberValue)) {
       if (tool === "edit_lines") {
         throw new ToolArgumentError(argumentFailure("invalid_range", `${tool}: ${name} must be a 1-based integer coordinate.`, {
           required_argument: name,
@@ -630,10 +698,7 @@ const validateArgumentSchema = (
     if (typeof schema.maximum === "number" && numberValue > schema.maximum) {
       invalidSchemaArgument(tool, name, `a value at most ${schema.maximum}`, value)
     }
-  } else if (type === "boolean") {
-    if (typeof value !== "boolean") invalidSchemaArgument(tool, name, "true or false", value)
-  } else if (type === "array") {
-    if (!Array.isArray(value)) invalidSchemaArgument(tool, name, "an array", value)
+  } else if (declared === "array") {
     const arrayValue = value as unknown[]
     if (typeof schema.minItems === "number" && arrayValue.length < schema.minItems) {
       invalidSchemaArgument(tool, name, `an array with at least ${schema.minItems} items`, value)
@@ -643,15 +708,14 @@ const validateArgumentSchema = (
         validateArgumentSchema(tool, `${name}[${index}]`, item, schema.items as ArgumentJsonSchema)
       )
     }
-  } else if (type === "object") {
-    if (!isPlainObject(value)) invalidSchemaArgument(tool, name, "an object", value)
+  } else if (declared === "object") {
     const objectValue = value as Record<string, unknown>
     if (Array.isArray(schema.required)) {
       for (const required of schema.required) {
         if (typeof required === "string" && !argumentWasSent(objectValue, required)) {
           if (tool === "edit_lines" && name.includes("edits")) {
             throw new ToolArgumentError(
-                argumentFailure("invalid_range", `${tool}: ${name}.${required} is required. Use "operation" for the operation key; "type" and "op" are not operation keys.`, {
+              argumentFailure("invalid_range", `${tool}: ${name}.${required} is required. Use "operation" for the operation key; "type" and "op" are not operation keys.`, {
                 required_argument: `${name}.${required}`,
                 recovery: `Send ${required} for this edit operation.`
               })
@@ -687,18 +751,20 @@ const validateArgumentSchema = (
       }
     }
   }
-  if (Array.isArray(schema.enum) && !schema.enum.some((candidate) => Object.is(candidate, value))) {
+
+  if (Array.isArray(schema.enum) && !schema.enum.some((choice) => Object.is(choice, value))) {
     if (tool === "edit_lines" && name.endsWith(".operation")) {
       throw new ToolArgumentError(
         argumentFailure("invalid_range", `${tool}: ${name} must name one of ${schema.enum.map(describeValue).join(", ")}; received ${JSON.stringify(value)}. "type" and "op" are not operation keys.`, {
           required_argument: name,
-          recovery: 'Send "operation" as one of replace, delete, insert_before, insert_after, replace_text.'
+          recovery: "Send \"operation\" as one of replace, delete, insert_before, insert_after, or replace_text."
         })
       )
     }
     invalidSchemaArgument(tool, name, `one of ${schema.enum.map(describeValue).join(", ")}`, value)
   }
 }
+
 
 export type ArgumentRecovery =
   | {
@@ -786,10 +852,11 @@ export const recoverEncodedArgument = (
 /**
  * Shared provider-bound argument normalization.
  *
- * Only strings whose declared schema is array or object are candidates for
- * JSON decoding. Declared string arguments, including source code, are never
- * parsed or rewritten. Array/object contents are then checked against the
- * provider-bound JSON schema.
+ * A value that already is one of the types a schema allows is kept as it came:
+ * several alternatives mean several ways to be valid, so nothing here has to guess
+ * which one the model meant. Strings are read as JSON only when text is not one of the
+ * types the schema names. Declared string arguments, including source code, are never
+ * parsed or rewritten. Contents are then checked against the schema the call was validated with.
  */
 const normalizeEditLinesRanges = (tool: string, value: unknown): unknown => {
   if (tool !== "edit_lines" || !Array.isArray(value)) return value
@@ -825,11 +892,13 @@ export const normalizeDeclaredArguments = (
 
   for (const parameter of parameters) {
     const propertySchema = properties[parameter.name]
+    const declared = propertySchema ?? parameter.schema ?? { type: parameter.type ?? "string" }
+    const allowed = permittedSchemaTypes(declared)
+    const permitted = allowed.length ? allowed : [parameter.type ?? "string"]
+
     if (!argumentWasSent(result, parameter.name)) {
-      const declared = propertySchema ?? parameter.schema ?? { type: parameter.type ?? "string" }
-      const type = schemaType(declared) ?? parameter.type ?? "string"
       if (
-        (type === "array" || type === "object") &&
+        (permitted.includes("array") || permitted.includes("object")) &&
         (!parameter.optional || required.has(parameter.name))
       ) {
         throw new ToolArgumentError(
@@ -842,63 +911,63 @@ export const normalizeDeclaredArguments = (
       continue
     }
 
-    const declared = propertySchema ?? parameter.schema ?? { type: parameter.type ?? "string" }
-    const type = schemaType(declared) ?? parameter.type ?? "string"
     const value = result[parameter.name]
 
-    if (typeof value === "string" && (type === "integer" || type === "number")) {
-      const text = value.trim()
-      const number = text === "" ? NaN : Number(text)
-      if (Number.isFinite(number)) {
-        validateArgumentSchema(tool, parameter.name, number, declared)
-        result[parameter.name] = number
-        continue
-      }
-      if (tool === "read_file" || tool === "query_evidence") continue
-    }
-    if (typeof value === "string" && type === "boolean") {
-      const text = value.trim().toLowerCase()
-      if (text === "true" || text === "false") {
-        const boolean = text === "true"
-        validateArgumentSchema(tool, parameter.name, boolean, declared)
-        result[parameter.name] = boolean
-        continue
-      }
-      if (tool === "read_file" || tool === "query_evidence") continue
-    }
-    if (typeof value === "string" && (type === "array" || type === "object")) {
-      try {
-        let direct: unknown = JSON.parse(value)
-        for (let depth = 0; depth < 3; depth++) {
-          if (typeof direct !== "string") break
-          direct = JSON.parse(direct)
+    if (typeof value === "string" && !permitted.includes("string")) {
+      if (permitted.includes("integer") || permitted.includes("number")) {
+        const text = value.trim()
+        const number = text === "" ? NaN : Number(text)
+        if (Number.isFinite(number)) {
+          validateArgumentSchema(tool, parameter.name, number, declared)
+          result[parameter.name] = number
+          continue
         }
-        direct = normalizeEditLinesRanges(tool, direct)
-        if (tool === "edit_lines" && Array.isArray(direct)) {
-          direct = normalizeToolArguments(tool, { ...result, edits: direct }).edits
-        }
-        validateArgumentSchema(tool, parameter.name, direct, declared)
-        result[parameter.name] = direct
-        continue
-      } catch (error) {
-        if (error instanceof ToolArgumentError) throw error
+        if (tool === "read_file" || tool === "query_evidence") continue
       }
-      const recovered = recoverEncodedArgument(tool, parameter.name, value, declared)
-      if (recovered.recovered) {
-        result[parameter.name] = recovered.value
-        if (recovered.repairs.length) {
-          recoveries.push(`${parameter.name}: ${recovered.repairs.join(", ")}`)
+      if (permitted.includes("boolean")) {
+        const text = value.trim().toLowerCase()
+        if (text === "true" || text === "false") {
+          const boolean = text === "true"
+          validateArgumentSchema(tool, parameter.name, boolean, declared)
+          result[parameter.name] = boolean
+          continue
         }
-        continue
+        if (tool === "read_file" || tool === "query_evidence") continue
       }
-      const location = recovered.location
+      if (permitted.includes("array") || permitted.includes("object")) {
+        try {
+          let direct: unknown = JSON.parse(value)
+          for (let depth = 0; depth < 3; depth++) {
+            if (typeof direct !== "string") break
+            direct = JSON.parse(direct)
+          }
+          direct = normalizeEditLinesRanges(tool, direct)
+          if (tool === "edit_lines" && Array.isArray(direct)) {
+            direct = normalizeToolArguments(tool, { ...result, edits: direct }).edits
+          }
+          validateArgumentSchema(tool, parameter.name, direct, declared)
+          result[parameter.name] = direct
+          continue
+        } catch (error) {
+          if (error instanceof ToolArgumentError) throw error
+        }
+        const recovered = recoverEncodedArgument(tool, parameter.name, value, declared)
+        if (recovered.recovered) {
+          result[parameter.name] = recovered.value
+          if (recovered.repairs.length) {
+            recoveries.push(`${parameter.name}: ${recovered.repairs.join(", ")}`)
+          }
+          continue
+        }
+        const location = recovered.location
+        const named = permitted.length === 1 ? permitted[0] : permitted.join(" or ")
         throw new ToolArgumentError(
           argumentFailure(
             "malformed_arguments",
-            `${tool}: ${parameter.name} is a malformed JSON-encoded ${type} at line ${location.line} column ${location.column}. ${recovered.error} No mutation occurred.`,
+            `${tool}: ${parameter.name} is a malformed JSON-encoded ${named} at line ${location.line} column ${location.column}. ${recovered.error} No mutation occurred.`,
             {
               required_argument: parameter.name,
-              recovery: `Send ${parameter.name} as a direct JSON ${type}; for ABE, use the active ABE delimiter policy for source strings.`,
+              recovery: `Send ${parameter.name} as a direct JSON ${named}; for ABE, use the active ABE delimiter policy for source strings.`,
               location,
               excerpt: recovered.excerpt,
               encoding_policy: recovered.encoding,
@@ -906,6 +975,7 @@ export const normalizeDeclaredArguments = (
             }
           )
         )
+      }
     }
 
     let normalizedValue = normalizeEditLinesRanges(tool, value)
@@ -915,6 +985,7 @@ export const normalizeDeclaredArguments = (
     result[parameter.name] = normalizedValue
     validateArgumentSchema(tool, parameter.name, normalizedValue, declared)
   }
+
   if (recoveries.length) argumentRecoveryNotes.set(result, recoveries)
   return result
 }
@@ -957,32 +1028,30 @@ export const prepareTargetedArgumentRepair = (
  * sent is dropped on the way. Fields the tool does not advertise are left for
  * the handler, which has accepted them since they were added.
  */
-export const checkDeclaredArguments = (tool: string, parameters: { name: string; optional?: boolean; type?: string }[], args: ToolArguments): void => {
+export const checkDeclaredArguments = (
+  tool: string,
+  parameters: { name: string; optional?: boolean; type?: string; schema?: ArgumentJsonSchema }[],
+  args: ToolArguments
+): void => {
   for (const parameter of parameters) {
     if (!argumentWasSent(args, parameter.name)) continue
     const value = args[parameter.name]
-    const declared = declaredTypeOf(parameter.type)
-    let reads: boolean
-    if (value === null) reads = false
-    else reads =
-      declared === "integer"
-        ? (typeof value === "number" && Number.isSafeInteger(value)) || typeof value === "string"
-        : declared === "boolean"
-          ? typeof value === "boolean" || typeof value === "string"
-          : declared === "array"
-              ? Array.isArray(value) || typeof value === "string"
-            : declared === "object"
-              ? isPlainObject(value) || typeof value === "string"
-              : typeof value === "string"
+    const allowed = permittedSchemaTypes(parameter.schema)
+    const permitted = allowed.length ? allowed : [declaredTypeOf(parameter.type)]
+    // A value that is one of the types the tool advertises reads as itself; text still reads
+    // as the number, flag or structure it spells, because a call written as text can only write text.
+    const reads = permitted.some((type) => fitsType(type, valueTypeOf(value))) || (typeof value === "string" && !permitted.includes("string"))
     if (reads) continue
+    const named = permitted.length === 1 ? permitted[0] : permitted.join(", ")
     throw new ToolArgumentError(
-      argumentFailure("invalid_argument_type", `${tool}: ${parameter.name} must be ${declared}, not ${jsonType(value)}.`, {
+      argumentFailure("invalid_argument_type", `${tool}: ${parameter.name} must be ${named}, not ${jsonType(value)}.`, {
         required_argument: parameter.name,
-        recovery: `Send ${parameter.name} as a JSON ${declared}${parameter.optional ? ", or leave it out" : ""}.`
+        recovery: `Send ${parameter.name} as a JSON ${named}${parameter.optional ? ", or leave it out" : ""}.`
       })
     )
   }
 }
+
 
 /** A tool's error with the fields the model needs: what ran, what is needed, what to do next. */
 export const structuredErrorResult = (detail: ToolErrorDetail, name: string): { output: string; summary: string; failed: true; error: ToolErrorDetail } => ({
