@@ -1,6 +1,7 @@
 import { sourceEol } from "../../common/source-lines"
 import { diffLines } from "../edit/diff"
 
+import { argumentFailure, registerToolArgumentNormalizer, ToolArgumentError, type ToolArguments } from "./arguments"
 import { fingerprintContent, verifyContentFingerprint } from "./fingerprint"
 import { linesOf } from "./view"
 import { staleHashGuidance } from "./response-guidance"
@@ -403,6 +404,61 @@ export const lineEditFailure = (
 
 /** The operations `edit_lines` accepts. Each names its own fields; nothing else is read as one, and no operation falls back to another. */
 export const LINE_EDIT_OPERATIONS = ["replace", "delete", "insert_before", "insert_after", "replace_text"]
+
+const operationSpellingAliases: Record<string, string> = {
+  replaceText: "replace_text",
+  "replace-text": "replace_text",
+  insertBefore: "insert_before",
+  "insert-before": "insert_before",
+  insertAfter: "insert_after",
+  "insert-after": "insert_after"
+}
+
+/** Shared structural normalization for edit_lines. Aliases never alter content fields. */
+export const normalizeEditLinesArguments = (args: ToolArguments): ToolArguments => {
+  if (!Array.isArray(args.edits)) return args
+  const normalized = { ...args }
+  normalized.edits = args.edits.map((raw, index) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw
+    const edit = { ...(raw as Record<string, unknown>) }
+    const aliases = ["operation", "type", "op"].filter((key) => Object.prototype.hasOwnProperty.call(edit, key))
+    const supplied = aliases.map((key) => ({ key, value: edit[key] })).filter((entry) => entry.value !== undefined)
+    if (supplied.length) {
+      const strings = supplied.filter((entry) => typeof entry.value === "string")
+      if (strings.length !== supplied.length) {
+        throw new ToolArgumentError(argumentFailure(
+            "invalid_range",
+          `edit_lines: edits[${index}].operation must be a string; matching alias values may also be strings.`,
+          { required_argument: `edits[${index}].operation`, recovery: `Send edits[${index}].operation as one of ${LINE_EDIT_OPERATIONS.join(", ")}.` }
+        ))
+      }
+      const first = (strings[0].value as string).trim()
+      const conflicting = strings.filter((entry) => (entry.value as string).trim() !== first)
+      if (conflicting.length) {
+        throw new ToolArgumentError(argumentFailure(
+          "invalid_argument_type",
+          `edit_lines: conflicting operation aliases for edits[${index}]. Canonical and alias values must agree.`,
+          { required_argument: `edits[${index}].operation`, recovery: `Send only edits[${index}].operation, or make operation/type/op agree.` }
+        ))
+      }
+      const canonical = operationSpellingAliases[first] ?? first
+      if (!LINE_EDIT_OPERATIONS.includes(canonical)) {
+        throw new ToolArgumentError(argumentFailure(
+          "invalid_range",
+          `edit_lines: edits[${index}].operation must name one of ${LINE_EDIT_OPERATIONS.join(", ")}; received ${JSON.stringify(first)}.`,
+          { required_argument: `edits[${index}].operation`, recovery: `Send edits[${index}].operation as one of ${LINE_EDIT_OPERATIONS.join(", ")}.` }
+        ))
+      }
+      edit.operation = canonical
+      delete edit.type
+      delete edit.op
+    }
+    return edit
+  })
+  return normalized
+}
+
+registerToolArgumentNormalizer("edit_lines", normalizeEditLinesArguments)
 
 /** How many times `needle` appears in `haystack`, counted left to right without overlap. */
 const occurrencesOf = (haystack: string, needle: string): number => haystack.split(needle).length - 1

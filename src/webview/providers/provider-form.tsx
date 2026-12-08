@@ -15,7 +15,18 @@ import {
   FIM_TEMPLATE_FORMAT,
   PROVIDER_DISPLAY_NAMES
 } from "../../common/constants"
-import { ChatGPTPlanStatus, ProviderTestResult } from "../../common/messaging/protocol"
+import {
+  ChatGPTPlanStatus,
+  CopilotSdkStatus,
+  ProviderTestResult
+} from "../../common/messaging/protocol"
+import type { CopilotModelBilling } from "../../extension/inference/types"
+import {
+  copilotPricingTooltip,
+  copilotCompactCost,
+  sortCopilotModels,
+  selectLowestCopilotModel
+} from "../../common/copilot-model-pricing"
 import { pickModel } from "../../common/model-pick"
 import {
   describeProviderEndpoint,
@@ -23,6 +34,7 @@ import {
   getEndpointDefaults,
   hasConfigurableEndpoint,
   isChatGPTPlanProvider,
+  isCopilotProvider,
   isP2pProvider,
   isRemoteProvider,
   normalizeProvider,
@@ -61,7 +73,15 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     listModels,
     getChatGPTPlanStatus,
     signInChatGPTPlan,
-    signOutChatGPTPlan
+    signOutChatGPTPlan,
+    getCopilotSdkStatus,
+    signInCopilotSdk,
+    pollCopilotSdkSignIn,
+    cancelCopilotSdkSignIn,
+    respondCopilotSdkConsent,
+    installCopilotSdk,
+    updateCopilotSdk,
+    uninstallCopilotSdk
   } = useProviders()
   const { devices } = useDevices()
   const isEditing = !!initial.id
@@ -80,6 +100,9 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
 
   const [models, setModels] = useState<string[]>([])
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({})
+  const [modelContextTiers, setModelContextTiers] = useState<Record<string, string[]>>({})
+  const [modelContextWindows, setModelContextWindows] = useState<Record<string, { total?: number; prompt?: number; output?: number }>>({})
+  const [modelBilling, setModelBilling] = useState<Record<string, CopilotModelBilling>>({})
   const [modelsError, setModelsError] = useState<string | undefined>()
   const [modelsLoading, setModelsLoading] = useState(false)
   const [customModel, setCustomModel] = useState(false)
@@ -89,6 +112,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const [planStatus, setPlanStatus] = useState<ChatGPTPlanStatus | null>(null)
   const [planAuthLoading, setPlanAuthLoading] = useState(false)
   const [planAuthError, setPlanAuthError] = useState<string | undefined>()
+  const [copilotStatus, setCopilotStatus] = useState<CopilotSdkStatus | null>(null)
+  const [copilotAuthLoading, setCopilotAuthLoading] = useState(false)
 
   const normalized = useMemo(() => normalizeProvider(draft), [draft])
   const validation = useMemo(() => validateProvider(normalized), [normalized])
@@ -96,6 +121,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const isP2p = isP2pProvider(draft.provider)
   const isRemote = isRemoteProvider(draft.provider)
   const isChatGPTPlan = isChatGPTPlanProvider(draft.provider)
+  const isCopilot = isCopilotProvider(draft.provider)
   const showEndpointFields = hasConfigurableEndpoint(draft.provider, draft.type)
   const device = isP2p ? devices.find((d) => d.id === draft.deviceId) : undefined
 
@@ -120,6 +146,22 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       cancelled = true
     }
   }, [isChatGPTPlan])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!isCopilot) {
+      setCopilotStatus(null)
+      return
+    }
+    getCopilotSdkStatus()
+      .then((status) => {
+        if (!cancelled) setCopilotStatus(status)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [isCopilot])
 
   const errorFor = (field: ProviderField) =>
     serverErrors[field] ||
@@ -176,6 +218,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     draft.apiPort,
     draft.apiProtocol,
     draft.apiKey,
+    isCopilot ? (copilotStatus?.sdkInstalled ? "sdk-installed" : "sdk-missing") : "",
     isChatGPTPlan ? (planStatus?.sharing ? "plan-ready" : "plan-blocked") : ""
   ].join("|")
   useEffect(() => {
@@ -184,26 +227,69 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     if (isChatGPTPlan && !planStatus?.sharing) {
       setModels([])
       setModelLabels({})
+      setModelContextTiers({})
+      setModelContextWindows({})
+      setModelBilling({})
       setModelsError(undefined)
       setModelsLoading(false)
       return
     }
     if ((showEndpointFields && !probe.apiHostname) || (isP2p && !probe.deviceId)) {
       setModels([])
+      setModelContextTiers({})
+      setModelContextWindows({})
+      setModelBilling({})
       return
     }
     setModelsLoading(true)
     const timer = setTimeout(() => {
       listModels(probe).then((result) => {
         if (cancelled) return
-        setModels(result.models)
         setModelLabels(result.labels || {})
+        setModelContextTiers(result.contextTiers || {})
+        setModelContextWindows(result.contextWindows || {})
+        setModelBilling(result.billing || {})
+        const sorted = isCopilot
+          ? sortCopilotModels(
+              result.models.map((id) => ({
+                id,
+                name: result.labels?.[id] || id,
+                contextWindow: result.contextWindows?.[id]?.total,
+                promptContextWindow: result.contextWindows?.[id]?.prompt,
+                totalContextWindow: result.contextWindows?.[id]?.total,
+                billing: result.billing?.[id]
+              })),
+              result.contextWindows
+            ).map((model) => model.id)
+          : result.models
+        setModels(sorted)
         setModelsError(result.error)
         setModelsLoading(false)
         // A preset leaves the model blank so the first thing the server
         // actually has gets picked.
-        if (!draft.modelName && result.models.length) {
-          const chosen = pickModel(result.models, draft.type)
+        if (isCopilot && draft.copilotAutoLowestCost) {
+          const selected = selectLowestCopilotModel(
+            sorted.map((id) => ({
+              id,
+              name: result.labels?.[id] || id,
+              contextWindow: result.contextWindows?.[id]?.total,
+              promptContextWindow: result.contextWindows?.[id]?.prompt,
+              totalContextWindow: result.contextWindows?.[id]?.total,
+              billing: result.billing?.[id]
+            })),
+            65536,
+            result.contextWindows
+          )
+          if (selected) {
+            setModelsError(undefined)
+            setDraft((current) => ({ ...current, modelName: selected.id }))
+          } else {
+            setModelsError(
+              "Automatic selection requires fresh, comparable Copilot input and output pricing and at least 65,536 usable prompt tokens."
+            )
+          }
+        } else if (!draft.modelName && result.models.length) {
+          const chosen = pickModel(sorted, draft.type)
           if (chosen) setDraft((current) => ({ ...current, modelName: chosen }))
         }
       })
@@ -256,6 +342,128 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       setPlanAuthLoading(false)
     }
   }
+
+  const handleCopilotSignIn = async () => {
+    setCopilotAuthLoading(true)
+    try {
+      setCopilotStatus(await signInCopilotSdk())
+    } catch (error) {
+      setCopilotStatus({
+        connected: false,
+        signInStep: "error",
+        statusMessage: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotCancel = async () => {
+    const flowId = copilotStatus?.signInFlowId
+    if (!flowId) return
+    setCopilotStatus(await cancelCopilotSdkSignIn(flowId))
+  }
+
+  const handleCopilotSdkInstall = async () => {
+    setCopilotAuthLoading(true)
+    setCopilotStatus((current) => ({
+      ...current,
+      connected: false,
+      sdkState: "installing",
+      sdkProgress: 5,
+      statusMessage: "Installing the Copilot SDK..."
+    }))
+    try {
+      const installed = await installCopilotSdk()
+      setCopilotStatus(installed)
+      if (installed.sdkInstalled) {
+        const refreshed = await getCopilotSdkStatus().catch(() => installed)
+        setCopilotStatus(refreshed)
+      }
+    } catch (error) {
+      setCopilotStatus((current) => ({
+        ...current,
+        connected: false,
+        sdkInstalled: false,
+        sdkState: "error",
+        sdkProgress: 0,
+        statusMessage: error instanceof Error
+          ? `Copilot SDK installation failed: ${error.message}`
+          : "Copilot SDK installation failed."
+      }))
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotSdkUpdate = async () => {
+    setCopilotAuthLoading(true)
+    setCopilotStatus((current) => ({
+      ...current,
+      connected: false,
+      sdkState: "updating",
+      sdkProgress: 5,
+      statusMessage: "Updating the Copilot SDK..."
+    }))
+    try {
+      setCopilotStatus(await updateCopilotSdk())
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotSdkUninstall = async () => {
+    setCopilotAuthLoading(true)
+    setCopilotStatus((current) => ({
+      ...current,
+      connected: false,
+      sdkState: "uninstalling",
+      sdkProgress: 50,
+      statusMessage: "Uninstalling the Copilot SDK..."
+    }))
+    try {
+      setCopilotStatus(await uninstallCopilotSdk())
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  const handleCopilotConsent = async (allow: boolean) => {
+    const flowId = copilotStatus?.signInFlowId
+    if (!flowId) return
+    setCopilotAuthLoading(true)
+    try {
+      setCopilotStatus(await respondCopilotSdkConsent(flowId, allow))
+    } finally {
+      setCopilotAuthLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const flowId = copilotStatus?.signInFlowId
+    if (!isCopilot || !flowId || copilotStatus.signInStep === "connected" || copilotStatus.needsPlaintextConsent) return
+    const timer = window.setInterval(async () => {
+      const status = await pollCopilotSdkSignIn(flowId).catch(() => undefined)
+      if (status) setCopilotStatus(status)
+    }, 1500)
+    return () => window.clearInterval(timer)
+  }, [isCopilot, copilotStatus?.signInFlowId, copilotStatus?.signInStep, copilotStatus?.needsPlaintextConsent])
+
+  useEffect(() => {
+    if (
+      !isCopilot ||
+      (copilotStatus?.sdkState !== "installing" &&
+        copilotStatus?.sdkState !== "updating")
+    ) return
+    const timer = window.setInterval(async () => {
+      const status = await getCopilotSdkStatus().catch(() => undefined)
+      if (status) setCopilotStatus((current) => ({
+        ...current,
+        ...status
+      }))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isCopilot, copilotStatus?.sdkState])
 
   const handleTest = async () => {
     setSubmitted(true)
@@ -368,6 +576,175 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
           </VSCodeDropdown>
         )}
       </div>
+
+      {isCopilot && (
+        <>
+          {field(
+            "copilotTransport",
+            "Copilot transport",
+            <VSCodeDropdown
+              id="copilotTransport"
+              value={draft.copilotTransport || "auto"}
+              onChange={(e) => update({ copilotTransport: valueOf(e) as "auto" | "sdk" | "lm" })}
+            >
+              <VSCodeOption value="auto">Auto (SDK preferred)</VSCodeOption>
+              <VSCodeOption value="sdk">Universal SDK</VSCodeOption>
+              <VSCodeOption value="lm">VS Code LM</VSCodeOption>
+            </VSCodeDropdown>,
+            "Auto uses the SDK when authenticated, otherwise VS Code LM. An active request never changes transport."
+          )}
+          {field(
+            "copilotAutoLowestCost",
+            "Automatically select lowest-cost model",
+            <div className={styles.checkbox}>
+              <VSCodeCheckbox
+                id="copilotAutoLowestCost"
+                checked={draft.copilotAutoLowestCost === true}
+                onChange={(e) =>
+                  update({
+                    copilotAutoLowestCost: (e.target as HTMLInputElement).checked
+                  })
+                }
+              >
+                Automatically select lowest-cost model
+              </VSCodeCheckbox>
+            </div>,
+            "Refreshes Copilot pricing for each new chat session and binds the lowest-cost model with at least 65,536 usable prompt tokens."
+          )}
+          {modelContextTiers[draft.modelName]?.includes("long_context") &&
+            field(
+              "copilotContextTier",
+              "Context tier",
+              <VSCodeDropdown
+                id="copilotContextTier"
+                value={draft.copilotContextTier || "default"}
+                onChange={(e) => update({
+                  copilotContextTier: valueOf(e) === "long_context" ? "long_context" : "default"
+                })}
+              >
+                <VSCodeOption value="default">Default</VSCodeOption>
+                <VSCodeOption value="long_context">Long context</VSCodeOption>
+              </VSCodeDropdown>,
+              "Uses the selected model's SDK-advertised long-context tier."
+            )}
+          <div className={styles.field}>
+            <label>Universal SDK authentication</label>
+            <div className={styles.inlineControl}>
+              <span className={styles.staticValue}>
+                <i className={`codicon codicon-${copilotStatus?.sdkInstalled ? "package" : "cloud-download"}`} />
+                <span>
+                  {copilotStatus?.sdkInstalled
+                    ? `SDK ${copilotStatus.sdkInstalledVersion || "installed"}`
+                    : copilotStatus?.sdkState === "installing" || copilotStatus?.sdkState === "updating"
+                      ? `Installing SDK${copilotStatus.sdkProgress ? ` (${copilotStatus.sdkProgress}%)` : ""}`
+                      : "SDK not installed"}
+                </span>
+              </span>
+              {!copilotStatus?.sdkInstalled && (
+                <VSCodeButton
+                  appearance="primary"
+                  disabled={copilotAuthLoading || copilotStatus?.sdkState === "installing"}
+                  onClick={handleCopilotSdkInstall}
+                >
+                  Install SDK
+                </VSCodeButton>
+              )}
+              {copilotStatus?.sdkInstalled && (
+                <>
+                  {copilotStatus.sdkInstalledVersion !== copilotStatus.sdkPinnedVersion && (
+                    <VSCodeButton
+                      appearance="primary"
+                      disabled={copilotAuthLoading}
+                      onClick={handleCopilotSdkUpdate}
+                    >
+                      Update SDK
+                    </VSCodeButton>
+                  )}
+                  {copilotStatus.sdkState === "error" && (
+                    <VSCodeButton
+                      appearance="primary"
+                      disabled={copilotAuthLoading}
+                      onClick={handleCopilotSdkUpdate}
+                    >
+                      Repair SDK
+                    </VSCodeButton>
+                  )}
+                  <VSCodeButton
+                    appearance="secondary"
+                    disabled={copilotAuthLoading || !copilotStatus?.sdkInstalled}
+                    onClick={handleCopilotSdkUninstall}
+                  >
+                    Uninstall SDK
+                  </VSCodeButton>
+                </>
+              )}
+            </div>
+            <div className={styles.inlineControl}>
+              {copilotStatus?.connected ? (
+                <>
+                  <span className={styles.staticValue}>
+                    <i className="codicon codicon-pass-filled" />
+                    <span>Connected</span>
+                    {copilotStatus.login && (
+                      <span className={styles.fieldHint}>{copilotStatus.login}</span>
+                    )}
+                  </span>
+                  <VSCodeButton
+                    appearance="secondary"
+                    disabled={copilotAuthLoading}
+                    onClick={async () => setCopilotStatus(await getCopilotSdkStatus())}
+                  >
+                    Refresh
+                  </VSCodeButton>
+                </>
+              ) : (
+                <>
+                  <span className={styles.staticValue}>
+                    <i className="codicon codicon-circle-outline" />
+                    <span>Not connected</span>
+                  </span>
+                  <VSCodeButton
+                    appearance="secondary"
+                    disabled={copilotAuthLoading}
+                    onClick={handleCopilotSignIn}
+                  >
+                    Sign in with GitHub
+                  </VSCodeButton>
+                  {copilotStatus?.signInFlowId && (
+                    <VSCodeButton
+                      appearance="secondary"
+                      onClick={handleCopilotCancel}
+                    >
+                      Cancel
+                    </VSCodeButton>
+                  )}
+                  {copilotStatus?.needsPlaintextConsent && (
+                    <>
+                      <VSCodeButton
+                        appearance="primary"
+                        disabled={copilotAuthLoading}
+                        onClick={() => handleCopilotConsent(true)}
+                      >
+                        Allow storage
+                      </VSCodeButton>
+                      <VSCodeButton
+                        appearance="secondary"
+                        disabled={copilotAuthLoading}
+                        onClick={() => handleCopilotConsent(false)}
+                      >
+                        Decline
+                      </VSCodeButton>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+            {copilotStatus?.statusMessage && (
+              <div className={styles.fieldHint}>{copilotStatus.statusMessage}</div>
+            )}
+          </div>
+        </>
+      )}
 
       {isChatGPTPlan && (
         <div className={styles.field}>
@@ -563,8 +940,16 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
                 </VSCodeOption>
               )}
               {models.map((model) => (
-                <VSCodeOption key={model} value={model}>
+                <VSCodeOption
+                  key={model}
+                  value={model}
+                  title={isCopilot
+                    ? copilotPricingTooltip(modelBilling[model], modelContextWindows[model])
+                    : undefined}
+                >
                   {modelLabels[model] || model}
+                  {isCopilot && copilotCompactCost(modelBilling[model]) &&
+                    ` · ${copilotCompactCost(modelBilling[model])}`}
                 </VSCodeOption>
               ))}
             </VSCodeDropdown>

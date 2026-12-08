@@ -6,7 +6,7 @@ import type * as VsCode from "vscode"
 
 import { redact } from "../common/logger"
 
-export type DiagnosticCategory = "agent" | "prompts" | "thinking" | "toolcalls" | "transport"
+export type DiagnosticCategory = "agent" | "prompts" | "thinking" | "toolcalls" | "transport" | "repetition"
 
 export interface DiagnosticContext {
   conversationId?: string
@@ -51,7 +51,8 @@ const categorySetting: Record<DiagnosticCategory, string> = {
   prompts: "debug.prompts",
   thinking: "debug.thinking",
   toolcalls: "debug.toolcalls",
-  transport: "debug.transport"
+  transport: "debug.transport",
+  repetition: "debug.repetition"
 }
 
 let sequence = 0

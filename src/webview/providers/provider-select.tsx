@@ -12,10 +12,22 @@ import { useModels } from "../hooks/useModels"
 import { useProviders } from "../hooks/useProviders"
 import { emit } from "../messaging"
 import { compactCount } from "../utils"
+import type { CopilotModelBilling } from "../../extension/inference/types"
+import {
+  copilotCompactCost,
+  copilotPricingTooltip,
+  sortCopilotModels
+} from "../../common/copilot-model-pricing"
 
 import styles from "../styles/providers.module.css"
 
-export const ProviderSelect = ({ contextWindow }: { contextWindow?: ContextWindowStatus | null }) => {
+export const ProviderSelect = ({
+  contextWindow,
+  conversationModelName
+}: {
+  contextWindow?: ContextWindowStatus | null
+  conversationModelName?: string
+}) => {
   const { t } = useTranslation()
   const { models } = useModels()
   const {
@@ -51,8 +63,13 @@ export const ProviderSelect = ({ contextWindow }: { contextWindow?: ContextWindo
   // A server (local, or a paired device) is asked what it has; a hosted
   // API's models come from the catalogue.
   const servesModels =
-    !!effectiveProvider && usesEndpoint(effectiveProvider.provider, "chat")
+    !!effectiveProvider &&
+    (effectiveProvider.provider === "copilot" ||
+      usesEndpoint(effectiveProvider.provider, "chat"))
   const [endpointModels, setEndpointModels] = React.useState<string[]>([])
+  const [endpointLabels, setEndpointLabels] = React.useState<Record<string, string>>({})
+  const [endpointBilling, setEndpointBilling] = React.useState<Record<string, CopilotModelBilling>>({})
+  const [endpointContextWindows, setEndpointContextWindows] = React.useState<Record<string, { total?: number; prompt?: number; output?: number }>>({})
   const endpointKey = effectiveProvider
     ? [
         effectiveProvider.id,
@@ -61,17 +78,40 @@ export const ProviderSelect = ({ contextWindow }: { contextWindow?: ContextWindo
         effectiveProvider.apiHostname,
         effectiveProvider.apiPort,
         effectiveProvider.apiPath,
-        effectiveProvider.deviceId
+            effectiveProvider.deviceId,
+            effectiveProvider.copilotTransport,
+            effectiveProvider.copilotContextTier,
+            effectiveProvider.copilotAutoLowestCost ? "auto" : "manual"
       ].join("|")
     : ""
   React.useEffect(() => {
     if (!effectiveProvider || !servesModels) {
       setEndpointModels([])
+      setEndpointLabels({})
+      setEndpointBilling({})
+      setEndpointContextWindows({})
       return
     }
     let cancelled = false
     listModels(effectiveProvider).then((result) => {
-      if (!cancelled) setEndpointModels(result.models)
+      if (cancelled) return
+      setEndpointLabels(result.labels || {})
+      setEndpointBilling(result.billing || {})
+      setEndpointContextWindows(result.contextWindows || {})
+      const nextModels = effectiveProvider.provider === "copilot"
+        ? sortCopilotModels(
+            result.models.map((id) => ({
+              id,
+              name: result.labels?.[id] || id,
+              contextWindow: result.contextWindows?.[id]?.total,
+              promptContextWindow: result.contextWindows?.[id]?.prompt,
+              totalContextWindow: result.contextWindows?.[id]?.total,
+              billing: result.billing?.[id]
+            })),
+            result.contextWindows
+          ).map((model) => model.id)
+        : result.models
+      setEndpointModels(nextModels)
     })
     return () => {
       cancelled = true
@@ -84,7 +124,12 @@ export const ProviderSelect = ({ contextWindow }: { contextWindow?: ContextWindo
 
   // The active provider is the one source of truth for the model, so this
   // dropdown, the providers tab and a device's chips always agree.
-  const selectedModel = effectiveProvider?.modelName || ""
+  const selectedModel =
+    (effectiveProvider?.copilotAutoLowestCost === true
+      ? conversationModelName
+      : undefined) ||
+    effectiveProvider?.modelName ||
+    ""
 
   const handleChangeChatProvider = (e: unknown): void => {
     const event = e as React.ChangeEvent<HTMLSelectElement>
@@ -159,6 +204,7 @@ export const ProviderSelect = ({ contextWindow }: { contextWindow?: ContextWindo
             value={selectedModel || providerModels[0] || ""}
             title={selectedModel || providerModels[0] || ""}
             name="model"
+            disabled={effectiveProvider.copilotAutoLowestCost === true}
             onChange={(e: unknown) => {
               const event = e as React.ChangeEvent<HTMLSelectElement>
               if (effectiveProvider && event.target.value !== selectedModel) {
@@ -173,8 +219,16 @@ export const ProviderSelect = ({ contextWindow }: { contextWindow?: ContextWindo
               ? [selectedModel, ...providerModels]
               : providerModels
             ).map((model: string, index: number) => (
-              <VSCodeOption key={index} value={model}>
-                {model}
+              <VSCodeOption
+                key={index}
+                value={model}
+                title={effectiveProvider.provider === "copilot"
+                  ? copilotPricingTooltip(endpointBilling[model], endpointContextWindows[model])
+                  : undefined}
+              >
+                {endpointLabels[model] || model}
+                {effectiveProvider.provider === "copilot" && copilotCompactCost(endpointBilling[model]) &&
+                  ` · ${copilotCompactCost(endpointBilling[model])}`}
               </VSCodeOption>
             ))}
           </VSCodeDropdown>

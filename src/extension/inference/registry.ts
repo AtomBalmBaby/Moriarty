@@ -11,11 +11,14 @@ import { API_PROVIDERS, OPEN_AI_COMPATIBLE_PROVIDERS } from "../../common/consta
 import { HOSTED_PROVIDERS } from "../../common/provider-validation"
 import { TwinnyProvider } from "../../common/types"
 import { RemoteInferenceProvider } from "../../protocol/client"
+import { diagnosticEvent } from "../diagnostics"
 
 import { ChatGPTPlanInferenceProvider } from "./adapters/chatgpt-plan"
+import { CopilotInferenceProvider } from "./adapters/copilot"
 import { HostedInferenceProvider } from "./adapters/hosted"
 import { HttpInferenceProvider } from "./adapters/http"
 import { InferenceError, toInferenceError, unsupportedCapability } from "./errors"
+import { DEFAULT_REPETITION_CONFIG, IncrementalRepetitionDetector, RepetitionDetected } from "./repetition"
 import { SecretShieldMode, shieldClient, shouldShield } from "./shield"
 import { abortable } from "./stream"
 import { createInferenceTrace, inferenceEvent, startInferenceRequest } from "./trace"
@@ -43,7 +46,13 @@ const guardedStream = <T>(
     throw unsupportedCapability(provider.id, capability)
   }
   const trace = createInferenceTrace(options?.trace)
-  const tracedOptions = { ...options, trace }
+  const cancellation = new AbortController()
+  const forwardCancellation = () => {
+    if (!cancellation.signal.aborted) cancellation.abort(options?.signal?.reason ?? new DOMException("The request was cancelled.", "AbortError"))
+  }
+  if (options?.signal?.aborted) forwardCancellation()
+  else options?.signal?.addEventListener("abort", forwardCancellation, { once: true })
+  const tracedOptions = { ...options, trace, signal: cancellation.signal }
   return (async function* () {
     const finish = startInferenceRequest(trace, {
       provider: trace.provider ?? provider.id,
@@ -52,6 +61,7 @@ const guardedStream = <T>(
       capability
     }, options?.signal)
     let state = "completed"
+    let repetition: RepetitionDetected | undefined
     try {
       if (options?.signal?.aborted) {
         inferenceEvent("request.cancelled_before_dispatch", {
@@ -64,13 +74,70 @@ const guardedStream = <T>(
         state = "cancelled"
         throw options.signal.reason ?? new DOMException("The request was cancelled.", "AbortError")
       }
-      yield* abortable(run(tracedOptions), options?.signal)
+      if (capability === "chat") {
+        const detector = new IncrementalRepetitionDetector(options?.repetition ?? DEFAULT_REPETITION_CONFIG)
+        for await (const chunk of abortable(run(tracedOptions), options?.signal)) {
+          const record = chunk as unknown as { content?: string; reasoning?: string; toolCalls?: Array<{ arguments?: string }>; toolCallPreparations?: Array<{ arguments?: string }> }
+          const found =
+            (record.content ? detector.feed("text", record.content) : undefined) ??
+            (record.reasoning ? detector.feed("reasoning", record.reasoning) : undefined) ??
+            (record.toolCalls ?? []).map((call) => call.arguments ? detector.feed("tool-arguments", call.arguments) : undefined).find(Boolean) ??
+            (record.toolCallPreparations ?? []).map((call) => call.arguments ? detector.feed("tool-arguments", call.arguments) : undefined).find(Boolean)
+          if (found) {
+            const metrics = detector.metrics()
+            repetition = new RepetitionDetected(found, metrics)
+            inferenceEvent("request.repetition_detected", {
+              operation_id: trace.operationId,
+              request_id: trace.requestId,
+              provider: trace.provider ?? provider.id,
+              tool_loop_step: trace.toolLoopStep,
+              channel: found.channel,
+              pattern: found.pattern,
+              repeated_chars: found.repeatedChars,
+              unit_length: found.unitLength,
+              repetitions: found.repetitions,
+              evidence: found.evidence,
+              window_chars: metrics.windowChars,
+              chars_processed: metrics.charsProcessed,
+              units_compared: metrics.unitsCompared,
+              processing_ms: metrics.elapsedMs
+            }, "warn")
+            diagnosticEvent("repetition", "inference.repetition_detected", {
+              operationId: trace.operationId,
+              requestId: trace.requestId,
+              step: trace.toolLoopStep,
+              provider: trace.provider ?? provider.id,
+              model
+            }, {
+              channel: found.channel,
+              pattern: found.pattern,
+              repetitions: found.repetitions,
+              unitLength: found.unitLength,
+              repeatedChars: found.repeatedChars,
+              evidence: found.evidence,
+              thresholds: options?.repetition ?? DEFAULT_REPETITION_CONFIG,
+              metrics
+            })
+
+            cancellation.abort(repetition)
+            throw repetition
+          }
+          // Nothing pathological is passed on: the tool call it belongs to would be incomplete.
+          yield chunk
+        }
+      } else {
+        yield* abortable(run(tracedOptions), options?.signal)
+      }
     } catch (error) {
-      state = options?.signal?.aborted ? "cancelled" : "failed"
+      // A repetition is the model's own output, not a provider fault and not
+      // a user stop: it ends as a failure the caller can tell apart.
+      state = repetition ? "failed" : options?.signal?.aborted ? "cancelled" : "failed"
       finish(state, error)
       throw toInferenceError(error)
     } finally {
+      if (state === "completed" && options?.signal?.aborted) state = "cancelled"
       finish(state)
+      options?.signal?.removeEventListener("abort", forwardCancellation)
     }
   })()
 }
@@ -257,12 +324,18 @@ export const chatGPTPlanAdapter: InferenceAdapter = {
   create: (config) => new ChatGPTPlanInferenceProvider(config)
 }
 
+export const copilotAdapter: InferenceAdapter = {
+  id: "copilot",
+  create: (config) => new CopilotInferenceProvider(config)
+}
+
 /** The registry the extension uses, with every built-in kind served. */
 export const providerRegistry = new ProviderRegistry()
   .register(Object.values(OPEN_AI_COMPATIBLE_PROVIDERS), httpAdapter)
   .register(HOSTED_PROVIDERS, hostedAdapter)
   .register(API_PROVIDERS.TwinnyRemote, remoteAdapter)
   .register(API_PROVIDERS.ChatGPTPlan, chatGPTPlanAdapter)
+  .register(API_PROVIDERS.Copilot, copilotAdapter)
 
 /** The `twinny.secretShield` setting, when VS Code is around. */
 const secretShieldMode = (): SecretShieldMode => {

@@ -2,7 +2,7 @@ import * as assert from "node:assert"
 import { test } from "node:test"
 
 import { logger } from "../../common/logger"
-import { ChatChunk, ChatRequest, InferenceProvider } from "../../extension/inference"
+import { ChatChunk, ChatRequest, InferenceError, InferenceProvider } from "../../extension/inference"
 import { guard } from "../../extension/inference/registry"
 import {
   createInferenceTrace,
@@ -17,11 +17,12 @@ import { ToolResult, WorkspaceTools } from "../../extension/tools/workspace"
 
 const captureInferenceLogs = async <T>(run: () => Promise<T>) => {
   const records: string[] = []
-  const { info, warn, debug, trace } = logger
+  const { info, warn, debug, trace, error } = logger
   logger.info = (message) => records.push(message)
   logger.warn = (message) => records.push(message)
   logger.debug = (message) => records.push(message)
   logger.trace = (message) => records.push(message)
+  logger.error = (message) => records.push(typeof message === "string" ? message : message.message)
   try {
     return { result: await run(), records }
   } finally {
@@ -29,6 +30,7 @@ const captureInferenceLogs = async <T>(run: () => Promise<T>) => {
     logger.warn = warn
     logger.debug = debug
     logger.trace = trace
+    logger.error = error
   }
 }
 
@@ -71,6 +73,36 @@ test("guard records a successful logical request without logging private prompt 
   assert.ok(lifecycle.every((event) => event.request_id === "request-success"))
   assert.equal(lifecycle[0].endpoint, "http://localhost:8081/v1")
   assert.equal(records.join("\n").includes("private prompt"), false)
+})
+
+test("guard cancels chat repetition as repetition-detected and emits a failed terminal state", async () => {
+  let aborted = false
+  const provider: InferenceProvider = {
+    id: "repetition-provider",
+    capabilities: () => ["chat"],
+    chat: (_request, options) =>
+      (async function* () {
+        options?.signal?.addEventListener("abort", () => { aborted = true }, { once: true })
+        for (let i = 0; i < 20; i++) yield { content: "b1" }
+      })()
+  }
+  const client = guard(provider)
+  const { result, records } = await captureInferenceLogs(async () => {
+    try {
+      await collect(client.chat(ask(), {
+        trace: { operationId: "operation-repetition", requestId: "request-repetition", operationKind: "tool_loop", toolLoopStep: 1 }
+      }))
+      return undefined
+    } catch (error) {
+      return error
+    }
+  })
+  const error = result instanceof InferenceError ? result : undefined
+  assert.equal(error?.reason, "repetition-detected")
+  assert.equal(aborted, true)
+  const lifecycle = events(records)
+  assert.ok(lifecycle.some((event) => event.event === "request.repetition_detected"))
+  assert.ok(lifecycle.some((event) => event.event === "request.terminal" && event.state === "failed"))
 })
 
 test("tool loop requests share one operation and preserve parent, step, and maximum", async () => {

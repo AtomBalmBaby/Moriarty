@@ -677,6 +677,50 @@ suite("Persistent workspace intelligence index", () => {
     }
   }
 
+  test("hash-only edit resolves uniquely from SQLite in a 786-file project during unrelated dirty activity", async function () {
+    this.timeout(120000)
+    for (let i = 0; i < 786; i++) {
+      fs.writeFileSync(path.join(root, `hash-resolution-${i}.ts`), i === 500 ? "export const hashResolutionTarget = 'unique'\n" : `export const hashResolutionBody${i} = ${i}\n`)
+    }
+    const target = path.join(root, "hash-resolution-500.ts")
+    const dirty = path.join(root, "hash-resolution-dirty.ts")
+    fs.writeFileSync(dirty, "export const unrelatedDirty = 'before'\n")
+    index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
+    await index.rebuild()
+
+    const document = await vscode.workspace.openTextDocument(dirty)
+    await vscode.window.showTextDocument(document)
+    const edit = new vscode.WorkspaceEdit()
+    edit.replace(document.uri, new vscode.Range(0, 0, 0, document.getText().length), "export const unrelatedDirty = 'live-edit'\n")
+    await vscode.workspace.applyEdit(edit)
+    assert.equal(document.isDirty, true)
+
+    const targetHash = await fingerprintContent("export const hashResolutionTarget = 'unique'\n")
+    const sqlStart = Date.now()
+    const candidates = await index.candidatesFor(targetHash)
+    const sqlMs = Date.now() - sqlStart
+    const coverage = await index.coverage([])
+    assert.deepEqual(candidates.map((absolute) => vscode.Uri.file(absolute).fsPath).sort(), [target])
+    assert.equal(coverage.complete, false)
+    assert.ok(coverage.unknownPaths?.some((absolute) => absolute === dirty))
+
+    const tools = indexTools(index)
+    const resolutionStart = Date.now()
+    const result = await tools.run({
+      name: "edit_lines",
+      args: {
+        expected_hash: targetHash,
+        edits: [{ operation: "replace", line: 1, content: ["export const hashResolutionTarget = 'resolved-from-hash'"] }]
+      }
+    })
+    const resolutionMs = Date.now() - resolutionStart
+    assert.equal(result.failed, undefined, result.output)
+    assert.equal(fs.readFileSync(target, "utf8"), "export const hashResolutionTarget = 'resolved-from-hash'\n")
+    assert.equal(fs.readFileSync(dirty, "utf8"), "export const unrelatedDirty = 'before'\n")
+    assert.ok(sqlMs >= 0)
+    assert.ok(resolutionMs >= 0)
+  })
+
   test("create_file is searchable at once, by path and by content, and returns the hash of the saved file", async function () {
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))

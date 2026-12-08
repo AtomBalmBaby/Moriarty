@@ -1,8 +1,8 @@
 /**
- * A Model Context Protocol server over standard input and output, for the
- * tests: two pages of tools, one that says its arguments back, one that
- * adds numbers (so typed arguments can be seen arriving typed), one that
- * reports an error, one that never answers and one that exits mid-call.
+ * A Model Context Protocol server over standard input and output, for the tests: two pages of
+ * tools, one that says its arguments back, one that adds numbers (so typed arguments can be seen
+ * arriving typed) with properties that name several JSON types so a union argument is not
+ * flattened into text, one that reports an error, one that never answers and one that exits mid-call.
  * It also prints a line that is not the protocol, as real servers do.
  */
 import * as readline from "readline"
@@ -20,7 +20,7 @@ const tools = [
     description: "Adds two numbers.",
     inputSchema: {
       type: "object",
-      properties: { a: { type: "number" }, b: { type: "number" }, options: { type: "object" }, loud: { type: "boolean" } },
+      properties: { a: { type: "number" }, b: { type: "number" }, options: { type: "object" }, loud: { type: "boolean" }, fields: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }] }, flags: { anyOf: [{ type: "boolean" }, { type: "null" }] }, nested: { type: "object", properties: { level: { type: "integer" } } } },
       required: ["a", "b"]
     }
   },
@@ -49,7 +49,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const args = (message.params?.arguments ?? {}) as Record<string, unknown>
       if (name === "echo") return reply({ content: [{ type: "text", text: String(args.text) }, { type: "image", data: "", mimeType: "image/png" }] })
       if (name === "add") {
-        const kinds = Object.entries(args).map(([key, value]) => `${key}:${typeof value}`).join(",")
+        const jsonType = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value
+        const kinds = Object.entries(args).map(([key, value]) => `${key}:${jsonType(value)}`).join(",")
         return reply({ content: [{ type: "text", text: `${Number(args.a) + Number(args.b)} (${kinds})` }] })
       }
       if (name === "fail") return reply({ content: [{ type: "text", text: "no such issue" }], isError: true })

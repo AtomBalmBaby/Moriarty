@@ -15,6 +15,7 @@ export type InferenceErrorKind =
   | "timeout"
   | "cancelled"
   | "inference-failure"
+  | "inference-failure"
 
 /**
  * Why a provider failed, where the kind alone does not say. These are kept
@@ -25,6 +26,7 @@ export type ProviderFailureReason =
   | "malformed-response"
   | "interrupted"
   | "bad-request"
+  | "repetition-detected"
 
 export class InferenceError extends Error {
   public readonly kind: InferenceErrorKind
@@ -53,6 +55,12 @@ export const isInferenceError = (error: unknown): error is InferenceError =>
 
 export const isCancelled = (error: unknown): boolean =>
   isInferenceError(error) && error.kind === "cancelled"
+
+export const isRepetition = (error: unknown): boolean =>
+  isInferenceError(error) && error.reason === "repetition-detected"
+
+const nameOf = (error: unknown): string | undefined =>
+  (error as ErrorLike | undefined)?.name
 
 export const unsupportedCapability = (providerId: string, what: string) =>
   new InferenceError(
@@ -189,12 +197,15 @@ export const toInferenceError = (error: unknown): InferenceError => {
   if (isInferenceError(error)) return error
   const raw = collectMessages(error) || "Unknown error"
   const status = findStatus(error)
-  const reason = PARSER_FAILURE.test(raw)
+  const kind = classify(error, raw, status)
+  const reason = nameOf(error) === "RepetitionDetected"
+    ? "repetition-detected"
+    : PARSER_FAILURE.test(raw)
     ? "parser-failure"
     : status === 400
       ? "bad-request"
       : undefined
-  return new InferenceError(classify(error, raw, status), raw, {
+  return new InferenceError(kind, raw, {
     status,
     cause: error,
     reason
@@ -209,6 +220,8 @@ export const toInferenceError = (error: unknown): InferenceError => {
  */
 export const isRetryableProviderFailure = (error: unknown): boolean => {
   if (!isInferenceError(error)) return false
+  // Pathological output is not something a plain resend fixes.
+  if (error.reason === "repetition-detected") return false
   if (error.reason === "bad-request") return false
   if (error.reason) return true
   return error.kind === "provider-unavailable" || error.kind === "rate-limited"

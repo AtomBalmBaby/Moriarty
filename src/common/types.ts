@@ -459,6 +459,12 @@ export interface ReplyMeta {
    */
   execution?: ExecutionDiagnostic
   /**
+   * How the reply's generation ended when it did not complete normally. `failed` is a provider or
+   * engine that stopped on its own, even when part of the answer was written first: without this,
+   * a reply that ended in a failure reads as a completed one.
+   */
+  ended?: { outcome: "completed" | "failed" | "cancelled"; reason?: string }
+  /**
    * Credentials the secret shield replaced with placeholders before the
    * request left the machine: kinds and counts, never the values.
    */
@@ -474,6 +480,10 @@ export interface ReplyMeta {
 export interface Conversation {
   id?: string
   title?: string
+  /** Provider and model bound to this conversation by automatic or manual selection. */
+  providerId?: string
+  modelName?: string
+  modelSelectionMode?: "manual" | "automatic"
   agentSelection?: import("./agents").AgentSelection
   messages: ChatCompletionMessage[]
   /** Set by features that name the conversation themselves (reviews). */
@@ -606,6 +616,12 @@ export interface TwinnyProvider {
   apiPath?: string
   apiPort?: number
   apiProtocol?: string
+  /** Copilot transport selection. Auto prefers the SDK and can use LM only before a request starts. */
+  copilotTransport?: "auto" | "sdk" | "lm"
+  /** SDK context tier when the selected model advertises tiered context. */
+  copilotContextTier?: "default" | "long_context"
+  /** Automatically choose the lowest-cost compatible Copilot model for a new chat session. */
+  copilotAutoLowestCost?: boolean
   /** For `twinny-p2p` providers: the public key of the paired device. */
   deviceId?: string
   features?: string[]

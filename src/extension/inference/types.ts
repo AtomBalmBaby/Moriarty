@@ -10,6 +10,7 @@
 import type { ShieldReport } from "../../common/secret-shield"
 import { ChatCompletionMessage, FimContextFile } from "../../common/types"
 
+import type { RepetitionConfig } from "./repetition"
 import type { InferenceTraceContext } from "./trace"
 
 export type InferenceCapability = "fim" | "chat" | "embeddings"
@@ -25,7 +26,49 @@ export interface InferenceModel {
   id: string
   name: string
   capabilities: InferenceCapability[]
+  model?: string
   contextWindow?: number
+  /** Provider-reported combined context capacity, distinct from usable prompt input. */
+  totalContextWindow?: number
+  /** Provider-reported usable prompt/input allowance after output reservation. */
+  promptContextWindow?: number
+  /** Provider-reported maximum output/completion allowance. */
+  maxOutputTokens?: number
+  /** Provider-advertised context tiers, for example default and long_context. */
+  supportedContextTiers?: string[]
+  billing?: CopilotModelBilling
+}
+
+export interface CopilotModelBilling {
+  unit?: "ai_credits" | "nano_aiu"
+  batchSize?: number
+  refreshedAt?: number
+  raw: {
+    inputPrice?: number
+    outputPrice?: number
+    cacheReadPrice?: number
+    cacheWritePrice?: number
+    cacheWrite1hPrice?: number
+  }
+  perMillion?: {
+    input?: number
+    output?: number
+    cacheRead?: number
+    cacheWrite?: number
+    cacheWrite1h?: number
+  }
+  longContext?: {
+    batchSize?: number
+    raw: {
+      inputPrice?: number
+      outputPrice?: number
+      cacheReadPrice?: number
+      cacheWritePrice?: number
+      cacheWrite1hPrice?: number
+    }
+  }
+  multiplier?: number
+  discountPercent?: number
   /**
    * The backend model behind a gateway alias, when the listing comes from a
    * gateway. The alias can be called anything; this is what decides the
@@ -53,6 +96,12 @@ export interface InferenceOptions {
    * the request, with what kinds and how many (never the values).
    */
   onShield?(report: ShieldReport[]): void
+  /**
+   * Thresholds for the provider-independent repetition guard. Left out, the
+   * shared defaults apply; a feature may pass its own without any adapter
+   * knowing about repetition at all.
+   */
+  repetition?: RepetitionConfig
 }
 
 export interface FimStructuredContext {
@@ -97,6 +146,27 @@ export interface FimRequest {
 export interface InferenceUsage {
   promptTokens?: number
   completionTokens?: number
+  currentTokens?: number
+  tokenLimit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
+  /** Provider-reported AI-credit or nano-AIU consumption. Never convert into USD. */
+  aiCredits?: {
+    status?: string
+    nanoAiu?: number
+    totalNanoAiu?: number
+  }
+  /** Legacy premium-request accounting only; never interpret as monetary cost. */
+  premiumRequestCost?: number
+  /** Itemized provider usage details, when reported. */
+  itemized?: Array<{
+    model?: string
+    tokenType: string
+    tokenCount: number
+    batchSize?: number
+    costPerBatch?: number
+  }>
 }
 
 /** Provider-reported prompt progress carried by llama.cpp-compatible `prompt_progress` events. */

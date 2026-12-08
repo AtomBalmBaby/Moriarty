@@ -2204,7 +2204,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
             </div>
           </form>
           <div className={styles.footer}>
-            <ProviderSelect contextWindow={contextWindow} />
+            <ProviderSelect
+              contextWindow={contextWindow}
+              conversationModelName={conversation?.modelName}
+            />
             <button
               type="button"
               className={styles.shortcutsHint}

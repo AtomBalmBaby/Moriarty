@@ -44,6 +44,7 @@ twinny.gateway.json
 out/test/**
 *.vsix
 *.tgz
+moriarty-agent-bench-recording.json
 
 !node_modules/udx-native/**
 !node_modules/sodium-native/**

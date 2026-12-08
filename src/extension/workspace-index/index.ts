@@ -293,19 +293,23 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     if (this.disposed) return []
     await this.initialize()
     if (!this.database || !this.projectAvailable()) return []
+    const activeWorkspaceUris = [...(vscode.workspace.workspaceFolders ?? [])].map((folder) => folder.uri.toString())
+    if (!activeWorkspaceUris.length) return []
+    const workspacePredicate = `workspace_uri IN (${activeWorkspaceUris.map(() => "?").join(",")})`
+    const values: SqlValue[] = [...activeWorkspaceUris]
     const separator = fingerprint.indexOf(":")
     const digest = separator < 0 ? fingerprint : fingerprint.slice(separator + 1)
     const legacy = /^[0-9a-f]{64}$/i.test(digest) ? digest : undefined
     const found = legacy
       ? await rows<{ uri: string }>(
           this.database,
-          "SELECT uri FROM documents WHERE (fingerprint=? OR fingerprint=?) AND skip_reason IS NULL AND error IS NULL",
-          [fingerprint, legacy]
+          `SELECT uri FROM documents WHERE ${workspacePredicate} AND (fingerprint=? OR fingerprint=?) AND skip_reason IS NULL AND error IS NULL`,
+          [...values, fingerprint, legacy]
         )
       : await rows<{ uri: string }>(
           this.database,
-          "SELECT uri FROM documents WHERE fingerprint=? AND skip_reason IS NULL AND error IS NULL",
-          [fingerprint]
+          `SELECT uri FROM documents WHERE ${workspacePredicate} AND fingerprint=? AND skip_reason IS NULL AND error IS NULL`,
+          [...values, fingerprint]
         )
     return found.flatMap((row) => {
       try {
@@ -317,33 +321,68 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
   }
 
   /** Whether the index covers and is current for every eligible file. */
-  async coverage(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string }> {
+  async coverage(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string; eligibleRecords?: number; excludedRecords?: number; unknownPaths?: string[] }> {
     void shown
     if (this.disposed) return { complete: false, fresh: false, reason: "The workspace index has been disposed." }
     await this.initialize()
     if (!this.database || !this.projectAvailable()) return { complete: false, fresh: false, reason: "The unified project index is unavailable." }
-    const snapshot = this.snapshot
-    const complete = snapshot.discoveryComplete &&
-      (snapshot.status === "ready" || snapshot.status === "paused") &&
-      snapshot.filesSkipped === 0 &&
-      snapshot.filesFailed === 0 &&
-      snapshot.filesPending === 0
-    const fresh = complete &&
-      this.dirtyUris.size === 0 &&
-      this.pendingUris.size === 0 &&
-      this.pendingDeletes.size === 0 &&
-      !this.scanning &&
-      !this.synchronizing &&
-      !this.updateWorker
-    const unexamined = snapshot.filesPending + snapshot.filesSkipped + snapshot.filesFailed
-    return {
+    const activeWorkspaceUris = [...(vscode.workspace.workspaceFolders ?? [])].map((folder) => folder.uri.toString())
+    if (!activeWorkspaceUris.length) return { complete: false, fresh: false, reason: "No active project workspace is available." }
+    const workspacePredicate = `workspace_uri IN (${activeWorkspaceUris.map(() => "?").join(",")})`
+    const values: SqlValue[] = [...activeWorkspaceUris]
+    const eligible = await get<{ count: number }>(
+      this.database,
+      `SELECT COUNT(*) AS count FROM documents WHERE ${workspacePredicate} AND skip_reason IS NULL AND error IS NULL`,
+      values
+    )
+    const excluded = await get<{ count: number }>(
+      this.database,
+      `SELECT COUNT(*) AS count FROM documents WHERE ${workspacePredicate} AND skip_reason IS NOT NULL`,
+      values
+    )
+    const failedRows = await rows<{ uri: string }>(
+      this.database,
+      `SELECT uri FROM documents WHERE ${workspacePredicate} AND error IS NOT NULL`,
+      values
+    )
+    const unknownPaths = new Set<string>()
+    for (const uri of [...this.dirtyUris, ...this.pendingUris.keys(), ...this.pendingDeletes]) {
+      try {
+        const parsed = vscode.Uri.parse(uri)
+        const folderUri = vscode.workspace.getWorkspaceFolder(parsed)?.uri.toString()
+        if (folderUri && activeWorkspaceUris.includes(folderUri)) unknownPaths.add(parsed.fsPath)
+      } catch {
+        // An invalid affected URI is not usable coverage and is omitted rather than guessed.
+      }
+    }
+    for (const row of failedRows) {
+      try {
+        unknownPaths.add(vscode.Uri.parse(row.uri).fsPath)
+      } catch {
+        // A malformed historical URI cannot contribute to usable coverage.
+      }
+    }
+    let unexamined = unknownPaths.size
+    let reason: string | undefined
+    if (this.scanning && !this.snapshot.discoveryComplete) {
+      const snapshot = this.snapshot
+      unexamined = Math.max(unexamined, Math.max(0, snapshot.filesDiscovered - snapshot.filesIndexed - snapshot.filesSkipped - snapshot.filesFailed))
+      reason = "The full project scan is still discovering eligible project records."
+    } else if (unknownPaths.size) {
+      reason = `${unknownPaths.size} affected project record${unknownPaths.size === 1 ? "" : "s"} need live or targeted fingerprint reconciliation.`
+    }
+    const complete = unexamined === 0
+    const fresh = complete
+    const result: { complete: boolean; fresh: boolean; unexamined?: number; reason?: string; eligibleRecords?: number; excludedRecords?: number; unknownPaths?: string[] } = {
       complete,
       fresh,
+      eligibleRecords: eligible?.count ?? 0,
+      excludedRecords: excluded?.count ?? 0,
+      ...(unknownPaths.size ? { unknownPaths: [...unknownPaths].sort() } : {}),
       ...(unexamined ? { unexamined } : {}),
-      ...(!fresh ? { reason: snapshot.status === "scanning" || snapshot.status === "indexing"
-        ? "The unified project index is currently synchronizing."
-        : "The unified project index has dirty or unexamined files." } : {})
+      ...(reason ? { reason } : {})
     }
+    return result
   }
 
   async start(): Promise<void> {

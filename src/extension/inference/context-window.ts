@@ -36,6 +36,10 @@ export interface ServerProbe {
   advertised?: number
   slots?: number
   reasoningEfforts?: Array<"none" | "low" | "medium" | "high" | "xhigh">
+  promptTokens?: number
+  totalTokens?: number
+  outputTokens?: number
+  supportedContextTiers?: string[]
 }
 
 export type ContextSetting =
@@ -66,7 +70,10 @@ const keyOf = (provider: TwinnyProvider) =>
     provider.apiHostname ?? "",
     provider.apiPort ?? "",
     provider.apiPath ?? "",
-    provider.modelName
+    provider.modelName,
+    provider.provider === API_PROVIDERS.Copilot
+      ? provider.copilotContextTier || "default"
+      : ""
   ].join("|")
 
 const originOf = (provider: TwinnyProvider) =>
@@ -257,6 +264,29 @@ const fromListing = async (provider: TwinnyProvider): Promise<ServerProbe> => {
   }
 }
 
+/** Copilot exposes model limits through the SDK/LM model catalogue, without inference. */
+async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe> {
+  try {
+    const models = await providerRegistry.resolve(provider).models()
+    const model = models.find((entry) => entry.id === provider.modelName)
+    if (!model) return { confirmed: [] }
+    const prompt = positive(model.promptContextWindow)
+    const total = positive(model.totalContextWindow)
+    const output = positive(model.maxOutputTokens)
+    return {
+      confirmed: sized("listing", prompt ?? model.contextWindow),
+      ...(total !== undefined ? { advertised: total, totalTokens: total } : {}),
+      ...(prompt !== undefined ? { promptTokens: prompt } : {}),
+      ...(output !== undefined ? { outputTokens: output } : {}),
+      ...(model.supportedContextTiers?.length
+        ? { supportedContextTiers: model.supportedContextTiers }
+        : {})
+    }
+  } catch {
+    return { confirmed: [] }
+  }
+}
+
 /**
  * An OpenAI-compatible server's model list. Fields that state the context a
  * server loaded or serves are confirmed; fields that state a model's maximum
@@ -297,6 +327,8 @@ const fromModelList = async (provider: TwinnyProvider): Promise<ServerProbe> => 
 /** `undefined` for providers that are not asked at all (hosted APIs and anything unlisted). */
 const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> => {
   switch (provider.provider) {
+    case API_PROVIDERS.Copilot:
+      return fromCopilotListing(provider)
     case API_PROVIDERS.Ollama:
       return fromOllama(provider)
     case API_PROVIDERS.LMStudio:
@@ -371,7 +403,10 @@ export const resolveCapacity = (
   const detail = {
     considered,
     ...(probe.advertised === undefined ? {} : { advertised: probe.advertised }),
-    ...(probe.slots === undefined ? {} : { slots: probe.slots })
+    ...(probe.slots === undefined ? {} : { slots: probe.slots }),
+    ...(probe.totalTokens === undefined ? {} : { totalTokens: probe.totalTokens }),
+    ...(probe.promptTokens === undefined ? {} : { promptTokens: probe.promptTokens }),
+    ...(probe.outputTokens === undefined ? {} : { outputTokens: probe.outputTokens })
   }
   if (setting.mode === "override") {
     // A user's figure is planning on an assumption, not a server confirmation, so it is named as the user's own.
@@ -431,6 +466,14 @@ export const knownContextCapacity = (provider: TwinnyProvider, options: ContextO
 
 export const knownServerProbeOf = (provider: TwinnyProvider): ServerProbe | undefined =>
   known.get(keyOf(provider))?.probe
+
+/** Records provider-reported SDK usage limits without issuing an inference request. */
+export const rememberContextProbe = (
+  provider: TwinnyProvider,
+  probe: ServerProbe
+): void => {
+  known.set(keyOf(provider), { probe, at: clock() })
+}
 
 /** For configuration changes and tests: forget every answer. */
 export const forgetContextWindows = () => known.clear()

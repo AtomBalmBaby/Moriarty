@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 
 import type { Logger } from "../../common/logger"
 
-export type OperationNotificationEvent = "completed" | "failed" | "step-limit" | "approval-required" | "paused"
+export type OperationNotificationEvent = "completed" | "failed" | "step-limit" | "approval-required" | "paused" | "repetition"
 
 export interface OperationNotification {
   event: OperationNotificationEvent
@@ -39,9 +39,9 @@ export const operationNotificationConfig = (
   enabled: workspaceTrusted && settings.get<boolean>("operationNotifications.enabled", false),
   executable: workspaceTrusted ? settings.get<string>("operationNotifications.executable", "") : "",
   args: workspaceTrusted ? settings.get<string[]>("operationNotifications.args", []) : [],
-  events: settings.get<OperationNotificationEvent[]>("operationNotifications.events", ["completed", "failed", "step-limit", "approval-required", "paused"]),
+  events: settings.get<OperationNotificationEvent[]>("operationNotifications.events", ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"]),
   desktopMode: settings.get<"off" | "windowNotFocused" | "always">("operationNotifications.desktopMode", "off"),
-  desktopEvents: settings.get<OperationNotificationEvent[]>("operationNotifications.desktopEvents", ["completed", "failed", "step-limit", "approval-required", "paused"]),
+  desktopEvents: settings.get<OperationNotificationEvent[]>("operationNotifications.desktopEvents", ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"]),
   windowFocused,
   remoteHost
 })
@@ -69,22 +69,26 @@ export const notifyOperationTerminal = (
   outcome: "completed" | "failed" | "cancelled",
   projectId: string,
   conversationId: string,
-  options: { paused?: boolean; stepLimit?: boolean } = {}
+  options: { paused?: boolean; stepLimit?: boolean; reason?: string } = {}
 ): void => {
   const event: OperationNotificationEvent = options.paused
     ? "paused"
     : options.stepLimit
       ? "step-limit"
-      : outcome === "failed" || outcome === "cancelled"
-        ? "failed"
-        : "completed"
+      : outcome === "completed"
+        ? "completed"
+        : options.reason === "repetition-detected"
+          ? "repetition"
+          : "failed"
   const status = event === "paused"
     ? "Operation paused by user"
     : event === "step-limit"
       ? "Operation reached its step limit"
-      : event === "failed"
-        ? "Operation failed or was cancelled"
-        : "Operation completed successfully"
+    : event === "repetition"
+      ? "Operation stopped: the model output was pathologically repetitive; raise or adjust the repetition thresholds, or retry"
+    : event === "failed"
+      ? "Operation failed or was cancelled"
+      : "Operation completed successfully"
   notifier.notify(operationId, event, projectId, conversationId, status)
 }
 

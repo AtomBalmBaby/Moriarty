@@ -1,5 +1,5 @@
 import assert from "assert"
-import { spawnSync } from "child_process"
+import { spawn, spawnSync } from "child_process"
 import fs from "fs"
 import { test } from "node:test"
 import os from "os"
@@ -53,6 +53,156 @@ test("VS Code runner rejects missing and invalid provider fixtures", () => {
     })
     assert.strictEqual(bad.status, 1)
     assert.match(`${bad.stdout}\n${bad.stderr}`, /Invalid development provider fixture/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("shared debug lock rejects concurrent acquisition across worktrees", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-lock-"))
+  const lockFile = path.join(root, "moriarty_debug.pid")
+  const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
+  const first = fs.mkdtempSync(path.join(root, "first-worktree-"))
+  const second = fs.mkdtempSync(path.join(root, "second-worktree-"))
+  try {
+    const probe = `
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const result = new MoriartyDebugLock({
+        repositoryRoot: process.argv[1],
+        operation: process.argv[2],
+        lockPath: process.argv[3]
+      }).acquire()
+      process.stdout.write(JSON.stringify(result))
+    `
+    const holder = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: "standalone tests", lockPath: process.argv[2] })
+      const result = lock.acquire()
+      process.stdout.write(JSON.stringify(result))
+      setInterval(() => {}, 1000)
+    `, first, lockFile], { stdio: ["ignore", "pipe", "pipe"] })
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout.once("data", (chunk) => {
+        if (JSON.parse(chunk.toString()).ok) resolve()
+        else reject(new Error(chunk.toString()))
+      })
+      holder.once("error", reject)
+    })
+
+    const secondResult = spawnSync(process.execPath, ["--input-type=module", "-e", probe, second, "VS Code tests", lockFile], { encoding: "utf8" })
+    assert.strictEqual(secondResult.status, 0, secondResult.stderr)
+    const blocked = JSON.parse(secondResult.stdout)
+    assert.equal(blocked.locked, true)
+    assert.match(blocked.message, /standalone tests/)
+    assert.match(blocked.message, /PID \d+/)
+    holder.kill("SIGTERM")
+    await new Promise<void>((resolve) => holder.once("close", () => resolve()))
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("shared debug lock recovers stale and reused-PID locks", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-stale-"))
+  const lockFile = path.join(root, "moriarty_debug.pid")
+  const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
+  try {
+    fs.writeFileSync(lockFile, JSON.stringify({
+      pid: 999999,
+      processIdentity: "linux:definitely-stale",
+      ownerToken: "stale",
+      projectName: "stale-project",
+      operation: "stale operation"
+    }))
+    const staleProbe = `
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: "fresh operation", lockPath: process.argv[2] })
+      process.stdout.write(JSON.stringify(lock.acquire()))
+    `
+    const stale = spawnSync(process.execPath, ["--input-type=module", "-e", staleProbe, root, lockFile], { encoding: "utf8" })
+    assert.equal(JSON.parse(stale.stdout).ok, true)
+
+    fs.writeFileSync(lockFile, JSON.stringify({
+      pid: process.pid,
+      processIdentity: "reused-pid:not-this-process",
+      ownerToken: "reused",
+      projectName: "reused-project",
+      operation: "reused operation"
+    }))
+    const reused = spawnSync(process.execPath, ["--input-type=module", "-e", staleProbe, root, lockFile], { encoding: "utf8" })
+    assert.equal(JSON.parse(reused.stdout).ok, true)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("shared debug lock releases normally and only releases its owner", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-owner-"))
+  const lockFile = path.join(root, "moriarty_debug.pid")
+  const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
+  try {
+    const probe = `
+      import fs from "node:fs"
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: process.argv[2], lockPath: process.argv[3] })
+      const result = lock.acquire()
+      if (process.argv[4] === "release") lock.release()
+      process.stdout.write(JSON.stringify({ result, held: fs.existsSync(process.argv[3]) }))
+    `
+    const owner = spawnSync(process.execPath, ["--input-type=module", "-e", probe, root, "owner operation", lockFile, "release"], { encoding: "utf8" })
+    assert.equal(JSON.parse(owner.stdout).result.ok, true)
+    assert.equal(fs.existsSync(lockFile), false)
+
+    fs.writeFileSync(lockFile, JSON.stringify({
+      pid: process.pid,
+      processIdentity: "foreign-owner",
+      ownerToken: "foreign",
+      projectName: "another-process",
+      operation: "foreign operation"
+    }))
+    const foreignRelease = `
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: "other", lockPath: process.argv[2] })
+      lock.held = true
+      lock.ownerToken = "different-owner"
+      lock.release()
+    `
+    spawnSync(process.execPath, ["--input-type=module", "-e", foreignRelease, root, lockFile])
+    assert.equal(fs.existsSync(lockFile), true)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("shared debug lock recovers after abnormal child termination", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-abnormal-"))
+  const lockFile = path.join(root, "moriarty_debug.pid")
+  const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
+  try {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: "abnormal operation", lockPath: process.argv[2] })
+      const result = lock.acquire()
+      process.stdout.write(result.ok ? "ready\\n" : "blocked\\n")
+      setInterval(() => {}, 1000)
+    `, root, lockFile], { stdio: ["ignore", "pipe", "pipe"] })
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.once("data", (chunk) => {
+        if (chunk.toString().includes("ready")) resolve()
+        else reject(new Error(chunk.toString()))
+      })
+      child.once("error", reject)
+    })
+    child.kill("SIGKILL")
+    await new Promise<void>((resolve) => child.once("close", () => resolve()))
+
+    const probe = `
+      import { MoriartyDebugLock } from "file://${lockModule}"
+      const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: "recovery operation", lockPath: process.argv[2] })
+      process.stdout.write(JSON.stringify(lock.acquire()))
+    `
+    const recovered = spawnSync(process.execPath, ["--input-type=module", "-e", probe, root, lockFile], { encoding: "utf8" })
+    assert.equal(JSON.parse(recovered.stdout).ok, true)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

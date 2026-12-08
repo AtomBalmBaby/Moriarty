@@ -92,6 +92,14 @@ Before a stage is marked complete, reconcile its old source-line/test hints agai
 
 ---
 
+## Database-backed source fingerprint resolution
+
+`candidatesFor()` is the primary hash lookup: it queries the unified project `documents` table using the indexed `fingerprint` column and restricts matches to active project workspace URIs. Coverage is calculated from eligible and excluded database records plus only affected dirty, pending or deleted paths. Aggregate synchronization status and unrelated skipped/failed records do not invalidate a valid candidate.
+
+Unsaved editor buffers are reconciled through their current text and current fingerprint. A database match is returned only after live target verification, authorization and workspace-boundary checks. Hash-only resolution does not enumerate or rehash the workspace; the 400-file fallback is not used for database-backed resolution.
+
+If coverage is genuinely incomplete, the refusal names the affected records or live reconciliation reason rather than the total project file count. A repairable ambiguity or unresolved argument can be corrected through `repair_tool_call` without resending the complete invocation payload.
+
 ## 0. How to use this plan
 
 ### 0.1 One stage per conversation
