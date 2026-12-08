@@ -1603,6 +1603,8 @@ export const managedTerminalCommands = (
     const managedEngine = await engine()
     const managedConfig = await config()
     const currentScope = scope()
+    const managedCwd = runOptions?.cwd ?? currentScope.workspaceRoots[0] ?? process.cwd()
+    const before = options.changes ? await snapshotTree(managedCwd) : undefined
     const ticket = authorization()
     const evidence = options.evidence?.()
     const lifecycleEvents = new Map<ExecutionId, ExecutionLifecycleEvent[]>()
@@ -1743,6 +1745,9 @@ export const managedTerminalCommands = (
         hostWaitTimeoutMs: managedConfig.hostWaitTimeoutMs
       })
       settled = await managedEngine.status(settled.executionId)
+    }
+    if (before && options.changes) {
+      await options.changes.hold(keepCommandChanges(before, managedCwd, command, options.changes, options.visible, options.ownership))
     }
     const page = await managedEngine.readOutput(settled.executionId)
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()

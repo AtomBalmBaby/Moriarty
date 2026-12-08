@@ -2,11 +2,19 @@
 
 ## Current baseline and fixture repairs
 
+The 2026-12-08 audit found that the previous 51/17 rerun incorrectly treated retired Feedback behavior as a root cause. `isFeedbackEnabled()` and legacy review transitions remain removed by commit `e155cde9` (`Simplify TODOs and remove Feedback review`); native TODO behavior must not be made dependent on that retired subsystem.
+
+Test classification:
+- Current supported functionality: native TODO tool availability, ordinary chat, evidence lookup, source/range/fingerprint handling, command and edit reconciliation, Git delivery, and project-isolated continuation.
+- Migration required: agent-reply fixtures that still expect Feedback planning/review context or `in_review` completion claims must be rewritten for native TODO context and autonomous completion.
+- Intentionally retired: the Feedback evaluator role, Feedback planning/review provider settings, Feedback status events, legacy review turns, and model-claim `in_review` review flows.
+
+Reconciled in this assignment: the bounded active-task projection test was rewritten to assert native TODO state directly. The Continue test now validates resumed plan identity without an exact model-request count. Feedback-only evaluation/review tests and an obsolete panel-approval test were removed or migrated because those contracts are retired. MCP and edit/recovery fixtures retain live native behavior; managed `run_command` now records before/after repository snapshots in the reply change view.
+
 ## 2026-12-08 week50 D/F/H closure
 
 - F: cancelled-operation regression coverage verifies no late provider completion event or newer-operation overwrite.
 - H: VS Code launcher inherited `ELECTRON_RUN_AS_NODE=1` and VS Code IPC variables; `src/test/runTest.ts` now removes those variables for the test Electron process. The launcher subsequently executes integration tests. The focused `agent-reply.test.ts` run is still red: 24 passing, 44 failing, 0 skipped; failures are recorded rather than weakened and remain a material limitation.
- - H: VS Code launcher inherited `ELECTRON_RUN_AS_NODE=1` and VS Code IPC variables; `src/test/runTest.ts` now removes those variables for the test Electron process. The launcher subsequently executes integration tests. The focused `agent-reply.test.ts` run is still red: 24 passing, 44 failing, 0 skipped; failures are recorded rather than weakened and remain a material limitation.
 
 Baseline branch: `week49-test-repair`
 
