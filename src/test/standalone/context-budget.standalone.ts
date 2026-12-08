@@ -282,6 +282,7 @@ test("a repeated read-only call with unchanged source version does not execute t
 })
 
 test("a compacted result stays answerable from stored evidence without executing the tool again", async () => {
+  const MIN_FRESH_CHARS = 400
   const { root, repository, scope } = await recordedWorkspace(
     { "a.ts": sourceFile(2000), "b.ts": sourceFile(2000) },
     "stage7-compacted"
@@ -293,30 +294,94 @@ test("a compacted result stays answerable from stored evidence without executing
     const tools: WorkspaceTools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } }
     const steps: ToolStep[] = []
     const budgets: ResultBudget[] = []
+    const ids: string[] = []
     await collect(
       withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "a.ts")] }, "Done."]), tools, {
         mode: "native",
         contextWindow: () => 8192,
         maxSteps: 6,
         reuseStoredResult: storedResultAnswerer(access),
+        registeredTools: ["read_file", "query_evidence"],
         onBudget: (entry) => budgets.push(entry),
         onStep: (step) => steps.push(step),
         onToolResult: async (call, result) => {
           const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage7-compacted-${ran.length}` })
+          ids.push(observation.id)
           return observation.id
         }
-      }).chat({ model: "m", messages: [...historyOf(10_000), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
+      }).chat({ model: "m", messages: [...historyOf(9_000), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
     )
-    assert.ok(budgets.some((entry) => entry.reason === "older result trimmed" || entry.reason === "cut to remaining room"), `the first result was compacted: ${JSON.stringify(budgets.map((b) => b.reason))}`)
+    // With room for at least MIN_FRESH_CHARS of content the plan cuts the result; a cut record is what lookup can serve.
+    const carried = budgets.find((entry) => entry.reason === "older result trimmed" || entry.reason === "cut to remaining room")
+    assert.ok(carried !== undefined, `the first result was compacted: ${JSON.stringify(budgets.map((b) => b.reason))}`)
+    assert.ok((carried?.budgeted ?? 0) >= MIN_FRESH_CHARS, `a cut leaves at least ${MIN_FRESH_CHARS} characters of content, not only a notice: ${carried?.budgeted}`)
     assert.deepStrictEqual(ran, ["read_file", "read_file"], `the projection itself executed nothing: ${ran.join(", ")}`)
     const answered = steps.find((step) => step.summary.includes("answered from stored evidence"))
     assert.ok(answered !== undefined, `the compacted repeat was answered from the store: ${steps.map((s) => s.summary).join(" | ")}`)
     const observations = await repository.projectObservations(scope, { toolName: "read_file" })
     assert.strictEqual(observations.length, 2, "no second observation for an answer served from storage")
+    const span = await access.range(ids[0], {})
+    assert.equal(span.state, "retained", "lookup still serves the record the answer came from")
+    assert.ok((span.text ?? "").length > 0, "and the bytes it reports are the ones stored")
   } finally {
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the repeat is refused with what lookup actually reports", async () => {
+  const MIN_FRESH_CHARS = 400
+  const runCase = async (historyChars: number, registeredTools: readonly string[]) => {
+    const { root, repository, scope } = await recordedWorkspace(
+      { "a.ts": sourceFile(2000), "b.ts": sourceFile(2000) },
+      `stage7-no-room-${historyChars}`
+    )
+    try {
+      const access = await repository.evidenceAccess(scope)
+      const base = workspaceTools(root, [], { evidence: { access } })
+      const ran: string[] = []
+      const tools: WorkspaceTools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } }
+      const steps: ToolStep[] = [], budgets: ResultBudget[] = [], ids: string[] = []
+      await collect(
+        withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "a.ts")] }, "Done."]), tools, {
+          mode: "native",
+          contextWindow: () => 8192,
+          maxSteps: 6,
+          reuseStoredResult: storedResultAnswerer(access),
+          registeredTools,
+          onBudget: (entry) => budgets.push(entry),
+          onStep: (step) => steps.push(step),
+          onToolResult: async (call, result) => {
+            const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage7-no-room-${ran.length}` })
+            ids.push(observation.id)
+            return observation.id
+          }
+        }).chat({ model: "m", messages: [...historyOf(historyChars), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
+      )
+      // Read what lookup reports while the record is still open, before the case's database is closed.
+      const lookup = await access.range(ids[0] ?? "", {})
+      repository.close()
+      return { ran, steps, budgets, lookup }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  const withRetrieval = await runCase(12_000, ["read_file", "query_evidence"])
+  const dropped = withRetrieval.budgets.filter((entry) => entry.reason === "omitted: no room")
+  assert.ok(dropped.length > 0, `no room for ${MIN_FRESH_CHARS} characters of content, so the result was dropped: ${JSON.stringify(withRetrieval.budgets.map((b) => b.reason))}`)
+  assert.ok(dropped.every((entry) => entry.retained === false), "a dropped result is reported as not carried in this request")
+  assert.deepStrictEqual(withRetrieval.ran, ["read_file", "read_file"], `the repeat was refused, not executed again: ${withRetrieval.ran.join(", ")}`)
+  const refused = withRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
+  assert.ok(refused !== undefined, `the repeat is reported as refused, not as content the model has: ${withRetrieval.steps.map((s) => s.summary).join(" | ")}`)
+  assert.match(refused!.output, /was not run again/)
+  assert.match(refused!.output, /retrievable through query_evidence/, "the pointer names the tool this reply registered")
+  assert.ok(withRetrieval.lookup.state === "retained", `the pointer claims what lookup can actually serve: ${withRetrieval.lookup.state}`)
+  // The same situation with no retrieval tool on this reply's set must not name one (Rule 6).
+  const withoutRetrieval = await runCase(12_000, ["read_file"])
+  const alsoRefused = withoutRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
+  assert.ok(alsoRefused !== undefined, "the repeat is still refused")
+  assert.ok(!alsoRefused!.output.includes("query_evidence"), `no tool outside this reply's registered set is named: ${alsoRefused!.output}`)
 })
 
 test("a side-effecting call is never replayed by a projection or compaction decision", async () => {

@@ -150,6 +150,7 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "./reasoning-interruption"
+import { RegisteredToolInventory } from "./registered-tools"
 import { ChangeStore, hydrateConversationChanges, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
 import { type RoleReply, type RoleResolution, structuredReply } from "./role-inference"
@@ -1196,15 +1197,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return text || undefined
   }
 
-  /** The tools registered for the reply in progress. Guidance names a tool only when it is on this list. */
-  private _registeredTools: readonly string[] = []
+  /** The tools registered for the reply in progress. Every reply records its own set; guidance names a tool only when it is on this reply's list (Rule 6). */
+  private readonly _registeredTools = new RegisteredToolInventory()
   /** Options for the native TODO tools and evidence access. */
   private todoToolOptions(): TodoToolOptions {
     return {
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
       executionId: this._activeExecution?.executionId,
-      registeredTools: () => this._registeredTools
+      registeredTools: () => this._registeredTools.tools
     }
   }
 
@@ -3609,7 +3610,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const current = reader === undefined ? undefined : await this.currentResolverFor(scope)
     const writer = reader === undefined ? undefined : await this.favouritesFor(scope)
     const offered = reader ? withEvidenceTools(combined, reader, current, writer) : combined
-    this._registeredTools = offered.tools.map((tool) => tool.name)
+    this._registeredTools.register(offered.tools)
     // TODO tools are always offered: agent profile tool restrictions must not hide task tracking.
     logger.debug(`[ToolTrace] outgoing=${offered.tools.length} native TODO tools: ${offered.tools.map((tool) => tool.name).join(", ")}`)
     hooks.onTools(offered)
@@ -3644,7 +3645,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
-      registeredTools: offered.tools.map((tool) => tool.name),
+      registeredTools: this._registeredTools.tools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunction,
       projectionFacts,
@@ -3976,8 +3977,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     for (const tool of available.tools) logger.trace(`[ToolTrace] schema ${tool.name}: ${JSON.stringify(toolDefinition(tool)).length} chars`)
     if (adaptiveExposure) logger.debug("[ToolTrace] adaptive projection retained " + projection.native.length + " native, " + projection.mcp.length + " MCP; excluded=" + (projection.excluded.map((entry) => entry.name + " (" + entry.reason + ")").join(", ") || "none") + "; schema chars " + beforeSchemaChars + " (~" + Math.ceil(beforeSchemaChars / 4) + " tokens) -> " + outgoingSchemaChars + " (~" + Math.ceil(outgoingSchemaChars / 4) + " tokens)")
     const missingFromOutgoing = [...selectedNames].filter((name) => !outgoingNames.includes(name))
+    // The inventory is recorded for every reply, not only when a selected tool is missing: a reply that sends
+    // exactly what was selected still has its own set, and an earlier reply's set must not be carried into it.
+    this._registeredTools.register(available.tools)
     if (missingFromOutgoing.length) {
-    this._registeredTools = available.tools.map((tool) => tool.name)
       logger.warn(`[ToolTrace] selected tools absent from outgoing definitions: ${missingFromOutgoing.join(", ")}`)
     }
     hooks.onTools(available)
