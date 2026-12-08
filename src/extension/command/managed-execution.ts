@@ -63,6 +63,24 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   }
 
   async start(request: ExecutionRequest): Promise<EngineExecutionRecord> {
+    const requestedCwd = request.cwd ? path.resolve(request.cwd) : undefined
+    if (requestedCwd) {
+      let stat: fs.Stats
+      try {
+        stat = fs.statSync(requestedCwd)
+      } catch {
+        throw new Error(`Requested working directory does not exist: ${requestedCwd}`)
+      }
+      if (!stat.isDirectory()) throw new Error(`Requested working directory is not a directory: ${requestedCwd}`)
+      const realCwd = fs.realpathSync(requestedCwd)
+      const authorizedRoots = [...new Set([...request.scope.workspaceRoots, ...request.authorization.workspaceRoots])]
+      const authorized = authorizedRoots.some((root) => {
+        const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root)
+        const relative = path.relative(realRoot, realCwd)
+        return relative === "" || (!path.isAbsolute(relative) && !relative.startsWith(`..${path.sep}`) && relative !== "..")
+      })
+      if (!authorized) throw new Error(`Requested working directory is outside authorized roots: ${requestedCwd}`)
+    }
     const policy = new CommandPolicy({
       config: this.config,
       enabledTools: new Set(["read_file", "grep"]),

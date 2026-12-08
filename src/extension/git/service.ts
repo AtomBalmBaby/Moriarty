@@ -1576,6 +1576,13 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     }
 
     const branchRead = await runGit(repository.top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
+    let mergeParents: string[] = []
+    try {
+      const mergeHead = fs.readFileSync(path.join(repository.gitDir, "MERGE_HEAD"), "utf8")
+      mergeParents = mergeHead.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    } catch {
+      mergeParents = []
+    }
     const capture = options.conversationId === undefined ? undefined : options.baselines?.capturedFor(options.conversationId)
     const record = transactions.prepare({
       id: operationId,
@@ -1590,6 +1597,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       ...(capture?.model === undefined ? {} : { model: capture.model }),
       headBefore: head,
       branchBefore: branchRead.ok ? branchRead.stdout.toString("utf8").trim() : null,
+      ...(mergeParents.length ? { mergeParents } : {}),
       realIndexDigest: preparedRealIndex,
       realIndexSnapshot,
       entries,
@@ -1947,7 +1955,9 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
 
     const message = messageWithTrailers(running.message, coAuthorTrailers(running.attribution.coAuthors, running.attribution.author?.name === MORIARTY_IDENTITY_NAME, running.attribution.tagging))
     const env = { GIT_INDEX_FILE: running.scratchIndex, ...(await runEnvFor(running.attribution)) }
-    const parents = running.headBefore === null ? [] : [running.headBefore]
+    const parents = running.headBefore === null
+      ? [...(running.mergeParents ?? [])]
+      : [running.headBefore, ...(running.mergeParents ?? [])]
     const written = await runGit(repository.top, ["-c", "commit.gpgsign=false", "commit-tree", running.alternateTree, ...parents.flatMap((parent) => ["-p", parent]), "-m", message], signal, env)
     if (!written.ok) {
       fs.unlinkSync(running.scratchIndex)
@@ -1974,16 +1984,22 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
     const files = new Set(await namesOfCommit(repository.top, sha, running.headBefore, running.entries, running.realIndexSnapshot, signal))
     const fileNames = [...files].sort((a, b) => a.localeCompare(b))
+    const intendedFiles = [...new Set(running.entries.filter((entry) => entry.source !== "index").map((entry) => entry.path))].sort((a, b) => a.localeCompare(b))
+    const committedFiles = fileNames
+    const omittedFiles = intendedFiles.filter((file) => !committedFiles.includes(file))
+    const discrepancies = omittedFiles.length > 0 ? omittedFiles.map((file) => `intended file omitted from commit: ${file}`) : []
     await persistOwnership(running)
-    // The commit records what was already there; it changes no checked-out file, so it reports no source event (§12).
     await recordSourceEvents(running, false)
-    const settled = await move(running.id, "succeeded", running.invocationId, `commit ${sha} on ${branch ?? "detached HEAD"}`, { sha })
+    const outcomeState: GitTransactionState = omittedFiles.length > 0 ? "uncertain" : "succeeded"
+    const settled = await move(running.id, outcomeState, running.invocationId, omittedFiles.length > 0
+      ? `commit ${sha} on ${branch ?? "detached HEAD"}; inventory discrepancies: ${discrepancies.join("; ")}`
+      : `commit ${sha} on ${branch ?? "detached HEAD"}`, { sha })
     if ("code" in settled) return settled
     return {
       kind: "git_commit",
       succeeded: true,
       operationId: settled.id,
-      state: "succeeded",
+      state: settled.state,
       commit: {
         sha,
         parents,
@@ -1994,7 +2010,11 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
         message,
         files: fileNames
       },
-      basis: `${permission.basis}; ${describeCommitAttribution(running.attribution)}; ${reconciliationNote(reconciliation)}`
+      intendedFiles,
+      committedFiles,
+      omittedFiles,
+      discrepancies,
+      basis: `${permission.basis}; ${describeCommitAttribution(running.attribution)}; ${reconciliationNote(reconciliation)}${omittedFiles.length ? `; ${discrepancies.join("; ")}` : ""}`
     }
   }
 

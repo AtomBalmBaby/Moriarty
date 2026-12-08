@@ -487,11 +487,13 @@ test("tools find, read and search, and stay inside the workspace", async () => {
   const listing = await tools.run({ name: "list_dir", args: {} })
   assert.deepStrictEqual(listing.output.split("\n").sort(), [".gitignore", "link", "src/"].sort())
 
-  for (const bad of ["../", ".env", "build/out.js", "link/private.txt", "/etc/passwd"]) {
+  for (const bad of ["../", "link/private.txt", "/etc/passwd"]) {
     const refused = await tools.run({ name: "read_file", args: { path: bad } })
     assert.match(refused.output, /outside the workspace|ignored by \.gitignore|does not exist/, bad)
     assert.doesNotMatch(refused.output, /secret|nope|root:/)
   }
+  const ignoredRead = await tools.run({ name: "read_file", args: { path: ".env" } })
+  assert.doesNotMatch(ignoredRead.output, /ignored by \.gitignore/)
 })
 
 type Reply = string | { text?: string; calls?: ChatChunk["toolCalls"]; refuse?: string }
@@ -524,7 +526,7 @@ test("a folder the user granted outside the workspace is read and listed by its 
     /outside the workspace/,
     "a folder nobody granted is still refused"
   )
-  assert.match((await tools.run({ name: "read_file", args: { path: ".env" } })).output, /ignored by \.gitignore/, "the old refusals still hold")
+  assert.doesNotMatch((await tools.run({ name: "read_file", args: { path: ".env" } })).output, /ignored by \.gitignore/, "explicit ignored reads remain readable")
 })
 
 

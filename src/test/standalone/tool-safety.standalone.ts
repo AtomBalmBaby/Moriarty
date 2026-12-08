@@ -37,12 +37,13 @@ const monorepo = () => {
   return root
 }
 
-test("a .gitignore in a folder below the root hides its files from every tool", async () => {
+test("explicit ignored reads work while broad discovery stays hidden", async () => {
   const root = monorepo()
   const tools = workspaceTools(root)
   for (const hidden of ["packages/api/.env", "packages/api/secrets/key.txt", "app.log"]) {
     const read = await tools.run({ name: "read_file", args: { path: hidden } })
-    assert.match(read.output, /ignored by \.gitignore/, hidden)
+    assert.doesNotMatch(read.output, /ignored by \.gitignore/, hidden)
+    assert.doesNotMatch(read.output, /cannot be read/, hidden)
   }
   const grep = await tools.run({ name: "grep", args: { pattern: "TOPSECRET" } })
   assert.strictEqual(grep.output, "packages/web/src/index.ts\n1: export const web = 1 // TOPSECRET is only a word here")

@@ -233,7 +233,7 @@ const listDir = (view: WorkspaceView): Tool => ({
   async run(raw) {
     const a = argumentReader("list_dir", raw)
     const dir = a.text("path")
-    const absolute = view.resolve(dir, "dir")
+    const absolute = view.resolveExplicit(dir, "dir")
     const entries = view.entries(absolute)
     const shown = entries.slice(0, MAX_LIST_ENTRIES)
     const more = entries.length - shown.length
@@ -459,7 +459,7 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
       const a = argumentReader("read_file", raw)
       const file = a.text("path") ?? context?.source?.path
       if (!file) throw new ToolInputError("read_file needs a path, or an expected_hash that names exactly one file.")
-      const absolute = view.resolve(file, "file")
+      const absolute = view.resolveExplicit(file, "file")
       const rel = view.relative(absolute)
       /** A character offset: the number as it came, or its text spelling. Anything else is refused, not made into text. */
       const offsetText = (name: string): string | undefined => {
@@ -683,7 +683,7 @@ const grep = (view: WorkspaceView): Tool => ({
       recovery: "Send pattern as a JSON regular expression."
     }))
     rejectInternalIdentifier("grep", pattern.trim())
-    const target = dir ? view.resolve(dir, "any") : undefined
+    const target = dir ? view.resolveExplicit(dir, "any") : undefined
     /** An authorized folder outside the root is searched by walking it here; `files()` stays the workspace's own. */
     const outside = target !== undefined && view.isExternal(target)
     const scope = target ? view.relative(target) : "."
@@ -696,7 +696,7 @@ const grep = (view: WorkspaceView): Tool => ({
       let shown = 0
       let total = 0
       let unsearched = 0
-      const all = outside && target ? await view.filesUnder(target) : await view.files()
+      const all = target ? await view.filesUnder(target) : await view.files()
       /** A walk that stopped at its limit is not an empty search; the model needs to know which one it got. */
       const capped = outside && target !== undefined && all.length >= MAX_SEARCH_FILES
       for (const [index, file] of all.entries()) {
