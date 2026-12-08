@@ -2,11 +2,12 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { EVENT_NAME } from "../../common/constants"
-import type { TwinnyProvider } from "../../common/types"
+import type { ReplyMeta, TwinnyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { OperationLifecycle } from "../../extension/chat/operation-lifecycle"
 import { GenerationTracker } from "../../extension/generations"
 import type { ChatRequest, InferenceClient } from "../../extension/inference"
+import { toInferenceError } from "../../extension/inference/errors"
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
 
 const recorder = () => {
@@ -247,3 +248,27 @@ test("operation ids stay unique across sequential operations, so a persisted tas
   }
   assert.equal(new Set(terminals).size, 5)
 })
+
+test("an engine that stops mid-stream records the failure on what it wrote, not a completion", async () => {
+  const shown: { content: string; meta?: ReplyMeta }[] = []
+  const recording = {
+    emit: (type: string, data?: unknown) => {
+      if (type === EVENT_NAME.twinnyAddMessage) shown.push(data as (typeof shown)[number])
+    }
+  } as unknown as ExtensionBridge
+  const generation = new ChatGeneration(recording, new GenerationTracker())
+  const inference = {
+    async *chat() {
+      yield { content: "half an answer" }
+      throw toInferenceError(new Error("the inference engine terminated (500)"))
+    }
+  } as unknown as InferenceClient
+  await generation.generate(inference, chatRequest, provider)
+  assert.equal(shown.length, 2)
+  assert.equal(shown[0].content, "half an answer")
+  assert.equal(shown[0].meta?.ended?.outcome, "failed")
+  assert.match(shown[0].meta?.ended?.reason ?? "", /the inference engine terminated/)
+  assert.equal(shown[1].meta?.ended?.outcome, "failed", "the failure notice itself is not a completed reply")
+  generation.dispose()
+})
+

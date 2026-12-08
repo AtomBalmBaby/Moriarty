@@ -6,6 +6,7 @@
 import { HttpMcpClient } from "./mcp/http"
 import { StdioMcpClient } from "./mcp/stdio"
 import type { ToolArguments } from "./arguments"
+import { permittedSchemaTypes } from "./arguments"
 import type { ToolParameter, ToolSpec } from "./protocol"
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -120,11 +121,15 @@ const clipDescription = (text: string | undefined) => {
   return flat.length > MAX_DESCRIPTION_CHARS ? `${flat.slice(0, MAX_DESCRIPTION_CHARS - 1)}…` : flat
 }
 
-const typeOf = (schema: JsonSchema | undefined) => (Array.isArray(schema?.type) ? schema?.type[0] : schema?.type)
+/**
+ * The types a schema names for a property: one when it is unambiguous, several when it
+ * allows any of them. Nothing here picks one of the several on the server's behalf.
+ */
+export const declaredSchemaTypes = (schema: JsonSchema | undefined): string[] => permittedSchemaTypes(schema)
 
 /**
- * A value that already has the type the server's schema declares is passed
- * through as it is; only text is read into the type the schema asks for.
+ * A value that already has the type the schema asks for is sent as it is; only text is read
+ * into the type the schema asks for, and only when text is not itself one of the types it allows.
  */
 export const coerceArguments = (schema: JsonSchema | undefined, args: ToolArguments): Record<string, unknown> => {
   const properties = schema?.properties ?? {}
@@ -132,26 +137,43 @@ export const coerceArguments = (schema: JsonSchema | undefined, args: ToolArgume
   for (const [name, property] of Object.entries(properties)) {
     if (!Object.prototype.hasOwnProperty.call(result, name)) continue
     const value = result[name]
-    const type = typeOf(property)
-    if (typeof value === "string") {
-      if (type === "number" || type === "integer") {
-        const text = value.trim()
-        const number = text === "" ? NaN : Number(text)
-        if (Number.isFinite(number) && (type === "number" || Number.isSafeInteger(number))) result[name] = number
-      } else if (type === "boolean") {
-        if (value.trim().toLowerCase() === "true") result[name] = true
-        else if (value.trim().toLowerCase() === "false") result[name] = false
-      } else if (type === "array" || type === "object") {
-        try {
-          const parsed = JSON.parse(value)
-          if (type === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)) result[name] = parsed
-        } catch {
-          // Invalid text is deliberately left unchanged for schema-aware callers to diagnose.
-        }
+    if (typeof value !== "string") continue
+    const permitted = declaredSchemaTypes(property)
+    if (permitted.includes("string")) continue
+    if (permitted.some((type) => type === "number" || type === "integer")) {
+      const text = value.trim()
+      const number = text === "" ? NaN : Number(text)
+      const whole = permitted.includes("integer")
+      if (Number.isFinite(number) && (!whole || Number.isSafeInteger(number))) result[name] = number
+    } else if (permitted.includes("boolean")) {
+      const text = value.trim().toLowerCase()
+      if (text === "true" || text === "false") result[name] = text === "true"
+    } else if (permitted.some((type) => type === "array" || type === "object")) {
+      try {
+        const parsed = JSON.parse(value)
+        const wanted = permitted.find((type) => type === "array" || type === "object")
+        const fits = wanted === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        if (fits) result[name] = parsed
+      } catch {
+        // Not JSON: left as it was written.
       }
     }
   }
   return result
+}
+
+const parameterType = (types: string[]): ToolParameter["type"] | undefined => {
+  if (types.length !== 1) return undefined
+  const type = types[0]
+  return type === "integer" || type === "number"
+    ? "integer"
+    : type === "boolean"
+      ? "boolean"
+      : type === "array"
+        ? "array"
+        : type === "object"
+          ? "object"
+          : "string"
 }
 
 export interface McpToolSpec extends ToolSpec {
@@ -166,21 +188,16 @@ export const mcpToolSpecs = (server: string, tools: McpTool[], taken: Set<string
     taken.add(name)
     const schema: JsonSchema = tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object" }
     const required = new Set(Array.isArray(schema.required) ? schema.required : [])
-    const parameters: ToolParameter[] = Object.entries(schema.properties ?? {}).map(([parameter, property]) => ({
-      name: parameter,
-      description: clipDescription(property?.description) || parameter,
-      schema: property as unknown as Record<string, unknown>,
-      ...(required.has(parameter) ? {} : { optional: true }),
-      type: typeOf(property) === "integer" || typeOf(property) === "number"
-        ? "integer"
-        : typeOf(property) === "boolean"
-          ? "boolean"
-          : typeOf(property) === "array"
-            ? "array"
-            : typeOf(property) === "object"
-              ? "object"
-              : "string"
-    }))
+    const parameters: ToolParameter[] = Object.entries(schema.properties ?? {}).map(([parameter, property]) => {
+      const types = declaredSchemaTypes(property)
+      return {
+        name: parameter,
+        description: clipDescription(property?.description) || parameter,
+        schema: property as unknown as Record<string, unknown>,
+        ...(parameterType(types) ? { type: parameterType(types) } : {}),
+        ...(required.has(parameter) ? {} : { optional: true })
+      }
+    })
     return [
       {
         name,
