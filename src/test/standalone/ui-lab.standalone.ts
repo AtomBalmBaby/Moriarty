@@ -2,14 +2,15 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { LiveObservationHub, redactLiveObservationPayload } from "../../extension/live-observation"
+import { UiLabReplayStore, UI_LAB_REPLAY_LEGACY_KEY } from "../../extension/ui-lab-replay-store"
 import { redactEvidence } from "../../extension/todos/evidence"
 import { registerProviderCredential } from "../../common/secret-shield"
 import { shouldShield, type SecretShieldMode } from "../../extension/inference/shield"
 import type { TwinnyProvider } from "../../common/types"
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
-
 test("UI Lab live observation replays a bounded journal and reconnects read-only", () => {
   const hub = new LiveObservationHub(3)
   const deliveries: Array<{ type: string; data: unknown }> = []
@@ -461,4 +462,54 @@ test("progressive observations keep item keys and viewport follow is directional
   assert.match(ui, /followingNewestRef/)
   assert.match(ui, /observationDirection === "newest-first" \? 0 : element\.scrollHeight/)
   assert.match(ui, /onScroll/)
+})
+
+test("UI Lab replay migrates recordings larger than 128 MiB off globalState and retains bounded disk tail", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-ui-lab-replay-"))
+  const values = new Map<string, unknown>()
+  const events = Array.from({ length: 130 }, (_, index) => ({
+    id: `legacy-${index}`,
+    sequence: index + 1,
+    recordedAt: index,
+    type: "twinny-on-loading",
+    data: { operationId: `op-${index}`, payload: "x".repeat(1024 * 1024) },
+    fidelity: "recorded",
+    timingFidelity: "recorded",
+    recordingKind: "event"
+  }))
+  values.set(UI_LAB_REPLAY_LEGACY_KEY, { events })
+  const context = {
+    globalStorageUri: { fsPath: root },
+    globalState: {
+      get: (key: string) => values.get(key),
+      update: async (key: string, value: unknown) => {
+        if (value === undefined) values.delete(key)
+        else values.set(key, value)
+      }
+    }
+  } as unknown as import("vscode").ExtensionContext
+
+  const store = new UiLabReplayStore(context)
+  const migrated = store.load()
+  assert.ok(migrated.length < events.length)
+  assert.equal(values.has(UI_LAB_REPLAY_LEGACY_KEY), false)
+
+  const diskFile = path.join(root, "ui-lab", "replay.jsonl")
+  assert.ok(fs.existsSync(diskFile))
+  assert.ok(fs.statSync(diskFile).size <= 25 * 1024 * 1024)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("UI Lab persistence audit keeps replay data disk-backed and conversation persistence independent", () => {
+  const live = fs.readFileSync(path.join(process.cwd(), "src/extension/live-observation.ts"), "utf8")
+  const store = fs.readFileSync(path.join(process.cwd(), "src/extension/ui-lab-replay-store.ts"), "utf8")
+  const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")
+  const conversation = fs.readFileSync(path.join(process.cwd(), "src/extension/chat/conversation-history.ts"), "utf8")
+
+  assert.doesNotMatch(live, /globalState\.update\("twinny\.uiLabReplayV1"/)
+  assert.doesNotMatch(live, /globalState\.get<.*uiLabReplay|globalState\.get\([^\n]*uiLabReplay/i)
+  assert.match(store, /globalStorageUri/)
+  assert.match(store, /replay\.jsonl/)
+  assert.match(conversation, /conversations\.json/)
+  assert.doesNotMatch(lab, /CONVERSATION_STORAGE_KEY.*uiLab|uiLab.*CONVERSATION_STORAGE_KEY/i)
 })
