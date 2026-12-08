@@ -224,6 +224,35 @@ test("the record a staging call leaves is what the commit dispatch runs from", a
   })
 })
 
+test("a merge commit preserves both HEAD and MERGE_HEAD parents", async () => {
+  await withHarness(async (harness) => {
+    const main = harness.branch ?? git(harness.repo, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
+    git(harness.repo, ["checkout", "-qb", "side-test"])
+    fs.writeFileSync(path.join(harness.repo, "side.ts"), "side change\n")
+    git(harness.repo, ["add", "side.ts"])
+    git(harness.repo, ["commit", "-qm", "side change"])
+    const side = git(harness.repo, ["rev-parse", "HEAD"]).trim()
+    git(harness.repo, ["checkout", "-q", main])
+    fs.writeFileSync(path.join(harness.repo, "a.ts"), "main change\n")
+    git(harness.repo, ["add", "a.ts"])
+    git(harness.repo, ["commit", "-qm", "main change"])
+    const mainBeforeMerge = git(harness.repo, ["rev-parse", "HEAD"]).trim()
+    git(harness.repo, ["merge", "--no-commit", "side-test"])
+    harness.note("side.ts", contentDigest(""), contentDigest("side change\n"))
+    const prepared = await prepareWith(harness, { paths: ["side.ts"], message: "merge side change", explicitChoice: true })
+    const record = harness.store.get(prepared.operationId) as GitCommitRecord
+    assert.deepEqual(record.mergeParents, [side])
+    assert.equal(record.headBefore, mainBeforeMerge)
+    const committed = await commitWith(harness, prepared.operationId, "inv-merge")
+    assert.equal(committed.state, "succeeded", JSON.stringify(committed))
+    const mergeCommit = git(harness.repo, ["rev-parse", "HEAD"]).trim()
+    const parents = git(harness.repo, ["show", "-s", "--format=%P", mergeCommit]).trim().split(/\s+/)
+    assert.deepEqual(parents, [mainBeforeMerge, side])
+    assert.equal(git(harness.repo, ["merge-base", "--is-ancestor", side, "HEAD"]).trim(), "")
+  })
+})
+
+
 test("a duplicate call for an operation that already ended answers as a status check", async () => {
   await withHarness(async (harness) => {
     const prepared = await prepareWith(harness, { paths: ["a.ts"], message: "the agent's change" })

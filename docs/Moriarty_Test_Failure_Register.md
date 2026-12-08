@@ -2,6 +2,12 @@
 
 ## Current baseline and fixture repairs
 
+## 2026-12-08 week50 D/F/H closure
+
+- F: cancelled-operation regression coverage verifies no late provider completion event or newer-operation overwrite.
+- H: VS Code launcher inherited `ELECTRON_RUN_AS_NODE=1` and VS Code IPC variables; `src/test/runTest.ts` now removes those variables for the test Electron process. The launcher subsequently executes integration tests. The focused `agent-reply.test.ts` run is still red: 24 passing, 44 failing, 0 skipped; failures are recorded rather than weakened and remain a material limitation.
+ - H: VS Code launcher inherited `ELECTRON_RUN_AS_NODE=1` and VS Code IPC variables; `src/test/runTest.ts` now removes those variables for the test Electron process. The launcher subsequently executes integration tests. The focused `agent-reply.test.ts` run is still red: 24 passing, 44 failing, 0 skipped; failures are recorded rather than weakened and remain a material limitation.
+
 Baseline branch: `week49-test-repair`
 
 Starting `week49` commit: `703a3f9ed98f4d3f7d596fbc87f34aae84dfd147`

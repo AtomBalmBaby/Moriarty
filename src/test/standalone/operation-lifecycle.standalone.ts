@@ -108,6 +108,23 @@ test("stopping mid-stream aborts the request, and no later request starts", asyn
   generation.dispose()
 })
 
+test("a late provider completion is suppressed after cancellation", async () => {
+  const emitted: string[] = []
+  const recording = { emit: (type: string) => emitted.push(type) } as unknown as ExtensionBridge
+  const generation = new ChatGeneration(recording, new GenerationTracker())
+  const inference = {
+    async *chat() {
+      yield { content: "partial before stop", finishReason: "stop" as const }
+    }
+  } as unknown as InferenceClient
+  generation.abort("user")
+  await generation.generate(inference, chatRequest, provider)
+  assert.equal(generation.cancelled, true)
+  assert.equal(emitted.filter((type) => type === EVENT_NAME.twinnyOnCompletion).length, 0)
+  generation.dispose()
+})
+
+
 test("a held answer still streams its reasoning, and only its text waits for the delivery gate", async () => {
   const emitted: string[] = []
   const recording = { emit: (type: string) => emitted.push(type) } as unknown as ExtensionBridge
