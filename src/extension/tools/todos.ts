@@ -1,3 +1,4 @@
+import { toolInstructionCatalog } from "./tool-instructions"
 import { logger } from "../../common/logger"
 import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/feedback"
 import { TodoRepository } from "../todos/repository"
@@ -85,13 +86,11 @@ export const todoTools = (
   options: TodoToolOptions = {}
 ): Tool[] => [
   {
-    name: "twinny_todo_list",
-    description: "Read the canonical native TODO list for the current Twinny conversation, or read-only another conversation's list in this project.",
-    parameters: [
-      { name: "include_completed", description: "Include completed and cancelled tasks (true or false).", optional: true },
-      { name: "conversation_id", description: "Another conversation in this project whose list to read. Read-only; omit for the current conversation.", optional: true }
-    ],
-    guidance: "Use this before creating or changing tasks. The conversation and project scope are supplied by Twinny and cannot be changed by the model. For every mutation, generate a non-empty unique request_id and reuse it only for an exact retry.",
+  ...toolInstructionCatalog.lookupRequired("twinny_todo_list"),
+
+
+
+
     readOnly: true,
     async run(args) {
       try {
@@ -110,9 +109,10 @@ export const todoTools = (
     }
   },
   {
-    name: "twinny_todo_get",
-    description: "Read one TODO and its evidence from the current Twinny conversation.",
-    parameters: [{ name: "item_id", description: "ID of the TODO item." }],
+  ...toolInstructionCatalog.lookupRequired("twinny_todo_get"),
+
+
+
     readOnly: true,
     async run(args) {
       try {
@@ -126,22 +126,7 @@ export const todoTools = (
     }
   },
   {
-    name: "twinny_evidence_lookup",
-    description: "Look up source facts the host already accepted from trusted observations in any conversation of this project, with their freshness and originating conversation. Facts are read-only project knowledge; a fact from another conversation can be cited but never changed from here.",
-    parameters: [
-      { name: "symbol", description: "Exact symbol name, such as readFile.", optional: true },
-      { name: "path", description: "Workspace-relative source path, such as src/extension/tools/workspace.ts.", optional: true }
-    ],
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        symbol: { type: "string", minLength: 1, description: "Exact symbol name, such as readFile." },
-        path: { type: "string", minLength: 1, description: "Workspace-relative source path, such as src/extension/tools/workspace.ts." }
-      },
-      anyOf: [{ required: ["symbol"] }, { required: ["path"] }]
-    },
-    guidance: "Call this before searching or reading source for accepted facts. Its accepted-fact results are separate from recorded tool observations: zero facts does not mean zero retained observations. Historical facts are not current proof; resolve or read the current source before mutation. Provide at least one of symbol or path.",
+  ...toolInstructionCatalog.lookupRequired("twinny_evidence_lookup"),
     readOnly: true,
     async run(args) {
       try {
@@ -223,29 +208,11 @@ export const todoTools = (
     }
   },
   {
-    name: "twinny_todo_create",
-    description: "Create a task in Twinny's canonical native TODO list for this conversation. Give todo_parent_id to add work beneath an existing plan TODO. The result is created or existing_task, with next_action.",
-    parameters: [
-      { name: "title", description: "Short task title." },
-      { name: "request_id", description: "Generate a non-empty unique ID; reuse it only when retrying the exact same mutation." },
-      { name: "todo_parent_id", description: "Existing plan TODO this task belongs under. Required when an authoritative plan exists.", optional: true },
-      { name: "details", description: "Task details and acceptance notes. Required when an authoritative plan exists.", optional: true },
-      { name: "reason", description: "Why this child task is needed for the parent. Required when an authoritative plan exists.", optional: true },
-      { name: "priority", description: "low, normal, high, or urgent.", optional: true }
-    ],
-    schema: {
-      type: "object",
-      properties: {
-        title: { type: "string", maxLength: 500 },
-        request_id: { type: "string", maxLength: 200, description: "Generate a non-empty unique ID; reuse only for an exact retry." },
-        todo_parent_id: { type: "string", description: "Existing plan TODO ID. Required when an authoritative plan exists." },
-        details: { type: "string", maxLength: 8000, description: "Required when an authoritative plan exists." },
-        reason: { type: "string", maxLength: 2000, description: "Required when an authoritative plan exists." },
-        priority: { type: "string", enum: ["low", "normal", "high", "urgent"] }
-      },
-      required: ["title", "request_id"],
-      additionalProperties: false
-    },
+  ...toolInstructionCatalog.lookupRequired("twinny_todo_create"),
+
+
+
+
     async run(args) {
       try {
         const a = argumentReader("twinny_todo_create", args)
@@ -300,33 +267,11 @@ export const todoTools = (
     }
   },
   {
-    name: "twinny_todo_update",
-    description: "Update a native TODO with optimistic concurrency. Setting status to completed marks it complete immediately. Setting it back to pending or in_progress reopens it. Use blocked only for an external blocker.",
-    parameters: [
-      { name: "item_id", description: "ID of the TODO item." },
-      { name: "expected_version", description: "Current item version from twinny_todo_list or twinny_todo_get.", type: "integer" },
-      { name: "request_id", description: "Generate a non-empty unique ID; reuse it only when retrying the exact same mutation." },
-      { name: "title", description: "Replacement title.", optional: true },
-      { name: "details", description: "Replacement details (empty clears details).", optional: true },
-      { name: "status", description: "pending, in_progress, blocked, completed, or cancelled.", optional: true },
-      { name: "priority", description: "low, normal, high, or urgent.", optional: true },
-      { name: "blocked_reason", description: "Required when setting status to blocked. Must name the specific external condition preventing progress (for example, 'the file is locked by another process'); placeholders such as 'No reason' are rejected.", optional: true }
-    ],
-    schema: {
-      type: "object",
-      properties: {
-        item_id: { type: "string" },
-        expected_version: { type: "integer", minimum: 1 },
-        request_id: { type: "string", maxLength: 200, description: "Generate a non-empty unique ID; reuse only for an exact retry." },
-        title: { type: "string", maxLength: 500 },
-        details: { type: "string", maxLength: 8000 },
-        status: { type: "string", enum: [...statuses] },
-        priority: { type: "string", enum: [...priorities] },
-        blocked_reason: { type: "string", maxLength: 1000 },
-      },
-      required: ["item_id", "expected_version", "request_id"],
-      additionalProperties: false
-    },
+  ...toolInstructionCatalog.lookupRequired("twinny_todo_update"),
+
+
+
+
     async run(args) {
       try {
         const a = argumentReader("twinny_todo_update", args)
@@ -377,33 +322,11 @@ export const todoTools = (
     }
   },
   {
-    name: "twinny_todo_evidence",
-    description: "Attach a bounded evidence note to a native TODO. Evidence is associated with the task; completion remains the model's direct status update.",
-    parameters: [
-      { name: "item_id", description: "ID of the TODO item." },
-      { name: "kind", description: "Evidence kind, such as test, build, observation, or failure." },
-      { name: "summary", description: "Short, bounded evidence summary." },
-      { name: "result", description: "Use observed when unverified, passed for success, or failed for failure. success/successful/pass and failure/failing/fail are accepted aliases." },
-      { name: "request_id", description: "Generate a non-empty unique ID; reuse it only when retrying the exact same mutation." },
-      { name: "accepted_fact_id", description: "Optional evidence_id from twinny_evidence_lookup. The host validates the fact and records it as this TODO's evidence, setting kind, summary, and result itself.", optional: true }
-    ],
-    schema: {
-      type: "object",
-      properties: {
-        item_id: { type: "string" },
-        kind: { type: "string", maxLength: 100 },
-        summary: { type: "string", maxLength: 2000 },
-        result: {
-          type: "string",
-          enum: ["observed", "passed", "failed"],
-          description: "Use observed when unverified, passed for success, or failed for failure. success/successful/pass and failure/failing/fail are accepted aliases."
-        },
-        request_id: { type: "string", maxLength: 200, description: "Generate a non-empty unique ID; reuse only for an exact retry." },
-        accepted_fact_id: { type: "string", maxLength: 200, description: "Optional evidence_id of an accepted fact; the host validates it." }
-      },
-      required: ["item_id", "kind", "summary", "result", "request_id"],
-      additionalProperties: false
-    },
+  ...toolInstructionCatalog.lookupRequired("twinny_todo_evidence"),
+
+
+
+
     async run(args) {
       try {
         const a = argumentReader("twinny_todo_evidence", args)

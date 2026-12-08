@@ -302,6 +302,13 @@ export interface ProviderModelList {
   models: string[]
   /** Optional human-facing names keyed by the callable model id. */
   labels?: Record<string, string>
+  /** Provider-advertised context tiers keyed by model id. */
+  contextTiers?: Record<string, string[]>
+  /** Provider-advertised context limits keyed by model id. */
+  contextWindows?: Record<string, { total?: number; prompt?: number; output?: number }>
+  billing?: Record<string, import("../../extension/inference/types").CopilotModelBilling>
+  /** When the provider inventory and billing snapshot was refreshed. */
+  refreshedAt?: number
   /** Set when the endpoint could not be listed; `models` is then empty. */
   error?: string
 }
@@ -312,6 +319,24 @@ export interface ChatGPTPlanStatus {
   email?: string
   name?: string
   clientId?: string
+}
+
+export interface CopilotSdkStatus {
+  connected: boolean
+  authType?: string
+  login?: string
+  statusMessage?: string
+  signInFlowId?: string
+  signInStep?: "open-url" | "awaiting" | "connected" | "cancelled" | "error"
+  signInUrl?: string
+  needsPlaintextConsent?: boolean
+  quota?: unknown
+  sdkInstalled?: boolean
+  sdkInstalledVersion?: string
+  sdkPinnedVersion?: string
+  sdkState?: "missing" | "installing" | "updating" | "uninstalling" | "installed" | "error"
+  sdkProgress?: number
+  sdkPhase?: string
 }
 
 /** Reply to add/update: either the stored provider or the field errors. */
@@ -603,6 +628,11 @@ export interface ContextUsageStatus {
   removedStale?: number
   removedValid?: number
   compactedFavourites?: number
+  /** The request as its parts are broken down: the limit, and the prompt tokens in each block. */
+  tokenLimit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
 }
 
 export interface ClientEvents {
@@ -717,6 +747,14 @@ export interface ClientEvents {
   [PROVIDER_EVENT_NAME.getChatGPTPlanStatus]: Channel<void, ChatGPTPlanStatus>
   [PROVIDER_EVENT_NAME.signInChatGPTPlan]: Channel<void, ChatGPTPlanStatus>
   [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: Channel<void, ChatGPTPlanStatus>
+  [PROVIDER_EVENT_NAME.getCopilotSdkStatus]: Channel<void, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.signInCopilotSdk]: Channel<void, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.pollCopilotSdkSignIn]: Channel<{ flowId: string }, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.cancelCopilotSdkSignIn]: Channel<{ flowId: string }, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.installCopilotSdk]: Channel<void, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.updateCopilotSdk]: Channel<void, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.uninstallCopilotSdk]: Channel<void, CopilotSdkStatus>
+  [PROVIDER_EVENT_NAME.respondCopilotSdkConsent]: Channel<{ flowId: string; allow: boolean }, CopilotSdkStatus>
   [PROVIDER_EVENT_NAME.previewTeam]: Channel<TeamConnectionRequest, TeamPreview>
   [PROVIDER_EVENT_NAME.applyTeam]: Channel<TeamApplyRequest, TeamApplyResult>
   [PROVIDER_EVENT_NAME.cancelTeam]: Channel

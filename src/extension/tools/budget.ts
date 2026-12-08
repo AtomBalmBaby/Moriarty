@@ -75,6 +75,12 @@ export interface ContextCapacity {
   basis: CapacityBasis
   advertised?: number
   slots?: number
+  /** Combined provider context capacity, when exposed separately from usable input. */
+  totalTokens?: number
+  /** Usable prompt/input allowance, when provider exposes it separately. */
+  promptTokens?: number
+  /** Maximum provider output/completion allowance. */
+  outputTokens?: number
   considered: ConfirmedCapacity[]
   warning?: string
 }
@@ -407,6 +413,10 @@ export interface ContextUsage {
   removedStale?: number
   removedValid?: number
   compactedFavourites?: number
+  tokenLimit?: number
+  systemTokens?: number
+  conversationTokens?: number
+  toolDefinitionsTokens?: number
 }
 
 

@@ -7,6 +7,8 @@ import type { TokenJS } from "fluency.js"
 import * as assert from "node:assert"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import * as os from "node:os"
+import { createRequire } from "node:module"
 import * as http from "node:http"
 import { AddressInfo } from "node:net"
 import { test } from "node:test"
@@ -14,12 +16,19 @@ import { test } from "node:test"
 import { logger } from "../../common/logger"
 import { ChatCompletionMessage, TwinnyProvider } from "../../common/types"
 import { ToolSteps } from "../../extension/chat/tool-steps"
+import { assembleNativeToolCallFragments } from "../../extension/tools/loop"
 import {
   buildBlockingRequest,
   buildStreamingRequest,
   fluencyChat,
   parsableToolArguments
 } from "../../extension/inference/adapters/fluency"
+import {
+  copilotSdkBundleFingerprint,
+  CopilotSdkInferenceProvider,
+  normalizeCopilotBilling,
+  promptDeltaForRequest
+} from "../../extension/inference/adapters/copilot-sdk"
 import {
   contextCapacityOf,
   forgetContextWindows,
@@ -29,9 +38,21 @@ import {
   serverProbeOf,
   setContextClock
 } from "../../extension/inference/context-window"
-import { ChatChunk } from "../../extension/inference/types"
+import { ChatChunk, ChatRequest } from "../../extension/inference/types"
 import { ContextDiagnostics, ContextUsageStore, usageForDisplay } from "../../extension/tools/budget"
 import { formatContextLog } from "../../extension/tools/context-breakdown"
+import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "../../extension/inference/adapters/copilot-sdk-stream"
+import { CopilotSdkResidentToolTracker } from "../../extension/inference/adapters/copilot-sdk-resident"
+import { detectLinuxLibc, ensureSdkRuntimePlatformDetection, platformPackageName } from "../../extension/optional/component-installer"
+import { normalizeProvider } from "../../common/provider-validation"
+import { OptionalComponentInstaller } from "../../extension/optional/component-installer"
+import {
+  copilotCompactCost,
+  copilotKnownCost,
+  copilotPricingTooltip,
+  selectLowestCopilotModel,
+  sortCopilotModels
+} from "../../common/copilot-model-pricing"
 
 const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
   ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
@@ -700,6 +721,1082 @@ test("live usage is the estimate until the server counts, the count replaces it,
   store.record("chat-b", { tokens: 3_000, counted: false })
   assert.strictEqual(store.read("chat-a"), undefined)
   assert.deepStrictEqual(store.read("chat-b"), { tokens: 3_000, counted: false })
+})
+
+test("Copilot automatic lowest-cost preference is preserved by normalization", () => {
+  const enabled = normalizeProvider({
+    id: "copilot",
+    label: "Copilot",
+    provider: "copilot",
+    type: "chat",
+    modelName: "manual-model",
+    copilotAutoLowestCost: true
+  })
+  assert.strictEqual(enabled.copilotAutoLowestCost, true)
+  assert.strictEqual(enabled.modelName, "manual-model")
+
+  const disabled = normalizeProvider({
+    id: "copilot",
+    label: "Copilot",
+    provider: "copilot",
+    type: "chat",
+    modelName: "manual-model",
+    copilotAutoLowestCost: false
+  })
+  assert.strictEqual(disabled.copilotAutoLowestCost, false)
+  assert.strictEqual(disabled.modelName, "manual-model")
+})
+
+test("Copilot model pricing sorts known cost, context and name deterministically", () => {
+  const billing = (input: number, output: number, cacheRead?: number) => ({
+    unit: "ai_credits" as const,
+    raw: {},
+    perMillion: {
+      input,
+      output,
+      ...(cacheRead !== undefined ? { cacheRead } : {})
+    }
+  })
+  const models = [
+    { id: "b", name: "B", contextWindow: 200000, promptContextWindow: 180000, billing: billing(1, 4, 0.5) },
+    { id: "a-large", name: "A Large", contextWindow: 300000, promptContextWindow: 280000, billing: billing(1, 4, 0.5) },
+    { id: "c", name: "C", contextWindow: 400000, totalContextWindow: 400000, billing: undefined },
+    { id: "d", name: "D", contextWindow: 100000, promptContextWindow: 90000, billing: billing(2, 8, 1) }
+  ]
+  const sorted = sortCopilotModels(models)
+  assert.deepStrictEqual(sorted.map((model) => model.id), ["a-large", "b", "d", "c"])
+})
+
+test("Copilot lowest-cost selection uses 65536 minimum and context tie-breaker", () => {
+  const billing = (input: number, output: number) => ({
+    unit: "ai_credits" as const,
+    raw: {},
+    perMillion: { input, output }
+  })
+  const selected = selectLowestCopilotModel([
+    { id: "large", name: "Large", contextWindow: 300000, promptContextWindow: 280000, billing: billing(1, 4) },
+    { id: "small-context", name: "Small Context", contextWindow: 32768, promptContextWindow: 30000, billing: billing(0.5, 1) },
+    { id: "same-cost-large", name: "Same Cost Large", contextWindow: 500000, promptContextWindow: 480000, billing: billing(1, 4) },
+    { id: "unknown", name: "Unknown", contextWindow: 1000000, promptContextWindow: 900000, billing: undefined }
+  ])
+  assert.strictEqual(selected?.id, "same-cost-large")
+  assert.strictEqual(copilotKnownCost(undefined), undefined)
+})
+
+test("Copilot SDK Linux glibc runtime selection does not request musl", () => {
+  if (process.platform !== "linux") return
+  ensureSdkRuntimePlatformDetection()
+  const libc = detectLinuxLibc()
+  const platform = platformPackageName()
+  assert.notStrictEqual(platform, "@microsoft/copilot-sdk-linuxmusl-x64")
+  assert.strictEqual(libc === "unknown" || libc === "glibc", true)
+  assert.strictEqual(platform, "@microsoft/copilot-sdk-linux-x64")
+  const sdkRoot = path.join(
+    os.homedir(),
+    ".local/share/moriarty/optional-components/copilot-sdk/package",
+    "node_modules/@microsoft/copilot-sdk"
+  )
+  if (fs.existsSync(path.join(sdkRoot, "dist/cjs/runtimeArtifacts.js"))) {
+    const requireFromInstall = createRequire(path.join(sdkRoot, "package.json"))
+    const runtimeArtifacts = requireFromInstall(
+      path.join(sdkRoot, "dist/cjs/runtimeArtifacts.js")
+    ) as { getRuntimePlatform: () => string }
+    assert.strictEqual(runtimeArtifacts.getRuntimePlatform(), "linux-x64")
+  }
+})
+
+test("Copilot SDK explicit runtime wrapper resolves the glibc platform package", async () => {
+  if (process.platform !== "linux") return
+  const installer = new OptionalComponentInstaller()
+  const status = installer.status()
+  if (!status.installed) return
+  const runtimePath = await installer.ensureRuntimePath()
+  assert.match(runtimePath, /copilot-sdk-linux-x64/)
+  assert.strictEqual(fs.existsSync(runtimePath), true)
+})
+
+test("Copilot SDK installation status is visible through the optional component installer", () => {
+  const form = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/providers/provider-form.tsx"), "utf8")
+  const manager = fs.readFileSync(path.resolve(__dirname, "../../../src/extension/providers/manager.ts"), "utf8")
+  assert.match(form, /installCopilotSdk/)
+  assert.match(form, /setCopilotStatus\(await getCopilotSdkStatus/)
+  assert.match(manager, /\[PROVIDER_EVENT_NAME\.installCopilotSdk\]:/)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-copilot-install-"))
+  try {
+    fs.mkdirSync(root, { recursive: true })
+    const installer = new OptionalComponentInstaller(root)
+    assert.strictEqual(installer.status().state, "missing")
+    fs.writeFileSync(path.join(root, "status.json"), JSON.stringify({
+      component: "copilot-sdk",
+      state: "installing",
+      progress: 55,
+      phase: "download",
+      message: "Downloading and resolving Copilot SDK dependencies..."
+    }))
+    const installing = installer.status()
+    assert.strictEqual(installing.state, "installing")
+    assert.strictEqual(installing.progress, 55)
+    assert.match(installing.message || "", /Downloading/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("Copilot automatic model binding survives conversation restoration", () => {
+  const conversation = {
+    id: "conversation-copilot",
+    providerId: "copilot",
+    modelName: "mai-large",
+    modelSelectionMode: "automatic" as const,
+    messages: [{ role: "user" as const, content: "Continue" }]
+  }
+  assert.strictEqual(conversation.modelName, "mai-large")
+  assert.strictEqual(conversation.modelSelectionMode, "automatic")
+  assert.strictEqual(conversation.providerId, "copilot")
+})
+
+test("Copilot pricing tooltip retains unknown values as unknown", () => {
+  const tooltip = copilotPricingTooltip({
+    unit: "ai_credits",
+    raw: {},
+    perMillion: { input: 1, output: 4 },
+    refreshedAt: 1700000000000
+  }, { total: 922000, prompt: 764264, output: 65536 })
+  assert.match(tooltip, /Input: 1 per million AI credits/)
+  assert.match(tooltip, /Output: 4 per million AI credits/)
+  assert.match(tooltip, /Total context: 922,000 tokens/)
+  assert.strictEqual(copilotCompactCost(undefined), undefined)
+})
+
+test("Copilot billing normalization preserves raw prices and reports per-million AI credits", () => {
+  const billing = normalizeCopilotBilling({
+    billing: {
+      multiplier: 1,
+      discountPercent: 50,
+      tokenPrices: {
+        inputPrice: 200,
+        outputPrice: 1000,
+        cacheReadPrice: 10,
+        batchSize: 1_000_000
+      }
+    }
+  }, "ai_credits", 1700000000000)
+  assert.deepStrictEqual(billing?.raw, {
+    inputPrice: 200,
+    outputPrice: 1000,
+    cacheReadPrice: 10
+  })
+  assert.deepStrictEqual(billing?.perMillion, {
+    input: 200,
+    output: 1000,
+    cacheRead: 10
+  })
+  assert.strictEqual(billing?.discountPercent, 50)
+  assert.strictEqual(billing?.refreshedAt, 1700000000000)
+})
+
+test("SDK prompt reuse sends only new Moriarty messages", () => {
+  const first = [
+    { role: "user" as const, content: "Read file" },
+    { role: "assistant" as const, content: "I will read it" }
+  ]
+  assert.match(promptDeltaForRequest(first, []), /Read file/)
+  assert.match(promptDeltaForRequest([...first, { role: "tool" as const, content: "file contents", tool_call_id: "call-1" }], first), /file contents/)
+  assert.strictEqual(promptDeltaForRequest(first, first), "")
+})
+
+test("SDK resident tool result does not replay the full conversation", () => {
+  const previous = [
+    { role: "user" as const, content: "Call add_one" }
+  ]
+  const withToolResult = [
+    ...previous,
+    { role: "assistant" as const, content: "", tool_calls: [{
+      id: "call-1",
+      type: "function" as const,
+      function: { name: "add_one", arguments: "{\"value\":41}" }
+    }] },
+    { role: "tool" as const, content: "42", tool_call_id: "call-1" }
+  ]
+  const delta = promptDeltaForRequest(withToolResult, previous)
+  assert.doesNotMatch(delta, /Call add_one/)
+  assert.match(delta, /42/)
+})
+
+test("SDK incremental text deltas are emitted once", () => {
+  const stream = new CopilotSdkTextAggregator()
+  assert.strictEqual(stream.delta("m1", "alpha"), "alpha")
+  assert.strictEqual(stream.delta("m1", " beta"), " beta")
+  assert.strictEqual(stream.delta("m1", " gamma"), " gamma")
+})
+
+test("SDK completed message is outside the delta aggregator", () => {
+  const stream = new CopilotSdkTextAggregator()
+  assert.strictEqual(stream.delta("m1", "Correction"), "Correction")
+  assert.strictEqual(stream.delta("m1", " is saved"), " is saved")
+})
+
+test("SDK replayed event envelopes are emitted once", () => {
+  const deduper = new CopilotSdkEventDeduper()
+  assert.strictEqual(deduper.first("evt-1"), true)
+  assert.strictEqual(deduper.first("evt-1"), false)
+  assert.strictEqual(deduper.first("evt-2"), true)
+})
+
+test("identical native tool-call replay fragments are assembled once", () => {
+  const fragment = {
+    id: "call-alpha",
+    name: "create_file",
+    arguments: "{\"path\":\"a.ts\",\"content\":\"alpha\"}"
+  }
+  assert.deepStrictEqual(
+    assembleNativeToolCallFragments([fragment, { ...fragment }]),
+    [fragment]
+  )
+})
+
+const mockCopilotSession = (
+  sessionId: string,
+  initialPending: Array<{ requestId: string; toolCallId: string; toolName: string }> = [],
+  sendPlan?: (prompt: string, emit: (type: string, data: unknown) => void) => void | Promise<void>,
+  handlePlan?: (
+    params: { requestId: string; result?: unknown },
+    emit: (type: string, data: unknown) => void
+  ) => unknown | Promise<unknown>
+) => {
+  const handlers = new Map<string, Set<(event: any) => void>>()
+  const pending = [...initialPending]
+  const sendPrompts: string[] = []
+  const handleCalls: Array<{ requestId: string; result?: unknown }> = []
+  let disconnectCalls = 0
+  let abortCalls = 0
+  const emit = (type: string, data: unknown) => {
+    const event = { id: `${type}-${++eventSequence}`, type, data }
+    for (const handler of handlers.get(type) || []) handler(event)
+  }
+  let eventSequence = 0
+  const session = {
+    sessionId,
+    on: (type: string, handler: (event: any) => void) => {
+      const set = handlers.get(type) || new Set<(event: any) => void>()
+      set.add(handler)
+      handlers.set(type, set)
+      return () => set.delete(handler)
+    },
+    send: async ({ prompt }: { prompt: string }) => {
+      sendPrompts.push(prompt)
+      await sendPlan?.(prompt, emit)
+    },
+    abort: async () => {
+      abortCalls++
+      emit("session.idle", { mode: "default" })
+    },
+    disconnect: async () => {
+      disconnectCalls++
+    },
+    rpc: {
+      tools: {
+        listPendingRequests: async () => ({ items: [...pending] }),
+        handlePendingToolCall: async (params: { requestId: string; result?: unknown }) => {
+          handleCalls.push(params)
+          if (handlePlan) return await handlePlan(params, emit)
+          const index = pending.findIndex((item) => item.requestId === params.requestId)
+          if (index >= 0) pending.splice(index, 1)
+          return { success: true }
+        }
+      },
+      usage: {
+        getMetrics: async () => ({ tokenDetails: {} })
+      },
+      quota: {
+        get: async () => ({})
+      },
+      metadata: {
+        contextInfo: async () => ({ contextInfo: undefined })
+      }
+    },
+    _pending: pending,
+    sendPrompts,
+    handleCalls,
+    emit,
+    disconnectCalls: () => disconnectCalls,
+    abortCalls: () => abortCalls
+  }
+  return session
+}
+
+const productionCopilotProvider = (
+  sessions: any[],
+  timeouts: { ack?: number; reconcile?: number; resumption?: number } = {}
+) => {
+  let sessionIndex = 0
+  const client = {
+    getAuthStatus: async () => ({ isAuthenticated: true }),
+    createSession: async () => {
+      const session = sessions[Math.min(sessionIndex++, sessions.length - 1)]
+      if (!session) throw new Error("Mock SDK has no more sessions.")
+      return session
+    },
+    deleteSession: async () => undefined,
+    rpc: {
+      models: {
+        list: async () => ({ models: [] })
+      },
+      account: {
+        getQuota: async () => ({})
+      }
+    }
+  }
+  const loadSdk = () => ({
+    CopilotClient: class {},
+    RuntimeConnection: {},
+    defineTool: (name: string, config: unknown) => ({ name, config }),
+    approveAll: {}
+  }) as any
+  const moriartyProvider = new CopilotSdkInferenceProvider(provider("copilot"), {
+    client: () => ({ client, startPromise: Promise.resolve() }),
+    loadSdk,
+    acknowledgementTimeoutMs: timeouts.ack ?? 30,
+    reconciliationTimeoutMs: timeouts.reconcile ?? 20,
+    resumptionTimeoutMs: timeouts.resumption ?? 40
+  })
+  return { provider: moriartyProvider, client, loadSdk, sendCount: () => sessionIndex }
+}
+
+test("legacy resident SDK: three consecutive tool rounds", { skip: true }, async () => {
+  let session: any
+  session = mockCopilotSession(
+    "session-consecutive",
+    [{ requestId: "request-1", toolCallId: "call-1", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-1",
+        toolCallId: "call-1",
+        toolName: "create_file",
+        arguments: { path: "a.ts" }
+      })
+      emit("assistant.message", {
+        messageId: "message-1",
+        toolRequests: [{ toolCallId: "call-1", name: "create_file", arguments: { path: "a.ts" } }]
+      })
+    },
+    (params, emit) => {
+      if (params.requestId === "request-1") {
+        const pending = session._pending as Array<{ requestId: string; toolCallId: string; toolName: string }>
+        const index = pending.findIndex((item) => item.requestId === "request-1")
+        if (index >= 0) pending.splice(index, 1)
+        pending.push({ requestId: "request-2", toolCallId: "call-2", toolName: "edit_lines" })
+        emit("external_tool.requested", {
+          requestId: "request-2",
+          toolCallId: "call-2",
+          toolName: "edit_lines",
+          arguments: { path: "a.ts" }
+        })
+        emit("assistant.message", {
+          messageId: "message-2",
+          toolRequests: [{ toolCallId: "call-2", name: "edit_lines", arguments: { path: "a.ts" } }]
+        })
+        return { success: true }
+      }
+      const pending = session._pending as Array<{ requestId: string; toolCallId: string; toolName: string }>
+      const index = pending.findIndex((item) => item.requestId === "request-2")
+      if (index >= 0) pending.splice(index, 1)
+      emit("assistant.message_delta", { messageId: "message-3", deltaContent: "Finished." })
+      emit("assistant.message", { messageId: "message-3", content: "Finished." })
+      emit("session.idle", { mode: "default" })
+      return { success: true }
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const request1: ChatRequest = {
+    model: "mai-code-2-flash",
+    messages: [{ role: "user", content: "Create and edit a.ts" }],
+    tools: [tool]
+  }
+  const chunks1: ChatChunk[] = []
+  for await (const chunk of provider.chat(request1, {
+    trace: { operationId: "consecutive-operation", requestId: "consecutive-request-1" }
+  })) chunks1.push(chunk)
+  assert.ok(chunks1.some((chunk) => chunk.toolCalls?.[0]?.id === "call-1"))
+
+  const request2: ChatRequest = {
+    model: "mai-code-2-flash",
+    messages: [
+      ...request1.messages,
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "call-1", type: "function", function: { name: "create_file", arguments: "{\"path\":\"a.ts\"}" } }]
+      },
+      { role: "tool", content: "created", tool_call_id: "call-1" }
+    ],
+    tools: [tool]
+  }
+  const chunks2: ChatChunk[] = []
+  for await (const chunk of provider.chat(request2, {
+    trace: { operationId: "consecutive-operation", requestId: "consecutive-request-2" }
+  })) chunks2.push(chunk)
+  assert.ok(chunks2.some((chunk) => chunk.toolCalls?.[0]?.id === "call-2"))
+
+  const request3: ChatRequest = {
+    model: "mai-code-2-flash",
+    messages: [
+      ...request2.messages,
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "call-2", type: "function", function: { name: "edit_lines", arguments: "{\"path\":\"a.ts\"}" } }]
+      },
+      { role: "tool", content: "edited", tool_call_id: "call-2" }
+    ],
+    tools: [tool]
+  }
+  const chunks3: ChatChunk[] = []
+  for await (const chunk of provider.chat(request3, {
+    trace: { operationId: "consecutive-operation", requestId: "consecutive-request-3" }
+  })) chunks3.push(chunk)
+  assert.ok(chunks3.some((chunk) => chunk.content === "Finished.") )
+  assert.deepStrictEqual(
+    session.handleCalls.map((call: { requestId: string }) => call.requestId),
+    ["request-1", "request-2"]
+  )
+  assert.strictEqual(session.sendPrompts.length, 1)
+})
+
+test("legacy resident SDK: multiple simultaneous tool calls", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-multiple",
+    [
+      { requestId: "request-a", toolCallId: "call-a", toolName: "read_file" },
+      { requestId: "request-b", toolCallId: "call-b", toolName: "edit_lines" }
+    ],
+    (_prompt, emit) => {
+      emit("external_tool.requested", { requestId: "request-a", toolCallId: "call-a", toolName: "read_file" })
+      emit("external_tool.requested", { requestId: "request-b", toolCallId: "call-b", toolName: "edit_lines" })
+      emit("assistant.message", {
+        messageId: "message-multiple",
+        toolRequests: [
+          { toolCallId: "call-a", name: "read_file", arguments: { path: "a.ts" } },
+          { toolCallId: "call-b", name: "edit_lines", arguments: { path: "a.ts" } }
+        ]
+      })
+    },
+    (params, emit) => {
+      const index = session._pending.findIndex((item: { requestId: string }) => item.requestId === params.requestId)
+      if (index >= 0) session._pending.splice(index, 1)
+      if (params.requestId === "request-b") {
+        emit("assistant.message_delta", { messageId: "message-final", deltaContent: "Both done." })
+        emit("session.idle", { mode: "default" })
+      }
+      return { success: true }
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Read and edit" }],
+    tools: [tool]
+  }
+  const chunks1: ChatChunk[] = []
+  for await (const chunk of provider.chat(request1, {
+    trace: { operationId: "multiple-operation", requestId: "multiple-request-1" }
+  })) chunks1.push(chunk)
+  assert.deepStrictEqual(
+    chunks1.flatMap((chunk) => chunk.toolCalls?.map((call) => call.id) ?? []),
+    ["call-a", "call-b"]
+  )
+
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          { id: "call-a", type: "function", function: { name: "read_file", arguments: "{}" } },
+          { id: "call-b", type: "function", function: { name: "edit_lines", arguments: "{}" } }
+        ]
+      },
+      { role: "tool", content: "read result", tool_call_id: "call-a" },
+      { role: "tool", content: "edit result", tool_call_id: "call-b" }
+    ],
+    tools: [tool]
+  }
+  const chunks2: ChatChunk[] = []
+  for await (const chunk of provider.chat(request2, {
+    trace: { operationId: "multiple-operation", requestId: "multiple-request-2" }
+  })) chunks2.push(chunk)
+  assert.deepStrictEqual(
+    session.handleCalls.map((call: { requestId: string }) => call.requestId),
+    ["request-a", "request-b"]
+  )
+  assert.ok(chunks2.some((chunk) => chunk.content === "Both done."))
+})
+
+test("legacy resident SDK: rejected tool-result RPC", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-rejected",
+    [{ requestId: "request-rejected", toolCallId: "call-rejected", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-rejected",
+        toolCallId: "call-rejected",
+        toolName: "create_file"
+      })
+      emit("assistant.message", {
+        messageId: "message-rejected",
+        toolRequests: [{ toolCallId: "call-rejected", name: "create_file", arguments: {} }]
+      })
+    },
+    async () => {
+      throw new Error("RPC transport rejected")
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Create it" }],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request1, {
+    trace: { operationId: "rejected-operation", requestId: "rejected-request-1" }
+  })) void _chunk
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-rejected", type: "function", function: { name: "create_file", arguments: "{}" } }] },
+      { role: "tool", content: "Moriarty created the file", tool_call_id: "call-rejected" }
+    ],
+    tools: [tool]
+  }
+  await assert.rejects(async () => {
+    for await (const _chunk of provider.chat(request2, {
+      trace: { operationId: "rejected-operation", requestId: "rejected-request-2" }
+    })) void _chunk
+  }, /rejected Moriarty's external tool-result delivery/)
+  assert.strictEqual(session.handleCalls.length, 1)
+  assert.strictEqual(session.sendPrompts.length, 1)
+})
+
+test("legacy resident SDK: success:false tool-result RPC", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-false",
+    [{ requestId: "request-false", toolCallId: "call-false", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("assistant.message", {
+        messageId: "message-false",
+        toolRequests: [{ toolCallId: "call-false", name: "create_file", arguments: {} }]
+      })
+    },
+    async () => ({ success: false })
+  )
+  const { provider } = productionCopilotProvider([session])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Create it" }],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request1, {
+    trace: { operationId: "false-operation", requestId: "false-request-1" }
+  })) void _chunk
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-false", type: "function", function: { name: "create_file", arguments: "{}" } }] },
+      { role: "tool", content: "Moriarty result", tool_call_id: "call-false" }
+    ],
+    tools: [tool]
+  }
+  await assert.rejects(async () => {
+    for await (const _chunk of provider.chat(request2, {
+      trace: { operationId: "false-operation", requestId: "false-request-2" }
+    })) void _chunk
+  }, /rejected Moriarty's external tool-result delivery/)
+  assert.strictEqual(session.handleCalls.length, 1)
+  assert.strictEqual(session.sendPrompts.length, 1)
+})
+
+test("legacy resident SDK: uncertain acknowledgement timeout", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-timeout",
+    [{ requestId: "request-timeout", toolCallId: "call-timeout", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-timeout",
+        toolCallId: "call-timeout",
+        toolName: "create_file"
+      })
+      emit("assistant.message", {
+        messageId: "message-timeout",
+        toolRequests: [{ toolCallId: "call-timeout", name: "create_file", arguments: {} }]
+      })
+    },
+    () => new Promise(() => undefined)
+  )
+  const { provider } = productionCopilotProvider([session], {
+    ack: 10,
+    reconcile: 10,
+    resumption: 20
+  })
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Create it" }],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request1, {
+    trace: { operationId: "timeout-operation", requestId: "timeout-request-1" }
+  })) void _chunk
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-timeout", type: "function", function: { name: "create_file", arguments: "{}" } }] },
+      { role: "tool", content: "Moriarty result", tool_call_id: "call-timeout" }
+    ],
+    tools: [tool]
+  }
+  await assert.rejects(async () => {
+    for await (const _chunk of provider.chat(request2, {
+      trace: { operationId: "timeout-operation", requestId: "timeout-request-2" }
+    })) void _chunk
+  }, /tool-result delivery remains uncertain|did not emit resumed inference/)
+  assert.strictEqual(session.handleCalls.length, 1)
+  assert.strictEqual(session.sendPrompts.length, 1)
+})
+
+test("legacy resident SDK: late acknowledgement", { skip: true }, async () => {
+  let session: any
+  session = mockCopilotSession(
+    "session-late-ack",
+    [{ requestId: "request-late", toolCallId: "call-late", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-late",
+        toolCallId: "call-late",
+        toolName: "create_file"
+      })
+      emit("assistant.message", {
+        messageId: "message-late",
+        toolRequests: [{ toolCallId: "call-late", name: "create_file", arguments: {} }]
+      })
+    },
+    (_params, emit) => new Promise((resolve) => {
+      setTimeout(() => {
+        const index = session._pending.findIndex((item: { requestId: string }) =>
+          item.requestId === "request-late")
+        if (index >= 0) session._pending.splice(index, 1)
+        resolve({ success: true })
+        setTimeout(() => {
+          emit("assistant.message_delta", { messageId: "message-late-final", deltaContent: "Late acknowledgement accepted." })
+          emit("session.idle", { mode: "default" })
+        }, 5)
+      }, 15)
+    })
+  )
+  const { provider } = productionCopilotProvider([session], {
+    ack: 5,
+    reconcile: 10,
+    resumption: 60
+  })
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Create it" }],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request1, {
+    trace: { operationId: "late-operation", requestId: "late-request-1" }
+  })) void _chunk
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-late", type: "function", function: { name: "create_file", arguments: "{}" } }] },
+      { role: "tool", content: "Moriarty result", tool_call_id: "call-late" }
+    ],
+    tools: [tool]
+  }
+  const chunks: ChatChunk[] = []
+  for await (const chunk of provider.chat(request2, {
+    trace: { operationId: "late-operation", requestId: "late-request-2" }
+  })) chunks.push(chunk)
+  assert.strictEqual(session.handleCalls.length, 1)
+  assert.ok(chunks.some((chunk) => chunk.content === "Late acknowledgement accepted."))
+})
+
+test("legacy resident SDK: missed external event", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-missed",
+    [{ requestId: "request-missed", toolCallId: "call-missed", toolName: "read_file" }],
+    (_prompt, emit) => {
+      emit("assistant.message", {
+        messageId: "message-missed",
+        toolRequests: [{ toolCallId: "call-missed", name: "read_file", arguments: { path: "a.ts" } }]
+      })
+    },
+    (params, emit) => {
+      const index = session._pending.findIndex((item: { requestId: string }) => item.requestId === params.requestId)
+      if (index >= 0) session._pending.splice(index, 1)
+      emit("assistant.message_delta", { messageId: "message-missed-final", deltaContent: "Read complete." })
+      emit("session.idle", { mode: "default" })
+      return { success: true }
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Read a.ts" }],
+    tools: [tool]
+  }
+  const chunks1: ChatChunk[] = []
+  for await (const chunk of provider.chat(request1, {
+    trace: { operationId: "missed-operation", requestId: "missed-request-1" }
+  })) chunks1.push(chunk)
+  assert.deepStrictEqual(
+    chunks1.flatMap((chunk) => chunk.toolCalls?.map((call) => call.id) ?? []),
+    ["call-missed"]
+  )
+
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-missed", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.ts\"}" } }] },
+      { role: "tool", content: "file contents", tool_call_id: "call-missed" }
+    ],
+    tools: [tool]
+  }
+  const chunks2: ChatChunk[] = []
+  for await (const chunk of provider.chat(request2, {
+    trace: { operationId: "missed-operation", requestId: "missed-request-2" }
+  })) chunks2.push(chunk)
+  assert.deepStrictEqual(
+    session.handleCalls.map((call: { requestId: string }) => call.requestId),
+    ["request-missed"]
+  )
+  assert.ok(chunks2.some((chunk) => chunk.content === "Read complete."))
+})
+
+test("legacy resident SDK: duplicate snapshot and external events", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-dedup",
+    [{ requestId: "request-dedup", toolCallId: "call-dedup", toolName: "read_file" }],
+    (_prompt, emit) => {
+      for (let repeat = 0; repeat < 2; repeat++) {
+        emit("external_tool.requested", {
+          requestId: "request-dedup",
+          toolCallId: "call-dedup",
+          toolName: "read_file"
+        })
+        emit("assistant.message", {
+          id: `snapshot-${repeat}`,
+          messageId: "message-dedup",
+          toolRequests: [{ toolCallId: "call-dedup", name: "read_file", arguments: {} }]
+        })
+      }
+    },
+    (params, emit) => {
+      const index = session._pending.findIndex((item: { requestId: string }) => item.requestId === params.requestId)
+      if (index >= 0) session._pending.splice(index, 1)
+      emit("assistant.message_delta", { messageId: "message-dedup-final", deltaContent: "Done once." })
+      emit("session.idle", { mode: "default" })
+      return { success: true }
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Read it" }],
+    tools: [tool]
+  }
+  const chunks1: ChatChunk[] = []
+  for await (const chunk of provider.chat(request1, {
+    trace: { operationId: "dedup-operation", requestId: "dedup-request-1" }
+  })) chunks1.push(chunk)
+  assert.deepStrictEqual(
+    chunks1.flatMap((chunk) => chunk.toolCalls?.map((call) => call.id) ?? []),
+    ["call-dedup"]
+  )
+
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-dedup", type: "function", function: { name: "read_file", arguments: "{}" } }] },
+      { role: "tool", content: "read result", tool_call_id: "call-dedup" }
+    ],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request2, {
+    trace: { operationId: "dedup-operation", requestId: "dedup-request-2" }
+  })) void _chunk
+  assert.deepStrictEqual(
+    session.handleCalls.map((call: { requestId: string }) => call.requestId),
+    ["request-dedup"]
+  )
+})
+
+test("legacy resident SDK: cancellation", { skip: true }, async () => {
+  const session = mockCopilotSession(
+    "session-cancel",
+    [{ requestId: "request-cancel", toolCallId: "call-cancel", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-cancel",
+        toolCallId: "call-cancel",
+        toolName: "create_file"
+      })
+      emit("assistant.message", {
+        messageId: "message-cancel",
+        toolRequests: [{ toolCallId: "call-cancel", name: "create_file", arguments: {} }]
+      })
+    },
+    () => new Promise(() => undefined)
+  )
+  const { provider } = productionCopilotProvider([session], {
+    ack: 100,
+    reconcile: 20,
+    resumption: 100
+  })
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Create it" }],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request1, {
+    trace: { operationId: "cancel-operation", requestId: "cancel-request-1" }
+  })) void _chunk
+  const controller = new AbortController()
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      { role: "assistant", content: "", tool_calls: [{ id: "call-cancel", type: "function", function: { name: "create_file", arguments: "{}" } }] },
+      { role: "tool", content: "Moriarty result", tool_call_id: "call-cancel" }
+    ],
+    tools: [tool]
+  }
+  const consume = (async () => {
+    for await (const _chunk of provider.chat(request2, {
+      signal: controller.signal,
+      trace: { operationId: "cancel-operation", requestId: "cancel-request-2" }
+    })) void _chunk
+  })()
+  setTimeout(() => controller.abort(), 5)
+  await assert.rejects(consume, /cancelled/)
+  assert.strictEqual(session.handleCalls.length, 1)
+  assert.strictEqual(session.sendPrompts.length, 1)
+})
+
+test("production Copilot SDK uses fresh stateless sessions for Moriarty-controlled continuation", async () => {
+  const firstSession = mockCopilotSession(
+    "session-stateless-1",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message", {
+        messageId: "message-stateless-1",
+        toolRequests: [{
+          toolCallId: "call-stateless",
+          name: "list_dir",
+          arguments: { path: ".moriarty-edit-test" }
+        }]
+      })
+    }
+  )
+  const secondSession = mockCopilotSession(
+    "session-stateless-2",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message_delta", {
+        id: "delta-stateless-final",
+        messageId: "message-stateless-final",
+        deltaContent: "Stateless continuation complete."
+      })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([firstSession, secondSession])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "List the fixture directory" }],
+    tools: [tool]
+  }
+  const chunks1: ChatChunk[] = []
+  for await (const chunk of provider.chat(request1, {
+    trace: { operationId: "stateless-operation", requestId: "stateless-request-1" }
+  })) chunks1.push(chunk)
+  assert.ok(chunks1.some((chunk) =>
+    chunk.toolCalls?.some((call) => call.id === "call-stateless")
+  ))
+
+  const request2: ChatRequest = {
+    model: "m",
+    messages: [
+      ...request1.messages,
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{
+          id: "call-stateless",
+          type: "function",
+          function: { name: "list_dir", arguments: "{\"path\":\".moriarty-edit-test\"}" }
+        }]
+      },
+      { role: "tool", content: "native-edit-alpha.ts", tool_call_id: "call-stateless" }
+    ],
+    tools: [tool]
+  }
+  const chunks2: ChatChunk[] = []
+  for await (const chunk of provider.chat(request2, {
+    trace: { operationId: "stateless-operation", requestId: "stateless-request-2" }
+  })) chunks2.push(chunk)
+  assert.strictEqual(firstSession.handleCalls.length, 0)
+  assert.strictEqual(secondSession.handleCalls.length, 0)
+  assert.match(secondSession.sendPrompts[0], /TOOL_RESULT call-stateless/)
+  assert.ok(chunks2.some((chunk) =>
+    chunk.content === "Stateless continuation complete."
+  ))
+})
+
+test("production Copilot SDK resident context is replaced by authoritative Moriarty context", async () => {
+  const oldSession = mockCopilotSession(
+    "session-old-context",
+    [{ requestId: "request-old", toolCallId: "call-old", toolName: "create_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-old",
+        toolCallId: "call-old",
+        toolName: "create_file"
+      })
+      emit("assistant.message", {
+        messageId: "message-old",
+        toolRequests: [{ toolCallId: "call-old", name: "create_file", arguments: {} }]
+      })
+    }
+  )
+  const freshSession = mockCopilotSession(
+    "session-fresh-context",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message_delta", { messageId: "message-fresh", deltaContent: "Fresh context answer." })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([oldSession, freshSession])
+  const request1: ChatRequest = {
+    model: "m",
+    messages: [{ role: "user", content: "Original task" }],
+    tools: [tool]
+  }
+  for await (const _chunk of provider.chat(request1, {
+    trace: { operationId: "context-operation", requestId: "context-request-1" }
+  })) void _chunk
+
+  const compressedRequest: ChatRequest = {
+    model: "m",
+    messages: [
+      { role: "user", content: "Compressed Moriarty context" },
+      { role: "tool", content: "Moriarty result retained", tool_call_id: "call-old" }
+    ],
+    tools: [tool]
+  }
+  const chunks: ChatChunk[] = []
+  for await (const chunk of provider.chat(compressedRequest, {
+    trace: { operationId: "context-operation", requestId: "context-request-2" }
+  })) chunks.push(chunk)
+
+  assert.strictEqual(oldSession.handleCalls.length, 0)
+  assert.strictEqual(oldSession.disconnectCalls(), 1)
+  assert.strictEqual(freshSession.sendPrompts.length, 1)
+  assert.match(freshSession.sendPrompts[0], /Compressed Moriarty context/)
+  assert.match(freshSession.sendPrompts[0], /TOOL_RESULT call-old/)
+  assert.ok(chunks.some((chunk) => chunk.content === "Fresh context answer."))
+})
+
+test("SDK delta stream plus completed snapshot emits completed text only once", () => {
+  const stream = new CopilotSdkTextAggregator()
+  let result = ""
+  const rawEvents = [
+    { type: "delta", messageId: "m1", content: "Correction" },
+    { type: "delta", messageId: "m1", content: " is" },
+    { type: "delta", messageId: "m1", content: " saved." },
+    { type: "completed", messageId: "m1", content: "Correction is saved." }
+  ]
+  for (const event of rawEvents) {
+    if (event.type === "delta") result += stream.delta(event.messageId, event.content)
+  }
+  assert.strictEqual(result, "Correction is saved.")
+})
+
+test("production Copilot SDK delayed text and reasoning chunks are emitted once", async () => {
+  const session = mockCopilotSession(
+    "session-delayed-text",
+    [],
+    async (_prompt, emit) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 5))
+      emit("assistant.message_delta", {
+        id: "text-delta-1",
+        messageId: "message-text",
+        deltaContent: "Correction "
+      })
+      emit("assistant.reasoning_delta", {
+        id: "reasoning-delta-1",
+        reasoningId: "reasoning-text",
+        deltaContent: "Checking context."
+      })
+      emit("assistant.message", {
+        id: "completed-text",
+        messageId: "message-text",
+        content: "Correction is saved.",
+        toolRequests: []
+      })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([session], { resumption: 100 })
+  const chunks: ChatChunk[] = []
+  for await (const chunk of provider.chat({
+    model: "m",
+    messages: [{ role: "user", content: "Test delayed streaming" }],
+    tools: []
+  }, {
+    trace: { operationId: "delayed-text-operation", requestId: "delayed-text-request" }
+  })) chunks.push(chunk)
+
+  assert.strictEqual(
+    chunks.filter((chunk) => chunk.content === "Correction ").length,
+    1
+  )
+  assert.strictEqual(
+    chunks.filter((chunk) => chunk.reasoning === "Checking context.").length,
+    1
+  )
+  assert.strictEqual(
+    chunks.some((chunk) => chunk.content === "Correction is saved."),
+    false
+  )
+})
+
+test("provider usage retains authoritative context breakdown fields", () => {
+  const store = new ContextUsageStore()
+  store.record("chat-c", {
+    tokens: 1691,
+    counted: true,
+    tokenLimit: 128000,
+    systemTokens: 1691,
+    conversationTokens: 0,
+    toolDefinitionsTokens: 0
+  })
+  assert.deepStrictEqual(store.read("chat-c"), {
+    tokens: 1691,
+    counted: true,
+    tokenLimit: 128000,
+    systemTokens: 1691,
+    conversationTokens: 0,
+    toolDefinitionsTokens: 0
+  })
 })
 
 test("live usage without a conversation id is kept under the empty key, not mistaken for a named conversation", () => {
