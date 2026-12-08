@@ -21,6 +21,7 @@ import {
   USER,
   WEBUI_TABS
 } from "../../common/constants"
+import { selectLowestCopilotModel } from "../../common/copilot-model-pricing"
 import {
   feedbackProviderSelection,
   findProviderBySelection,
@@ -40,7 +41,6 @@ import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../comm
 import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
-import { selectLowestCopilotModel } from "../../common/copilot-model-pricing"
 import type { TodoListSnapshot } from "../../common/types"
 import {
   ChatCompletionMessage,
@@ -78,7 +78,7 @@ import {
 import { decideGitCall, gitProblemDisplay, gitStatusDisplay, readTaskRestrictions } from "../git/policy"
 import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
-import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
+import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, repetitionConfigFrom, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import {
   CHAT_CONTEXT_FALLBACK_SETTING,
   CHAT_CONTEXT_WINDOW_SETTING,
@@ -108,20 +108,20 @@ import { SourceValidityBoundary } from "../todos/source-validity"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
 import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
-import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS } from "../tools/budget"
 import { formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
+import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
 import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
 import { type ToolCall, toolDefinition } from "../tools/protocol"
 import type { FingerprintCandidates } from "../tools/source-resolver"
 import { type TodoToolOptions, todoTools, todoWorkspaceTools } from "../tools/todos"
+import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { WorkspaceView } from "../tools/view"
 import type { ToolResult } from "../tools/workspace"
 import { readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
@@ -137,7 +137,7 @@ import { ChatGeneration } from "./generation"
 import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
-import { notifyApprovalRequired, notifyOperationTerminal, OperationNotifier, operationNotificationConfig } from "./operation-notifications"
+import { notifyApprovalRequired, notifyOperationTerminal, operationNotificationConfig,OperationNotifier } from "./operation-notifications"
 import { PROMPT_COMPILER_PROTOCOL, PromptCompiler, PromptCompilerTraceRecord } from "./prompt-compiler"
 import {
   DEFAULT_REASONING_INTERRUPTION_CONFIG,
@@ -639,16 +639,17 @@ export class Chat extends Base {
         this._lastInferenceProgressSignature = undefined
         this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
       },
-      (operationId, outcome) => {
+      (operationId, outcome, reason) => {
         const paused = this._interrupted === operationId
         this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
           operationId,
           cancelled: outcome === "cancelled" || this._generation.cancelled,
           ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
+          ...(reason ? { terminalReason: reason } : {}),
           ...(paused ? { paused: true } : {})
         })
         const stepLimit = this._stepLimitOperations.has(operationId)
-        notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit })
+        notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit, reason })
         this._stepLimitOperations.delete(operationId)
       },
       (event, operationId, detail) => {
@@ -2066,6 +2067,27 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         `removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} ` +
         `exhausted=${entry.exhausted} reason=${entry.reason}`
     )
+  }
+
+  /** Thresholds the provider-independent guard reads, and what it records. */
+  private repetitionOptions(): Pick<ToolLoopOptions, "repetition" | "onRepetition"> {
+    return {
+      repetition: () => repetitionConfigFrom({
+        enabled: this.config.get<boolean>("repetition.enabled", true),
+        maxWindowChars: this.config.get<number>("repetition.maxWindowChars", 8192),
+        minRepeatedUnits: this.config.get<number>("repetition.minRepeatedUnits", 8),
+        minCodeLikeRepeatedUnits: this.config.get<number>("repetition.minCodeLikeRepeatedUnits", 24),
+        minToolArgumentRepeatedUnits: this.config.get<number>("repetition.minToolArgumentRepeatedUnits", 10),
+        minWordRepetitions: this.config.get<number>("repetition.minWordRepetitions", 12),
+        minRepeatedChars: this.config.get<number>("repetition.minRepeatedChars", 40),
+        maxRecoveryAttempts: this.config.get<number>("repetition.maxRecoveryAttempts", 2)
+      }),
+      onRepetition: (report) => {
+        logger.warn(
+          `Repetition ${report.recovered ? "recovered" : "reported"} · attempt ${report.attempt} of ${report.maxAttempts} · ${report.detection?.channel ?? "generated output"} ${report.detection?.pattern ?? "pattern"} ×${report.detection?.repetitions ?? 0} · ${report.metrics?.unitsCompared ?? 0} incremental comparisons over a ${report.metrics?.windowChars ?? 0}-character window`
+        )
+      }
+    }
   }
 
   private generationOptions() {
@@ -3597,6 +3619,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
+      ...this.repetitionOptions(),
       reasoningInterruption: () => {
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
@@ -3918,6 +3941,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
+      ...this.repetitionOptions(),
       reasoningInterruption: () => {
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig

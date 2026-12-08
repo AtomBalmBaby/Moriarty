@@ -6,6 +6,8 @@ interface Operation {
   depth: number
   ended: boolean
   failed: boolean
+  /** Why it failed, when the failure says more than "failed": repetition, a stop, a limit. */
+  reason?: string
 }
 
 /** The operation whose work is running: continuations inherit it, so a cancelled one can tell it is stale. */
@@ -21,13 +23,17 @@ let operationCount = 0
  * abandons, so a stalled planning or model call can never hold the operation open.
  */
 export class OperationLifecycle {
-  private current?: Operation
-
   constructor(
     private readonly opened: () => void,
-    private readonly terminal: (operationId: string, outcome: "completed" | "failed" | "cancelled") => void,
-    private readonly trace: (event: string, operationId: string, detail?: string) => void = () => undefined
+    private readonly terminal: (operationId: string, outcome: "completed" | "failed" | "cancelled", reason?: string) => void,
+    private readonly trace: (event: string, operationId: string, detail?: string) => void = () => undefined,
+    /** What a failure is called in the terminal record. Structural, so nothing here has to know providers. */
+    private readonly classify: (error: unknown) => string | undefined = (error) =>
+      (error as { reason?: string } | undefined)?.reason
   ) {}
+
+  private current?: Operation
+
 
   get active(): boolean {
     return this.current !== undefined
@@ -65,6 +71,7 @@ export class OperationLifecycle {
     } catch (error) {
       if (operation.controller.signal.aborted) return undefined
       operation.failed = true
+      operation.reason = this.classify(error)
       throw error
     } finally {
       operation.depth -= 1
@@ -104,8 +111,9 @@ export class OperationLifecycle {
     if (operation.ended) return
     operation.ended = true
     if (this.current === operation) this.current = undefined
-    this.trace(outcome === "cancelled" ? "operation.cancel-acknowledged" : "operation.terminal", operation.id, outcome)
-    this.terminal(operation.id, outcome)
+    const record = operation.reason ? `${outcome}: ${operation.reason}` : outcome
+    this.trace(outcome === "cancelled" ? "operation.cancel-acknowledged" : "operation.terminal", operation.id, record)
+    this.terminal(operation.id, outcome, operation.reason)
   }
 }
 

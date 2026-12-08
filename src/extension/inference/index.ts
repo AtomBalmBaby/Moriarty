@@ -5,6 +5,7 @@ export {
   isAbortError,
   isCancelled,
   isInferenceError,
+  isRepetition,
   isRetryableProviderFailure,
   toInferenceError,
   unsupportedCapability
@@ -31,6 +32,16 @@ export {
   resolveAgentInferenceProvider,
   resolveInferenceProvider
 } from "./registry"
+export {
+  DEFAULT_REPETITION_CONFIG,
+  IncrementalRepetitionDetector,
+  type RepetitionChannel,
+  type RepetitionConfig,
+  repetitionConfigFrom,
+  RepetitionDetected,
+  type RepetitionDetection,
+  type RepetitionReport,
+} from "./repetition"
 export { leavesMachine, type SecretShieldMode, shieldClient, shouldShield } from "./shield"
 export type { ChatReply } from "./stream"
 export { abortable, readReply, readText } from "./stream"
