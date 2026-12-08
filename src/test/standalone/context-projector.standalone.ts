@@ -372,3 +372,71 @@ test("the stale-first setting remains available while protecting user instructio
   assert.equal(decisionOf(result, "user"), "kept")
   assert.equal(result.removedStale, 1)
 })
+
+test("Stage 11: a segment standing for several contributors is compacted to one derived reference, not the contributor list", () => {
+  const DERIVED = "33333333-3333-4333-8333-333333333333"
+  const segment = given("s3", "evidence_projection", 40_000, {
+    observationId: UUID,
+    toolName: "read_file",
+    callId: "call-1",
+    validity: "historical",
+    retrievable: true,
+    derivedRecordId: DERIVED,
+    consolidatedCoverage: [{ fromLine: 1, toLine: 5 }, { fromLine: 9, toLine: 10 }],
+    observedHash: "xxh64:aaaaaaaaaaaaaaaa"
+  })
+  const inputs = [given("s1", "user_instruction", 400), segment]
+  const crossed = settings({ thresholdPercent: 40 })
+  const result = project(inputs, crossed, optionsFor(20_000))
+  const reference = referenceFor(result, "s3")
+  assert.ok(reference !== undefined, "the body was compacted inside its own message")
+  assert.match(reference.text, new RegExp(DERIVED), "the reference names the derived record it stands for")
+  assert.match(reference.text, /1-5/, "and the runs the contributors proved, not a claim about the whole file")
+  assert.doesNotMatch(reference.text, /22222222/, "contributor ids are not repeated once the record carries them")
+  assert.equal(reference.retrieve?.tool, "query_evidence", "retrieval is still offered because the store can serve it")
+  assert.ok(result.pairsPreserved, "the call keeps the result it produced")
+  const estimator = new TokenEstimator()
+  // The same reference spelled out with every contributor id, which is what the compact form avoids.
+  const verbose = `${reference.text}, contributors: ${UUID}, ${OTHER}`
+  console.log("compact reference audit:", `${verbose.length} characters (${estimator.tokens(verbose.length)} estimator tokens) against ${reference.text.length} characters (${estimator.tokens(reference.text.length)} tokens): saved ${verbose.length - reference.text.length} characters and ${estimator.tokens(verbose.length) - estimator.tokens(reference.text.length)} tokens`)
+  assert.ok(reference.text.length < verbose.length, "the compact reference is the smaller model-facing payload")
+
+  const again = project(inputs, crossed, optionsFor(20_000))
+  assert.equal(JSON.stringify(again.references), JSON.stringify(result.references), "the same inputs decide the same way again")
+
+  const unserveable = given("s4", "evidence_projection", 40_000, { observationId: UUID, validity: "historical", retrievable: false, derivedRecordId: DERIVED, consolidatedCoverage: [{ fromLine: 1, toLine: 2 }] })
+  const held = project([given("s1", "user_instruction", 400), unserveable], crossed, optionsFor(20_000))
+  const compact = referenceFor(held, "s4")
+  assert.ok(compact !== undefined && compact.retrieve === undefined, "nothing the store cannot answer is advertised as retrievable")
+})
+
+test("the compact consolidated reference is decided the same way on every pass, and a request with room carries the record again", () => {
+  const DERIVED = "33333333-3333-4333-8333-333333333333"
+  const segment = given("s3", "evidence_projection", 60_000, {
+    observationId: UUID,
+    toolName: "read_file",
+    validity: "historical",
+    retrievable: true,
+    storedRange: { fromLine: 1, toLine: 120 },
+    derivedRecordId: DERIVED,
+    consolidatedCoverage: [{ fromLine: 1, toLine: 40 }, { fromLine: 41, toLine: 60 }]
+  })
+  const inputs = [given("s1", "user_instruction", 400), segment]
+
+  // Below the threshold nothing is pruned and no reference is invented.
+  const room = project(inputs, settings({ thresholdPercent: 90 }), optionsFor(30_000))
+  assert.equal(decisionOf(room, "s3"), "kept")
+  assert.equal(referenceFor(room, "s3"), undefined)
+
+  // Over the threshold the same segment becomes one reference naming the derived record and the runs it holds.
+  const crossed = project(inputs, settings({ thresholdPercent: 40 }), optionsFor(20_000))
+  const first = referenceFor(crossed, "s3")
+  assert.ok(first !== undefined, "the body is replaced inside its own message, never dropped")
+  assert.ok(first.text.includes(DERIVED) && first.text.includes("1-40"), first.text)
+  assert.equal(crossed.pairsPreserved, true)
+
+  const again = project(inputs, settings({ thresholdPercent: 40 }), optionsFor(20_000))
+  assert.equal(JSON.stringify(again.references), JSON.stringify(crossed.references), "the same inputs decide the same way again")
+  const carried = project([given("s1", "user_instruction", 400), segment], settings({ thresholdPercent: 95 }), optionsFor(30_000))
+  assert.equal(decisionOf(carried, "s3"), "kept", "pruning a prompt never deletes the observation: a request with room carries it again")
+})

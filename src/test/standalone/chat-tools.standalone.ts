@@ -1738,3 +1738,42 @@ test("a command hands the hook its streams in arrival order, not as one merged t
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+test("Stage 11: the lookup counts accepted facts and recorded observations apart, and names a retrieval tool only when this reply has one", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage11-lookup-"))
+  fs.mkdirSync(path.join(root, "src"), { recursive: true })
+  fs.writeFileSync(path.join(root, "src", "known.ts"), "one\ntwo\nthree\n")
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage11-lookup", writer: "stage11-lookup" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => ["query_evidence"] } } })
+    const read = { name: "read_file", args: { path: "src/known.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage11-lookup-read" })
+
+    const answer = JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.equal((answer.accepted_facts as { count: number }).count, 0, "no fact was proven for this path")
+    const observations = answer.recorded_observations as { count: number; items: { observationId: string; retained: string; coverage: { fromLine: number }[]; gaps: unknown[]; retrievable: boolean }[] }
+    assert.equal(observations.count, 1, "the recorded observation is still reported when facts are absent")
+    assert.ok(String(answer.statement).includes("accepted facts are absent"), "zero facts is not read as no evidence")
+    assert.equal(observations.items[0].observationId, recorded.id)
+    assert.deepEqual(observations.items[0].coverage, [{ fromLine: 1, toLine: 3 }], "the coverage reported is what the store holds")
+    assert.equal(answer.retrievable_through, "query_evidence", "named because this reply has it registered")
+
+    const second = JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.deepEqual(second.recorded_observations, answer.recorded_observations, "a repeated lookup answers from the same stored record")
+
+    // With no retrieval tool registered for the reply, the answer must not recommend one.
+    const bare = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => [] } } })
+    const withoutTool = JSON.parse((await bare.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.ok(!JSON.stringify(withoutTool).includes("query_evidence"), "no unregistered tool is named")
+    assert.equal(withoutTool.retrievable_through, undefined)
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

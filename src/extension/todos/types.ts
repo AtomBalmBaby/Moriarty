@@ -4,7 +4,7 @@ import type { ToolErrorDetail } from "../tools/arguments"
 import type { EvidenceHit, EvidenceSource, ObservedSourceReference, ObservedVersion } from "./evidence"
 import type { CapturedResult, StoredOutcome } from "./evidence-store"
 import type { SourceRootRecord, SourceRoots } from "./source-roots"
-import type { SourceValidity, SourceValidityAssessment, ValidityClass } from "./source-validity"
+import type { SourceValidity, SourceValidityAssessment, StaleReason, ValidityClass } from "./source-validity"
 /** Stage 4's validity contract (§6): the classes, what an operation recorded as a dependency, and the notice a stale record may be rendered as. */
 export type { TodoAssessmentReaction, TodoAssessmentScoreValue, TodoAssessmentView, TodoEvaluation, TodoEvaluationCriterion, TodoEvaluationDecision, TodoEvidence, TodoItem, TodoListSnapshot, TodoObservation, TodoObservationStatus, TodoPriority, TodoSource, TodoStatus, TodoToolEvidenceStatus, TodoToolObservation, TodoVerification } from "../../common/types"
 export type { ClassificationContext, ClassifiedSourceReference, DependencyEdge, DependencyKind, RecordedContextSource, StaleNotice, StaleReason, ValidityClass, ValidityEvent } from "./source-validity"
@@ -156,6 +156,9 @@ export interface AddTodoEvidenceInput {
 
 /** Host record of the effective tool definitions sent to the model; proves exposure, not source registration. */
 export const RUNTIME_INVENTORY_TOOL = "twinny_runtime_inventory"
+
+/** The one name the retrieval tool is registered under. Response guidance can only recommend a tool that is actually registered here, so the name lives in the contract layer, not in a message string. */
+export const QUERY_EVIDENCE_TOOL_NAME = "query_evidence"
 
 export interface TodoToolObservationInput {
   /** Provenance only: the task active when the result came in. An observation does not need a task or a plan. */
@@ -436,17 +439,165 @@ export interface EvidenceAccess {
   find(filter: EvidenceFilter): Promise<EvidenceMatch[]>
   /** Boundary facts for request projection, decided from recorded references and the scoped evidence store. */
   projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>>
+  /** Stage 11: lazy consolidation of compatible retained observations of one source version. It writes one derived record, never an observation or a copy of bytes. */
+  consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal>
+  /** Read a range of the shared content version through the contributors that hold it. Content the store no longer holds is never reconstructed. */
+  readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan>
+  /** What a lookup can report without reading current source: accepted facts and recorded observations, counted apart. */
+  /** What a lookup can report without reading current source: accepted facts and recorded observations, counted apart. `registeredTools` is what this reply actually has, so a tool outside it is never named. */
+  lookupSummary(path: string, acceptedFacts: number, registeredTools?: readonly string[]): Promise<EvidenceLookupSummary>
+  /** The cheapest honest way to answer a request: reuse what already covers it, consolidate compatible contributors, or acquire current state. */
+  planRetrieval(request: RetrievalPlanRequest): Promise<RetrievalPlan>
+  /** Whether the recorded source for this observation still matches what the boundary reads now. Unknown is never read as current. */
+  /** The validity class and stale reason the existing boundary decided for this observation. */
+  freshnessOf(observationId: string): Promise<{ class: import("./source-validity").ValidityClass; reason?: import("./source-validity").StaleReason }>
+  matchesCurrentSource(observationId: string): Promise<boolean>
+  /** The derived record already proved for these contributors, read-only. A projection carries its id and runs, never the whole contributor graph. */
+  derivedReference(observationIds: readonly string[]): Promise<DerivedReference | undefined>
+}
+
+/** Stage 11: a derived record is not a tool execution and never enters `todo_tool_observations`. */
+export interface ConsolidationRequest {
+  /** Contributors, deduplicated. They must share project, source identity and source content hash. */
+  observationIds: readonly string[]
+  stream?: ResultStream
+}
+
+/** One merged piece of the shared content version, attributed to the contributor that holds its bytes. */
+export interface ConsolidatedSegment {
+  /** Source lines in the shared version, 1-based inclusive. */
+  fromLine: number
+  toLine: number
+  holderObservationId: string
+  blobDigest: string
+  /** Zero-based half-open stored-byte range inside that contributor's byte object. */
+  fromByte: number
+  toByte: number
+}
+
+export type ConsolidationCompleteness = "complete" | "partial" | "gap"
+
+export interface ConsolidatedRecord {
+  derivedRecordId: string
+  /** True when this request matched a record already written for the same contributors. */
+  reused: boolean
+  project: string
+  source: { rootId: string; path: string; contentHash: string }
+  stream: ResultStream
+  contributors: string[]
+  segments: ConsolidatedSegment[]
+  /** Lines the contributors claim but no contributor holds. */
+  gaps: { fromLine: number; toLine: number }[]
+  completeness: ConsolidationCompleteness
+  /** What was not compatible, and why. An exclusion is reported, never silently dropped. */
+  excluded?: { observationId: string; reason: string }[]
+  createdAt: string
+}
+
+export interface ConsolidationRefusal {
+  state: "refused"
+  reason: string
+  components: { observationId: string; reason: string }[]
+}
+
+/** A component that could not take part, with the reason it was left out. An exclusion is reported, never silently dropped. */
+export type ConsolidationExclusion = { observationId: string; reason: string }
+
+/** The honest next action a lookup can name. It is decided from what the store holds and what this reply has registered. */
+export type HonestNextAction = "reuse" | "consolidate" | "retrieve" | "acquire" | "authorized_operation"
+
+/** Stage 11: what a projection may carry in place of several contributor ids: one derived record and the runs it proved. */
+export interface DerivedReference {
+  derivedRecordId: string
+  contributors: string[]
+  coverage: { fromLine: number; toLine: number }[]
+  gaps: { fromLine: number; toLine: number }[]
+  completeness: ConsolidationCompleteness
+}
+
+export interface DerivedRangeRequest {
+  startLine?: number
+  endLine?: number
+}
+
+/** What a retrieval request names, so the answer can say which of the three ways it can be served. */
+export interface RetrievalPlanRequest {
+  observationIds: string[]
+  stream?: ResultStream
+  startLine?: number
+  endLine?: number
+  /** Set when the caller needs the source as it is now, not as it was recorded. Only then does dispatch prefer a fresh read over stored coverage. */
+  wantsCurrent?: boolean
+}
+
+export type RetrievalPlanAction = "reuse" | "consolidate" | "acquire"
+
+/** The decision, with the reason it was made. Current acquisition is never presented as a reconstruction. */
+export interface RetrievalPlan {
+  action: RetrievalPlanAction
+  /** The recorded observation whose own bytes already cover the request, when reuse is enough. */
+  throughObservationId?: string
+  /** A derived record already written for the contributors named here, when one exists and still verifies. */
+  derivedRecordId?: string
+  /** The class the boundary decided for the records named here, when the decision turned on current state. */
+  freshness?: ValidityClass
+  /** Why a record is not current: rename, deletion or an unreadable source, as the existing boundary established it. */
+  freshnessReason?: StaleReason
+  reason: string
+}
+
+/** A read answered through a derived record: the piece each contributor holds, and what no one holds. */
+export interface DerivedSpan {
+  derivedRecordId: string
+  requested: { fromLine: number; toLine: number }
+  served: { fromLine: number; toLine: number; throughObservationId: string }[]
+  gaps: { fromLine: number; toLine: number }[]
+  text?: string
+  state: RetrievalState
+  redactionApplied?: boolean
+  reason?: string
+}
+
+/** What a lookup reports: facts, recorded observations, coverage and retrievability as separate counts. */
+export interface EvidenceLookupSummary {
+  acceptedFacts: number
+  observations: number
+  items: {
+    observationId: string
+    validity: ValidityClass
+    /** What the store still holds for this record, in its own words (Rule 6). */
+    retained: RetrievalState
+    /** Why it is not current, as the existing boundary established it: rename, deletion, a dependency or nothing. An unreadable source stays unknown, never read as current (Rule 3). */
+    validityReason?: StaleReason
+    /** What the boundary could not decide, in its own words: an unreadable source is reported as `unknown` with this note, never as current. */
+    validityDetail?: string
+    /** The runs the store can still serve. Nothing is written as an empty claim (Rule 4). */
+    coverage?: { fromLine: number; toLine: number }[]
+    gaps?: { fromLine: number; toLine: number }[]
+    /** Whether the store can serve this record's content. Unknown is not read as yes (Rule 6). */
+    retrievable: boolean
+  }[]
+  /** Stated only when the two counts disagree, so an empty fact set is not read as empty evidence. */
+  statement?: string
+  /** How this lookup can be answered: stored content, a derived record, or a fresh authorized read. */
+  currentResolution?: "retained_content" | "consolidated_record" | "fresh_acquisition"
+  /** The honest next action for this source, and the registered tool it can be done through. A tool outside the registration is never named. */
+  nextAction?: "reuse" | "consolidate" | "retrieve" | "acquire" | "authorized_operation"
+  retrievableThrough?: string
 }
 
 /** Only measured store and source-boundary facts supplied for one projected evidence segment. */
 export interface EvidenceProjectionFacts {
   /** The projector's own segment field, so a boundary decision reaches the tier decision. */
   validity: ValidityClass
-  staleReason?: import("./source-validity").StaleReason
+  staleReason?: StaleReason
   observedHash?: string
   retrievable: boolean
   storedRange?: { fromLine: number; toLine: number }
   favourite: boolean
+  /** Stage 11: the derived record already written for this source version, when one exists. Read-only; the projector writes nothing. */
+  derivedRecordId?: string
+  consolidatedCoverage?: { fromLine: number; toLine: number }[]
 }
 
 /** One observation as the store can prove it, with no content attached. */

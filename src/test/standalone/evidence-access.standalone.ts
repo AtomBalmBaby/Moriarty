@@ -169,6 +169,23 @@ test("the 1,374-line plan reproduction answers beginning, line 687 and the final
   })
 })
 
+test("repeated evidence lookups write audit events only and never become evidence about evidence", async () => {
+  await withProject("stage11-recursion-", async (project) => {
+    const capture = capturedOf("stage11-read", [{ stream: "payload", bytes: Buffer.from("alpha beta\n", "utf8") }], { toolName: "read_file" })
+    const stored = await project.store.record(capture, { projectId: project.projectId })
+    const observationsBefore = countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId)
+    const blobsBefore = countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_blobs WHERE project_id = ?", project.projectId)
+    await project.access.get(stored.observationId)
+    await project.access.range(stored.observationId, { startLine: 1, endLine: 1 })
+    await project.access.search(stored.observationId, { query: "alpha" })
+    await project.access.find({ toolName: "read_file" })
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId), observationsBefore)
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_blobs WHERE project_id = ?", project.projectId), blobsBefore, "no bytes are copied for a retrieval")
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_access_events WHERE project_id = ?", project.projectId), 4)
+  })
+})
+
+
 test("long-line fragments and exact byte offsets round-trip, and a query beyond stored coverage returns the state that is true", async () => {
   await withProject("stage2-fragments-", async (project) => {
     const long = "a".repeat(20_000)

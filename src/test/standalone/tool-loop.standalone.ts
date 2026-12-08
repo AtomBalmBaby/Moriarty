@@ -2251,3 +2251,45 @@ test("a provider reporting a window smaller than the settings range reports what
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+const askWithHistory = (content: string, history: number): ChatRequest => ({ model: "m", messages: [...longHistory(history), { role: "user", content }] })
+
+test("Stage 11: a trimmed result whose content is still stored sends the model to retrieval, and never names a tool this reply does not have", async () => {
+  const many = Array.from({ length: 300 }, (_, index) => `const value${index} = "x".repeat(40)`).join("\n")
+  const root = workspace({ "a.ts": many })
+  try {
+    const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+    const factsOf = (facted: readonly string[]) => new Map(facted.map((id) => [id, { validity: "historical" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 300 }, favourite: false }]))
+
+    const first = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+    let taken = 0
+    await collect(withTools(first.client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      registeredTools: ["query_evidence"],
+      projectionFacts: factsOf,
+      onToolResult: async () => ids[taken++]
+    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("[The rest was trimmed") || content.includes("[Not included"))
+    const trimmed = said(first)
+    assert.ok(trimmed.length > 0, "the pressure cut an older result out of the request")
+    assert.ok(trimmed.every((content) => content.includes("retrievable through query_evidence") && !content.includes("Run the tool again")), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
+
+    const second = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+    let again = 0
+    await collect(withTools(second.client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      registeredTools: [],
+      projectionFacts: factsOf,
+      onToolResult: async () => ids[again++]
+    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    const quiet = second.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content)))
+    assert.ok(said(second).length > 0, "the same pressure cut again")
+    assert.ok(said(second).every((content) => !content.includes("query_evidence")), `no tool outside what this reply registered is named:\n${said(second).join("\n---\n")}`)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

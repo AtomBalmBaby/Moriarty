@@ -48,6 +48,7 @@ import { isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
 import { prunableOf } from "../todos/protected-intent"
 import type { EvidenceProjectionFacts, SegmentKind } from "../todos/types"
+import { QUERY_EVIDENCE_TOOL_NAME } from "../todos/types"
 
 import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
@@ -71,6 +72,7 @@ import {
   toolResultEnd,
   toolResultMessage
 } from "./protocol"
+import { type GuidanceAction, type GuidanceExecution, type GuidanceFacts,guidanceFor } from "./response-guidance"
 import { ToolResult, WorkspaceTools } from "./workspace"
 
 export const DEFAULT_MAX_STEPS = DEFAULT_AGENT_STEPS
@@ -354,6 +356,8 @@ export interface ToolLoopOptions {
   projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
   /** The boundary's measured facts for a result this request carries, read at planning time; never assumed when absent. */
   projectionFacts?(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> | Map<string, EvidenceProjectionFacts>
+  /** The tools actually registered for this reply, so a message can name only one of them. */
+  registeredTools?: readonly string[]
   /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
   /**
@@ -1464,7 +1468,7 @@ class ToolLoop {
             }
           : repeated?.slot?.omitted
           ? {
-              output: `${name} was not run again: its result for these same arguments did not fit in the model's context, so it was left out. Ask for a smaller part, such as a narrower line range, or try something different.`,
+              output: `${name} was not run again: its result for these same arguments did not fit in the model's context, so it was left out. ${this.trimGuidance(repeated.slot as ResultSlot, "not_run", "retrieve")}`,
               summary: `${repeated.summary} · repeated, left out for lack of room`,
               failed: true
             }
@@ -1742,6 +1746,7 @@ class ToolLoop {
     const facts = projectorSettings !== undefined && this._options.projectionFacts !== undefined
       ? await this.projectionFacts()
       : undefined
+    this.plannedFacts = facts
     const projection = this._options.project !== undefined && projectorSettings !== undefined
       ? this._options.project(this.projectSegments(facts), projectorSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
       : undefined
@@ -1977,7 +1982,7 @@ class ToolLoop {
         omittedChars: parts.output.length
       }
     }
-    this.rewrite(slot, trimmedResult(parts.output))
+    this.rewrite(slot, trimmedResult(parts.output, this.guidanceFacts(slot, "executed", "retrieve")))
   }
 
   /**
@@ -2000,7 +2005,7 @@ class ToolLoop {
           omittedChars: Math.ceil(excess)
         }
       }
-      this.rewrite(slot, fitResult(parts.output, room))
+    this.rewrite(slot, fitResult(parts.output, room, this.guidanceFacts(slot, "executed", "retrieve")))
       return "cut to remaining room"
     }
     slot.integrity = {
@@ -2014,11 +2019,38 @@ class ToolLoop {
     }
     this.rewrite(
       slot,
-      `[Not included: this result (${parts.output.length} characters) did not fit in the model's context. Ask for a smaller part, such as a narrower line range.]`
+      `[Not included: this result (${parts.output.length} characters) did not fit in the model's context. ${this.trimGuidance(slot, "executed", "retrieve")}]`
     )
     slot.omitted = true
     return "omitted: no room"
   }
+
+  /** The facts the boundary and the store gave for the results this request planned, kept so a notice can say what is actually held. */
+  private plannedFacts?: Map<string, EvidenceProjectionFacts>
+
+  /** The facts a message may state for one result: only what this reply has, never what it assumes. */
+  private guidanceFacts(slot: ResultSlot, execution: GuidanceExecution, action: GuidanceAction): GuidanceFacts | undefined {
+    const tools = this._options.registeredTools
+    if (tools === undefined) return undefined
+    const known = slot.observationId === undefined || slot.observationId === "" ? undefined : this.plannedFacts?.get(slot.observationId)
+    const runs = known?.storedRange !== undefined ? [known.storedRange] : known?.consolidatedCoverage ?? []
+    return {
+      trigger: "the result is not carried in this request",
+      execution,
+      retained: known?.retrievable && runs.length > 0 ? "full" : "prefix",
+      ...(slot.observationId === undefined || slot.observationId === "" ? {} : { observationIds: [slot.observationId] }),
+      ...(runs.length === 0 ? {} : { coverage: { runs, gaps: [] } }),
+      freshness: known?.validity === "superseded" ? "historical" : known?.validity ?? "unknown",
+      registeredTools: tools,
+      action: known?.retrievable && tools.includes(QUERY_EVIDENCE_TOOL_NAME) && runs.length > 0 ? "retrieve" : action
+    }
+  }
+  /** What a result that is not carried in this request gets said about it: only what the store and the reply actually have. */
+  private trimGuidance(slot: ResultSlot, execution: "executed" | "not_run", action: "retrieve" | "acquire"): string {
+    const facts = this.guidanceFacts(slot, execution, action)
+    return facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)
+  }
+
 
   /** The calls made and what they returned, cut to a size worth carrying into the next turn. */
   private notes(): string | undefined {

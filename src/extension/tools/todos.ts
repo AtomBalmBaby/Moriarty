@@ -2,7 +2,7 @@ import { logger } from "../../common/logger"
 import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/feedback"
 import { TodoRepository } from "../todos/repository"
 import { aggregateValidity } from "../todos/source-validity"
-import { AcceptedFact, TodoActor, TodoPriority, TodoStatus, TodoWriteRequest } from "../todos/types"
+import { AcceptedFact, QUERY_EVIDENCE_TOOL_NAME, TodoActor, TodoPriority, TodoStatus, TodoWriteRequest } from "../todos/types"
 
 import { argumentFailure, argumentReader, textArgument, ToolArgumentError, type ToolArguments } from "./arguments"
 import { Tool, ToolResult } from "./workspace"
@@ -13,6 +13,8 @@ export interface TodoToolOptions {
   /** The boundary the repository owns, or a host override of the current text. A consumer that supplies neither still gets validity decided by the repository. */
   readCurrentSource?: CurrentSource
   executionId?: string
+  /** The tools registered for this reply. A hint may name a tool only when it is on this list. */
+  registeredTools?: () => readonly string[]
 }
 
 /**
@@ -139,7 +141,7 @@ export const todoTools = (
       },
       anyOf: [{ required: ["symbol"] }, { required: ["path"] }]
     },
-    guidance: "Call this before searching or reading source for a fact that a previous task may already have established. A current fact is proven: cite its observation_id in your completion claim instead of searching again, or attach it to the TODO with twinny_todo_evidence using accepted_fact_id set to its evidence_id. A historical fact no longer matches the source; read only the listed lines again. Provide at least one of symbol or path.",
+    guidance: "Call this before searching or reading source for accepted facts. Its accepted-fact results are separate from recorded tool observations: zero facts does not mean zero retained observations. Historical facts are not current proof; resolve or read the current source before mutation. Provide at least one of symbol or path.",
     readOnly: true,
     async run(args) {
       try {
@@ -158,6 +160,15 @@ export const todoTools = (
         logger.debug(`[Evidence] lookup project=${scope.projectFingerprint.slice(0, 12)} symbol=${symbol ?? "-"} path=${path ?? "-"} matches=${statuses.length} resolution=${resolution}`)
         if (!statuses.length) logger.trace("[Evidence] lookup found no accepted fact for this project; facts are recorded only after a deterministic proof, so a missing fact means none was proven yet")
         await recordEvidenceUse(repository, scope, options, "lookup", statuses.filter((status) => status.freshness === "current").map((status) => status.fact.id))
+        // Facts and recorded observations are counted apart, and the lookup itself writes only its own event.
+        const access = await repository.evidenceAccess(scope)
+        const registered = options.registeredTools?.() ?? []
+        const summary = path === undefined ? undefined : await access.lookupSummary(path, statuses.length, registered)
+        const retrievableItem = (observationId?: string) => {
+          if (observationId === undefined || summary === undefined) return undefined
+          const item = summary.items.find((entry) => entry.observationId === observationId)
+          return item !== undefined && item.retrievable ? item : undefined
+        }
         const found = await Promise.all(statuses.map(async (status) => {
           const { fact, freshness, reason, validity, reference } = status
           const candidates = validity === "invalid" || validity === "stale" ? await repository.findRelocationCandidates({ path: fact.path, contentHash: fact.sourceHash }) : []
@@ -179,13 +190,31 @@ export const todoTools = (
             validity, reference,
             ...(candidates.length ? { relocation_candidates: candidates } : {}),
             ...(reason ? { reason } : {}),
-            ...(freshness !== "current" && !fact.supersededBy ? { refresh: `read ${fact.path} lines ${fact.startLine}-${fact.endLine} again${candidates.length ? `; ${MOVED_FILE_HINT}` : ""}` } : {}),
+            ...(freshness !== "current" && !fact.supersededBy
+              ? { refresh: retrievableItem(fact.observationId) !== undefined && registered.includes(QUERY_EVIDENCE_TOOL_NAME)
+                ? `read through ${QUERY_EVIDENCE_TOOL_NAME} observation ${fact.observationId} lines ${fact.startLine}-${fact.endLine}, which the store still holds`
+                : `read ${fact.path} lines ${fact.startLine}-${fact.endLine} again${candidates.length ? `; ${MOVED_FILE_HINT}` : ""}` }
+              : {}),
             ...(status.notice === undefined || !(await planDependsOnFact(repository, scope, fact)) ? {} : { notice: status.notice })
           }
         }))
         const referenceValidity = aggregateValidity(statuses.map((status) => status.reference))
         return {
-          ...result({ ok: true, resolution, ...(referenceValidity === undefined ? {} : { referenceValidity }), facts: found, total: found.length, limit: EVIDENCE_LOOKUP_LIMIT, ...(path ? { observations: projectCandidateEntries(await repository.projectObservations(scope, { path, limit: EVIDENCE_LOOKUP_LIMIT })) } : {}) }, `found ${found.length} accepted evidence fact(s), resolution ${resolution}`),
+          ...result({
+            ok: true,
+            resolution,
+            ...(referenceValidity === undefined ? {} : { referenceValidity }),
+            accepted_facts: { count: statuses.length, items: found },
+            ...(summary === undefined ? {} : {
+              recorded_observations: { count: summary.observations, items: summary.items },
+              ...(summary.statement === undefined ? {} : { statement: summary.statement }),
+              ...(summary.currentResolution === undefined ? {} : { current_resolution: summary.currentResolution }),
+              ...(summary.nextAction === undefined ? {} : { next_action: summary.nextAction }),
+              ...(summary.retrievableThrough === undefined ? {} : { retrievable_through: summary.retrievableThrough })
+            }),
+            total: statuses.length,
+            limit: EVIDENCE_LOOKUP_LIMIT
+          }, `accepted facts ${statuses.length}, recorded observations ${summary?.observations ?? 0}, resolution ${resolution}`),
           observation: { arguments: evidenceLookupArguments({ symbol, path, resolution, factCount: found.length }) }
         }
       } catch (error) {

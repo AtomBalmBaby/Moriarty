@@ -72,6 +72,10 @@ export interface ProjectedSegment {
   planDependsOnIt?: boolean
   /** Whether this segment's body is in the request at all; a body not carried can be left out entirely. */
   carriedInRequest?: boolean
+  /** Stage 11: the derived record this segment stands for, so the request carries its coverage summary instead of several observation ids. */
+  derivedRecordId?: string
+  /** The runs the contributors hold for it. A gap is never written as covered. */
+  consolidatedCoverage?: { fromLine: number; toLine: number }[]
   decision?: SegmentDecision
   reason?: SegmentReason
 }
@@ -89,6 +93,10 @@ export interface ProjectionReference {
   staleReason?: StaleReason
   /** Only what the store can answer. An evicted record advertises nothing. */
   retrieve?: RetrievedCall
+  /** Only a real derived record id, never an execution id invented for one. */
+  derivedRecordId?: string
+  /** The runs the store can serve for this reference, as the consolidation reported them. */
+  coverage?: { fromLine: number; toLine: number }[]
   /** The text that stands in its own message, bounded so a reference cannot eat the room it freed. */
   text: string
 }
@@ -148,6 +156,11 @@ const referenceText = (reference: Omit<ProjectionReference, "text">): string => 
   const envelope: Record<string, unknown> = {}
   if (reference.observationId !== undefined) envelope.observation_id = reference.observationId
   if (reference.toolName !== undefined && reference.toolName !== "") envelope.tool = bounded(reference.toolName, 60)
+  if (reference.derivedRecordId !== undefined) {
+    // A consolidated reference carries the derived record and the runs its contributors hold, not the contributor graph.
+    envelope.derived_record_id = reference.derivedRecordId
+    if (reference.coverage !== undefined && reference.coverage.length > 0) envelope.coverage = reference.coverage.map((run) => `${run.fromLine}-${run.toLine}`)
+  }
   if (reference.originalHash !== undefined) envelope.original_hash = bounded(reference.originalHash, 70)
   envelope.delivery = "reference"
   envelope.reason = reference.reason
@@ -210,6 +223,8 @@ export const project = (
       ...(segment.observationId === undefined ? {} : { observationId: segment.observationId }),
       ...(segment.toolName === undefined || segment.toolName === "" ? {} : { toolName: bounded(segment.toolName, 60) }),
       ...(segment.observedHash === undefined ? {} : { originalHash: bounded(segment.observedHash, 70) }),
+      ...(segment.derivedRecordId === undefined ? {} : { derivedRecordId: segment.derivedRecordId }),
+      ...(segment.consolidatedCoverage === undefined || segment.consolidatedCoverage.length === 0 ? {} : { coverage: segment.consolidatedCoverage }),
       reason,
       ...(segment.staleReason === undefined ? {} : { staleReason: segment.staleReason }),
       ...(retrieveFor(segment) === undefined ? {} : { retrieve: retrieveFor(segment) })

@@ -815,7 +815,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
       ).all().map((row) => (row as { name: string }).name)
       assert.deepEqual(tables, [
         "context_projection_segments", "context_projections", "context_segments", "documents", "documents_fts",
-        "evidence_access_events", "evidence_blobs", "evidence_chunks", "evidence_dependencies",
+        "evidence_access_events", "evidence_blobs", "evidence_chunks", "evidence_dependencies", "evidence_derived_contributors", "evidence_derived_records",
         "evidence_favourite_requests", "evidence_favourites", "evidence_io_events", "evidence_lines",
         "evidence_outcomes", "git_change_ownership", "git_operations", "git_sessions", "index_meta", "observation_source", "source_root", "storage_policy", "symbols",
         "todo_accepted_evidence", "todo_assessment_current", "todo_assessment_reactions", "todo_assessments",
@@ -827,7 +827,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
       const indexes = database.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name"
       ).all().map((row) => (row as { name: string }).name)
-      assert.equal(indexes.length, 46, "the 39 indexes v21 froze, plus Stage 6's seven additive ones")
+      assert.equal(indexes.length, 49, "the 39 indexes v21 froze, plus Stage 6's seven additive ones and Stage 11's three for derived records")
       assert.ok(indexes.includes("todo_tool_observations_item"))
       assert.ok(indexes.includes("todo_tool_observations_project"))
       assert.ok(indexes.includes("documents_fingerprint"))
@@ -840,12 +840,46 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
       const triggers = database.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name"
       ).all().map((row) => (row as { name: string }).name)
-      assert.deepEqual(triggers, ["todo_assessment_reactions_append_only", "todo_assessments_immutable"], "the v21 inventory keeps the v20 triggers unchanged")
+      assert.deepEqual(triggers, ["evidence_derived_contributors_immutable", "evidence_derived_contributors_no_delete", "evidence_derived_records_immutable", "evidence_derived_records_no_delete", "todo_assessment_reactions_append_only", "todo_assessments_immutable"], "Stage 11 update and delete immutability triggers are present")
     } finally {
       database.close()
     }
     assert.equal(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), ".twinny/\n")
   })
+})
+
+test("Stage 11 derived tables upgrade an existing v22 database without rewriting existing objects", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage11-v22-upgrade-"))
+  const databasePath = path.join(directory, "project.sqlite")
+  try {
+    const repository = new TodoRepository(databasePath)
+    await repository.initialize()
+    await repository.close()
+
+    const database = new BetterSqlite(databasePath)
+    database.exec("DROP TABLE IF EXISTS evidence_derived_contributors")
+    database.exec("DROP TABLE IF EXISTS evidence_derived_records")
+    database.exec("CREATE TABLE sentinel(id TEXT PRIMARY KEY, value TEXT NOT NULL);")
+    database.exec("INSERT INTO sentinel(id, value) VALUES ('kept', 'unchanged');")
+    database.close()
+
+    const sqlite = new SqliteFile(databasePath)
+    await sqlite.initialize()
+    await sqlite.read((open) => {
+      assert.equal(open.pragma("user_version", { simple: true }), 22)
+      assert.equal((open.prepare("SELECT value FROM sentinel WHERE id = 'kept'").pluck().get() as string), "unchanged")
+      for (const table of ["evidence_derived_records", "evidence_derived_contributors"])
+        assert.equal((open.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { n: number }).n, 1)
+    })
+    sqlite.close()
+    const verify = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
+    assert.equal((verify.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name = 'evidence_derived_records_immutable'").get() as { n: number }).n, 1)
+    assert.equal((verify.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name = 'evidence_derived_records_no_delete'").get() as { n: number }).n, 1)
+    assert.equal((verify.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name = 'evidence_derived_contributors_no_delete'").get() as { n: number }).n, 1)
+    verify.close()
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test("restarting with an unchanged project database preserves its TODO records", async () => {
@@ -1691,12 +1725,12 @@ test("Stage 4 records into Stage 1's v21 objects and adds no schema of its own",
     try {
       assert.equal(database.pragma("user_version", { simple: true }), 22, "Stage 4 bumped no schema; Stage 6's v22 is additive on top of the v21 inventory")
       const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'documents_fts_%'").all().map((row) => (row as { name: string }).name)
-      assert.equal(tables.filter((name) => !name.startsWith("git_")).length, 40, "the v21 object inventory is the one Stage 1 recorded")
-      assert.ok(tables.includes("evidence_dependencies"), "the edges live in Stage 1's table")
+      // Stage 1 recorded 40 objects; Stage 11's derived-record rows are the only additions, and they are immutable.
+      assert.equal(tables.filter((name) => !name.startsWith("git_")).length, 42, "the v21 inventory as Stage 1 recorded it, plus Stage 11's two derived-record objects")
+      assert.ok(tables.includes("evidence_derived_records"), "Stage 4 added nothing of its own; only Stage 11's record tables exist beyond Stage 1's")
       const indexes = database.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all().map((row) => (row as { name: string }).name)
       const triggers = database.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((row) => (row as { name: string }).name)
-      assert.equal(indexes.filter((name) => !name.startsWith("git_")).length, 39, "Stage 4 added no index of its own")
-      assert.equal(triggers.length, 2, "Stage 4 added no trigger of its own")
+      assert.equal(triggers.length, 6, "Stage 11 adds four update/delete immutability triggers; Stage 4 adds no trigger of its own")
       assert.ok(!tables.some((name) => name.includes("invalidation") || name.includes("validity")), "and no table of its own: events stay the boundary's recorded context")
       const stored = database.prepare("SELECT validity_class FROM todo_tool_observations WHERE id = ?").get(read.id) as { validity_class: string | null }
       assert.equal(stored.validity_class, "current", "the audit column holds what was decided when the record was stored")

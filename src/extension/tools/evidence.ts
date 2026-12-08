@@ -18,15 +18,18 @@
 import type { ResultStream } from "../../common/types"
 import type { CurrentEvidenceResolver, ResolveCurrentRequest, ResolvedLookup } from "../todos/current-resolution"
 import { MAX_AMBIGUOUS_CANDIDATES } from "../todos/current-resolution"
+import { MAX_CONSOLIDATION_COMPONENTS } from "../todos/evidence-consolidation"
 import type { FavouriteService } from "../todos/favourites"
-import type { ByteRange, EvidenceAccess, EvidenceFilter, FavouriteOutcome, RetrievalState, RetrievedSpan, SearchPage, SpanCoverage } from "../todos/types"
+import type { ByteRange, ConsolidatedRecord, DerivedReference, DerivedSpan, EvidenceAccess, EvidenceFilter, FavouriteOutcome, HonestNextAction, RetrievalPlanRequest, RetrievalState, RetrievedSpan, SearchPage, SpanCoverage } from "../todos/types"
+import { QUERY_EVIDENCE_TOOL_NAME } from "../todos/types"
 
 import { argumentFailure, type ArgumentReader, argumentReader, describeValue, ToolArgumentError } from "./arguments"
 import type { ToolCall } from "./protocol"
+import { guidanceFor } from "./response-guidance"
 import type { Tool, ToolResult, WorkspaceTools } from "./workspace"
 
 /** The tool's name. It is only ever recommended when it is registered, so a message cannot invent it. */
-export const QUERY_EVIDENCE_TOOL = "query_evidence"
+export const QUERY_EVIDENCE_TOOL = QUERY_EVIDENCE_TOOL_NAME
 
 /** Stage 5's explicit lookup. It is advertised only when a resolver is registered with it. */
 export const RESOLVE_CURRENT_TOOL = "resolve_current_evidence"
@@ -34,7 +37,7 @@ export const RESOLVE_CURRENT_TOOL = "resolve_current_evidence"
 /** §4.7: a complete, unexceptional short result stays plain text. Past the presentation budget the delivery has to be stated. */
 const PLAIN_RESULT_CHARS = 1200
 
-const OPERATIONS = ["get", "range", "search", "find"]
+const OPERATIONS = ["get", "range", "search", "find", "consolidate", "reference"]
 const SEARCH_MODES = ["literal", "regex"]
 const STREAMS = ["stdout", "stderr", "terminal", "payload", "output"]
 
@@ -102,12 +105,14 @@ const choiceOf = (a: ArgumentReader, name: string, allowed: string[], fallback: 
 
 const isIso = (value: string): boolean => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)
 
-/** What the call asks for, from what it sent: a query is a search, coordinates are a range, no id is a filter. */
+/** What the call asks for, from what it sent: a query is a search, coordinates are a range, a list of ids is a consolidation. */
 const operationOf = (a: ArgumentReader): string => {
   const named = choiceOf(a, "operation", OPERATIONS, undefined)
   if (named) return named
-  if (a.text("query")?.trim()) return "search"
+  if (Array.isArray(a.raw("observation_ids"))) return "consolidate"
   if (["start_line", "end_line", "start_char", "end_char", "start_byte", "end_byte"].some((name) => a.sent(name))) return "range"
+  if (a.text("derived_record_id")?.trim()) return "reference"
+  if (a.text("query")?.trim()) return "search"
   if (!a.text("observation_id")?.trim()) return "find"
   return "get"
 }
@@ -215,15 +220,144 @@ const refusedResult = (operation: string, decision: string, reason: string): Too
   failed: true
 })
 
-const queryEvidence = (access: EvidenceAccess): Tool => ({
+const ONE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A consolidation names a set of real observations, never a path or a guessed identity. */
+const idsArgument = (a: ArgumentReader, name: string): string[] => {
+  const raw = a.raw(name)
+  if (!Array.isArray(raw)) {
+    throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${QUERY_EVIDENCE_TOOL}: ${name} must be a list of observation UUIDs recorded by this project.`, {
+      required_argument: name,
+      recovery: `Send ${name} as an array of observation UUIDs, or read one observation with observation_id.`
+    }))
+  }
+  const ids = raw.map((value) => String(value).trim()).filter((value) => ONE_UUID.test(value)).slice(0, MAX_CONSOLIDATION_COMPONENTS)
+  if (ids.length === 0) {
+    throw new ToolArgumentError(argumentFailure("missing_argument", `${QUERY_EVIDENCE_TOOL}: ${name} names no observation UUID this project recorded.`, {
+      required_argument: name,
+      recovery: `Send at least one recorded observation UUID in ${name}.`
+    }))
+  }
+  return ids
+}
+
+/** The consolidate answer: the plan it decided, and the derived record only when content was genuinely merged. */
+const consolidateRun = async (access: EvidenceAccess, registeredTools: readonly string[], request: RetrievalPlanRequest): Promise<ToolResult> => {
+  const plan = await access.planRetrieval(request)
+  if (plan.action === "reuse") {
+    const span = await access.range(plan.throughObservationId as string, {
+      ...(request.stream === undefined ? {} : { stream: request.stream }),
+      ...(request.startLine === undefined ? {} : { startLine: request.startLine }),
+      ...(request.endLine === undefined ? {} : { endLine: request.endLine })
+    })
+    return rangeResult(access, span)
+  }
+  if (plan.action !== "consolidate") {
+    return {
+      output: JSON.stringify(sparse({
+        operation: "consolidate",
+        executed: false,
+        plan: plan.action,
+        observation_ids: request.observationIds,
+        reason: plan.reason,
+        guidance: guidanceFor({ trigger: `the consolidation request for ${request.observationIds.length} recorded observation${request.observationIds.length === 1 ? "" : "s"}`, execution: "refused", retained: "nothing", freshness: "unknown", registeredTools, action: "acquire" })
+      })),
+      summary: `${QUERY_EVIDENCE_TOOL} · consolidate · refused`,
+      failed: true
+    }
+  }
+  const record = await access.consolidate({ observationIds: request.observationIds, stream: request.stream })
+  if ("state" in record) {
+    return {
+      output: JSON.stringify(sparse({ operation: "consolidate", plan: plan.action, state: record.state, reason: record.reason, components: record.components })),
+      summary: `${QUERY_EVIDENCE_TOOL} · consolidate refused`,
+      failed: true
+    }
+  }
+  const current = await access.matchesCurrentSource(record.contributors[0])
+  const value = sparse({
+    operation: "consolidate",
+    plan: plan.action,
+    derived_record_id: record.derivedRecordId,
+    ...(record.reused ? { reused: true } : {}),
+    path: record.source.path,
+    content_hash: record.source.contentHash,
+    contributors: record.contributors,
+    coverage: record.segments.map((segment) => `${segment.fromLine}-${segment.toLine}`),
+    ...(record.gaps.length === 0 ? {} : { gaps: record.gaps.map((gap) => `${gap.fromLine}-${gap.toLine}`) }),
+    completeness: record.completeness,
+    ...(record.excluded === undefined ? {} : { excluded: record.excluded }),
+    guidance: guidanceFor({
+      trigger: "lazy consolidation",
+      execution: "executed",
+      retained: "derived",
+      observationIds: record.contributors,
+      coverage: { runs: record.segments.map((segment) => ({ fromLine: segment.fromLine, toLine: segment.toLine })), gaps: record.gaps },
+      freshness: current ? "current" : "historical",
+      registeredTools,
+      action: "consolidate"
+    })
+  })
+  return { output: JSON.stringify(value), summary: `${QUERY_EVIDENCE_TOOL} · consolidate · ${record.completeness}${record.reused ? " · reused the same derived record" : ""}` }
+}
+
+/** The plan request the call names: contributors, stream and the lines it wants. */
+const planRequestFrom = (a: ArgumentReader): RetrievalPlanRequest => ({
+  observationIds: idsArgument(a, "observation_ids"),
+  ...(choiceOf(a, "stream", STREAMS, undefined) === "" ? {} : { stream: choiceOf(a, "stream", STREAMS, undefined) as ResultStream }),
+  ...(wholeNumber(a, "start_line", 1, "a line number from 1") === undefined ? {} : { startLine: wholeNumber(a, "start_line", 1, "a line number from 1") }),
+  ...(wholeNumber(a, "end_line", 1, "a line number from 1") === undefined ? {} : { endLine: wholeNumber(a, "end_line", 1, "a line number from 1") })
+})
+
+/** A derived record read as a range: the runs its contributors hold, the gaps no one holds, and nothing invented. */
+const referenceRun = async (access: EvidenceAccess, registeredTools: readonly string[], a: ArgumentReader): Promise<ToolResult> => {
+  const derivedId = a.text("derived_record_id")?.trim() ?? ""
+  const startLine = wholeNumber(a, "start_line", 1, "a line number from 1")
+  const endLine = wholeNumber(a, "end_line", 1, "a line number from 1")
+  const span = await access.readDerived(derivedId, { ...(startLine === undefined ? {} : { startLine }), ...(endLine === undefined ? {} : { endLine }) })
+  const value = sparse({
+    operation: "reference",
+    derived_record_id: span.derivedRecordId,
+    requested: sparse({ start_line: startLine, end_line: endLine }),
+    served: span.served.map((piece) => sparse({ line: piece.fromLine, through_observation_id: piece.throughObservationId })),
+    gaps: span.gaps.length === 0 ? undefined : span.gaps.map((gap) => `${gap.fromLine}-${gap.toLine}`),
+    text: span.text || undefined,
+    state: span.state,
+    redaction_applied: span.redactionApplied,
+    reason: span.reason
+  })
+  const runs: { fromLine: number; toLine: number }[] = []
+  for (const piece of span.served) {
+    const last = runs[runs.length - 1]
+    if (last !== undefined && last.toLine + 1 === piece.fromLine) last.toLine = piece.toLine
+    else runs.push({ fromLine: piece.fromLine, toLine: piece.toLine })
+  }
+  const entry = guidanceFor({
+    trigger: `the derived record ${span.derivedRecordId}`,
+    execution: "executed",
+    retained: span.text === undefined ? "nothing" : "derived",
+    ...(runs.length === 0 && span.gaps.length === 0 ? {} : { coverage: { runs, gaps: span.gaps } }),
+    freshness: "historical",
+    registeredTools,
+    action: span.state === "retained" ? "retrieve" : "acquire"
+  })
+  return {
+    output: JSON.stringify(sparse({ ...value, guidance: entry })),
+    summary: `${QUERY_EVIDENCE_TOOL} · reference · ${span.state}`,
+    ...(span.state === "not_retrievable" || span.state === "unknown_content" ? { failed: true } : {})
+  }
+}
+
+const queryEvidence = (access: EvidenceAccess, registeredTools: readonly string[] = [QUERY_EVIDENCE_TOOL]): Tool => ({
   name: QUERY_EVIDENCE_TOOL,
   readOnly: true,
   description: "Read what the store already holds for one recorded observation: its facts, a bounded range of its retained content, a bounded search with continuation, or a bounded filtered lookup. It answers from recorded bytes and never re-runs the tool that produced them.",
   guidance: `Call ${QUERY_EVIDENCE_TOOL} with observation_id — a UUID, never a permission — and one coordinate family at a time: 1-based inclusive lines, 1-based characters inside one line, or zero-based half-open stored-byte offsets [start,end). A query means a search; a page that does not fit its own bound returns a cursor to continue the same request, not a rerun. Zero matches is a success. What the store does not hold is reported as a state, never as retrievable, and the hash reported is always the one as it was observed. The project, host and roots are decided by the host before any content is read: a lookup outside that scope names nothing it cannot name. This tool only answers when it is registered here.`,
   parameters: [
     { name: "observation_id", description: "The UUID of the recorded observation to read from.", optional: true, type: "string" },
-    { name: "operation", description: "get, range, search or find. Inferred when left out: a query means search, any coordinate means range, no observation_id means find, otherwise get.", optional: true, type: "string" },
-    { name: "query", description: "The text to search for (search).", optional: true, type: "string" },
+    { name: "observation_ids", description: "For consolidate: the observation UUIDs to combine. They must share this project, one source and one content hash.", optional: true, type: "array" },
+    { name: "operation", description: "get, range, search, find, consolidate or reference. Inferred when left out: a list of observation_ids means consolidate, a derived_record_id means reference, a query means search, any coordinate means range, no observation_id means find, otherwise get.", optional: true, type: "string" },
+    { name: "derived_record_id", description: "For reference: the id of a derived record already proved for this project. It is not an observation id and never names an execution.", optional: true, type: "string" },
     { name: "mode", description: "literal or regex for a search; literal by default.", optional: true, type: "string" },
     { name: "stream", description: "stdout, stderr, terminal, payload or output; the single recorded stream, or output, is the default.", optional: true, type: "string" },
     { name: "start_line", description: "First line of a range, from 1.", optional: true, type: "integer" },
@@ -245,6 +379,8 @@ const queryEvidence = (access: EvidenceAccess): Tool => ({
   async run(raw) {
     const a = argumentReader(QUERY_EVIDENCE_TOOL, raw)
     const operation = operationOf(a)
+    if (operation === "consolidate") return consolidateRun(access, registeredTools, planRequestFrom(a))
+    if (operation === "reference") return referenceRun(access, registeredTools, a)
     const id = a.text("observation_id")?.trim()
     if (operation !== "find" && !id) {
       throw new ToolArgumentError(argumentFailure("missing_argument", `${QUERY_EVIDENCE_TOOL} needs observation_id for a ${operation}: the UUID of the recorded result to read from.`, {
@@ -505,18 +641,22 @@ const setEvidenceFavourite = (favourites: FavouriteService): Tool => ({
 })
 
 /** Stage 3's retrieval tool, plus Stage 5's lookup and Stage 6's single-item preference when they are registered with it. */
-export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService): Tool[] => [
-  queryEvidence(access),
-  ...(current === undefined ? [] : [resolveCurrentEvidence(current)]),
-  ...(favourites === undefined ? [] : [setEvidenceFavourite(favourites)])
-]
+export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService, registeredTools: readonly string[] = []): Tool[] => {
+  // A tool can only be recommended when it is actually registered for this reply.
+  const names = [...registeredTools, QUERY_EVIDENCE_TOOL, ...(current === undefined ? [] : [RESOLVE_CURRENT_TOOL])]
+  return [
+    queryEvidence(access, names),
+    ...(current === undefined ? [] : [resolveCurrentEvidence(current)]),
+    ...(favourites === undefined ? [] : [setEvidenceFavourite(favourites)])
+  ]
+}
 
 /**
  * Adds the tool to a set that is assembled elsewhere, without changing how its existing tools dispatch. A
  * call that is not one of these goes to the set's own run, so nothing about an existing tool changes.
  */
 export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService): WorkspaceTools => {
-  const added = evidenceTools(access, current, favourites).filter((tool) => !tools.tools.some((candidate) => candidate.name === tool.name))
+  const added = evidenceTools(access, current, favourites, tools.tools.map((tool) => tool.name)).filter((tool) => !tools.tools.some((candidate) => candidate.name === tool.name))
   if (added.length === 0) return tools
   const run = tools.run
   return {

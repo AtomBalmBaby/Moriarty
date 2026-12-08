@@ -546,6 +546,49 @@ CREATE INDEX IF NOT EXISTS git_change_ownership_observation ON git_change_owners
 /** The tables Stage 6 adds. They are read through the project repository; they hold no credential and no raw patch. */
 export const GIT_SCHEMA_TABLES = ["git_sessions", "git_operations", "git_change_ownership"]
 
+/**
+ * Stage 11's additive tables. A consolidated derived record is not a tool execution and never enters
+ * `todo_tool_observations`: it names the contributing observations, the source identity and content hash they
+ * share, and the ranges their byte objects hold, so merging stores no duplicate bytes and the originals stay
+ * as they were written. Every statement here is additive and runs once per open; nothing is deleted, replaced
+ * or rewritten, and the record itself is immutable once created.
+ */
+const CONTEXT_SCHEMA_ADDITIONS = `
+CREATE TABLE IF NOT EXISTS evidence_derived_records (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES todo_projects(id),
+  source_root_id TEXT NOT NULL REFERENCES source_root(root_id),
+  source_path TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  stream TEXT NOT NULL CHECK (stream IN ('stdout','stderr','terminal','payload','output')),
+  request_key TEXT NOT NULL,
+  completeness TEXT NOT NULL CHECK (completeness IN ('complete','partial','gap')),
+  segments_json TEXT NOT NULL,
+  gaps_json TEXT NOT NULL,
+  excluded_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS evidence_derived_records_key ON evidence_derived_records(project_id, request_key);
+CREATE INDEX IF NOT EXISTS evidence_derived_records_project ON evidence_derived_records(project_id, source_root_id, source_path, source_hash);
+CREATE TABLE IF NOT EXISTS evidence_derived_contributors (
+  derived_id TEXT NOT NULL REFERENCES evidence_derived_records(id) ON DELETE CASCADE,
+  observation_id TEXT NOT NULL REFERENCES todo_tool_observations(id),
+  PRIMARY KEY (derived_id, observation_id)
+);
+CREATE INDEX IF NOT EXISTS evidence_derived_contributors_observation ON evidence_derived_contributors(observation_id);
+CREATE TRIGGER IF NOT EXISTS evidence_derived_records_immutable BEFORE UPDATE ON evidence_derived_records
+BEGIN SELECT RAISE(ABORT, 'consolidated derived records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_derived_records_no_delete BEFORE DELETE ON evidence_derived_records
+BEGIN SELECT RAISE(ABORT, 'consolidated derived records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_derived_contributors_immutable BEFORE UPDATE ON evidence_derived_contributors
+BEGIN SELECT RAISE(ABORT, 'consolidated derived records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_derived_contributors_no_delete BEFORE DELETE ON evidence_derived_contributors
+BEGIN SELECT RAISE(ABORT, 'consolidated derived record provenance is immutable'); END;
+`
+
+/** The derived-record tables Stage 11 adds. They hold provenance and coverage, never a copy of the bytes. */
+export const CONTEXT_SCHEMA_TABLES = ["evidence_derived_records", "evidence_derived_contributors"]
+
 /** The authoritative native connection type for the TODO database. */
 export type Database = BetterSqlite.Database
 
@@ -789,6 +832,9 @@ export class SqliteFile {
   private async migrate(database: Database): Promise<void> {
     const outcome = await migrateGitSchema(database, this.databasePath)
     if (!outcome.ok) throw new Error(`${outcome.summary}. ${outcome.output}`)
+    // Stage 11's derived tables are additive and run once per open, so an existing v22 database gains them
+    // without anything it already holds being rewritten, replaced or deleted.
+    database.transaction(() => database.exec(CONTEXT_SCHEMA_ADDITIONS)).immediate()
     // Existing review-held tasks are unfinished work, not completed work.
     // Preserve their history and move them back to active tracking.
     database.prepare(

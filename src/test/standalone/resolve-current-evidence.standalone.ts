@@ -590,3 +590,78 @@ test("a path this project may read but never recorded answers not_found, while a
     assert.equal(recordedReads(project), 0, "neither answer read or stored anything")
   }, { blocked: ["**/secret/**"] })
 })
+
+test("Stage 11: dispatch follows current state — reuse what is stored, acquire when the source changed, and judge an open buffer through the boundary", async () => {
+  await withProject("stage11-dispatch-", async (project) => {
+    const file = "src/dispatch.ts"
+    const text = "one\ntwo\nthree\n"
+    fs.writeFileSync(path.join(project.root, file), text)
+    const read = { name: "read_file", args: { path: file } }
+    const readResult = await project.tools.run(read)
+    const stored = await recordFor(project, read, readResult, "stage11-dispatch-read")
+    assert.equal((await project.access.planRetrieval({ observationIds: [stored] })).action, "reuse", "the recorded content already answers the request, so nothing is re-run")
+
+    // The source changed: what was recorded is no longer current state, so the honest answer is one fresh read.
+    fs.writeFileSync(path.join(project.root, file), "one\ntwo\nthree\nfour\n")
+    assert.equal((await project.access.planRetrieval({ observationIds: [stored], wantsCurrent: true })).action, "acquire", "current state is required, not a reconstruction from history")
+
+    // An unsaved buffer is judged through the boundary: while it is open, its text is the current state.
+    const absolute = path.join(project.root, file)
+    const bufferText = `${text}buffer-only line\n`
+    project.open.set(absolute, { text: bufferText, version: 4 })
+    const bufferRecord = await recordReference(project, "stage11-dispatch-buffer", "read_file", `1: one\n2: two\n3: three\n4: buffer-only line`, [{ path: file, role: "read", observedVersion: "buffer", contentHash: await fingerprintContent(bufferText) }])
+    assert.equal(await project.access.matchesCurrentSource(bufferRecord), true, "the buffer reference matches the open document")
+    assert.equal((await project.access.planRetrieval({ observationIds: [bufferRecord], wantsCurrent: true })).action, "reuse", "the buffer itself answers it, so no fresh read is asked for")
+    project.open.delete(absolute)
+    assert.equal(await project.access.matchesCurrentSource(bufferRecord), false, "once the buffer is gone the same record is historical")
+
+    // A path that no longer exists is reported as such: nothing stored here stands for current state.
+    fs.rmSync(path.join(project.root, file))
+    assert.equal((await project.access.planRetrieval({ observationIds: [stored], wantsCurrent: true })).action, "acquire", "the source is gone, so the answer cannot be a claim about current state")
+  })
+})
+
+test("Stage 11 dispatch names each current-state case through the existing boundary, including a reported rename", async () => {
+  await withProject("stage11-cases-", async (project) => {
+    const file = "src/before.ts"
+    const text = "one\ntwo\n"
+    fs.writeFileSync(path.join(project.root, file), text)
+    const stored = await recordReference(project, "stage11-cases-read", "read_file", "1: one\n2: two\n", [{ path: file, role: "read", observedVersion: "disk", contentHash: await fingerprintContent(text) }])
+    assert.equal((await project.access.freshnessOf(stored)).class, "current", "while the source matches what was recorded, the record is current")
+
+    fs.writeFileSync(path.join(project.root, file), "one\ntwo\nchanged\n")
+    const modified = await project.access.freshnessOf(stored)
+    assert.equal(modified.class, "stale", "the record stays history; only its currency changes")
+    assert.equal(modified.reason, "source_modified")
+
+    // A rename is followed as the identity the host named, not as content that happens to match.
+    const moved = "src/after.ts"
+    fs.renameSync(path.join(project.root, file), path.join(project.root, moved))
+    const index = project.repository.dependencyIndex()
+    const reported = index.noteEvent({ path: moved, reason: "rename", origin: "recorded_operation", from: file })
+    assert.ok(reported.event !== undefined, `the rename the host reported was recorded: ${reported.reason ?? ""}`)
+    assert.equal(index.renamesFrom(file), moved, "the pair an operation named is the link the dispatch follows")
+    const renamed = await project.access.freshnessOf(stored)
+    assert.equal(renamed.class, "stale", "the path this record names is gone, so nothing here can be called current state")
+    assert.equal(renamed.reason, "source_deleted")
+    assert.equal((await project.access.planRetrieval({ observationIds: [stored], wantsCurrent: true })).action, "acquire", "current state needs one fresh authorized read, not a reconstruction from history")
+
+    fs.rmSync(path.join(project.root, moved))
+    const gone = await project.access.freshnessOf(stored)
+    assert.equal(gone.reason, "source_deleted")
+    assert.equal((await project.access.planRetrieval({ observationIds: [stored], wantsCurrent: true })).action, "acquire", "a source that is gone cannot be called current from history")
+  })
+})
+
+test("a source the boundary cannot read is reported as unknown and never as current", async () => {
+  await withProject("stage11-unreadable-", async (project) => {
+    const file = "src/unreadable.ts"
+    fs.writeFileSync(path.join(project.root, file), "one\ntwo\n")
+    const stored = await recordReference(project, "stage11-unreadable-read", "read_file", "1: one\n2: two\n", [{ path: file, role: "read", observedVersion: "disk", contentHash: await fingerprintContent("one\ntwo\n") }])
+    const summary = await project.access.lookupSummary(file, 0, [])
+    assert.equal(summary.items[0].validity, "unknown", "unreadable is not a state the dispatch may invent (Rule 6)")
+    assert.ok(String(summary.items[0].validityDetail ?? "").includes("could not be read"), "the answer says what it could not decide")
+    assert.equal((await project.access.freshnessOf(stored)).class, "unknown")
+    assert.equal((await project.access.planRetrieval({ observationIds: [stored], wantsCurrent: true })).action, "acquire")
+  }, { read: async () => undefined })
+})

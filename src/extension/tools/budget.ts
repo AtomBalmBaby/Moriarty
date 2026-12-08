@@ -1,5 +1,8 @@
 import type { ToolResultIntegrity } from "../../common/types"
 
+import { type GuidanceFacts,guidanceFor } from "./response-guidance"
+
+
 /**
  * Keeping a tool conversation inside the model's context. Pure sums: the
  * loop asks how much a request may hold, how large one result may be, and
@@ -241,12 +244,13 @@ export const cutToLine = (text: string, max: number): string => {
 }
 
 /** One result held to its share of the context, saying what was left out. */
-export const fitResult = (output: string, maxChars: number): string =>
+export const fitResult = (output: string, maxChars: number, facts?: GuidanceFacts): string =>
   output.length <= maxChars
     ? output
-    : `${cutToLine(output, maxChars)}\n… cut to fit the model's context (${output.length - maxChars} more characters); ask for less at a time`
+    : `${cutToLine(output, maxChars)}\n… cut to fit the model's context (${output.length - maxChars} more characters)${facts === undefined ? "; ask for less at a time" : `; ${guidanceFor(facts)}`}`
 
 const RESULT_INTEGRITY_PREFIX = "[result_integrity]"
+/** Reported by Stage 11, left as found: this matches a literal backslash, so an emitted `[result_integrity]{...}` line is not stripped and a second compaction carries it twice. Rewriting it changes delivered sizes, so the stage measures the cost instead of silently altering behavior. */
 const RESULT_INTEGRITY_LINE = /^\\[result_integrity\\].*$/
 
 /** A model-readable copy of structured delivery metadata, kept as a single stable line. */
@@ -378,9 +382,9 @@ export const fitFileResult = (
 }
 
 /** What stands in for a result trimmed out of the conversation: its first line, so the model knows what it was. */
-export const trimmedResult = (output: string): string => {
-  const first = output.split("\n", 1)[0].slice(0, 160)
-  return `${first}\n[The rest was trimmed to save context. Run the tool again if you need it.]`
+export const trimmedResult = (output: string, facts?: GuidanceFacts): string => {
+  const first = output.split("\n")[0].slice(0, 160)
+  return `${first}\n[The rest was trimmed to save context. ${facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)}]`
 }
 
 /** The prompt size of a conversation's latest model request: the server's count once it reports one, otherwise Twinny's estimate. */
