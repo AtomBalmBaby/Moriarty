@@ -1106,6 +1106,9 @@ class ToolLoop {
         interruptionContinuation = false
         for await (const chunk of chunks) {
           tracker.communicate()
+          if (chunk.phase) {
+            if (tracker.setPhase(chunk.phase)) emitProgress()
+          }
           interruptionMonitor.updateConfig(
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
@@ -1380,6 +1383,13 @@ class ToolLoop {
           emitProgress()
           throw error
         }
+        const continuationMessage = error instanceof Error ? error.message : String(error)
+        const continuationTimeout =
+          /did not emit resumed inference|tool-result delivery remains uncertain|tool-result acknowledgement timed out/i.test(continuationMessage)
+        if (continuationTimeout) {
+          tracker.setPhase("timeout")
+          emitProgress()
+        }
         // Nothing was shown, reasoned, or called, so the same request is safe to send again.
         if (
           isRetryableProviderFailure(error) &&
@@ -1402,6 +1412,8 @@ class ToolLoop {
             delay_ms: delay,
             next_action: "re-send-same-request"
           }, "warn")
+          tracker.setPhase("automatic-retry")
+          emitProgress()
           await pause(delay, outer)
           step--
           continue

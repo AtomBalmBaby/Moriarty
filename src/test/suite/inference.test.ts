@@ -40,9 +40,13 @@ import {
 } from "../../extension/inference"
 import { buildBlockingRequest, buildStreamingRequest } from "../../extension/inference/adapters/fluency"
 import { ExtensionBridge } from "../../extension/messaging/bridge"
+import {
+  CopilotSdkEvent,
+  CopilotSdkSession,
+  OptionalComponentInstaller
+} from "../../extension/optional/component-installer"
 import { describeProviderError } from "../../extension/providers/errors"
 import { listProviderModels, testProvider } from "../../extension/providers/probe"
-import { OptionalComponentInstaller } from "../../extension/optional/component-installer"
 import { TemplateProvider } from "../../extension/templates/provider"
 import { withTools } from "../../extension/tools/loop"
 import { WorkspaceTools } from "../../extension/tools/workspace"
@@ -353,8 +357,8 @@ suite("Inference layer", function () {
           baseDirectory: path.join(os.homedir(), ".copilot")
         })
       })
-      let firstSession: any | undefined
-      let secondSession: any | undefined
+      let firstSession: CopilotSdkSession | undefined
+      let secondSession: CopilotSdkSession | undefined
       try {
         await client.start()
         const auth = await client.getAuthStatus()
@@ -390,10 +394,12 @@ suite("Inference layer", function () {
           }
         })
         const requested = new Promise<{ name: string; arguments: unknown }>((resolve, reject) => {
-          const unsubscribe = firstSession?.on("external_tool.requested", (event: any) => {
+          const unsubscribe = firstSession?.on("external_tool.requested", (event: CopilotSdkEvent) => {
             unsubscribe?.()
             resolve({
-              name: event.data.toolName,
+              name: typeof event.data.toolName === "string"
+                ? event.data.toolName
+                : "unknown",
               arguments: event.data.arguments
             })
           })

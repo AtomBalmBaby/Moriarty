@@ -454,6 +454,61 @@ test("chat status formats provider prefill without inventing unknown totals", ()
   assert.equal(unknown, "Waiting for model output · Provider progress unavailable")
 })
 
+test("Copilot continuation phases have distinct live and text statuses", () => {
+  const base = {
+    requestId: "continuation-request",
+    lastConfirmedProgressMs: 1000,
+    lastProviderCommunicationMs: 1000,
+    telemetryAvailable: false,
+    telemetryFresh: false,
+    completion: "active" as const
+  }
+  assert.equal(
+    formatInferenceProgressStatus({ ...base, phase: "waiting-for-tool-acknowledgement" }),
+    "Waiting for tool-result acknowledgement"
+  )
+  assert.equal(
+    formatInferenceProgressStatus({ ...base, phase: "waiting-for-provider-output" }),
+    "Waiting for provider output"
+  )
+  assert.equal(
+    formatInferenceProgressStatus({ ...base, phase: "automatic-retry" }),
+    "Automatic provider retry"
+  )
+  assert.equal(
+    formatInferenceProgressStatus({ ...base, phase: "timeout" }),
+    "Provider continuation timed out"
+  )
+
+  const acknowledgement = liveOperationStatusFromInference({
+    ...base,
+    phase: "waiting-for-tool-acknowledgement"
+  })
+  assert.equal(acknowledgement.name, "Waiting for tool-result acknowledgement")
+  assert.equal(acknowledgement.kind, "waiting")
+
+  const providerOutput = liveOperationStatusFromInference({
+    ...base,
+    phase: "waiting-for-provider-output"
+  })
+  assert.equal(providerOutput.name, "Waiting for provider output")
+  assert.equal(providerOutput.kind, "waiting")
+
+  const retry = liveOperationStatusFromInference({
+    ...base,
+    phase: "automatic-retry"
+  })
+  assert.equal(retry.name, "Automatic provider retry")
+  assert.equal(retry.kind, "processing")
+
+  const timeout = liveOperationStatusFromInference({
+    ...base,
+    phase: "timeout"
+  })
+  assert.equal(timeout.name, "Provider continuation timed out")
+  assert.equal(timeout.kind, "waiting")
+})
+
 test("unified live status maps real telemetry and omits unavailable fields", () => {
   const prefill = liveOperationStatusFromInference({
     requestId: "request-prefill",
