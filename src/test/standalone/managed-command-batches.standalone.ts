@@ -25,7 +25,9 @@ const config: ManagedCommandConfig = {
   nativeToolPreference: "recommend",
   terminalPresentation: "none",
   recovery: "host_restart_lost",
-  platformTarget: "linux"
+  platformTarget: "linux",
+  synchronousWait: { allowanceMs: 1000, enforce: false },
+  pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
 }
 test("ordered batch assigns independent identities and stopOnFailure cancels remaining work", async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-batch-"))
@@ -43,6 +45,7 @@ test("ordered batch assigns independent identities and stopOnFailure cancels rem
       invocationId: "inv-batch" as BatchRequest["invocationId"],
       batchId,
       scope,
+      cwd,
       commands: ["printf first", "exit 9", "printf never"],
       stopOnFailure: true,
       executionTimeoutMsPerCommand: 3000,

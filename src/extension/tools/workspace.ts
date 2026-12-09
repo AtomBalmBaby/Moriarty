@@ -383,12 +383,14 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) throw new ToolInputError("run_command_batch needs commands.")
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2)}` as BatchId
         const sessionId = typeof args.session_id === "string" ? args.session_id as SessionId : undefined
+        const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined
         const coordinator = new BatchCoordinator(engine)
         const result = await coordinator.execute({
           invocationId: `inv-batch-${batchId}` as InvocationId,
           batchId,
           scope: scope(),
           sessionId,
+          cwd,
           commands,
           stopOnFailure: args.stop_on_failure !== false,
           executionTimeoutMsPerCommand: config.executionTimeoutMs,

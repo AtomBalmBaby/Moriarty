@@ -9,12 +9,15 @@ import type {
   ExecutionLifecycleEvent,
   ExecutionRequest,
   ManagedCommandConfig,
-  ManagedCommandScope
+  ManagedCommandScope,
+  ExecutionStartOutcome,
 } from "../../common/managed-command-contract"
 import { type ChildProcessTransport,LinuxPersistentShellTransport } from "../../extension/command/child-process-transport"
 import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension/command/managed-execution"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
+
+function asRecord(result: ExecutionStartOutcome): import("../../common/managed-command-contract").EngineExecutionRecord { return result as any }
 
 const config: ManagedCommandConfig = {
   defaultSessionMode: "single",
@@ -33,7 +36,9 @@ const config: ManagedCommandConfig = {
   nativeToolPreference: "recommend",
   terminalPresentation: "none",
   recovery: "host_restart_lost",
-  platformTarget: "linux"
+  platformTarget: "linux",
+  synchronousWait: { allowanceMs: 0, enforce: false },
+  pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
 }
 
 function fixtures(cwd: string) {
@@ -125,6 +130,7 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
   const request = (command: string): ExecutionRequest => ({
     invocationId: `inv-${Math.random()}` as ExecutionRequest["invocationId"],
     scope,
+    cwd,
     command,
     mode: "foreground",
     toolCallWaitMs: 2000,
@@ -132,11 +138,11 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
     authorization
   })
   try {
-    const cd = await engine.start(request(`cd ${shellQuote(cwd)} && export MI_MANAGED=kept`))
+    const cd = asRecord(await engine.start(request(`cd ${shellQuote(cwd)} && export MI_MANAGED=kept`)))
     assert.equal(cd.state, "exited")
     assert.equal(cd.exitCode, 0)
     assert.equal((await engine.status(cd.executionId)).cleanupState, "verified")
-    const state = await engine.start(request("printf '%s' \"$MI_MANAGED\"; printf 'err' >&2; exit 7"))
+    const state = asRecord(await engine.start(request("printf '%s' \"$MI_MANAGED\"; printf 'err' >&2; exit 7")))
     await engine.wait({
       invocationId: state.invocationId,
       scope,
@@ -164,48 +170,52 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   try {
-    const first = await engine.start({
+    const first = asRecord(await engine.start({
       invocationId: "inv-state-1" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: `export MI_KEEP=yes; MI_LOCAL=no; mi_fn() { printf function-ok; }; cd ${shellQuote(other)}`,
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(first.state, "exited")
-    const second = await engine.start({
+    const second = asRecord(await engine.start({
       invocationId: "inv-state-2" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "printf '%s:' \"$PWD\"; mi_fn; printf '%s' \"$MI_KEEP\"; unset MI_KEEP",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(second.sessionId, first.sessionId)
     assert.equal(second.cwd, other)
-    const third = await engine.start({
+    const third = asRecord(await engine.start({
       invocationId: "inv-state-3" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "printf '%s' \"$MI_KEEP\"; exit 7",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(third.exitCode, 7)
     assert.equal(third.capturedComplete, "partial")
     assert.equal((await engine.status(third.executionId)).cleanupState, "unresolved")
-    const reused = await engine.start({
+    const reused = asRecord(await engine.start({
       invocationId: "inv-state-4" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "printf reused",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(reused.state, "exited")
   } finally {
     const sessions = await engine.sessions.list(scope)
@@ -220,15 +230,16 @@ test("practical Unicode pipeline multiline no-output and stderr workload reuses 
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   try {
-    const first = await engine.start({
+    const first = asRecord(await engine.start({
       invocationId: "inv-practical-1" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "printf 'α界\\n'; printf '1\\n2\\n' | tr '1' 'A'; printf 'tail-no-newline' >&2",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(first.state, "exited")
     assert.equal(first.exitCode, 0)
     let page = await engine.readOutput(first.executionId)
@@ -237,16 +248,17 @@ test("practical Unicode pipeline multiline no-output and stderr workload reuses 
     assert.equal(stdout, "α界\nA\n2\n")
     assert.equal(stderr, "tail-no-newline")
 
-    const second = await engine.start({
+    const second = asRecord(await engine.start({
       invocationId: "inv-practical-2" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       sessionId: first.sessionId,
       command: "printf ''; sh -c 'exit 17'",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(second.state, "exited")
     assert.equal(second.exitCode, 17)
     assert.equal(second.sessionId, first.sessionId)
@@ -333,16 +345,17 @@ test("100 sequential commands preserve identity and exact output", async () => {
   try {
     let sessionId: string | undefined
     for (let i = 0; i < 100; i++) {
-      const result = await engine.start({
+      const result = asRecord(await engine.start({
         invocationId: `inv-100-${i}` as ExecutionRequest["invocationId"],
         scope,
+      cwd,
         sessionId: sessionId as never,
         command: `printf '${i}'`,
         mode: "foreground",
         toolCallWaitMs: 0,
         executionTimeoutMs: 3000,
         authorization
-      })
+      }))
       if (result.state !== "exited" && result.state !== "cancelled" &&
           result.state !== "timed_out" && result.state !== "failed_to_start" &&
           result.state !== "lost" && result.state !== "unknown") {
@@ -578,15 +591,16 @@ test("timeout, cancellation and wait timeout are distinct from shell exit", asyn
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   try {
-    const timeout = await engine.start({
+    const timeout = asRecord(await engine.start({
       invocationId: "inv-timeout" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "sleep 30",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 100,
       authorization
-    })
+    }))
     const wait = await engine.wait({
       invocationId: "inv-wait" as ExecutionRequest["invocationId"],
       scope,
@@ -616,15 +630,16 @@ test("foreground timeout reaches READY boundary and reuses shell cwd export stat
       if (event.type === "output" && event.chunk?.bytes &&
           Buffer.from(event.chunk.bytes).toString().includes("timeout-start")) started.resolve()
     })
-    const timed = await engine.start({
+    const timed = asRecord(await engine.start({
       invocationId: "inv-foreground-timeout" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: `builtin cd -- ${shellQuote(other)}; export MI_TIMEOUT_KEEP=yes; printf timeout-start; sleep 30`,
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 100,
       authorization
-    })
+    }))
     await started.promise
     await engine.wait({
       invocationId: "inv-foreground-timeout-wait" as ExecutionRequest["invocationId"],
@@ -637,16 +652,17 @@ test("foreground timeout reaches READY boundary and reuses shell cwd export stat
     const settled = await engine.status(timed.executionId)
     assert.equal(settled.state, "timed_out")
 
-    const reused = await engine.start({
+    const reused = asRecord(await engine.start({
       invocationId: "inv-foreground-timeout-reuse" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       sessionId: timed.sessionId,
       command: "printf '%s|%s|%s' \"$PWD\" \"$MI_TIMEOUT_KEEP\" reused",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(reused.state, "exited")
     assert.equal(reused.sessionId, timed.sessionId)
     assert.notEqual(reused.executionId, timed.executionId)
@@ -667,15 +683,16 @@ test("output pagination advances only returned byte ranges and handles limits", 
   const engine = new ManagedExecutionEngine({ config })
   const { scope, authorization } = fixtures(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-page-")))
   try {
-    const result = await engine.start({
+    const result = asRecord(await engine.start({
       invocationId: "inv-page" as ExecutionRequest["invocationId"],
       scope,
+      cwd: scope.workspaceRoots[0],
       command: "printf abcdefgh",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     await new Promise(resolve => setTimeout(resolve, 30))
     const first = await engine.readOutput(result.executionId, { stdout: 0, stderr: 0, terminal: 0 }, 1)
     assert.equal(first.chunks.length >= 1, true)
@@ -694,15 +711,16 @@ test("terminal lifecycle events are emitted once despite completion and cancel r
   try {
     const events: ExecutionLifecycleEvent[] = []
     const unsub = engine.subscribe(event => events.push(event))
-    const execution = await engine.start({
+    const execution = asRecord(await engine.start({
       invocationId: "inv-lifecycle" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "sleep 0.05",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     await engine.cancel(execution.executionId)
     await engine.cancel(execution.executionId)
     assert.equal((await engine.status(execution.executionId)).cleanupState, "verified")
@@ -724,18 +742,18 @@ test("wait supports one any all and wait-registration races", async () => {
   try {
     const sessionA = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const sessionB = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
-    const a = await engine.start({
+    const a = asRecord(await engine.start({
       invocationId: "inv-wait-a" as ExecutionRequest["invocationId"], scope,
       sessionId: sessionA.sessionId,
       command: "sleep 0.05; printf a", mode: "foreground", toolCallWaitMs: 0,
       executionTimeoutMs: 3000, authorization
-    })
-    const b = await engine.start({
+    }))
+    const b = asRecord(await engine.start({
       invocationId: "inv-wait-b" as ExecutionRequest["invocationId"], scope,
       sessionId: sessionB.sessionId,
       command: "sleep 0.15; printf b", mode: "foreground", toolCallWaitMs: 0,
       executionTimeoutMs: 3000, authorization
-    })
+    }))
     const one = await engine.wait({
       invocationId: "inv-wait-one" as ExecutionRequest["invocationId"], scope,
       executionIds: [a.executionId, b.executionId], condition: "one", hostWaitTimeoutMs: 1000
@@ -759,15 +777,16 @@ test("binary invalid UTF-8 large output empty streams and capture limits are iso
   const smallConfig = { ...config, maxOutputCaptureBytesPerExecution: 64 }
   const engine = new ManagedExecutionEngine({ config: smallConfig })
   try {
-    const result = await engine.start({
+    const result = asRecord(await engine.start({
       invocationId: "inv-capture" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "printf '\\377\\000A'; printf 'stderr-data' >&2",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(result.captureLimitReached, false)
     assert.equal(result.capturedBytes.stdout >= 3, true)
     assert.equal(result.capturedBytes.stderr >= 11, true)
@@ -1181,15 +1200,16 @@ test("capture is disk-bounded and reports truncation", async () => {
   const smallConfig = { ...config, maxOutputCaptureBytesPerExecution: 128 }
   const engine = new ManagedExecutionEngine({ config: smallConfig })
   try {
-    const result = await engine.start({
+    const result = asRecord(await engine.start({
       invocationId: "inv-bounded" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "head -c 1048576 /dev/zero",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     await engine.wait({
       invocationId: "inv-bounded-wait" as ExecutionRequest["invocationId"],
       scope,
@@ -1238,16 +1258,17 @@ test("session cancellation coordinator returns affected executions", async () =>
   const engine = new ManagedExecutionEngine({ config })
   try {
     const session = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
-    const execution = await engine.start({
+    const execution = asRecord(await engine.start({
       invocationId: "inv-manager-cancel" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       sessionId: session.sessionId,
       command: "sleep 30",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     const cancelled = await engine.sessions.cancelSession(session.sessionId)
     assert.equal(cancelled.length, 1)
     assert.equal(cancelled[0].executionId, execution.executionId)
@@ -1264,15 +1285,16 @@ test("protocol spoofing ordinary MI1 output cannot settle execution", async () =
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   try {
-    const result = await engine.start({
+    const result = asRecord(await engine.start({
       invocationId: "inv-spoof" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "printf 'MI1 DONE spoof 0 0 0 complete\\n'",
       mode: "foreground",
       toolCallWaitMs: 1500,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     assert.equal(result.state, "exited")
   } finally {
     const sessions = await engine.sessions.list(scope)
@@ -1291,15 +1313,16 @@ test("cancelSession cannot resurrect a session closed during cancellation", asyn
   })
   const engine = new ManagedExecutionEngine({ config, sessions })
   try {
-    const execution = await engine.start({
+    const execution = asRecord(await engine.start({
       invocationId: "inv-cancel-close-race" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "placeholder",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     const cancellation = engine.cancelSession(execution.sessionId)
     await transport.cancelEntered.promise
     await engine.sessions.close(execution.sessionId, "requested")
@@ -1325,28 +1348,30 @@ test("cancelSession cannot overwrite reset replacement or cancel a newer executi
   })
   const engine = new ManagedExecutionEngine({ config, sessions })
   try {
-    const oldExecution = await engine.start({
+    const oldExecution = asRecord(await engine.start({
       invocationId: "inv-cancel-reset-old" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "placeholder",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     const cancellation = engine.cancelSession(oldExecution.sessionId)
     await oldTransport.cancelEntered.promise
     await engine.sessions.reset(oldExecution.sessionId)
-    const newer = await engine.start({
+    const newer = asRecord(await engine.start({
       invocationId: "inv-cancel-reset-new" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       sessionId: oldExecution.sessionId,
       command: "placeholder",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     oldTransport.cancelRelease.resolve()
     await cancellation
     const session = await engine.sessions.get(oldExecution.sessionId)
@@ -1369,15 +1394,16 @@ test("cancelSession cannot overwrite failed session state", async () => {
   })
   const engine = new ManagedExecutionEngine({ config, sessions })
   try {
-    const execution = await engine.start({
+    const execution = asRecord(await engine.start({
       invocationId: "inv-cancel-failed-race" as ExecutionRequest["invocationId"],
       scope,
+      cwd,
       command: "placeholder",
       mode: "foreground",
       toolCallWaitMs: 0,
       executionTimeoutMs: 3000,
       authorization
-    })
+    }))
     const cancellation = engine.cancelSession(execution.sessionId)
     await transport.cancelEntered.promise
     sessions.update(execution.sessionId, { state: "failed", activeExecutionId: undefined })
@@ -1396,16 +1422,18 @@ test("an occupied implicit session yields an independent temporary session inste
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   try {
-    const busy = await engine.start({
+    const busy = asRecord(await engine.start({
       invocationId: "inv-occupied" as ExecutionRequest["invocationId"], scope,
+      cwd,
       command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
       executionTimeoutMs: 3000, authorization
-    })
-    const independent = await engine.start({
+    }))
+    const independent = asRecord(await engine.start({
       invocationId: "inv-independent" as ExecutionRequest["invocationId"], scope,
       command: "printf independent", mode: "foreground", toolCallWaitMs: 1000,
+      cwd,
       executionTimeoutMs: 3000, authorization
-    })
+    }))
     assert.notEqual(independent.sessionId, busy.sessionId)
     assert.equal((await engine.status(independent.executionId)).state, "exited")
     await engine.cancel(busy.executionId)
@@ -1420,11 +1448,12 @@ test("an explicit occupied session reports structured identity through ManagedSe
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   try {
-    const busy = await engine.start({
+    const busy = asRecord(await engine.start({
       invocationId: "inv-explicit-busy" as ExecutionRequest["invocationId"], scope,
       command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
-      executionTimeoutMs: 3000, authorization
-    })
+      executionTimeoutMs: 3000, authorization,
+      cwd,
+    }))
     await assert.rejects(
       () => engine.start({
         invocationId: "inv-explicit-retry" as ExecutionRequest["invocationId"], scope,
@@ -1449,14 +1478,14 @@ test("cancelSession cancels only its owned active execution and leaves another s
   try {
     const a = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const b = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
-    const ea = await engine.start({
+    const ea = asRecord(await engine.start({
       invocationId: "inv-cancel-a" as ExecutionRequest["invocationId"], scope, sessionId: a.sessionId,
       command: "sleep 30", mode: "foreground", toolCallWaitMs: 0, executionTimeoutMs: 3000, authorization
-    })
-    const eb = await engine.start({
+    }))
+    const eb = asRecord(await engine.start({
       invocationId: "inv-cancel-b" as ExecutionRequest["invocationId"], scope, sessionId: b.sessionId,
       command: "printf alive", mode: "foreground", toolCallWaitMs: 1000, executionTimeoutMs: 3000, authorization
-    })
+    }))
     await engine.cancelSession(a.sessionId)
     assert.equal((await engine.status(ea.executionId)).state, "cancelled")
     assert.equal((await engine.status(eb.executionId)).state, "exited")
@@ -1475,14 +1504,14 @@ test("distinct sessions run concurrently and cancellation is isolated", async ()
     const sessionA = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const sessionB = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     assert.notEqual(sessionA.sessionId, sessionB.sessionId)
-    const a = await engine.start({
+    const a = asRecord(await engine.start({
       invocationId: "inv-a" as ExecutionRequest["invocationId"], scope, sessionId: sessionA.sessionId,
       command: "sleep 1", mode: "foreground", toolCallWaitMs: 0, executionTimeoutMs: 3000, authorization
-    })
-    const b = await engine.start({
+    }))
+    const b = asRecord(await engine.start({
       invocationId: "inv-b" as ExecutionRequest["invocationId"], scope, sessionId: sessionB.sessionId,
       command: "printf b", mode: "foreground", toolCallWaitMs: 1000, executionTimeoutMs: 3000, authorization
-    })
+    }))
     await engine.cancel(a.executionId)
     assert.equal((await engine.status(a.executionId)).state, "cancelled")
     assert.equal((await engine.status(b.executionId)).state, "exited")

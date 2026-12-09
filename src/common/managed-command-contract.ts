@@ -262,6 +262,7 @@ export interface BatchRequest {
   batchId: BatchId
   scope: ManagedCommandScope
   sessionId?: SessionId
+  cwd?: string
   commands: readonly string[]
   stopOnFailure: boolean
   executionTimeoutMsPerCommand?: number
@@ -350,6 +351,18 @@ export interface HostEventEnvelope {
   acknowledgedAt?: string
 }
 
+export interface PollingBackoffConfig {
+  initialMs: number
+  multiplier: number
+  maxMs: number
+  enforced: boolean
+}
+
+export interface SynchronousWaitConfig {
+  allowanceMs: number
+  enforce: boolean
+}
+
 export interface ManagedCommandConfig {
   defaultSessionMode: "single"
   experimentalConcurrency: boolean
@@ -363,6 +376,8 @@ export interface ManagedCommandConfig {
   executionTimeoutMs: number
   toolCallWaitMs: number
   hostWaitTimeoutMs: number
+  synchronousWait: SynchronousWaitConfig
+  pollingBackoff: PollingBackoffConfig
   mutationConcurrency: MutationConcurrency
   nativeToolPreference: NativeToolPreference
   terminalPresentation: "tools_terminal" | "session_terminal" | "none"
@@ -402,7 +417,7 @@ export interface GitOwnershipObservation {
 }
 
 export interface ExecutionEngine {
-  start(request: ExecutionRequest): Promise<EngineExecutionRecord>
+  start(request: ExecutionRequest): Promise<ExecutionStartOutcome>
   status(executionId: ExecutionId): Promise<EngineExecutionRecord>
   readOutput(
     executionId: ExecutionId,
@@ -462,6 +477,25 @@ export interface HostEventDeliveryAdapter {
   replay(scope: ManagedCommandScope): Promise<HostEventEnvelope[]>
   lifecycle(scope: ManagedCommandScope, state: AgentLifecycleState): Promise<void>
 }
+
+export interface PollingBackoffState {
+  executionId: ExecutionId
+  nextAllowedAtMs: number
+  pollCount: number
+}
+
+export interface ClaimTicketDelivery {
+  executionId: ExecutionId
+  sessionId: SessionId
+  command: string
+  cwd: string
+  startedAt: string
+  status: "running"
+  deliveryRegistered: true
+  synchronousAllowanceExpired: true
+}
+
+export type ExecutionStartOutcome = EngineExecutionRecord | ClaimTicketDelivery
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends

@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import process from "node:process"
+import crypto from "node:crypto"
 import { fileURLToPath } from "node:url"
 
 import { findOrphanTestArtifacts, findStaleCompiledArtifacts } from "./test-artifacts.mjs"
@@ -36,11 +37,11 @@ const cancelRunId = optionValue("cancel")
 const jsonOnly = hasOption("json")
 const now = () => new Date().toISOString()
 const randomSuffix = () => Math.random().toString(16).slice(2, 10)
+const worktreeKey = crypto.createHash("sha256").update(path.resolve(repositoryRoot)).digest("hex").slice(0, 12)
 
 const runId = optionValue("run-id") || process.env.TWINNY_TEST_RUN_ID || `moriarty-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomSuffix()}`
-const runScratch = path.join(scratchRoot, runId)
-const runReport = path.join(reportRoot, runId)
-const manifestPath = path.join(runReport, "run.json")
+const runScratch = path.join(scratchRoot, worktreeKey, runId)
+const runReport = path.join(reportRoot, worktreeKey, runId)
 const scratchManifestPath = path.join(runScratch, "manifest.json")
 const eventsPath = path.join(runReport, "events.jsonl")
 const activeDir = path.join(scratchRoot, "active")
@@ -80,9 +81,10 @@ const readJson = (file) => {
   }
 }
 
+const partitionedReportRoot = path.join(reportRoot, worktreeKey)
 const findReport = (id) => id
-  ? path.join(reportRoot, id, "run.json")
-  : path.join(reportRoot, "latest.json")
+  ? path.join(partitionedReportRoot, id, "run.json")
+  : path.join(partitionedReportRoot, "latest.json")
 
 if (statusRunId || hasOption("status")) {
   const id = statusRunId
@@ -91,7 +93,18 @@ if (statusRunId || hasOption("status")) {
     console.error(`No test run found${id ? ` for ${id}` : ""}.`)
     process.exit(2)
   }
-  console.log(fs.readFileSync(file, "utf8"))
+  const report = readJson(file)
+  const lockOwner = (() => {
+    if (!fs.existsSync(activeDir)) return null
+    for (const name of fs.readdirSync(activeDir)) {
+      if (!name.endsWith(".lock")) continue
+      const lock = readJson(path.join(activeDir, name))
+      if (lock && processAlive(lock.pid)) return lock
+    }
+    return null
+  })()
+  const enriched = { ...report, worktreeKey, lockOwner: lockOwner ? { runId: lockOwner.runId, pid: lockOwner.pid, active: true } : null }
+  console.log(JSON.stringify(enriched, null, 2))
   process.exit(0)
 }
 
@@ -187,7 +200,7 @@ const manifest = {
     workers,
     scratchRoot: runScratch,
     reportRoot: runReport,
-    live: mode === "live" || process.env.TWINNY_LIVE === "1"
+    live: mode === "live" || process.env.TWINNY_LIVE === "1",    worktreeKey
   },
   requestedSelection: {
     mode,
@@ -221,14 +234,14 @@ const manifest = {
 }
 writeJson(manifestPath, manifest)
 writeJson(scratchManifestPath, manifest)
-writeJson(path.join(reportRoot, "latest.json"), manifest)
+writeJson(path.join(partitionedReportRoot, "latest.json"), manifest)
 appendEvent({ time: now(), runId, event: "run_started", phase: manifest.phase })
 
 const updateManifest = (patch) => {
   Object.assign(manifest, patch)
   writeJson(manifestPath, manifest)
   writeJson(scratchManifestPath, manifest)
-  writeJson(path.join(reportRoot, "latest.json"), manifest)
+  writeJson(path.join(partitionedReportRoot, "latest.json"), manifest)
 }
 
 const childLog = path.join(runReport, "harness.log")
@@ -304,9 +317,10 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
 })
 
 const orphanRecovery = () => {
-  if (!fs.existsSync(scratchRoot)) return
-  for (const name of fs.readdirSync(scratchRoot)) {
-    const root = path.join(scratchRoot, name)
+  const partitionDir = path.join(scratchRoot, worktreeKey)
+  if (!fs.existsSync(partitionDir)) return
+  for (const name of fs.readdirSync(partitionDir)) {
+    const root = path.join(partitionDir, name)
     if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) continue
     const manifestFile = path.join(root, "manifest.json")
     if (!fs.existsSync(manifestFile)) continue
@@ -541,7 +555,7 @@ const cleanup = () => {
   manifest.completionTime = now()
   manifest.durationMs = Date.now() - new Date(manifest.startTime).getTime()
   writeJson(manifestPath, manifest)
-  writeJson(path.join(reportRoot, "latest.json"), manifest)
+  writeJson(path.join(partitionedReportRoot, "latest.json"), manifest)
   appendEvent({ time: now(), runId, event: "run_completed", status: manifest.status, cleanup: manifest.cleanup.status })
 }
 

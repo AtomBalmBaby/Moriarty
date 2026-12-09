@@ -5,7 +5,7 @@ import * as path from "node:path"
 import * as vscode from "vscode"
 
 import { ACTIVE_CHAT_PROVIDER_STORAGE_KEY } from "../../common/constants"
-import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { EngineExecutionRecord, AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import type { TwinnyProvider } from "../../common/types"
 import { Chat } from "../../extension/chat/index"
 import { managedTerminalCommands } from "../../extension/chat/tool-sinks"
@@ -174,7 +174,9 @@ suite("managed-command VS Code integration", function () {
       nativeToolPreference: "off",
       terminalPresentation: "none",
       recovery: "host_restart_lost",
-      platformTarget: "linux"
+      platformTarget: "linux",
+  synchronousWait: { allowanceMs: 0, enforce: false },
+  pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
     }
     const engine = new ManagedExecutionEngine({ config })
     try {
@@ -196,7 +198,7 @@ suite("managed-command VS Code integration", function () {
         toolCallWaitMs: 1500,
         executionTimeoutMs: 3000,
         authorization
-      })
+      }) as EngineExecutionRecord
       assert.equal(second.state, "exited")
       assert.equal(second.sessionId, first.sessionId)
       const page = await engine.readOutput(second.executionId)
@@ -242,7 +244,7 @@ suite("managed-command VS Code integration", function () {
       nativeToolPreference: "off",
       terminalPresentation: "none",
       recovery: "host_restart_lost",
-      platformTarget: "linux"
+      platformTarget: "linux", synchronousWait: { allowanceMs: 0, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
     }
     const engine = new ManagedExecutionEngine({ config })
     const sqlite = new SqliteFile(path.join(cwd, "host-events.sqlite"))

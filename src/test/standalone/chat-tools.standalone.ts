@@ -931,7 +931,8 @@ test("native managed status wait read cancel session and batch operations use th
     maxOutputCaptureBytesPerExecution: 1024 * 1024, maxOutputPreviewChars: 4000,
     executionTimeoutMs: 3000, toolCallWaitMs: 1500, hostWaitTimeoutMs: 1000,
     mutationConcurrency: "serialize_mutating", nativeToolPreference: "off",
-    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux"
+    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux",
+    synchronousWait: { allowanceMs: 1500, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
   }
   const engine = new ManagedExecutionEngine({ config })
   const tools = workspaceTools(cwd, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
@@ -939,6 +940,7 @@ test("native managed status wait read cancel session and batch operations use th
     const execution = await engine.start({
       invocationId: "inv-native-tools" as never,
       scope,
+      cwd,
       command: "printf 'native-✓-東京'",
       mode: "foreground",
       toolCallWaitMs: 1500,
@@ -967,6 +969,7 @@ test("native managed status wait read cancel session and batch operations use th
     const cancellable = await engine.start({
       invocationId: "inv-native-cancel" as never,
       scope,
+      cwd,
       command: "sleep 30",
       mode: "foreground",
       toolCallWaitMs: 0,
@@ -977,7 +980,7 @@ test("native managed status wait read cancel session and batch operations use th
     const cancelResult = await cancel.run({ execution_id: cancellable.executionId })
     assert.match(cancelResult.output, /cancelled/)
     const batch = tools.tools.find((tool) => tool.name === "run_command_batch")!
-    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false })
+    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false, cwd })
     const batchPage = JSON.parse(batchResult.output)
     assert.equal(batchPage.executions.length, 2)
   } finally {

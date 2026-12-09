@@ -1696,7 +1696,7 @@ export const managedTerminalCommands = (
     signal?.addEventListener("abort", stop, { once: true })
     options.lifetime?.addEventListener("abort", stop, { once: true })
 
-    let execution: EngineExecutionRecord
+    let execution: EngineExecutionRecord | import("../../common/managed-command-contract").ClaimTicketDelivery
     try {
       execution = await managedEngine.start({
         invocationId,
@@ -1734,6 +1734,18 @@ export const managedTerminalCommands = (
         }
       }
       throw error
+    }
+    if (!("state" in execution)) {
+      executionIdentity.id = execution.executionId
+      return {
+        ran: true,
+        executionId: execution.executionId,
+        sessionId: execution.sessionId,
+        cwd: execution.cwd,
+        output: "",
+        timedOut: "running",
+        claimTicket: `Command \"${execution.command}\" is running in background. Results will be delivered at the next inference boundary without polling.`,
+      }
     }
     executionIdentity.id = execution.executionId
     if (evidence) {

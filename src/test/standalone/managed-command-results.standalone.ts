@@ -19,7 +19,7 @@ const CONFIG: ManagedCommandConfig = {
   maxOutputCaptureBytesPerExecution: 2_000_000, maxOutputPreviewChars: 12,
   executionTimeoutMs: 120_000, toolCallWaitMs: 30_000, hostWaitTimeoutMs: 60_000,
   mutationConcurrency: "serialize_mutating", nativeToolPreference: "enforce",
-  terminalPresentation: "session_terminal", recovery: "host_restart_lost", platformTarget: "linux"
+  terminalPresentation: "session_terminal", recovery: "host_restart_lost", platformTarget: "linux", synchronousWait: { allowanceMs: 0, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
 }
 
 const ROOT = "/workspace/project"
