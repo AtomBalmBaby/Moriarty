@@ -40,5 +40,9 @@
         "GIT_HTTP_EXTRA_HEADER": { "env": "MORIARTY_GIT_HTTP_EXTRA_HEADER" }
       }
     }
+  },
+  "commands": {
+    "synchronousWait": { "allowanceMs": 6000, "enforce": true },
+    "pollingBackoff": { "initialMs": 1000, "multiplier": 2, "maxMs": 60000, "enforced": true }
   }
 }
