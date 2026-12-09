@@ -417,7 +417,7 @@ test("observations, outcomes, blobs, chunks, lines and dependencies survive dele
     fs.writeFileSync(path.join(project.root, "src", "parser.ts"), "export function parse() {}\n")
     const plan = {
       planId: "plan-survival", version: 1 as const, revision: 1, goal: "Keep the record", constraints: [],
-      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "semantic_review" as const } }], dependencies: [] }]
+      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "evidence_lookup_completed" as const } }], dependencies: [] }]
     }
     const [item] = (await project.repository.synchronizeIntentPlan(project.scope, plan, { objective: plan.goal, prompt: "Read the parser", plan })).items
     const stored = await project.repository.recordToolObservation(project.scope, { itemId: item.id, toolName: "read_file", arguments: { path: "src/parser.ts" }, output: "read it", evidenceOutput: "export function parse() {}\n", failed: false, requestId: "survival-record", sources: [{ path: "src/parser.ts", role: "read", observedVersion: "disk" }] })

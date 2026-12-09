@@ -6,7 +6,7 @@ import {
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY,
   readSettingWithLegacy
-} from "../../common/feedback-settings"
+} from "../../common/role-settings"
 import { logger } from "../../common/logger"
 import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
 

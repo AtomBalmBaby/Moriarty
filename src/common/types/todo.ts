@@ -1,6 +1,6 @@
 import type { ToolResultIntegrity } from "../types"
 
-export type TodoStatus = "pending" | "in_progress" | "in_review" | "blocked" | "completed" | "cancelled"
+export type TodoStatus = "pending" | "in_progress" | "blocked" | "completed" | "cancelled"
 export type TodoVerification = "not_checked" | "passed" | "failed" | "waived"
 export type TodoPriority = "low" | "normal" | "high" | "urgent"
 export type TodoSource = "user" | "model" | "intent_compiler"
@@ -201,12 +201,6 @@ export interface TodoListSnapshot {
   items: TodoItem[]
 }
 
-/** The Feedback planning state of one conversation, shown above its TODO list. */
-export interface TodoFeedbackStatus {
-  conversationId: string
-  state: "planning" | "retrying" | "planned" | "failed" | "idle"
-  error?: string
-}
 
 /**
  * Machine-checkable verification for one acceptance criterion. The host decides each kind from its own records;
@@ -241,8 +235,8 @@ export type CriterionVerification =
    * completed earlier cannot satisfy it. Omitted means `"recorded"`: any recorded run may satisfy the criterion.
    */
   | { kind: "command_exit_status"; command: string; exitCode: number; scope?: "current" | "historical"; execution?: "recorded" | "after_activation" }
-  /** Genuinely interpretive; delegated to the configured Feedback evaluator. */
-  | { kind: "semantic_review" }
+
+
 
 export type CriterionVerificationKind = CriterionVerification["kind"]
 

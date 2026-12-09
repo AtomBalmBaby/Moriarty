@@ -10,7 +10,7 @@ import {
   TWINNY_COMMAND_NAME,
   WORKSPACE_STORAGE_KEY
 } from "../../common/constants"
-import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/feedback-settings"
+import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/role-settings"
 import { logger, redact } from "../../common/logger"
 import {
   ContextValue,

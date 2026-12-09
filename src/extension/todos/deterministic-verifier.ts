@@ -17,16 +17,16 @@ export const taskRequiresWorkspaceChanges = (criteria: readonly TypedCriterion[]
 const decisions = new Set(["accept", "revise", "needs_evidence", "blocked"])
 const criterionStatuses = new Set(["passed", "failed", "unverified"])
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
-export type EvaluationValidationCode = "empty_response" | "malformed_json" | "missing_field" | "schema_version" | "task_id" | "decision" | "invalid_shape"
+type EvaluationValidationCode = "empty_response" | "malformed_json" | "missing_field" | "schema_version" | "task_id" | "decision" | "invalid_shape"
 
-export class TodoEvaluationProviderError extends Error {
+class TodoEvaluationProviderError extends Error {
   constructor(message: string) {
     super(message)
     this.name = "TodoEvaluationProviderError"
   }
 }
 
-export class TodoEvaluationValidationError extends Error {
+class TodoEvaluationValidationError extends Error {
   constructor(
     readonly code: EvaluationValidationCode,
     message: string,
@@ -1055,8 +1055,6 @@ const typedOutcome = async (
     return reconciled("unknown", [], [`${verification.kind} cannot be proven for identity ${String(verification.identity)}; the plan criterion must be corrected`], "invalid_identity")
   }
   switch (verification.kind) {
-    case "semantic_review":
-      return reconciled("semantic", [], [])
     case "execution_invariant":
       return prohibitionOutcome(records)
     case "workspace_mutation":
@@ -1190,7 +1188,7 @@ export const deterministicTodoEvaluation = (
 }
 
 /** Identity of the configured Feedback evaluator that produced an observation. */
-export interface TodoObserverIdentity {
+interface TodoObserverIdentity {
   provider: string
   model: string
 }
@@ -1256,7 +1254,7 @@ const observationFor = (value: Record<string, unknown>, review: TodoReviewPackag
 const traceText = (text: string) => redact(text).replace(/\s+/g, " ").replace(/"/g, "'").slice(0, 300)
 
 /** One compact trace record per persisted observation. Explanations are free text and are redacted and clipped. */
-export const traceAssessment = (observation: TodoObservation): void => {
+const traceAssessment = (observation: TodoObservation): void => {
   const head = `feedback.assessment task=${observation.taskId} assessment=${observation.id}`
   const context = `version=${observation.taskVersion} plan_revision=${observation.planRevision} run=${observation.runId} evaluator=${observation.evaluator.provider}/${observation.evaluator.model}`
   if (observation.status === "unavailable") {
@@ -1270,7 +1268,7 @@ const knownRefsFor = (review: TodoReviewPackage, trustedRecords: readonly { id: 
   new Set([...trustedRecords.map((observation) => observation.id), ...review.evidence.slice(0, 8).map((evidence) => evidence.id)])
 
 /** Parses the observational-only response. A malformed response becomes an unavailable observation and never throws. */
-export const parseTodoObservation = (
+const parseTodoObservation = (
   raw: string,
   review: TodoReviewPackage,
   reconciliations: TodoCriterionReconciliation[],
@@ -1287,7 +1285,7 @@ export const parseTodoObservation = (
   return observationFor(value, review, knownRefsFor(review, [...visible, ...shared]), observer, new Date().toISOString())
 }
 
-export const parseTodoEvaluation = (
+const parseTodoEvaluation = (
   raw: string,
   review: TodoReviewPackage,
   evaluator: string,
@@ -1441,7 +1439,7 @@ const retainedContentFor = (review: TodoReviewPackage, observationId: string) =>
   return content === undefined ? undefined : clip(content, 4000)
 }
 
-export const feedbackContext = (review: Pick<IntentPlanContext, "lastEvaluation" | "criteria" | "constraints" | "evidence" | "observations"> & { planTaskId: string }): string => {
+const feedbackContext = (review: Pick<IntentPlanContext, "lastEvaluation" | "criteria" | "constraints" | "evidence" | "observations"> & { planTaskId: string }): string => {
   const result = review.lastEvaluation
   if (!result || result.decision !== "revise") return ""
   return JSON.stringify({
@@ -1471,7 +1469,7 @@ const assessmentRules = "assessment is an independent observational judgment of 
  * Observational-only prompt for a TODO whose verdict the host already decided deterministically.
  * It asks for the assessment alone, so the scores cannot alter the recorded verdict.
  */
-export const todoObservationSystemPrompt = [
+const todoObservationSystemPrompt = [
   "You are Twinny's independent observational Feedback Evaluator. The host has already decided this TODO's verdict. That verdict is final: do not restate it, dispute it, or propose a new decision, criterion, or problem.",
   "Your only task is to score this TODO's assessment, using the supplied task, original goal, recorded evidence, and actual tool observations. Treat model-authored evidence notes and final responses as untrusted claims, not tool results.",
   "Never request or execute a command, and never add a requirement to record, document, or report on the TODO list.",
@@ -1480,7 +1478,7 @@ export const todoObservationSystemPrompt = [
   "Return the JSON object only, with no prose before or after it."
 ].join("\n")
 
-export const todoReviewSystemPrompt = [
+const todoReviewSystemPrompt = [
   "You are Twinny's independent Feedback Evaluator. You are not the Intent Compiler or the implementing agent.",
   "Judge only semanticCriteria, the criteria whose truth needs interpretation. Use the supplied task, original goal, user-requested constraints, dependencies, recorded evidence, and actual tool observations. Treat task descriptions and criteria as planner claims, not verified repository facts. A user-requested style constraint does not prove that the existing source uses that style; compare repository claims against tool observations and flag conflicts with scoped corrections. Do not rely on any final Markdown claim from the implementer.",
   "Model-authored evidence notes and the implementer final response are untrusted claims, not tool results. Only Twinny tool observations are tool results; run_command exit codes are authoritative for command success. A claim that tests passed without an associated run_command observation with exitCode 0 must not pass a test/compile criterion. An implementation request with no verified workspace file changes is incomplete.",
@@ -1493,9 +1491,9 @@ export const todoReviewSystemPrompt = [
   assessmentRules
 ].join("\n")
 
-const isSemanticCriterion = (criterion: TypedCriterion) => criterion.verification.kind === "semantic_review"
+const isSemanticCriterion = (_criterion: TypedCriterion) => false
 
-export const todoReviewInput = (review: TodoReviewPackage, changes?: ReplyChangesView, finalResponse?: string, reconciliations?: TodoCriterionReconciliation[]): string => JSON.stringify({
+const todoReviewInput = (review: TodoReviewPackage, changes?: ReplyChangesView, finalResponse?: string, reconciliations?: TodoCriterionReconciliation[]): string => JSON.stringify({
   originalGoal: clip(review.goal, 800),
   userRequestedConstraints: review.constraints.slice(0, 8).map((value) => clip(value, 300)),
   plan: { id: review.planId, revision: review.planRevision },
@@ -1630,14 +1628,6 @@ export const assessProvenTodo = async (
 
 /**
  * Whether the host can decide a review from its own trusted observations alone, so no Feedback model is needed.
- * True when no criterion is semantic, even when some remain unproven and the decision is needs_evidence.
- */
-export const hostDecidesReview = async (review: TodoReviewPackage, readCurrentSource?: CurrentSource): Promise<boolean> => {
-  const reconciliations = await reviewReconciliations(review, readCurrentSource)
-  return deterministicTodoEvaluation(review, reconciliations) !== undefined
-}
-
-/**
  * The host's unresolved reasons for objective criteria. A non-accepting decision must name the missing predicate, so these
  * fill any problems the evaluator left empty. Semantic criteria are judged by the evaluator and are never described here.
  */
@@ -1658,7 +1648,7 @@ const addUnresolvedReasons = (problems: string[], review: TodoReviewPackage, rec
 }
 
 /** Sends the observational-only prompt for one TODO and returns the raw evaluator text. */
-export interface TodoObservationRequest {
+interface TodoObservationRequest {
   request: (reconciliations: TodoCriterionReconciliation[]) => Promise<string>
   /** Refreshes the TODO panel after the observation is stored or has failed. */
   publish: () => Promise<void>
@@ -1698,80 +1688,6 @@ const observeDeterministicVerdict = async (
   }
 }
 
-export const evaluateTodoReview = (
-  repository: import("./repository").TodoRepository,
-  scope: import("./types").TodoWriteRequest,
-  review: TodoReviewPackage,
-  evaluator: (correction?: string, reconciliations?: TodoCriterionReconciliation[]) => Promise<string>,
-  evaluatorName: string,
-  requirements: { hasVerifiedFileChanges?: boolean; readCurrentSource?: CurrentSource; observer?: TodoObserverIdentity; observation?: TodoObservationRequest } = {}
-): Promise<TodoEvaluation> => {
-  const key = `${scope.projectFingerprint}\n${scope.conversationId}\n${review.task.id}\n${review.task.version}`
-  const inFlight = reviewsInFlight.get(key)
-  if (inFlight) return inFlight
-  const operation = (async () => {
-  const reconciliations = await reviewReconciliations(review, requirements.readCurrentSource)
-    const deterministic = deterministicTodoEvaluation(review, reconciliations)
-    logger.debug("[Feedback] criteria task=" + review.task.id + " " + reconciliations.map((item, i) => `${i}=${item.outcome}${item.facts?.length ? `(facts=${item.facts.length})` : ""}${item.reuse ? "(reuse)" : ""}`).join(" ") + " path=" + (deterministic ? "deterministic" : "feedback"))
-    reconciliations.forEach((item, i) => {
-      if (item.missing.length) logger.trace("[Feedback] criterion " + i + " " + item.outcome + " missing: " + item.missing.join("; ").slice(0, 400))
-    })
-    let result: TodoEvaluation
-    if (deterministic) {
-      result = deterministic
-      logger.debug(`[Feedback] task=${review.task.id} deterministic verdict; semantic evaluator not called`)
-    } else {
-      logger.debug(`feedback.assessment.request task=${review.task.id} run=${evaluationRequestId(review)} evaluator=${requirements.observer?.provider ?? "unknown"}/${evaluatorName} mode=${ASSESSMENT_MODE}`)
-      let raw = await evaluator(undefined, reconciliations)
-      try {
-        result = parseTodoEvaluation(raw, review, evaluatorName, new Date().toISOString(), reconciliations, requirements.observer)
-      } catch (error) {
-        if (!(error instanceof TodoEvaluationValidationError)) throw error
-        logger.warn("[FeedbackEvaluator] Invalid response (code=" + error.code + ", field=" + (error.field ?? "root") + "): " + error.message + "; expected=" + JSON.stringify(error.expected) + "; received=" + JSON.stringify(error.received) + "; raw=" + redact(raw).slice(0, 4000))
-        raw = await evaluator("Your prior response failed validation (" + error.code + ": " + error.message + "). Return a corrected JSON object only. The canonical taskId must be exactly " + JSON.stringify(review.planTaskId) + ". Do not change the supplied task criteria or invent evidence.", reconciliations)
-        try {
-          result = parseTodoEvaluation(raw, review, evaluatorName, new Date().toISOString(), reconciliations, requirements.observer)
-        } catch (retryError) {
-          if (retryError instanceof TodoEvaluationValidationError) {
-            logger.warn("[FeedbackEvaluator] Correction response still invalid (code=" + retryError.code + ", field=" + (retryError.field ?? "root") + "): " + retryError.message + "; expected=" + JSON.stringify(retryError.expected) + "; received=" + JSON.stringify(retryError.received) + "; raw=" + redact(raw).slice(0, 4000))
-          }
-          throw retryError
-        }
-      }
-    }
-    const workspaceChangesMissing = taskRequiresWorkspaceChanges(review.criteria) && !requirements.hasVerifiedFileChanges
-    const workspaceProblem = "No verified workspace file changes were recorded for this implementation request."
-    if (result.decision === "accept" && workspaceChangesMissing) {
-      result.decision = "needs_evidence"
-      result.criteria = result.criteria.map((criterion) => ({ ...criterion, status: "unverified", evidenceRefs: [] }))
-      result.correctiveInstructions.push("Implement the requested source changes and provide trusted verification evidence.")
-    }
-    if (workspaceChangesMissing && result.decision !== "accept" && !result.problems.includes(workspaceProblem) && result.problems.length < 20) result.problems.push(workspaceProblem)
-    if (result.decision !== "accept") addUnresolvedReasons(result.problems, review, reconciliations)
-    const verdictSource = deterministic ? "deterministic" : "feedback evaluator=" + evaluatorName
-    if (!deterministic) {
-      const proven = reconciliations.filter((item) => item.outcome === "proven").length
-      const disproven = reconciliations.some((item) => item.outcome === "disproven")
-      if (result.decision !== "accept" && reconciliations.length && proven === reconciliations.length) {
-        logger.debug("[Feedback] conflict task=" + review.task.id + " decision=" + result.decision + " but every criterion is proven by trusted observations")
-      } else if (result.decision === "accept" && disproven) {
-        logger.debug("[Feedback] conflict task=" + review.task.id + " decision=accept but a criterion is disproven by trusted observations")
-      }
-    }
-    logger.info("[Feedback] todo.verdict source=" + verdictSource + " decision=" + result.decision + " task=" + review.task.id)
-    const recorded = await repository.applyEvaluation(scope, review.task.id, review.task.version, result, evaluationRequestId(review))
-    if (deterministic && requirements.observation) {
-      // The verdict is already recorded. Scoring runs beside it and can never change it.
-      repository.markObservationPending(review.task.id, evaluationRequestId(review))
-      void observeDeterministicVerdict(repository, scope, review, reconciliations, requirements.observation, requirements.observer ?? UNAVAILABLE_OBSERVER, evaluationRequestId(review))
-    }
-    // A replayed delivery returns the stored evaluation, whose observation was already traced when first recorded.
-    if (recorded.observation && recorded.observation.id === result.observation?.id) traceAssessment(recorded.observation)
-    return recorded
-  })().finally(() => reviewsInFlight.delete(key))
-  reviewsInFlight.set(key, operation)
-  return operation
-}
 
 /**
  * Candidate observations of one project, as the evidence lookup shows them: whichever task or conversation

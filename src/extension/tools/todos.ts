@@ -1,6 +1,6 @@
 import { toolInstructionCatalog } from "./tool-instructions"
 import { logger } from "../../common/logger"
-import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/feedback"
+import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/deterministic-verifier"
 import { TodoRepository } from "../todos/repository"
 import { aggregateValidity } from "../todos/source-validity"
 import { AcceptedFact, TodoActor, TodoPriority, TodoStatus, TodoWriteRequest } from "../todos/types"

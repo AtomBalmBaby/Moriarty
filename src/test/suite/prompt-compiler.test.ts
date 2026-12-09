@@ -17,7 +17,7 @@ import {
   PROMPT_COMPILER_MAX_TURNS_KEY,
   PROMPT_COMPILER_PROVIDER_KEY,
   PROMPT_COMPILER_TRACE_KEY
-} from "../../common/feedback-settings"
+} from "../../common/role-settings"
 import { ChatCompletionMessage } from "../../common/types"
 import { Chat, summarizeIntentHistory } from "../../extension/chat/index"
 import { GenerationTracker } from "../../extension/generations"

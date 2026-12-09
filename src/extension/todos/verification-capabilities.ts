@@ -22,8 +22,8 @@ export const VERIFICATION_CAPABILITIES: Record<CriterionVerificationKind, Verifi
   source_fingerprint: { fields: SOURCE_FIELDS, identities: SOURCE_IDENTITIES },
   execution_invariant: { fields: ["kind", "invariant"], identities: [] },
   workspace_mutation: { fields: ["kind", "operation"], identities: [] },
-  command_exit_status: { fields: ["kind", "command", "exitCode", "scope", "execution"], identities: [] },
-  semantic_review: { fields: ["kind"], identities: [] }
+  command_exit_status: { fields: ["kind", "command", "exitCode", "scope", "execution"], identities: [] }
+
 }
 
 /** The capability for a stored or submitted kind, or undefined when the verifier does not implement it. */

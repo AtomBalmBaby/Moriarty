@@ -261,8 +261,8 @@ suite("Agent reply, end to end", function () {
       goal: "Implement the requested feature while preserving existing behavior.",
       constraints: ["Preserve existing behavior"],
       tasks: [
-        { id: "active-task", title: "Implement the focused change", description: "Modify only the relevant feature surface.", criteria: [{ id: "criterion-1", description: "The active task acceptance criterion is visible to the model.", verification: { kind: "semantic_review" } }], dependencies: [] },
-        { id: "other-task", title: "Do not project unrelated task", description: "This should not be included in the active task context.", criteria: [{ id: "criterion-1", description: "Not part of this request", verification: { kind: "semantic_review" } }], dependencies: ["active-task"] }
+        { id: "active-task", title: "Implement the focused change", description: "Modify only the relevant feature surface.", criteria: [{ id: "criterion-1", description: "The active task acceptance criterion is visible to the model.", verification: { kind: "evidence_lookup_completed" } }], dependencies: [] },
+        { id: "other-task", title: "Do not project unrelated task", description: "This should not be included in the active task context.", criteria: [{ id: "criterion-1", description: "Not part of this request", verification: { kind: "evidence_lookup_completed" } }], dependencies: ["active-task"] }
       ]
     }
     await repository.synchronizeIntentPlan(scope, plan, { prompt: "Implement the feature", plan })
@@ -284,7 +284,7 @@ suite("Agent reply, end to end", function () {
       await chat.completion([{ role: "user", content: "Continue implementing it." }], [], "off", scope.conversationId)
 
       // An accepted plan revision must reach the next real inference request, not only the context helper.
-      const revised = { ...plan, revision: 2, tasks: [{ ...plan.tasks[0], criteria: [{ id: "criterion-1", description: "The revised acceptance criterion reaches the next request.", verification: { kind: "semantic_review" } }] }, plan.tasks[1]] }
+      const revised = { ...plan, revision: 2, tasks: [{ ...plan.tasks[0], criteria: [{ id: "criterion-1", description: "The revised acceptance criterion reaches the next request.", verification: { kind: "evidence_lookup_completed" } }] }, plan.tasks[1]] }
       await repository.synchronizeIntentPlan(scope, revised, { prompt: "Implement the feature", plan: revised })
       const revisedReply = await chat.completion([{ role: "user", content: "Continue after the revision." }], [], "off", scope.conversationId)
       assert.ok(model.requests.length > 0, `the revised turn must reach the implementing model; reply=${JSON.stringify(revisedReply)}`)
@@ -331,8 +331,8 @@ suite("Agent reply, end to end", function () {
       goal: "Implement the requested feature while preserving existing behavior.",
       constraints: ["Preserve existing behavior"],
       tasks: [
-        { id: "first-task", title: "Implement the focused change", description: "Modify only the relevant feature surface.", criteria: [{ id: "criterion-1", description: "The change is made.", verification: { kind: "semantic_review" } }], dependencies: [] },
-        { id: "second-task", title: "Verify the change", description: "Check the result.", criteria: [{ id: "criterion-1", description: "The result is checked.", verification: { kind: "semantic_review" } }], dependencies: ["first-task"] }
+        { id: "first-task", title: "Implement the focused change", description: "Modify only the relevant feature surface.", criteria: [{ id: "criterion-1", description: "The change is made.", verification: { kind: "evidence_lookup_completed" } }], dependencies: [] },
+        { id: "second-task", title: "Verify the change", description: "Check the result.", criteria: [{ id: "criterion-1", description: "The result is checked.", verification: { kind: "evidence_lookup_completed" } }], dependencies: ["first-task"] }
       ]
     }
     await repository.synchronizeIntentPlan(scope, plan, { prompt: "Implement the feature", plan })

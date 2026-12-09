@@ -104,7 +104,7 @@ suite("managed-command VS Code integration", function () {
         id: "managed-vscode-task",
         title: "Verify managed command completion",
         description: "Launch, wait, and process completion.",
-        criteria: [{ id: "managed-vscode-criterion", description: "The provider receives the completion host event.", verification: { kind: "semantic_review" } }],
+        criteria: [{ id: "managed-vscode-criterion", description: "The provider receives the completion host event.", verification: { kind: "evidence_lookup_completed" } }],
         dependencies: []
       }]
     }

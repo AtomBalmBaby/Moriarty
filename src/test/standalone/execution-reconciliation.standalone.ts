@@ -1,5 +1,7 @@
 import assert from "assert"
 import test from "node:test"
+import fs from "node:fs"
+import path from "node:path"
 
 import { ToolStepView } from "../../common/types"
 import {
@@ -11,7 +13,7 @@ import {
   unresolvedPlanMessage
 } from "../../extension/chat/execution-reconciliation"
 import { ToolSteps } from "../../extension/chat/tool-steps"
-import { taskRequiresWorkspaceChanges } from "../../extension/todos/feedback"
+import { taskRequiresWorkspaceChanges } from "../../extension/todos/deterministic-verifier"
 
 test("completed mutation warnings stay done and retain warning presentation severity", () => {
   let latest: ToolStepView[] = []
@@ -70,7 +72,7 @@ test("accepted and analysis-only turns do not cause unnecessary retries", () => 
   const controller = new ExecutionReconciliationController()
   assert.equal(controller.reconcile("accept", "verified").state, "accepted")
   assert.equal(controller.claimContinuation(), false)
-  assert.equal(taskRequiresWorkspaceChanges([{ id: "explain", description: "Explain how the todo panel works", verification: { kind: "semantic_review" } }]), false)
+  assert.equal(taskRequiresWorkspaceChanges([{ id: "explain", description: "Explain how the todo panel works", verification: { kind: "evidence_lookup_completed" } }]), false)
   assert.equal(taskRequiresWorkspaceChanges([{ id: "modify", description: "Modify the todo panel to be compact", verification: { kind: "workspace_mutation" } }]), true)
 })
 
@@ -199,19 +201,31 @@ test("automatic continuations share one host-generated execution identity, and a
 
 test("no eligible task is classified by why the plan cannot advance", () => {
   assert.equal(classifyUnresolvedPlan([{ status: "completed" }, { status: "cancelled" }]), "plan_complete")
-  assert.equal(classifyUnresolvedPlan([{ status: "completed" }, { status: "in_review" }]), "review_pending")
-  assert.equal(classifyUnresolvedPlan([{ status: "in_review" }, { status: "blocked" }]), "review_pending", "pending review outranks a blocked sibling")
   assert.equal(classifyUnresolvedPlan([{ status: "blocked" }, { status: "pending", dependenciesMet: false }]), "blocked")
   assert.equal(classifyUnresolvedPlan([{ status: "completed" }, { status: "pending", dependenciesMet: false }]), "dependency_waiting")
   assert.equal(classifyUnresolvedPlan([{ status: "pending", dependenciesMet: true }]), "no_actionable_work", "a runnable task that is not selected is a scheduling inconsistency")
   assert.equal(classifyUnresolvedPlan([{ status: "pending" }]), "no_actionable_work", "unknown dependency state is never treated as a wait")
 })
 
-test("the pause message names the reason and never claims review is a block", () => {
-  const review = unresolvedPlanMessage("review_pending", [{ title: "Edit panel", status: "in_review" }])
-  assert.match(review, /Review is pending for Edit panel \(in_review\)/)
-  assert.doesNotMatch(review, /Blocked/)
+test("the pause message names the blocked and dependency reasons", () => {
+  assert.match(unresolvedPlanMessage("blocked", [{ title: "Edit panel", status: "blocked", blockedReason: "Needs permission" }]), /Needs permission/)
+  assert.doesNotMatch(unresolvedPlanMessage("blocked", [{ title: "Edit panel", status: "blocked", blockedReason: "Needs permission" }]), /review/)
   assert.match(unresolvedPlanMessage("dependency_waiting", [{ title: "Validate", status: "pending" }]), /prerequisites/)
-  assert.match(unresolvedPlanMessage("no_actionable_work", [{ title: "Validate", status: "pending" }]), /no unmet prerequisites/)
   assert.equal(unresolvedPlanMessage("plan_complete", []), "All plan tasks are complete.")
+})
+
+
+test("legacy Feedback exports and review status stay retired", () => {
+  const root = path.resolve(process.cwd(), "src")
+  const forbidden = ["isFeedbackEnabled", "feedbackProviderSelection", "evaluateTodoReview", "hostDecidesReview"]
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const value = path.join(dir, entry.name)
+    return entry.isDirectory() ? walk(value) : entry.isFile() && value.endsWith(".ts") || value.endsWith(".tsx") ? [value] : []
+  })
+  const offenders = walk(root).flatMap((file) => {
+    if (file.includes("/test/") || file.includes("/test\\") ) return []
+    const text = fs.readFileSync(file, "utf8")
+    return forbidden.filter((name) => text.includes(name)).map((name) => `${path.relative(root, file)}:${name}`)
+  })
+  assert.deepEqual(offenders, [], "retired Feedback exports must not be restored")
 })

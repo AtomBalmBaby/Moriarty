@@ -541,7 +541,6 @@
   "todo-cancel-item": "Cancel task",
   "todo-status-pending": "Pending",
   "todo-status-in_progress": "In progress",
-  "todo-status-in_review": "In review",
   "todo-status-blocked": "Blocked",
   "todo-status-completed": "Completed",
   "todo-status-cancelled": "Cancelled",

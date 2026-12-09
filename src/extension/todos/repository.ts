@@ -138,12 +138,11 @@ const logTodoEvent = (event: string, fields: Record<string, TodoLogField>, level
   if (level === "debug") logger.debug(line)
   else logger.info(line)
 }
-const validStatuses = new Set<TodoStatus>(["pending", "in_progress", "in_review", "blocked", "completed", "cancelled"])
+const validStatuses = new Set<TodoStatus>(["pending", "in_progress", "blocked", "completed", "cancelled"])
 const validPriorities = new Set<TodoPriority>(["low", "normal", "high", "urgent"])
 const statusTransitions: Record<TodoStatus, Set<TodoStatus>> = {
   pending: new Set(["in_progress", "blocked", "completed", "cancelled"]),
   in_progress: new Set(["pending", "blocked", "completed", "cancelled"]),
-  in_review: new Set(["in_progress", "blocked", "cancelled", "completed"]),
   blocked: new Set(["pending", "in_progress", "completed", "cancelled"]),
   completed: new Set(["pending", "in_progress"]),
   cancelled: new Set(["pending", "in_progress"])
@@ -2006,11 +2005,11 @@ export class TodoRepository {
     return this.sqlite.write((database) => {
       const list = ensureList(database, request)
       const prior = rows<{ evaluation_json: string }>(database, "SELECT evaluation_json FROM todo_evaluations WHERE list_id = ? AND request_id = ?", [list.id, requestId])[0]
-      if (prior) return JSON.parse(prior.evaluation_json) as TodoEvaluation
       const row = rows<ItemRow & { task_id: string }>(database,
         "SELECT items.*, tasks.task_id FROM todo_items AS items JOIN todo_intent_tasks AS tasks ON tasks.item_id = items.id WHERE items.id = ? AND items.list_id = ? AND tasks.active = 1", [itemId, list.id])[0]
       if (!row) throw new Error(supersededItemMessage(database, list.id, itemId) ?? "Review task was not found in the active conversation")
-      if (row.status !== "in_review") throw new TodoConflictError("Cannot review a TODO in " + row.status + " status")
+      if (row.status === "completed" || row.status === "cancelled") throw new TodoConflictError("Cannot review a TODO in " + row.status + " status")
+      if (row.version !== expectedVersion) throw new TodoConflictError("TODO changed since review version " + expectedVersion + "; current version is " + row.version)
       if (row.version !== expectedVersion) throw new TodoConflictError("TODO changed since review version " + expectedVersion + "; current version is " + row.version)
       const currentPlan = rows<{ plan_id: string; revision: number; goal: string }>(database, "SELECT plan_id, revision, goal FROM todo_intent_plans WHERE list_id = ?", [list.id])[0]
       if (!currentPlan || currentPlan.revision !== evaluation.metadata.planRevision) throw new TodoConflictError("Intent plan changed while its TODO was being evaluated")

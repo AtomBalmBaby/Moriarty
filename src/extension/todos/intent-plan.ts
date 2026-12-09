@@ -59,7 +59,7 @@ const verificationOf = (value: unknown, path: string): { verification?: Criterio
   }
   switch (kind) {
     case "evidence_lookup_completed":
-    case "semantic_review":
+
       return { verification: { kind } as CriterionVerification }
     case "accepted_fact_exists": {
       const { identity, diagnostic } = identityField()
