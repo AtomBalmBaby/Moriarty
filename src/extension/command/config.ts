@@ -16,7 +16,7 @@
  * execution timeout or turns one into success.
  */
 import { isRecord } from "../../common/guards"
-import type { ManagedCommandConfig, MutationConcurrency, NativeToolPreference, PollingBackoffConfig, SynchronousWaitConfig } from "../../common/managed-command-contract"
+import type { ManagedCommandConfig, MutationConcurrency, NativeToolPreference } from "../../common/managed-command-contract"
 import { type ConfigProblem, createDocumentSource, type DocumentReading,otherKeysOf, readProjectConfigDocument } from "../todos/project-config"
 
 export { PROJECT_CONFIG_NAME } from "../todos/project-config"

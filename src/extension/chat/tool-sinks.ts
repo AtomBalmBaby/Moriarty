@@ -1744,7 +1744,7 @@ export const managedTerminalCommands = (
         cwd: execution.cwd,
         output: "",
         timedOut: "running",
-        claimTicket: `Command \"${execution.command}\" is running in background. Results will be delivered at the next inference boundary without polling.`,
+        claimTicket: `Command "${execution.command}" is running in background. Results will be delivered at the next inference boundary without polling.`,
       }
     }
     executionIdentity.id = execution.executionId

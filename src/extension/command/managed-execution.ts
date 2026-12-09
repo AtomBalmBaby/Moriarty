@@ -9,7 +9,6 @@ import type {
   ExecutionId,
   ExecutionLifecycleEvent,
   ExecutionRequest,
-  ExecutionStartOutcome,
   ExecutionWaitRequest,
   ExecutionWaitResult,
   ManagedCommandConfig,

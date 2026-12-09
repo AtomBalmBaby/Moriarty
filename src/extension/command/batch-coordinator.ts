@@ -2,8 +2,8 @@ import type {
   BatchId,
   BatchRequest,
   BatchResult,
-  EngineExecutionRecord,  ClaimTicketDelivery} from "../../common/managed-command-contract"
-import type { ExecutionStartOutcome } from "../../common/managed-command-contract"
+  EngineExecutionRecord
+} from "../../common/managed-command-contract"
 
 import { ManagedExecutionEngine } from "./managed-execution"
 
@@ -32,7 +32,7 @@ export class BatchCoordinator {
         batch: { batchId: request.batchId, sequence },
         authorization: request.authorization
       })
-      if ('state' in result) {
+      if ("state" in result) {
         sessionId = result.sessionId
         executions.push(result)
         let settled = result
