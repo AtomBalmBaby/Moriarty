@@ -673,7 +673,7 @@ suite("Agent reply, end to end", function () {
     try {
       const reply = await chat.completion([{ role: "user", content: "Add twice." } as ChatCompletionMessage])
       assert.strictEqual(reply, "5 and 9.")
-      assert.ok(model.requests[0].messages.some((m) => String(m.content).includes("fake__add {a, b, options?, loud?}")))
+      assert.ok(model.requests[0].messages.some((m) => String(m.content).includes("fake__add {a, b, options?, loud?, fields?, flags?, nested?}")))
       assert.match(JSON.stringify(model.requests[1].messages.at(-1)?.content), /5 \(a:number,b:number\)/)
       assert.match(JSON.stringify(model.requests[2].messages.at(-1)?.content), /9 \(a:number,b:number\)/)
       assert.strictEqual(asked.length, 1, "asked once: Always run held for the second call with other arguments")
