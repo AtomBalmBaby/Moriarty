@@ -1702,7 +1702,7 @@ export const managedTerminalCommands = (
         invocationId,
         scope: currentScope,
         ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
-        ...(runOptions?.cwd ? { cwd: runOptions.cwd } : {}),
+        ...(runOptions?.cwd ? { cwd: runOptions.cwd } : runOptions?.sessionId ? {} : { cwd: managedCwd }),
         ...(runOptions?.temporary ? { temporary: true } : {}),
         command,
         mode: runOptions?.mode === "background" ? "background" : "foreground",
@@ -1737,6 +1737,14 @@ export const managedTerminalCommands = (
     }
     if (!("state" in execution)) {
       executionIdentity.id = execution.executionId
+      if (evidence) {
+        const record = await managedEngine.status(execution.executionId)
+        await evidence.recordStarted(record)
+        for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+          void evidence.recordLifecycle(missed)
+          if (terminalTypes.has(missed.type)) void finalizeTerminal(record)
+        }
+      }
       return {
         ran: true,
         executionId: execution.executionId,

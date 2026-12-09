@@ -20,9 +20,10 @@ import type {
   PollingBackoffState
 } from "../../common/managed-command-contract"
 import type { AuthorizationSnapshot } from "../../common/managed-command-contract"
-import { readCommandConfig, describeCommandConfig } from "../../extension/command/config"
+import { readCommandConfig, describeCommandConfig, DEFAULT_COMMAND_CONFIG } from "../../extension/command/config"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { CompletedDelivery, memoryHostEventStore } from "../../extension/command/completion-delivery"
+import { OperationLifecycle } from "../../extension/chat/operation-lifecycle"
 
 /** Cast helper: tests with enforce=false always get EngineExecutionRecord. */
 async function getRecord(engine: ManagedExecutionEngine, result: ExecutionStartOutcome): Promise<EngineExecutionRecord> {
@@ -539,5 +540,161 @@ test("§9 cleanup for one worktree cannot delete another's artifacts", () => {
     assert.ok(fs.existsSync(path.join(root, "scratch", keyB, "run-2")), "other worktree artifact preserved")
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/* §8 — operation lifecycle: no premature completion, automatic resume, pause and cancellation respected */
+
+const s8Scope = (): ManagedCommandScope => ({ projectId: "enh-s8", conversationId: "c8", ownerId: "o8", securityContextId: "s8", workspaceRoots: ["/tmp"] })
+
+const s8Evidence = (scope: ManagedCommandScope, executionId: string, observationId: string): EvidenceExecutionRecord => ({
+  executionId: executionId as ExecutionId, invocationId: `inv-${executionId}` as any, sessionId: `ses-${executionId}` as any, observationId: observationId as any, scope,
+  capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" },
+  capturedComplete: "not_captured", storageComplete: "inaccessible",
+  evidenceRefs: [{ kind: "observation", id: observationId }], ownershipObservationIds: [], retentionState: "recorded"
+})
+
+const s8Event = (scope: ManagedCommandScope, executionId: string, type: ExecutionLifecycleEvent["type"]): ExecutionLifecycleEvent => ({
+  executionId: executionId as ExecutionId, sessionId: `ses-${executionId}` as any, scope, type, at: new Date().toISOString(), sequence: 1
+})
+
+test("§8 an operation awaiting a subscribed execution stays open and does not complete prematurely", async () => {
+  const events: string[] = []
+  const lifecycle = new OperationLifecycle(() => events.push("opened"), (_id, outcome) => events.push(outcome))
+  const scope = s8Scope()
+  const store = memoryHostEventStore()
+  const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
+  await delivery.lifecycle(scope, "active")
+
+  let releaseArrival: () => void = () => undefined
+  const arrival = new Promise<void>((resolve) => { releaseArrival = resolve })
+
+  const pending = lifecycle.run(async () => {
+    assert.equal(lifecycle.active, true, "operation stays open while a subscribed execution is outstanding")
+    assert.deepEqual(events, ["opened"], "no premature terminal event")
+    const before = await delivery.offerAtStepBoundary(scope, lifecycle.operationId)
+    assert.equal(before.length, 0, "nothing to deliver yet; the operation is not completed")
+    // The operation enters an appropriate waiting state and continues when the result arrives.
+    await arrival
+    return delivery.offerAtStepBoundary(scope, lifecycle.operationId)
+  })
+
+  // Completion of the subscribed execution becomes available at the next inference boundary.
+  const envelope = await delivery.notify(s8Event(scope, "exec-8a", "exited"), s8Evidence(scope, "exec-8a", "obs-8a"))
+  assert.ok(envelope.eventId)
+  releaseArrival()
+  const inputs = await pending
+  assert.ok(inputs && inputs.length === 1, "the completion is delivered and the awaiting operation resumes")
+  assert.deepEqual(events, ["opened", "completed"])
+})
+
+test("§8 explicit pause keeps events queued and does not automatically resume an operation", async () => {
+  const scope = s8Scope()
+  const store = memoryHostEventStore()
+  const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
+  await delivery.lifecycle(scope, "active")
+  const envelope = await delivery.notify(s8Event(scope, "exec-8b", "exited"), s8Evidence(scope, "exec-8b", "obs-8b"))
+  await delivery.lifecycle(scope, "paused")
+  assert.equal(delivery.mayContinueFromEvent("paused"), false, "a completed event never starts work by itself on a paused operation")
+  const inputs = await delivery.offerAtStepBoundary(scope, "op-8b")
+  assert.deepEqual(inputs, [], "a paused conversation is not delivered into")
+  assert.equal((await store.get(scope, envelope.eventId))?.state, "queued", "pause keeps the subscribed result queued")
+})
+
+test("§8 explicit cancellation ends the operation and a later completion does not reopen it", async () => {
+  const events: string[] = []
+  const lifecycle = new OperationLifecycle(() => events.push("opened"), (_id, outcome) => events.push(outcome))
+  const scope = s8Scope()
+  const store = memoryHostEventStore()
+  const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
+  await delivery.lifecycle(scope, "active")
+
+  const pending = lifecycle.run(() => new Promise<string | undefined>(() => undefined))
+  assert.equal(lifecycle.cancel("user"), true)
+  assert.equal(await pending, undefined, "a cancelled operation resolves without a late result")
+  assert.equal(delivery.mayContinueFromEvent(lifecycle.active ? "active" : "idle"), false, "completion alone does not resume it")
+
+  await delivery.lifecycle(scope, "stopped")
+  const inputs = await delivery.offerAtStepBoundary(scope, lifecycle.operationId ?? "op-8c")
+  assert.deepEqual(inputs, [], "a stopped operation is not resumed by a completed event")
+  assert.ok(delivery.supersededWaitContinuations().some((entry) => entry.scope.conversationId === scope.conversationId), "the outstanding wait is marked superseded")
+  assert.deepEqual(events, ["opened", "cancelled"])
+})
+
+/* §2 — long background runs past the 120s default execution timeout */
+
+test("§2 executionTimeoutMs can be raised above its 120s default within documented bounds", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "enh-longrun-config-"))
+  const file = path.join(root, ".twinny", "config.json")
+  try {
+    assert.equal(DEFAULT_COMMAND_CONFIG.executionTimeoutMs, 120_000, "the documented default is 120 seconds")
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify({ commands: { executionTimeoutMs: 130_000 } }))
+    const reading = await readCommandConfig(root)
+    assert.equal(reading.state, "effective")
+    if (reading.state === "effective") assert.equal(reading.reading.config.executionTimeoutMs, 130_000, "a value above the default is honored within bounds, not disabled")
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test("§2 a background command that exceeds the synchronous allowance is not terminated and completes as exited", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "enh-longrun-exited-"))
+  const scope = scopeFor(cwd)
+  const authorization = authFor(scope)
+  const engine = new ManagedExecutionEngine({ config: { ...baseConfig, synchronousWait: { allowanceMs: 60, enforce: true }, executionTimeoutMs: 5000 } })
+  try {
+    const started = await engine.start({ invocationId: "inv-2bg" as any, scope, command: "sleep 0.3", cwd, mode: "background", authorization })
+    assert.ok(!("state" in started), "the synchronous allowance expires before completion, so a claim ticket is returned")
+    const executionId = started.executionId
+    assert.ok(["accepted", "queued", "starting", "running"].includes((await engine.status(executionId)).state), "the synchronous allowance expiring does not terminate the underlying execution")
+    const settled = await engine.wait({ invocationId: "inv-2bg-w" as any, scope, executionIds: [executionId], condition: "one", hostWaitTimeoutMs: 3000 })
+    assert.equal(settled.executions[0]?.state, "exited", "the background run finishes on its own and delivers")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const s of sessions) await engine.sessions.close(s.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("§2 the execution timeout bounds a long run: raising it within bounds lets a suite finish past the default", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "enh-longrun-timeout-"))
+  const scope = scopeFor(cwd)
+  const authorization = authFor(scope)
+  const engine = new ManagedExecutionEngine({ config: { ...baseConfig, synchronousWait: { allowanceMs: 60, enforce: true }, executionTimeoutMs: 200 } })
+  try {
+    const started = await engine.start({ invocationId: "inv-2to" as any, scope, command: "sleep 1", cwd, mode: "background", authorization })
+    const executionId = started.executionId
+    assert.ok(!("state" in started) || ["accepted", "queued", "starting", "running"].includes((await engine.status(executionId)).state), "the run is still outstanding when the synchronous allowance expired")
+    const settled = await engine.wait({ invocationId: "inv-2to-w" as any, scope, executionIds: [executionId], condition: "one", hostWaitTimeoutMs: 3000 })
+    assert.equal(settled.executions[0]?.state, "timed_out", "the configured execution timeout is what bounds the run; raising it within its documented bound is how a longer suite completes")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const s of sessions) await engine.sessions.close(s.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("§2 a real run beyond the tool-call wait is delivered at an inference boundary without polling", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "enh-longrun-delivery-"))
+  const scope = scopeFor(cwd)
+  const authorization = authFor(scope)
+  const engine = new ManagedExecutionEngine({ config: { ...baseConfig, synchronousWait: { allowanceMs: 60, enforce: true }, executionTimeoutMs: 5000 } })
+  const store = memoryHostEventStore()
+  const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
+  try {
+    await delivery.lifecycle(scope, "active")
+    const started = await engine.start({ invocationId: "inv-2d" as any, scope, command: "sleep 0.3", cwd, mode: "background", authorization })
+    if ("state" in started) return
+    // A completed event cannot be delivered before the process finishes; nothing polls.
+    assert.equal((await delivery.offerAtStepBoundary(scope, "op-2d")).length, 0)
+    await engine.wait({ invocationId: "inv-2d-w" as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 3000 })
+    const record = await engine.status(started.executionId)
+    assert.equal(record.state, "exited")
+    await delivery.notify(s8Event(scope, started.executionId, "exited"), s8Evidence(scope, started.executionId, "obs-2d"))
+    const inputs = await delivery.offerAtStepBoundary(scope, "op-2d")
+    assert.equal(inputs.length, 1, "the long run delivers automatically at the boundary without a poll")
+  } finally {
+    const sessions = await engine.sessions.list(scope)
+    for (const s of sessions) await engine.sessions.close(s.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

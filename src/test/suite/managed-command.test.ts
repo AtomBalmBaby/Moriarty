@@ -183,7 +183,7 @@ suite("managed-command VS Code integration", function () {
       const first = await engine.start({
         invocationId: "inv-vscode-1" as never,
         scope,
-        command: "export MI_VSCODE=kept; printf first",
+        command: "export MI_VSCODE=kept; printf first", cwd,
         mode: "foreground",
         toolCallWaitMs: 1500,
         executionTimeoutMs: 3000,

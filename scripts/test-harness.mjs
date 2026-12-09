@@ -43,6 +43,7 @@ const runId = optionValue("run-id") || process.env.TWINNY_TEST_RUN_ID || `moriar
 const runScratch = path.join(scratchRoot, worktreeKey, runId)
 const runReport = path.join(reportRoot, worktreeKey, runId)
 const scratchManifestPath = path.join(runScratch, "manifest.json")
+const manifestPath = path.join(runReport, "run.json")
 const eventsPath = path.join(runReport, "events.jsonl")
 const activeDir = path.join(scratchRoot, "active")
 const lockPath = path.join(activeDir, `${runId}.lock`)
