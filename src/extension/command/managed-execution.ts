@@ -146,6 +146,21 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       this.resolveWaiters()
       return failed
     }
+    // The bounded tool-call wait has to end when the caller cancels it; this is the signal the user's
+    // stop on the running step raises. A command that was never dispatched does not run: it is
+    // recorded as cancelled, with no exit code.
+    let dispatched = false
+    const cancelFromSignal = () => {
+      const current = this.registry.get(executionId)
+      if (!current || this.isTerminal(current.state)) return
+      if (!dispatched) {
+        this.settleBeforeDispatch(executionId, session.sessionId)
+        return
+      }
+      void this.cancel(executionId)
+    }
+    if (request.signal?.aborted) return this.settleBeforeDispatch(executionId, session.sessionId)
+    request.signal?.addEventListener("abort", cancelFromSignal, { once: true })
 
     const prefixedCommand = this.shellCommandForRequest(request)
     const startedAt = new Date().toISOString()
@@ -153,6 +168,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     const running = this.registry.get(executionId)!
     this.emitLifecycle(running, "running")
 
+    dispatched = true
     const completionPromise = transport.dispatch({
       executionId,
       sessionId: session.sessionId,
@@ -268,6 +284,20 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       state === "failed_to_start" ? "failed_to_start" : "exited"
     this.emitLifecycle(finalRecord, lifecycleType)
     this.resolveWaiters()
+  }
+
+  /** A command cancelled before it was dispatched never ran, so it is recorded as cancelled with no capture. */
+  private settleBeforeDispatch(executionId: ExecutionId, sessionId: SessionId): EngineExecutionRecord {
+    const cancelled = this.registry.update(executionId, {
+      state: "cancelled",
+      finishedAt: new Date().toISOString(),
+      terminationReason: "cancel",
+      capturedComplete: "not_captured"
+    })
+    this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
+    this.emitLifecycle(cancelled, "cancelled")
+    this.resolveWaiters()
+    return cancelled
   }
 
   private shellCommandForRequest(request: ExecutionRequest): string {

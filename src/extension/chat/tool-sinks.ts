@@ -1681,10 +1681,25 @@ export const managedTerminalCommands = (
       })
     }
 
+    // The step is running from here, so its stop has to reach the engine during the bounded tool-call
+    // wait. Handing the stop over only after that wait returns means a command cannot be stopped at
+    // all while the tool call is still waiting for its result.
+    const invocationId = `inv-${randomUUID()}` as ExecutionRequest["invocationId"]
+    const callAbort = new AbortController()
+    let stoppedByUser = false
+    const stop = () => {
+      if (stoppedByUser) return
+      stoppedByUser = true
+      callAbort.abort("the user stopped the running command")
+    }
+    options.onStart?.(stop)
+    signal?.addEventListener("abort", stop, { once: true })
+    options.lifetime?.addEventListener("abort", stop, { once: true })
+
     let execution: EngineExecutionRecord
     try {
       execution = await managedEngine.start({
-        invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
+        invocationId,
         scope: currentScope,
         ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
         ...(runOptions?.cwd ? { cwd: runOptions.cwd } : {}),
@@ -1693,7 +1708,8 @@ export const managedTerminalCommands = (
         mode: runOptions?.mode === "background" ? "background" : "foreground",
         toolCallWaitMs: managedConfig.toolCallWaitMs,
         executionTimeoutMs: managedConfig.executionTimeoutMs,
-        authorization: ticket
+        authorization: ticket,
+        signal: callAbort.signal
       })
     } catch (error) {
       if (error instanceof ManagedCommandPolicyRejection) {
@@ -1727,14 +1743,6 @@ export const managedTerminalCommands = (
         if (terminalTypes.has(missed.type)) void managedEngine.status(execution.executionId).then(finalizeTerminal)
       }
     }
-    let stoppedByUser = false
-    const stop = () => {
-      stoppedByUser = true
-      void managedEngine.cancel(execution.executionId)
-    }
-    options.onStart?.(stop)
-    signal?.addEventListener("abort", stop, { once: true })
-    options.lifetime?.addEventListener("abort", stop, { once: true })
     let settled = execution
     if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) {
       await managedEngine.wait({

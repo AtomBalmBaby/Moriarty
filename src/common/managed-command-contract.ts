@@ -144,6 +144,8 @@ export interface ExecutionRequest {
     sequence: number
   }
   authorization: AuthorizationSnapshot
+  /** The caller's cancellation for this request. It ends the bounded tool-call wait at once; it never extends executionTimeoutMs, and a command cancelled before it was dispatched is recorded as cancelled with no exit code. */
+  signal?: AbortSignal
 }
 
 export interface EngineExecutionRecord {

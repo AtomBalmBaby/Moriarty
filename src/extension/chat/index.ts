@@ -1018,13 +1018,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   private async markManagedHostEventsDelivered(operationId: string): Promise<void> {
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
-    await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
+    try {
+      await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
+    } catch (error) {
+      // A delivery that could not be recorded stays unacknowledged and replayable; the failure is reported as itself.
+      logger.warn(`[ManagedWait] could not record delivery for ${operationId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private async acknowledgeManagedHostEvents(): Promise<void> {
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
-    await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
-    this._pendingHostEventIds = []
+    try {
+      await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
+      // Only an acknowledged pass clears the pending ids; a storage failure leaves them for the next one.
+      this._pendingHostEventIds = []
+    } catch (error) {
+      logger.warn(`[ManagedWait] could not acknowledge host events: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private takeSteering(): string[] {
@@ -2388,6 +2398,22 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (awaitingDependencies.length) {
         this._generation.releaseHeld()
         this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: `Task ${intent.task.title} is waiting on dependencies: ${awaitingDependencies.join(", ")}` })
+      }
+    }
+
+    if (!failure) {
+      const reviews = await this._todoRepository.getReviewPackages(scope, { includeOpen: true })
+      for (const review of reviews) {
+        if (review.task.id !== intent.task.id || review.task.status === "completed" || review.task.status === "cancelled") continue
+        if (!review.criteria.length || !review.criteria.every((criterion) => criterion.verification.kind === "command_exit_status")) continue
+        const assessment = await assessProvenTodo(review, this.currentSourceReader())
+        if (!assessment) continue
+        await this._todoRepository.claimCompletion(scope, {
+          itemId: review.task.id,
+          expectedVersion: review.task.version,
+          requestId: randomUUID()
+        })
+        await this.publishTodoSnapshot(scope)
       }
     }
 
