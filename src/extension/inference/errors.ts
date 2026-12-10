@@ -55,6 +55,15 @@ export const isInferenceError = (error: unknown): error is InferenceError =>
 
 export const isStrataIllegalMemoryError = (error: unknown): boolean =>
   isInferenceError(error) && /illegal memory access was encountered/i.test(error.message)
+
+export const isStrataEngineStoppedError = (error: unknown): boolean =>
+  isInferenceError(error) &&
+  /engine stopped unexpectedly/i.test(error.message) &&
+  /(?:running out of ram|out of memory|major faults)/i.test(error.message)
+
+export const isStrataRecoveryError = (error: unknown): boolean =>
+  isStrataIllegalMemoryError(error) || isStrataEngineStoppedError(error)
+
 export const isCancelled = (error: unknown): boolean =>
   isInferenceError(error) && error.kind === "cancelled"
 

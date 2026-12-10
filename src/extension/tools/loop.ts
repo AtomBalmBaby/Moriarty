@@ -43,7 +43,7 @@ import {
   InferenceProgressTracker,
   isCancelled,
   isRepetition,
-  isStrataIllegalMemoryError,
+  isStrataRecoveryError,
   type RepetitionConfig,
   type RepetitionDetected,
   type RepetitionReport,
@@ -368,7 +368,7 @@ export interface ToolLoopOptions {
   onFallback?(reason: string, what: "tools" | "reasoning-effort" | "repetition"): void
   /** Whether this request targets a Strata endpoint. */
   strataRecovery?: boolean
-  /** Redetect capacity and emit recovery status for an illegal-memory interruption. */
+  /** Redetect capacity and emit recovery status for a Strata engine interruption. */
   onStrataRecovery?(attempt: number): Promise<void> | void
   /** Thresholds the provider-independent repetition guard reads before each request. */
   repetition?(): RepetitionConfig
@@ -1399,7 +1399,7 @@ class ToolLoop {
         }
         if (
           this._options.strataRecovery &&
-          isStrataIllegalMemoryError(error) &&
+          isStrataRecoveryError(error) &&
           strataRecoveryAttempts < 3 &&
           !outer?.aborted
         ) {
@@ -1412,7 +1412,7 @@ class ToolLoop {
             operation_id: operationId,
             request_id: requestId,
             tool_loop_step: step + 1,
-            reason: "strata-illegal-memory-access",
+            reason: "strata-engine-recovery",
             attempt: strataRecoveryAttempts,
             max_attempts: 3,
             next_action: "redetect-context-resend-same-request-without-incomplete-calls"
@@ -1420,7 +1420,6 @@ class ToolLoop {
           await this._options.onStrataRecovery?.(strataRecoveryAttempts)
           if (outer?.aborted) throw cancelled(outer.reason)
           await pause((this._options.providerRetryDelayMs ?? PROVIDER_RETRY_DELAY_MS) * strataRecoveryAttempts, outer)
-          step--
           continue
         }
         // Nothing was shown, reasoned, or called, so the same request is safe to send again.
