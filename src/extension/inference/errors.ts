@@ -53,6 +53,8 @@ export class InferenceError extends Error {
 export const isInferenceError = (error: unknown): error is InferenceError =>
   error instanceof InferenceError
 
+export const isStrataIllegalMemoryError = (error: unknown): boolean =>
+  isInferenceError(error) && /illegal memory access was encountered/i.test(error.message)
 export const isCancelled = (error: unknown): boolean =>
   isInferenceError(error) && error.kind === "cancelled"
 

@@ -6,7 +6,7 @@ import { logger } from "../../common/logger"
 import { TwinnyProvider } from "../../common/types"
 import { ChatRequest } from "../../extension/inference"
 import { fluencyChat } from "../../extension/inference/adapters/fluency"
-import { isInferenceError, isRetryableProviderFailure } from "../../extension/inference/errors"
+import { InferenceError, isInferenceError, isRetryableProviderFailure, isStrataIllegalMemoryError } from "../../extension/inference/errors"
 
 const provider: TwinnyProvider = {
   id: "llama-test",
@@ -401,6 +401,12 @@ test("a reply cut off by the connection after some text is interrupted, and that
     assert.equal(error.kind, "provider-unavailable")
     assert.equal(isRetryableProviderFailure(error), true)
   })
+})
+
+test("Strata illegal-memory failures are identified for internal recovery only", () => {
+  assert.equal(isStrataIllegalMemoryError(new InferenceError("provider-unavailable", "an illegal memory access was encountered")), true)
+  assert.equal(isStrataIllegalMemoryError(new InferenceError("provider-unavailable", "connection reset")), false)
+  assert.equal(isStrataIllegalMemoryError(new Error("an illegal memory access was encountered")), false)
 })
 
 test("a final line cut off mid-JSON after real content is interrupted, not silently dropped", async () => {

@@ -82,10 +82,12 @@ import {
   CHAT_CONTEXT_WINDOW_SETTING,
   contextCapacityOf,
   forgetContextWindows,
+  forgetContextWindow,
   knownContextCapacity,
   rememberContextProbe,
   serverProbeOf
 } from "../inference/context-window"
+import { isStrataProvider } from "../inference/adapters/fluency"
 import { ExtensionBridge } from "../messaging/bridge"
 import { PromptInstructionResolver } from "../prompts/instructions"
 import { Base } from "../providers/base"
@@ -3469,6 +3471,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
       model: provider.modelName,
+      strataRecovery: isStrataProvider(provider),
+      onStrataRecovery: async () => {
+        forgetContextWindow(provider)
+        await this.contextCapacity(provider)
+      },
       abe: await this.abePolicyFor(provider),
       abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),

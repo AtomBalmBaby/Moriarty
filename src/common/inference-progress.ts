@@ -337,7 +337,7 @@ export const liveOperationStatusFromInference = (
       ...base,
       kind: "processing",
       name: "Automatic provider retry",
-      description: "The provider turn is being retried",
+      description: snapshot.providerError ?? "The provider turn is being retried",
       icon: "codicon-refresh"
     }
   }

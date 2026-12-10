@@ -7,6 +7,7 @@ export {
   isInferenceError,
   isRepetition,
   isRetryableProviderFailure,
+  isStrataIllegalMemoryError,
   toInferenceError,
   unsupportedCapability
 } from "./errors"
