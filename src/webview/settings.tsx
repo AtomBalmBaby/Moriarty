@@ -26,7 +26,8 @@ const GitStatusRow = ({ label, value }: { label: string; value: string }) => (
   </div>
 )
 
-export const Settings = () => {
+export const Settings = () => 
+{
   const { t } = useTranslation()
   const { templates, saveTemplates, editDefaultTemplates } = useTemplates()
   const {
@@ -48,30 +49,37 @@ export const Settings = () => {
   // It names an environment reference, never what it holds, and never shows the attribution opt-out.
   const [gitStatus, setGitStatus] = useState<GitStatusDisplay | null>(null)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge
       .request(EVENT_NAME.twinnyGitStatus)
-      .then((answer) => {
+      .then((answer) => 
+{
         if (!cancelled) setGitStatus(answer ?? null)
       })
-      .catch(() => {
+      .catch(() => 
+{
         if (!cancelled) setGitStatus(null)
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [])
 
   const handleTemplateClick = (
     e: React.MouseEvent<HTMLInputElement, MouseEvent>
-  ) => {
+  ) => 
+{
     const target = e.target as HTMLInputElement
 
     const template = target.value
 
-    if (selectedTemplatesContext?.includes(template)) {
-      if (selectedTemplatesContext.length === 1) {
+    if (selectedTemplatesContext?.includes(template)) 
+{
+      if (selectedTemplatesContext.length === 1) 
+{
         saveTemplates([])
         setSelectedTemplatesContext([])
         return
@@ -89,12 +97,14 @@ export const Settings = () => {
     setSelectedTemplatesContext(newValue)
   }
 
-  const handleClearSelection = () => {
+  const handleClearSelection = () => 
+{
     saveTemplates(DEFAULT_ACTION_TEMPLATES)
     setSelectedTemplatesContext(DEFAULT_ACTION_TEMPLATES)
   }
 
-  const handleEditDefaultTemplates = () => {
+  const handleEditDefaultTemplates = () => 
+{
     editDefaultTemplates()
   }
 

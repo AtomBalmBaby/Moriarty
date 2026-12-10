@@ -46,7 +46,8 @@ interface Harness {
 }
 
 /** A hook the remote itself runs. The first counts every receive, so a send that never reached the remote shows up as nothing; the other runs after the refs are already written. */
-const writeHook = (remote: string, name: string, body: string[]): void => {
+const writeHook = (remote: string, name: string, body: string[]): void => 
+{
   fs.writeFileSync(path.join(remote, "hooks", name), `${body.join("\n")}\n`)
   fs.chmodSync(path.join(remote, "hooks", name), 0o755)
 }
@@ -54,7 +55,8 @@ const writeHook = (remote: string, name: string, body: string[]): void => {
 const withHarness = async (
   run: (harness: Harness) => Promise<void>,
   settings: { mode?: string; setUpstream?: boolean; branch?: string; pushTimeoutMs?: number; deny?: boolean; echoSecret?: boolean; sleepSeconds?: number; noPush?: boolean; approved?: boolean; approvalStore?: GitApprovalStore; onApprovalPrompt?: () => void } = {}
-): Promise<void> => {
+): Promise<void> => 
+{
   const base = scratch("git-push-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -107,7 +109,8 @@ const withHarness = async (
       ...(settings.noPush ? { restrictions: { noPush: true } } : {}),
       approved: settings.approved,
       ...(settings.approvalStore === undefined ? {} : {
-        approve: async (request) => {
+        approve: async (request) => 
+{
           if (settings.approvalStore!.allows(request.kind, request.absolute)) return true
           if (request.kind === "push") settings.onApprovalPrompt?.()
           await settings.approvalStore!.add(request.kind, request.absolute, "session")
@@ -124,7 +127,8 @@ const withHarness = async (
     store,
     sends: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter((line) => line !== "").length : 0),
     refOnRemote: () => git(remote, ["rev-parse", "--verify", "--quiet", "refs/heads/master"]),
-    commitThrough: async (message: string) => {
+    commitThrough: async (message: string) => 
+{
       const index = ownership.for(CONVERSATION)
       assert.ok(!("code" in index), JSON.stringify(index))
       fs.writeFileSync(path.join(repo, "a.ts"), "agent change\n")
@@ -138,15 +142,20 @@ const withHarness = async (
     },
     pushWith: async (call, invocationId = "inv-1") => service.push(call as GitPushCall, OperationAuthorization.issue(HOST, [pushRequestFromCall(call, path.resolve(repo))]), { invocationId })
   }
-  try {
+  try 
+{
     await run(harness)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
 
-test("git push accepts an explicitly named configured remote and branch destination", async () => {
-  await withHarness(async (harness) => {
+test("git push accepts an explicitly named configured remote and branch destination", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const base = path.dirname(harness.repo)
     const backup = path.join(base, "backup")
     fs.mkdirSync(backup)
@@ -161,8 +170,10 @@ test("git push accepts an explicitly named configured remote and branch destinat
   })
 })
 
-test("git push publishes the exact commit to a local bare remote", async () => {
-  await withHarness(async (harness) => {
+test("git push publishes the exact commit to a local bare remote", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const before = harness.sends()
     const made = await harness.commitThrough("the agent's change")
     const answer = await harness.pushWith({ operationId: made.operationId })
@@ -176,8 +187,10 @@ test("git push publishes the exact commit to a local bare remote", async () => {
   })
 })
 
-test("git push publishes a newly named branch to a configured remote", async () => {
-  await withHarness(async (harness) => {
+test("git push publishes a newly named branch to a configured remote", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const made = await harness.commitThrough("the agent's branch change")
     const answer = await harness.pushWith({ operation: "push", remote: "origin", branch: "feature/new-branch", operationId: made.operationId })
     assert.ok(!("code" in answer), JSON.stringify(answer))
@@ -186,15 +199,23 @@ test("git push publishes a newly named branch to a configured remote", async () 
   })
 })
 
-test("native push approval executes a repeated matching push with only one session prompt", async () => {
+test("native push approval executes a repeated matching push with only one session prompt", async () => 
+{
   const values = new Map<string, unknown>()
   const memento = {
-    get<T>(key: string): T | undefined { return values.get(key) as T | undefined },
-    async update(key: string, value: unknown): Promise<void> { values.set(key, value) }
+    get<T>(key: string): T | undefined 
+{
+ return values.get(key) as T | undefined 
+},
+    async update(key: string, value: unknown): Promise<void> 
+{
+ values.set(key, value) 
+}
   }
   const store = new GitApprovalStore(memento, () => "project-never-used", () => CONVERSATION)
   let prompts = 0
-  await withHarness(async (harness) => {
+  await withHarness(async (harness) => 
+{
     const made = await harness.commitThrough("the repeated push")
     const first = await harness.pushWith({ operation: "push", operationId: made.operationId })
     assert.ok(!("code" in first), JSON.stringify(first))
@@ -203,12 +224,17 @@ test("native push approval executes a repeated matching push with only one sessi
     const second = await harness.pushWith({ operation: "push", operationId: made.operationId }, "inv-2")
     assert.ok(!("code" in second), JSON.stringify(second))
     assert.equal(second.state, "succeeded", JSON.stringify(second))
-  }, { mode: "manual-approval", approvalStore: store, onApprovalPrompt: () => { prompts++ } })
+  }, { mode: "manual-approval", approvalStore: store, onApprovalPrompt: () => 
+{
+ prompts++ 
+} })
   assert.equal(prompts, 1, "Always allow this session answered only the first matching native push")
 })
 
-test("git push sets the authorized upstream only as the project configured it", async () => {
-  await withHarness(async (harness) => {
+test("git push sets the authorized upstream only as the project configured it", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const made = await harness.commitThrough("the agent's change")
     const answer = await harness.pushWith({ operationId: made.operationId })
     assert.ok(!("code" in answer), JSON.stringify(answer))
@@ -220,8 +246,10 @@ test("git push sets the authorized upstream only as the project configured it", 
   })
 })
 
-test("a duplicate push invocation answers from the state it had and sends nothing again", async () => {
-  await withHarness(async (harness) => {
+test("a duplicate push invocation answers from the state it had and sends nothing again", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const made = await harness.commitThrough("the agent's change")
     const first = await harness.pushWith({ operationId: made.operationId })
     assert.ok(!("code" in first), JSON.stringify(first))
@@ -234,8 +262,10 @@ test("a duplicate push invocation answers from the state it had and sends nothin
   })
 })
 
-test("a push whose answer was lost at the timeout is settled from what the remote holds", async () => {
-  await withHarness(async (harness) => {
+test("a push whose answer was lost at the timeout is settled from what the remote holds", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const made = await harness.commitThrough("the agent's change")
     const answer = await harness.pushWith({ operationId: made.operationId })
     assert.ok(!("code" in answer), JSON.stringify(answer))
@@ -246,8 +276,10 @@ test("a push whose answer was lost at the timeout is settled from what the remot
   }, { pushTimeoutMs: 400, sleepSeconds: 2 })
 })
 
-test("git push reports a non-fast-forward rejection without rewriting anything", async () => {
-  await withHarness(async (harness) => {
+test("git push reports a non-fast-forward rejection without rewriting anything", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const before = harness.sends()
     const seed = git(harness.repo, ["rev-parse", "HEAD"])
     const made = await harness.commitThrough("the agent's change")
@@ -267,8 +299,10 @@ test("git push reports a non-fast-forward rejection without rewriting anything",
   }, { branch: "master" })
 })
 
-test("a ref that moved from what the operation expected is refused before anything is sent", async () => {
-  await withHarness(async (harness) => {
+test("a ref that moved from what the operation expected is refused before anything is sent", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const before = harness.sends()
     const held = harness.refOnRemote()
     const made = await harness.commitThrough("the agent's change")
@@ -291,8 +325,10 @@ test("a ref that moved from what the operation expected is refused before anythi
   }, { branch: "master" })
 })
 
-test("git push never uses a force option, and a call that asks for one is refused", async () => {
-  await withHarness(async (harness) => {
+test("git push never uses a force option, and a call that asks for one is refused", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const before = harness.sends()
     const made = await harness.commitThrough("the agent's change")
     const refused = await harness.pushWith({ operationId: made.operationId, force: true }, "inv-2")
@@ -309,8 +345,10 @@ test("git push never uses a force option, and a call that asks for one is refuse
   })
 })
 
-test("a no-push task restriction outranks the preset and sends nothing", async () => {
-  await withHarness(async (harness) => {
+test("a no-push task restriction outranks the preset and sends nothing", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const before = harness.sends()
     const made = await harness.commitThrough("the agent's change")
     const answer = await harness.pushWith({ operationId: made.operationId })
@@ -322,8 +360,10 @@ test("a no-push task restriction outranks the preset and sends nothing", async (
   }, { mode: "autonomous", noPush: true })
 })
 
-test("a send that fails does not create a commit", async () => {
-  await withHarness(async (harness) => {
+test("a send that fails does not create a commit", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const before = harness.sends()
     const made = await harness.commitThrough("the agent's change")
     const commitsBefore = git(harness.repo, ["rev-list", "--count", "HEAD"])
@@ -336,10 +376,13 @@ test("a send that fails does not create a commit", async () => {
   }, { deny: true })
 })
 
-test("a push result names the destination without naming a credential", async () => {
-  await withHarness(async (harness) => {
+test("a push result names the destination without naming a credential", async () => 
+{
+  await withHarness(async (harness) => 
+{
     process.env.MORIARTY_TEST_SECRET = SECRET
-    try {
+    try 
+{
       const made = await harness.commitThrough("the agent's change")
       const answer = await harness.pushWith({ operationId: made.operationId }, "inv-2")
       assert.ok(!("code" in answer), JSON.stringify(answer))
@@ -347,14 +390,18 @@ test("a push result names the destination without naming a credential", async ()
       assert.ok(!shown.includes(SECRET), `the result carries no credential value: ${shown}`)
       assert.ok(shown.includes("credential withheld"), "what the process echoed was withheld")
       assert.equal(answer.remote, "origin", "the remote is named as a name")
-    } finally {
+    }
+ finally 
+{
       delete process.env.MORIARTY_TEST_SECRET
     }
   }, { echoSecret: true })
 })
 
-test("a push is approved by its own request, not by a commit approval", async () => {
-  await withHarness(async (harness) => {
+test("a push is approved by its own request, not by a commit approval", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const made = await harness.commitThrough("the agent's change")
     const repo = path.resolve(harness.repo)
     const commitOnly = OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: repo, operationId: made.operationId }])
@@ -371,8 +418,10 @@ test("a push is approved by its own request, not by a commit approval", async ()
   })
 })
 
-test("recovery settles a lost send by reading what the ref holds, before anything runs again", async () => {
-  await withHarness(async (harness) => {
+test("recovery settles a lost send by reading what the ref holds, before anything runs again", async () => 
+{
+  await withHarness(async (harness) => 
+{
     const held = harness.refOnRemote()
     const made = await harness.commitThrough("the agent's change")
     const record = harness.store.preparePush({ id: "op-lost-answer", invocationId: "inv-1", kind: "push", projectKey: "project-stage5", repositoryTop: harness.repo, conversationId: CONVERSATION, commitSha: made.sha, headBefore: made.sha, branchBefore: "master", remote: "origin", branch: "master", setUpstream: false, force: false, expectedRemoteSha: held })

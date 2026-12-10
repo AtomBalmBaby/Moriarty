@@ -51,33 +51,40 @@ export interface RecorderSummary {
   store: { kind: RecordingStore["kind"]; location: string; count: number }
 }
 
-export class Recorder {
+export class Recorder 
+{
   private _settings: RecordingSettings
   private _sweeper?: NodeJS.Timeout
 
-  constructor(private readonly _options: RecorderOptions) {
+  constructor(private readonly _options: RecorderOptions) 
+{
     this._settings = { ..._options.settings }
   }
 
-  public get store(): RecordingStore {
+  public get store(): RecordingStore 
+{
     return this._options.store
   }
 
-  public get settings(): RecordingSettings {
+  public get settings(): RecordingSettings 
+{
     return { ...this._settings }
   }
 
-  public update(settings: RecordingSettings): void {
+  public update(settings: RecordingSettings): void 
+{
     this._settings = { ...settings }
   }
 
   /** Whether content for this route should be captured now. */
-  public enabled(route: InferenceCapability): boolean {
+  public enabled(route: InferenceCapability): boolean 
+{
     return this._settings[route] === true && this._options.licensed()
   }
 
   /** The routes being recorded, for the disclosure sent to developers. */
-  public active(): InferenceCapability[] {
+  public active(): InferenceCapability[] 
+{
     return ROUTES.filter((route) => this.enabled(route))
   }
 
@@ -90,7 +97,8 @@ export class Recorder {
     usage?: RecordingUsage
     capture: Capture
     at?: Date
-  }): RecordingRecord | undefined {
+  }): RecordingRecord | undefined 
+{
     if (!this.enabled(input.route)) return undefined
     const at = input.at ?? new Date()
     // Autocomplete clients stop reading once they have the lines they
@@ -113,16 +121,20 @@ export class Recorder {
       request: input.capture.request,
       response: input.capture.response
     }
-    try {
+    try 
+{
       this._options.store.append(record)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._options.log?.("recording.failed", { route: input.route, reason: messageOf(error) })
       return undefined
     }
     return record
   }
 
-  public summary(): RecorderSummary {
+  public summary(): RecorderSummary 
+{
     const { store } = this._options
     return {
       settings: this.settings,
@@ -132,25 +144,31 @@ export class Recorder {
     }
   }
 
-  public start(): void {
+  public start(): void 
+{
     this.sweep()
     this._sweeper = setInterval(() => this.sweep(), this._options.sweepEveryMs ?? 60 * 60_000)
     this._sweeper.unref()
   }
 
-  public stop(): void {
+  public stop(): void 
+{
     if (this._sweeper) clearInterval(this._sweeper)
     this._sweeper = undefined
     this._options.store.close()
   }
 
-  public sweep(now = new Date()): number {
+  public sweep(now = new Date()): number 
+{
     const cutoff = new Date(now.getTime() - this._settings.retentionDays * 86_400_000)
-    try {
+    try 
+{
       const removed = this._options.store.prune(cutoff)
       if (removed) this._options.log?.("recording.pruned", { removed })
       return removed
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._options.log?.("recording.prune-failed", { reason: messageOf(error) })
       return 0
     }

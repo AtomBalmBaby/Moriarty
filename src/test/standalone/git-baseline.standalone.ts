@@ -34,7 +34,8 @@ const SECRET = "s3cret-askpass-value-that-must-never-be-printed"
 const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
 
 /** A project home with the folder the shared reader expects, and nothing else. */
-const projectHome = (prefix: string): string => {
+const projectHome = (prefix: string): string => 
+{
   const home = scratch(prefix)
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
   return home
@@ -44,9 +45,11 @@ const projectHome = (prefix: string): string => {
 const noDatabase = (home: string): void =>
   assert.deepEqual(fs.readdirSync(path.join(home, ".twinny")).filter((name) => name !== "config.json"), [], "the baseline created no project database")
 
-const captureOf = async (conversationId: string, root: string, source: GitConfigSource): Promise<GitSessionCapture> => {
+const captureOf = async (conversationId: string, root: string, source: GitConfigSource): Promise<GitSessionCapture> => 
+{
   const capture = await createGitBaselineStore(source).capture(conversationId, root)
-  if ("code" in capture) {
+  if ("code" in capture) 
+{
     const problem = refused(capture)
     assert.fail(`the baseline should have been read: ${problem.summary} — ${problem.output}`)
     throw new Error(problem.summary)
@@ -54,24 +57,35 @@ const captureOf = async (conversationId: string, root: string, source: GitConfig
   return capture
 }
 
-const refused = (decision: unknown): GitRefusal => {
+const refused = (decision: unknown): GitRefusal => 
+{
   assert.ok(typeof decision === "object" && decision !== null && typeof (decision as GitRefusal).code === "string", `expected a refusal, got ${String(decision)}`)
   return decision as GitRefusal
 }
 
-const withScratch = async (prefix: string, run: (root: string) => Promise<void>): Promise<void> => {
+const withScratch = async (prefix: string, run: (root: string) => Promise<void>): Promise<void> => 
+{
   const root = scratch(prefix)
-  try { await run(root) } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  try 
+{
+ await run(root) 
+}
+ finally 
+{
+ fs.rmSync(root, { recursive: true, force: true }) 
+}
 }
 
 /** A scratch repository with one commit. The test writes into it; nothing here commits or pushes. */
 const withRepository = async (
   files: Record<string, string>,
   run: (repo: { root: string; git: (...args: string[]) => string; write: (file: string, content: string) => void }) => Promise<void>
-): Promise<void> => {
+): Promise<void> => 
+{
   const root = scratch("git-baseline-")
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
-  const write = (file: string, content: string): void => {
+  const write = (file: string, content: string): void => 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
@@ -81,12 +95,21 @@ const withRepository = async (
   for (const [file, content] of Object.entries(files)) write(file, content)
   git("add", ".")
   git("commit", "-qm", "first")
-  try { await run({ root, git, write }) } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  try 
+{
+ await run({ root, git, write }) 
+}
+ finally 
+{
+ fs.rmSync(root, { recursive: true, force: true }) 
+}
 }
 
-test("git baseline captures clean repository", async () => {
+test("git baseline captures clean repository", async () => 
+{
   const home = projectHome("git-baseline-home-")
-  await withRepository({ ".gitignore": "dist/\n", "src/a.ts": "one\n" }, async ({ root, git }) => {
+  await withRepository({ ".gitignore": "dist/\n", "src/a.ts": "one\n" }, async ({ root, git }) => 
+{
     const indexBytes = fs.readFileSync(path.join(root, ".git", "index"))
     const statusBefore = git("status", "--porcelain=v1", "-z")
     const capture = await captureOf("conversation-clean", root, createGitConfigSource(home))
@@ -111,9 +134,11 @@ test("git baseline captures clean repository", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git baseline captures staged unstaged and untracked", async () => {
+test("git baseline captures staged unstaged and untracked", async () => 
+{
   const home = projectHome("git-baseline-dirty-")
-  await withRepository({ "a.ts": "one\n", "b.ts": "two\n", "old.ts": "gone\n" }, async ({ root, git, write }) => {
+  await withRepository({ "a.ts": "one\n", "b.ts": "two\n", "old.ts": "gone\n" }, async ({ root, git, write }) => 
+{
     write("a.ts", "staged change\n")
     git("add", "a.ts")
     write("b.ts", "unstaged change\n")
@@ -134,9 +159,11 @@ test("git baseline captures staged unstaged and untracked", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership marks native edit agent", async () => {
+test("git ownership marks native edit agent", async () => 
+{
   const home = projectHome("git-baseline-edit-")
-  await withRepository({ "src/a.ts": "original\n" }, async ({ root, write }) => {
+  await withRepository({ "src/a.ts": "original\n" }, async ({ root, write }) => 
+{
     const capture = await captureOf("conversation-edit", root, createGitConfigSource(home))
     const index = createGitOwnershipIndex(capture)
     const changes = new ReplyChanges(root)
@@ -144,7 +171,8 @@ test("git ownership marks native edit agent", async () => {
     write("src/a.ts", "edited by the agent\n")
     const record = await changes.record()
     assert.ok(record)
-    for (const fact of factsFromReplyChangeRecord(record!, "conversation-edit")) {
+    for (const fact of factsFromReplyChangeRecord(record!, "conversation-edit")) 
+{
       const answer = index.note(fact)
       assert.ok(!("code" in answer), JSON.stringify(answer))
       if ("code" in answer) continue
@@ -165,9 +193,11 @@ test("git ownership marks native edit agent", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership marks command snapshot agent", async () => {
+test("git ownership marks command snapshot agent", async () => 
+{
   const home = projectHome("git-baseline-command-")
-  await withRepository({ "a.ts": "before the command\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "before the command\n" }, async ({ root, write }) => 
+{
     const capture = await captureOf("conversation-command", root, createGitConfigSource(home))
     const index = createGitOwnershipIndex(capture)
     const before = await snapshotTree(root)
@@ -177,7 +207,8 @@ test("git ownership marks command snapshot agent", async () => {
     assert.ok(after)
     const changed = await changesBetween(before!, after!)
     assert.ok(changed)
-    for (const fact of factsFromCommandSnapshot(before!, after!, changed, "conversation-command")) {
+    for (const fact of factsFromCommandSnapshot(before!, after!, changed, "conversation-command")) 
+{
       const answer = index.note(fact)
       assert.ok(!("code" in answer))
       if ("code" in answer) continue
@@ -193,9 +224,11 @@ test("git ownership marks command snapshot agent", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership survives model change", async () => {
+test("git ownership survives model change", async () => 
+{
   const home = projectHome("git-baseline-model-")
-  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const store = createGitBaselineStore(source, { hostKey: "host-a", model: { provider: "local", name: "first model" } })
     const capture = await store.capture("conversation-model", root)
@@ -219,9 +252,11 @@ test("git ownership survives model change", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership keeps multiple conversations separate", async () => {
+test("git ownership keeps multiple conversations separate", async () => 
+{
   const home = projectHome("git-baseline-two-")
-  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const store = createGitBaselineStore(source)
     const indexes = createGitOwnershipStore(store)
@@ -245,9 +280,11 @@ test("git ownership keeps multiple conversations separate", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git baseline does not claim preexisting changes", async () => {
+test("git baseline does not claim preexisting changes", async () => 
+{
   const home = projectHome("git-baseline-preexisting-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root, git, write }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root, git, write }) => 
+{
     write("a.ts", "work already staged before the session\n")
     git("add", "a.ts")
     const capture = await captureOf("conversation-preexisting", root, createGitConfigSource(home))
@@ -265,9 +302,11 @@ test("git baseline does not claim preexisting changes", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership refuses unknown mixed file", async () => {
+test("git ownership refuses unknown mixed file", async () => 
+{
   const home = projectHome("git-baseline-mixed-")
-  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
+{
     const capture = await captureOf("conversation-mixed", root, createGitConfigSource(home))
     const index = createGitOwnershipIndex(capture)
     write("a.ts", "the agent's part\n")
@@ -299,9 +338,11 @@ test("git ownership refuses unknown mixed file", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership does not claim later external edit", async () => {
+test("git ownership does not claim later external edit", async () => 
+{
   const home = projectHome("git-baseline-external-")
-  await withRepository({ "a.ts": "original\n", "b.ts": "other file\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n", "b.ts": "other file\n" }, async ({ root, write }) => 
+{
     const capture = await captureOf("conversation-external", root, createGitConfigSource(home))
     const index = createGitOwnershipIndex(capture)
     write("a.ts", "the agent's part\n")
@@ -321,9 +362,11 @@ test("git ownership does not claim later external edit", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git baseline ignores unrelated repository", async () => {
+test("git baseline ignores unrelated repository", async () => 
+{
   const home = projectHome("git-baseline-unrelated-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root, git }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root, git }) => 
+{
     const source = createGitConfigSource(home)
     const store = createGitBaselineStore(source)
     const statusBefore = git("status", "--porcelain=v1", "-z")
@@ -343,16 +386,19 @@ test("git baseline ignores unrelated repository", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-const withOther = async (): Promise<string> => {
+const withOther = async (): Promise<string> => 
+{
   const root = scratch("git-baseline-other-")
   execFileSync("git", ["init", "-q"], { cwd: root, stdio: "pipe" })
   fs.writeFileSync(path.join(root, "elsewhere.ts"), "in another repository\n")
   return root
 }
 
-test("git baseline refuses a folder that is not a repository", async () => {
+test("git baseline refuses a folder that is not a repository", async () => 
+{
   const home = projectHome("git-baseline-norepository-")
-  await withScratch("git-baseline-norepo-", async (root) => {
+  await withScratch("git-baseline-norepo-", async (root) => 
+{
     const answer = await createGitBaselineStore(createGitConfigSource(home)).capture("conversation-none", root)
     assert.ok("code" in answer)
     const problem = refused(answer)
@@ -364,9 +410,11 @@ test("git baseline refuses a folder that is not a repository", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git ownership refuses a claim that is not host-derived", async () => {
+test("git ownership refuses a claim that is not host-derived", async () => 
+{
   const home = projectHome("git-baseline-inferred-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     const capture = await captureOf("conversation-inferred", root, createGitConfigSource(home))
     const index = createGitOwnershipIndex(capture)
     const answer = index.note({ conversationId: "conversation-inferred", path: "a.ts", provenance: "model_claim", postDigest: contentDigest("one\n") })
@@ -379,14 +427,19 @@ test("git ownership refuses a claim that is not host-derived", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git baseline reads config through the shared source and never prints a credential value", async () => {
+test("git baseline reads config through the shared source and never prints a credential value", async () => 
+{
   const home = projectHome("git-baseline-config-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } }))
   process.env.MORIARTY_GIT_HTTP_EXTRA_HEADER = SECRET
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     const inner = createGitConfigSource(home)
     let reads = 0
-    const counting: GitConfigSource = { effective: async () => { reads++; return inner.effective() }, last: () => inner.last() }
+    const counting: GitConfigSource = { effective: async () => 
+{
+ reads++; return inner.effective() 
+}, last: () => inner.last() }
     const store = createGitBaselineStore(counting, { hostKey: "host-a", model: { provider: "local", name: "moriarty" } })
     const capture = await store.capture("conversation-config", root)
     assert.ok(!("code" in capture))
@@ -417,9 +470,11 @@ test("git baseline reads config through the shared source and never prints a cre
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git baseline records clean-to-dirty and dirty-to-mixed transitions", async () => {
+test("git baseline records clean-to-dirty and dirty-to-mixed transitions", async () => 
+{
   const home = projectHome("git-baseline-transitions-")
-  await withRepository({ "a.ts": "original\n", "b.ts": "already changed\n" }, async ({ root, git, write }) => {
+  await withRepository({ "a.ts": "original\n", "b.ts": "already changed\n" }, async ({ root, git, write }) => 
+{
     write("b.ts", "staged before the session\n")
     git("add", "b.ts")
     const capture = await captureOf("conversation-transitions", root, createGitConfigSource(home))

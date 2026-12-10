@@ -4,7 +4,8 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 
-async function main() {
+async function main() 
+{
   const startTime = new Date()
   const extensionDevelopmentPath = path.resolve(__dirname, "../../")
   const suiteIndexPath = path.resolve(__dirname, "./suite/index")
@@ -39,23 +40,29 @@ async function main() {
   const activeDir = path.join(scratchRoot, "active")
   const lockPath = path.join(activeDir, `${runId}.lock`)
 
-  const revision = (() => {
-    try {
+  const revision = (() => 
+{
+    try 
+{
       return execFileSync("git", ["rev-parse", "HEAD"], {
         cwd: extensionDevelopmentPath,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"]
       }).trim()
-    } catch {
+    }
+ catch 
+{
       return "unknown"
     }
   })()
 
-  const writeJson = (file: string, value: unknown) => {
+  const writeJson = (file: string, value: unknown) => 
+{
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
   }
-  const appendEvent = (event: Record<string, unknown>) => {
+  const appendEvent = (event: Record<string, unknown>) => 
+{
     fs.mkdirSync(runReport, { recursive: true })
     fs.appendFileSync(
       path.join(runReport, "events.jsonl"),
@@ -63,22 +70,31 @@ async function main() {
     )
   }
 
-  if (process.env.TWINNY_TEST_LOCKED !== "1") {
+  if (process.env.TWINNY_TEST_LOCKED !== "1") 
+{
     fs.mkdirSync(activeDir, { recursive: true })
-    for (const file of fs.readdirSync(activeDir).filter((entry) => entry.endsWith(".lock"))) {
-      try {
+    for (const file of fs.readdirSync(activeDir).filter((entry) => entry.endsWith(".lock"))) 
+{
+      try 
+{
         const lock = JSON.parse(fs.readFileSync(path.join(activeDir, file), "utf8"))
-        if (lock.pid && lock.pid !== process.pid) {
-          try {
+        if (lock.pid && lock.pid !== process.pid) 
+{
+          try 
+{
             process.kill(lock.pid, 0)
             console.error(`Another test run is active: ${lock.runId || file} (PID ${lock.pid})`)
             process.exitCode = 3
             return
-          } catch {
+          }
+ catch 
+{
             fs.rmSync(path.join(activeDir, file), { force: true })
           }
         }
-      } catch {
+      }
+ catch 
+{
         // Ignore malformed unrelated lock files.
       }
     }
@@ -98,7 +114,8 @@ async function main() {
     logDir,
     providersDir,
     activeDir
-  ]) {
+  ]) 
+{
     fs.mkdirSync(directory, { recursive: true })
   }
 
@@ -110,16 +127,21 @@ async function main() {
   const callerProviderFile = (process.env.TWINNY_DEV_PROVIDERS_FILE || "").trim()
   const providerFile = callerProviderFile ||
     path.resolve(extensionDevelopmentPath, "src/test/twinny-providers.json")
-  try {
-    if (!fs.existsSync(providerFile)) {
+  try 
+{
+    if (!fs.existsSync(providerFile)) 
+{
       throw new Error(
         `TWINNY_DEV_PROVIDERS_FILE points to a missing provider fixture: ${providerFile}`
       )
     }
     let providers: unknown
-    try {
+    try 
+{
       providers = JSON.parse(fs.readFileSync(providerFile, "utf8"))
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw new Error(
         `Could not parse TWINNY_DEV_PROVIDERS_FILE at ${providerFile}: ${
           error instanceof Error ? error.message : String(error)
@@ -131,7 +153,8 @@ async function main() {
       : providers && typeof providers === "object"
         ? Object.values(providers as Record<string, unknown>)
         : []
-    if (!providerEntries.length) {
+    if (!providerEntries.length) 
+{
       throw new Error(
         `The development provider fixture is empty: ${providerFile}`
       )
@@ -142,12 +165,15 @@ async function main() {
       typeof (entry as Record<string, unknown>).provider === "string" &&
       typeof (entry as Record<string, unknown>).type === "string"
     )
-    if (!validProviderEntry) {
+    if (!validProviderEntry) 
+{
       throw new Error(
         `Invalid development provider fixture: ${providerFile} has no valid provider entries`
       )
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     const message = error instanceof Error ? error.message : String(error)
     const failure = {
       schemaVersion: 1,
@@ -162,11 +188,15 @@ async function main() {
     }
     writeJson(path.join(runReport, "run.json"), failure)
     appendEvent({ event: "provider_bootstrap_error", message })
-    if (process.env.TWINNY_TEST_LOCKED !== "1") {
-      try {
+    if (process.env.TWINNY_TEST_LOCKED !== "1") 
+{
+      try 
+{
         fs.rmSync(runScratch, { recursive: true, force: true })
         fs.rmSync(lockPath, { force: true })
-      } catch {
+      }
+ catch 
+{
         // Report cleanup failure in the manifest below.
       }
     }
@@ -213,7 +243,8 @@ async function main() {
     }, null, 2)}\n`
   )
 
-  if (process.env.TWINNY_TEST_LOCKED !== "1") {
+  if (process.env.TWINNY_TEST_LOCKED !== "1") 
+{
     writeJson(lockPath, {
       runId,
       pid: process.pid,
@@ -226,10 +257,14 @@ async function main() {
   const manifestPath = path.join(runReport, "run.json")
   const existingManifest =
     process.env.TWINNY_TEST_PARENT_RUN === "1"
-      ? (() => {
-          try {
+      ? (() => 
+{
+          try 
+{
             return JSON.parse(fs.readFileSync(manifestPath, "utf8"))
-          } catch {
+          }
+ catch 
+{
             return undefined
           }
         })()
@@ -280,8 +315,10 @@ async function main() {
 
   appendEvent({ event: "run_started", phase: "extension-host" })
 
-  const refreshTestResultsFromDisk = () => {
-    try {
+  const refreshTestResultsFromDisk = () => 
+{
+    try 
+{
       const onDisk = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
       for (const key of [
         "discovered",
@@ -292,12 +329,16 @@ async function main() {
         "pending",
         "skip",
         "tests"
-      ]) {
-        if (onDisk[key] !== undefined) {
+      ]) 
+{
+        if (onDisk[key] !== undefined) 
+{
           (manifest as Record<string, unknown>)[key] = onDisk[key]
         }
       }
-    } catch {
+    }
+ catch 
+{
       // The host process can complete before a JSON reporter writes.
     }
   }
@@ -341,7 +382,8 @@ async function main() {
     TWINNY_TEST_GREP: grep
   }
 
-  try {
+  try 
+{
     const code = await runTests({
       extensionDevelopmentPath,
       extensionTestsPath: suiteIndexPath,
@@ -381,11 +423,14 @@ async function main() {
       exitCode: code
     })
 
-    if (code !== 0) {
+    if (code !== 0) 
+{
       console.error(`VS Code integration tests failed with exit code ${code}`)
       process.exitCode = code
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     refreshTestResultsFromDisk()
     const message = error instanceof Error ? error.message : String(error)
     manifest.status = "failed"
@@ -398,11 +443,16 @@ async function main() {
     console.error(message)
     console.error("Failed to launch or complete the VS Code integration tests")
     process.exitCode = 1
-  } finally {
+  }
+ finally 
+{
     refreshTestResultsFromDisk()
-    if (process.env.TWINNY_TEST_LOCKED !== "1") {
-      if (process.env.TWINNY_TEST_RETAIN_FAILED !== "1" || manifest.status === "passed") {
-        try {
+    if (process.env.TWINNY_TEST_LOCKED !== "1") 
+{
+      if (process.env.TWINNY_TEST_RETAIN_FAILED !== "1" || manifest.status === "passed") 
+{
+        try 
+{
           fs.rmSync(runScratch, { recursive: true, force: true })
           manifest.cleanup = {
             status: "complete",
@@ -410,7 +460,9 @@ async function main() {
             retained: false,
             errors: []
           }
-        } catch (cleanupError) {
+        }
+ catch (cleanupError) 
+{
           const cleanupMessage =
             cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
           manifest.cleanup = {
@@ -422,7 +474,9 @@ async function main() {
           manifest.infrastructureErrors.push(`Cleanup failed: ${cleanupMessage}`)
           console.error(`Test cleanup failed: ${cleanupMessage}`)
         }
-      } else {
+      }
+ else 
+{
         manifest.cleanup = {
           status: "complete",
           removed: [],
@@ -430,9 +484,12 @@ async function main() {
           errors: []
         }
       }
-      try {
+      try 
+{
         fs.rmSync(lockPath, { force: true })
-      } catch (cleanupError) {
+      }
+ catch (cleanupError) 
+{
         manifest.infrastructureErrors.push(
           `Lock cleanup failed: ${
             cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
@@ -441,7 +498,9 @@ async function main() {
       }
       writeJson(manifestPath, manifest)
       appendEvent({ event: "run_completed", status: manifest.status, cleanup: manifest.cleanup.status })
-    } else {
+    }
+ else 
+{
       writeJson(manifestPath, manifest)
       appendEvent({ event: "run_completed", status: manifest.status, cleanup: "delegated" })
     }

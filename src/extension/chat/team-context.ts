@@ -21,7 +21,8 @@ interface TeamHit {
 /** `team:<repo>/<path>`: what the sources list shows for a hit that lives on the gateway, not on this machine. */
 export const teamHitFile = (repo: string, filePath: string): string => `team:${repo}/${filePath}`
 
-export const searchTeamContext = async (query: string, limit: number, fetchImpl: typeof fetch = fetch): Promise<Hit[]> => {
+export const searchTeamContext = async (query: string, limit: number, fetchImpl: typeof fetch = fetch): Promise<Hit[]> => 
+{
   const state = currentTeamState()
   if (!state?.url) return []
   const providerId = teamProviderIdFor(state, "chat") ?? teamProviderIdFor(state, "fim")
@@ -29,7 +30,8 @@ export const searchTeamContext = async (query: string, limit: number, fetchImpl:
   if (!token) return []
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  try {
+  try 
+{
     const response = await fetchImpl(`${state.url.replace(/\/+$/, "")}/twinny/v1/plugins/context/search`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -46,9 +48,13 @@ export const searchTeamContext = async (query: string, limit: number, fetchImpl:
       score: hit.score,
       kind: "team" as const
     }))
-  } catch {
+  }
+ catch 
+{
     return []
-  } finally {
+  }
+ finally 
+{
     clearTimeout(timer)
   }
 }

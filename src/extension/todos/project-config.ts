@@ -48,20 +48,27 @@ export const otherKeysOf = (document: Record<string, unknown>, ownKey: string): 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** Reads the file as it stands. A corrupt file is reported, not worked around. */
-export const readProjectConfigDocument = async (projectHome: string): Promise<DocumentReading> => {
+export const readProjectConfigDocument = async (projectHome: string): Promise<DocumentReading> => 
+{
   const file = projectConfigPath(projectHome)
   let text: string
-  try {
+  try 
+{
     text = await fs.readFile(file, "utf8")
-  } catch (error) {
+  }
+ catch (error) 
+{
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
       return { state: "effective", reading: { path: file, source: "defaults", document: {} } }
     return { state: "invalid", path: file, reason: `could not be read: ${messageOf(error)}` }
   }
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text) as unknown
-  } catch (error) {
+  }
+ catch (error) 
+{
     return { state: "invalid", path: file, reason: `is not JSON (${messageOf(error)}); correct it or remove it` }
   }
   if (!isRecord(parsed))
@@ -80,30 +87,38 @@ export interface DocumentSource {
   last(): DocumentReading | undefined
 }
 
-export const createDocumentSource = (projectHome: string): DocumentSource => {
+export const createDocumentSource = (projectHome: string): DocumentSource => 
+{
   let last: DocumentReading | undefined
   let stamp = ""
   return {
-    effective: async () => {
+    effective: async () => 
+{
       const file = projectConfigPath(projectHome)
       let stampNow = "absent"
       let reading: DocumentReading
-      try {
+      try 
+{
         const stat = await fs.stat(file)
         if (stat.isDirectory()) return { state: "invalid", path: file, reason: "is a folder, not a config file; nothing was changed" }
         const text = await fs.readFile(file, "utf8")
         stampNow = `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`
         if (last && stamp === stampNow) return last
         let parsed: unknown
-        try {
+        try 
+{
           parsed = JSON.parse(text) as unknown
-        } catch (error) {
+        }
+ catch (error) 
+{
           return { state: "invalid", path: file, reason: `is not JSON (${messageOf(error)}); correct it or remove it` }
         }
         if (!isRecord(parsed))
           return { state: "invalid", path: file, reason: `must hold a JSON object, not ${Array.isArray(parsed) ? "an array" : String(parsed)}` }
         reading = { state: "effective", reading: { path: file, source: "config.json", document: parsed } }
-      } catch (error) {
+      }
+ catch (error) 
+{
         if ((error as NodeJS.ErrnoException).code !== "ENOENT")
           return { state: "invalid", path: file, reason: `could not be checked: ${messageOf(error)}` }
         reading = { state: "effective", reading: { path: file, source: "defaults", document: {} } }
@@ -121,7 +136,8 @@ export const createDocumentSource = (projectHome: string): DocumentSource => {
 export const ENV_REFERENCE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** A direct value or an env reference; anything else is reported by the caller that owns the key. */
-export const parseConfigValue = (given: unknown): ConfigValue | undefined => {
+export const parseConfigValue = (given: unknown): ConfigValue | undefined => 
+{
   if (typeof given === "string") return given.trim().length > 0 ? { value: given.trim() } : undefined
   if (!isRecord(given)) return undefined
   const keys = Object.keys(given)
@@ -138,7 +154,8 @@ export const parseConfigValue = (given: unknown): ConfigValue | undefined => {
  * Resolves one reference at execution time. The value is returned only to the caller that is about to act
  * on it; a reading, diagnostic or evidence row names the reference instead of the value.
  */
-export const resolveConfigValue = (reference: ConfigValue, environment: Record<string, string | undefined>): string | undefined => {
+export const resolveConfigValue = (reference: ConfigValue, environment: Record<string, string | undefined>): string | undefined => 
+{
   if ("value" in reference) return reference.value
   const value = environment[reference.env]
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined

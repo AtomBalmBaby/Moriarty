@@ -28,26 +28,31 @@ const serverKey = (server: DiscoveredServer) =>
  * local ports, with one click to use whatever answered, and the way to the
  * gallery for everyone else. Nothing is written until the person says so.
  */
-export const Welcome = ({ onChoose, onImport, onUsed }: Props) => {
+export const Welcome = ({ onChoose, onImport, onUsed }: Props) => 
+{
   const { t } = useTranslation()
   const { discoverServers, useDiscoveredServer } = useProviders()
   const [search, setSearch] = useState<Search>({ status: "searching" })
   const [applying, setApplying] = useState<string | null>(null)
 
-  const runSearch = async () => {
+  const runSearch = async () => 
+{
     setSearch({ status: "searching" })
     const servers = await discoverServers()
     setSearch({ status: "done", servers })
   }
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void runSearch()
   }, [])
 
-  const use = async (server: DiscoveredServer) => {
+  const use = async (server: DiscoveredServer) => 
+{
     setApplying(serverKey(server))
     const created = await useDiscoveredServer(server)
-    if (created.length === 0) {
+    if (created.length === 0) 
+{
       setApplying(null)
       return
     }
@@ -77,7 +82,8 @@ export const Welcome = ({ onChoose, onImport, onUsed }: Props) => {
           <>
             <h5 className={styles.galleryGroup}>{t("welcome-found")}</h5>
             <ul className={styles.welcomeServers}>
-              {search.servers.map((server) => {
+              {search.servers.map((server) => 
+{
                 const key = serverKey(server)
                 const busy = applying === key
                 return (

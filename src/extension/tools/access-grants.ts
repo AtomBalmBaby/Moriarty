@@ -55,7 +55,8 @@ export interface GrantMemento {
 export const ALWAYS_ACCESS_GRANTS_KEY = "alwaysAllowedFileAccess"
 
 /** Whether `target` is `root` or lies under it, by whole path segments. */
-export const isWithin = (root: string, target: string): boolean => {
+export const isWithin = (root: string, target: string): boolean => 
+{
   const within = path.relative(root, target)
   if (within === "") return true
   return !path.isAbsolute(within) && within.split(path.sep)[0] !== ".."
@@ -66,14 +67,19 @@ export const isWithin = (root: string, target: string): boolean => {
  * after the first missing part is kept as written, so a new file is judged
  * by the real folder it would be created in.
  */
-export const canonicalPath = (absolute: string): string => {
+export const canonicalPath = (absolute: string): string => 
+{
   const target = path.resolve(absolute)
   const missing: string[] = []
   let existing = target
-  for (;;) {
-    try {
+  for (;;) 
+{
+    try 
+{
       return path.join(fs.realpathSync(existing), ...missing)
-    } catch {
+    }
+ catch 
+{
       const parent = path.dirname(existing)
       if (parent === existing) return target
       missing.unshift(path.basename(existing))
@@ -90,7 +96,8 @@ export const accessAllows = (grant: AccessGrant, access: AccessClass): boolean =
   grant.access === "write" || access === "read"
 
 /** Whether a grant's path is the target, or for a folder grant, holds it, by whole segments. */
-export const grantReaches = (grant: AccessGrant, target: string): boolean => {
+export const grantReaches = (grant: AccessGrant, target: string): boolean => 
+{
   if (grant.scope === "file") return path.resolve(target) === grant.root
   return isWithin(grant.root, path.resolve(target))
 }
@@ -106,12 +113,14 @@ export const makeGrant = (
   access: AccessClass,
   lifetime: GrantLifetime,
   host: string
-): AccessGrant => {
+): AccessGrant => 
+{
   const root = path.resolve(absolute)
   return { root, real: canonicalPath(root), scope, access, lifetime, host }
 }
 
-const isGrant = (value: unknown): value is AccessGrant => {
+const isGrant = (value: unknown): value is AccessGrant => 
+{
   const grant = value as Partial<AccessGrant> | null
   return !!grant && typeof grant.root === "string" && typeof grant.real === "string" && typeof grant.host === "string" &&
     (grant.scope === "file" || grant.scope === "folder") && (grant.access === "read" || grant.access === "write") &&
@@ -123,7 +132,8 @@ const isGrant = (value: unknown): value is AccessGrant => {
  * the extension host shuts down; always grants are kept in the memento, each
  * for the host it was made on, until revoked.
  */
-export class AccessStore {
+export class AccessStore 
+{
   private _once: AccessGrant[] = []
   private _session: AccessGrant[] = []
   private _stored: AccessGrant[]
@@ -131,26 +141,31 @@ export class AccessStore {
   constructor(
     private readonly _memento: GrantMemento | undefined,
     readonly host: string
-  ) {
+  ) 
+{
     const saved = _memento?.get<unknown>(ALWAYS_ACCESS_GRANTS_KEY)
     this._stored = Array.isArray(saved) ? saved.filter(isGrant).map((grant) => ({ ...grant, lifetime: "always" as const })) : []
   }
 
   /** Every grant in force for this host. */
-  grants(): AccessGrant[] {
+  grants(): AccessGrant[] 
+{
     return [...this._once, ...this._session, ...this.always()]
   }
 
   /** The always grants for this host, for showing and revoking. */
-  always(): AccessGrant[] {
+  always(): AccessGrant[] 
+{
     return this._stored.filter((grant) => grant.host === this.host)
   }
 
   /** Records a grant. Always grants are written to the memento before they count. */
-  async add(grant: AccessGrant): Promise<void> {
+  async add(grant: AccessGrant): Promise<void> 
+{
     if (grant.lifetime === "once") this._once.push(grant)
     else if (grant.lifetime === "session") this._session.push(grant)
-    else {
+    else 
+{
       const next = [...this._stored, grant]
       await this._memento?.update(ALWAYS_ACCESS_GRANTS_KEY, next)
       this._stored = next
@@ -158,12 +173,14 @@ export class AccessStore {
   }
 
   /** Drops the once grants: the pending operation they were for has finished. */
-  endCall(): void {
+  endCall(): void 
+{
     this._once = []
   }
 
   /** Removes this host's always grants that match, and returns how many went. */
-  async revoke(match: (grant: AccessGrant) => boolean): Promise<number> {
+  async revoke(match: (grant: AccessGrant) => boolean): Promise<number> 
+{
     const removed = this._stored.filter((grant) => grant.host === this.host && match(grant))
     if (!removed.length) return 0
     const next = this._stored.filter((grant) => !removed.includes(grant))
@@ -173,7 +190,8 @@ export class AccessStore {
   }
 
   /** The grant that lets `absolute` be used for `access`, when one is in force and its real location still matches. */
-  covering(absolute: string, access: AccessClass): AccessGrant | undefined {
+  covering(absolute: string, access: AccessClass): AccessGrant | undefined 
+{
     const target = path.resolve(absolute)
     const real = canonicalPath(target)
     return this.grants().find((grant) => accessAllows(grant, access) && grantReaches(grant, target) && realReaches(grant, real))

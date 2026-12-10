@@ -96,11 +96,15 @@ const DEFAULT_SETTINGS: OidcSettings = {
 
 const b64url = (data: Buffer | string): string => Buffer.from(data as Uint8Array).toString("base64url")
 
-export const readOidcSettings = (file: string): OidcSettings => {
+export const readOidcSettings = (file: string): OidcSettings => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(fs.readFileSync(file, "utf8"))
-  } catch (error) {
+  }
+ catch (error) 
+{
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...DEFAULT_SETTINGS }
     throw error
   }
@@ -126,7 +130,8 @@ ${link ? `<meta http-equiv="refresh" content="1;url=${link.replace(/"/g, "&quot;
 </head><body><main><h1>twinny<span>-server</span></h1><p>${body}</p>${link ? `<a class="button" href="${link.replace(/"/g, "&quot;")}">Open VS Code</a>` : ""}</main></body></html>
 `
 
-export class OidcPlugin implements PluginInstance {
+export class OidcPlugin implements PluginInstance 
+{
   private _settings: OidcSettings
   private readonly _file: string
   private _discovery: Discovery | undefined
@@ -135,39 +140,47 @@ export class OidcPlugin implements PluginInstance {
   private readonly _signIns: OidcSignIn[] = []
   private _jwks: { keys: Array<Record<string, unknown>>; fetchedAt: number } | undefined
 
-  constructor(private readonly _context: PluginContext) {
+  constructor(private readonly _context: PluginContext) 
+{
     this._file = path.join(_context.dataDir, "settings.json")
     this._settings = readOidcSettings(this._file)
   }
 
-  public get settings(): OidcSettings {
+  public get settings(): OidcSettings 
+{
     return { ...this._settings }
   }
 
-  public start(): void {
+  public start(): void 
+{
     if (this.configured) void this.discover().catch(() => undefined)
   }
 
-  private get configured(): boolean {
+  private get configured(): boolean 
+{
     return !!(this._settings.issuer && this._settings.clientId && this._settings.clientSecret)
   }
 
-  private timeout(): AbortSignal {
+  private timeout(): AbortSignal 
+{
     const controller = new AbortController()
     setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS).unref()
     return controller.signal
   }
 
   /** Reads the provider's `.well-known/openid-configuration`, once an hour at most. */
-  public async discover(force = false): Promise<Discovery> {
+  public async discover(force = false): Promise<Discovery> 
+{
     if (!force && this._discovery && this._context.now() - this._discovery.fetchedAt < 60 * 60_000) return this._discovery
     if (!this._settings.issuer) throw new PluginError("Set the issuer first.", 409)
     const url = `${this._settings.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`
-    try {
+    try 
+{
       const response = await this._context.fetch(url, { signal: this.timeout(), headers: { Accept: "application/json" } })
       if (!response.ok) throw new Error(`the provider answered ${response.status}`)
       const body = (await response.json()) as Record<string, unknown>
-      for (const field of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"]) {
+      for (const field of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"]) 
+{
         if (typeof body[field] !== "string") throw new Error(`the discovery document has no ${field}`)
       }
       this._discovery = {
@@ -179,13 +192,16 @@ export class OidcPlugin implements PluginInstance {
       }
       this._discoveryError = undefined
       return this._discovery
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._discoveryError = `Discovery at ${url} failed: ${messageOf(error)}`
       throw new PluginError(this._discoveryError, 502)
     }
   }
 
-  private async jwks(force = false): Promise<Array<Record<string, unknown>>> {
+  private async jwks(force = false): Promise<Array<Record<string, unknown>>> 
+{
     if (!force && this._jwks && this._context.now() - this._jwks.fetchedAt < 60 * 60_000) return this._jwks.keys
     const discovery = await this.discover()
     const response = await this._context.fetch(discovery.jwks_uri, { signal: this.timeout(), headers: { Accept: "application/json" } })
@@ -197,25 +213,29 @@ export class OidcPlugin implements PluginInstance {
   }
 
   /** The gateway's address as the browser sees it. */
-  private publicUrl(request: PublicPluginRequest): string {
+  private publicUrl(request: PublicPluginRequest): string 
+{
     if (this._settings.publicUrl) return this._settings.publicUrl.replace(/\/+$/, "")
     const proto = request.headers["x-forwarded-proto"] ?? (request.headers.host?.startsWith("127.0.0.1") || request.headers.host?.startsWith("localhost") ? "http" : "https")
     return `${proto}://${request.headers.host ?? "localhost"}`
   }
 
-  private redirectUri(request: PublicPluginRequest): string {
+  private redirectUri(request: PublicPluginRequest): string 
+{
     return `${this.publicUrl(request)}/twinny/v1/plugins/oidc/callback`
   }
 
   /** Verifies an RS256 id_token against the provider's keys and this client; returns its claims. */
-  public async verifyIdToken(token: string, nonce: string): Promise<Record<string, unknown>> {
+  public async verifyIdToken(token: string, nonce: string): Promise<Record<string, unknown>> 
+{
     const parts = token.split(".")
     if (parts.length !== 3) throw new PluginError("The provider returned a malformed id_token.", 502)
     const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as { alg?: string; kid?: string }
     if (header.alg !== "RS256") throw new PluginError(`The id_token is signed with ${header.alg ?? "an unknown algorithm"}; only RS256 is supported.`, 502)
     let keys = await this.jwks()
     let jwk = keys.find((key) => key.kid === header.kid)
-    if (!jwk) {
+    if (!jwk) 
+{
       keys = await this.jwks(true)
       jwk = keys.find((key) => key.kid === header.kid)
     }
@@ -234,20 +254,24 @@ export class OidcPlugin implements PluginInstance {
     return claims
   }
 
-  private prune(): void {
+  private prune(): void 
+{
     const now = this._context.now()
     for (const [state, pending] of this._pending) if (now - pending.createdAt > STATE_TTL_MS) this._pending.delete(state)
   }
 
-  private remember(signIn: OidcSignIn): void {
+  private remember(signIn: OidcSignIn): void 
+{
     this._signIns.push(signIn)
     if (this._signIns.length > KEEP_SIGNINS) this._signIns.splice(0, this._signIns.length - KEEP_SIGNINS)
   }
 
   /** The browser side: start and callback, no credential. */
-  public async handlePublic(request: PublicPluginRequest): Promise<PluginResponse> {
+  public async handlePublic(request: PublicPluginRequest): Promise<PluginResponse> 
+{
     if (!this.configured) return { status: 503, html: landingHtml("Sign-in is not set up", "This gateway's admin has not set up SSO yet.") }
-    if (request.path === "start" && request.method === "GET") {
+    if (request.path === "start" && request.method === "GET") 
+{
       this.prune()
       if (this._pending.size >= MAX_PENDING) return { status: 429, html: landingHtml("Too many sign-ins", "Too many sign-ins are waiting. Try again in a few minutes.") }
       const discovery = await this.discover()
@@ -267,12 +291,14 @@ export class OidcPlugin implements PluginInstance {
       url.searchParams.set("code_challenge_method", "S256")
       return { status: 302, body: null, headers: { Location: url.toString() } }
     }
-    if (request.path === "callback" && request.method === "GET") {
+    if (request.path === "callback" && request.method === "GET") 
+{
       this.prune()
       const state = request.query.get("state") ?? ""
       const pending = this._pending.get(state)
       this._pending.delete(state)
-      const fail = (message: string, name = "?") => {
+      const fail = (message: string, name = "?") => 
+{
         this.remember({ at: new Date(this._context.now()).toISOString(), name, admin: false, ok: false, error: message, from: request.address })
         this._context.log.warn({ event: "plugin.oidc-refused", reason: name, message })
         return { status: 400, html: landingHtml("Sign-in failed", message) }
@@ -292,7 +318,8 @@ export class OidcPlugin implements PluginInstance {
         code_verifier: pending.verifier
       })
       let tokens: Record<string, unknown>
-      try {
+      try 
+{
         const response = await this._context.fetch(discovery.token_endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -301,13 +328,18 @@ export class OidcPlugin implements PluginInstance {
         })
         tokens = (await response.json()) as Record<string, unknown>
         if (!response.ok) return fail(`The provider would not exchange the code: ${String(tokens.error ?? response.status)}${tokens.error_description ? ` (${String(tokens.error_description)})` : ""}.`)
-      } catch (error) {
+      }
+ catch (error) 
+{
         return fail(`The provider's token endpoint failed: ${messageOf(error)}.`)
       }
       let claims: Record<string, unknown>
-      try {
+      try 
+{
         claims = await this.verifyIdToken(String(tokens.id_token ?? ""), pending.nonce)
-      } catch (error) {
+      }
+ catch (error) 
+{
         return fail(messageOf(error))
       }
       const name = typeof claims[this._settings.nameClaim] === "string" ? (claims[this._settings.nameClaim] as string).trim().toLowerCase() : ""
@@ -320,9 +352,12 @@ export class OidcPlugin implements PluginInstance {
       const admin = this._settings.adminEmails.some((e) => e.toLowerCase() === name)
       if (!this._context.invites) return fail("This gateway cannot mint keys for plugins.", name)
       let code_: string
-      try {
+      try 
+{
         code_ = (await this._context.invites.create({ name, admin, replace: true, ttlMs: 10 * 60_000, createdBy: "oidc" })).code
-      } catch (error) {
+      }
+ catch (error) 
+{
         return fail(messageOf(error), name)
       }
       this.remember({ at: new Date(this._context.now()).toISOString(), name, admin, ok: true, from: request.address })
@@ -334,12 +369,14 @@ export class OidcPlugin implements PluginInstance {
     return notFound()
   }
 
-  private view(): OidcSettingsView {
+  private view(): OidcSettingsView 
+{
     const { clientSecret, ...rest } = this._settings
     return { ...rest, clientSecretSet: !!clientSecret }
   }
 
-  private overview(request?: PluginRequest) {
+  private overview(request?: PluginRequest) 
+{
     return {
       settings: this.view(),
       configured: this.configured,
@@ -353,16 +390,19 @@ export class OidcPlugin implements PluginInstance {
     }
   }
 
-  public async handle(request: PluginRequest): Promise<PluginResponse> {
+  public async handle(request: PluginRequest): Promise<PluginResponse> 
+{
     const { method, path: route } = request
     if (route === "" && method === "GET") return json(this.overview(request))
-    if (route === "settings" && method === "PUT") {
+    if (route === "settings" && method === "PUT") 
+{
       const body = await request.body()
       const next: OidcSettings = { ...this._settings }
       const text = (value: unknown, fallback: string) => (typeof value === "string" ? value.trim() : fallback)
       const list = (value: unknown, fallback: string[]) =>
         Array.isArray(value) ? value.filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter(Boolean) : typeof value === "string" ? value.split(/[,\s]+/).map((v) => v.trim().toLowerCase()).filter(Boolean) : fallback
-      if (body.issuer !== undefined) {
+      if (body.issuer !== undefined) 
+{
         next.issuer = text(body.issuer, "")
         if (next.issuer && !/^https?:\/\//.test(next.issuer)) throw new PluginError("The issuer is a URL, e.g. https://login.example.com/realms/dev.", 400)
       }
@@ -372,7 +412,8 @@ export class OidcPlugin implements PluginInstance {
       if (!/\bopenid\b/.test(next.scopes)) next.scopes = `openid ${next.scopes}`.trim()
       if (body.allowedDomains !== undefined) next.allowedDomains = list(body.allowedDomains, [])
       if (body.adminEmails !== undefined) next.adminEmails = list(body.adminEmails, [])
-      if (body.publicUrl !== undefined) {
+      if (body.publicUrl !== undefined) 
+{
         next.publicUrl = text(body.publicUrl, "").replace(/\/+$/, "")
         if (next.publicUrl && !/^https?:\/\//.test(next.publicUrl)) throw new PluginError("The public URL starts with https://.", 400)
       }
@@ -380,7 +421,8 @@ export class OidcPlugin implements PluginInstance {
       writePrivateJson(this._file, next)
       const issuerChanged = next.issuer !== this._settings.issuer
       this._settings = next
-      if (issuerChanged) {
+      if (issuerChanged) 
+{
         this._discovery = undefined
         this._jwks = undefined
         this._discoveryError = undefined
@@ -389,7 +431,8 @@ export class OidcPlugin implements PluginInstance {
       if (this.configured) await this.discover(true).catch(() => undefined)
       return json(this.overview(request))
     }
-    if (route === "check" && method === "POST") {
+    if (route === "check" && method === "POST") 
+{
       const discovery = await this.discover(true)
       await this.jwks(true)
       return json({ ok: true, issuer: discovery.issuer, authorization: discovery.authorization_endpoint })

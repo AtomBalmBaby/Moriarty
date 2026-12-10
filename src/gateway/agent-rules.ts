@@ -24,7 +24,8 @@ const textOf = (content: unknown): string =>
       : ""
 
 /** A chat request an agent made: tools offered or answered, or the agent's own prompt in its system message. */
-export const isAgentRequest = (body: unknown): boolean => {
+export const isAgentRequest = (body: unknown): boolean => 
+{
   if (!isRecord(body)) return false
   if (Array.isArray(body.tools) && body.tools.length) return true
   const messages = Array.isArray(body.messages) ? body.messages : []

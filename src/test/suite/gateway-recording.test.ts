@@ -43,12 +43,16 @@ const record = (over: Partial<RecordingRecord> = {}): RecordingRecord => ({
   ...over
 })
 
-suite("Recording store (jsonl)", () => {
-  test("appends per day, lists newest first with paging and filters, gets, counts, prunes", () => {
+suite("Recording store (jsonl)", () => 
+{
+  test("appends per day, lists newest first with paging and filters, gets, counts, prunes", () => 
+{
     const store = new JsonlRecordingStore(path.join(scratch, "jsonl"))
     const days = ["2026-09-13", "2026-09-14", "2026-09-15"]
-    for (const day of days) {
-      for (let i = 0; i < 3; i++) {
+    for (const day of days) 
+{
+      for (let i = 0; i < 3; i++) 
+{
         const at = `${day}T1${i}:00:00.000Z`
         store.append(record({ at, key: i === 0 ? "bob" : "alice", route: i === 2 ? "fim" : "chat", request: i === 2 ? { prompt: `p${i}`, suffix: "" } : { messages: [{ role: "user", content: `hello ${day} ${i}` }] }, response: i === 2 ? { text: "done" } : { content: `reply ${i}` } }))
       }
@@ -93,7 +97,8 @@ suite("Recording store (jsonl)", () => {
     assert.strictEqual(previewOf(record({ request: { messages: [{ role: "user", content: [{ type: "text", text: "from parts" }] }] } })), "from parts")
   })
 
-  test("a conversation's steps and turns share a thread; another opener or developer does not", () => {
+  test("a conversation's steps and turns share a thread; another opener or developer does not", () => 
+{
     const opener = { role: "user", content: "fix the build" }
     const step = threadOf(record({ request: { messages: [{ role: "system", content: "a" }, opener] } }))
     assert.ok(step)
@@ -104,8 +109,10 @@ suite("Recording store (jsonl)", () => {
   })
 })
 
-suite("Recorder and export", () => {
-  test("nothing is kept unless the route is on and the licence allows it; sweep applies retention", () => {
+suite("Recorder and export", () => 
+{
+  test("nothing is kept unless the route is on and the licence allows it; sweep applies retention", () => 
+{
     const store = new JsonlRecordingStore(path.join(scratch, "recorder"))
     let licensed = false
     const recorder = new Recorder({ store, settings: { chat: true, fim: false, embeddings: false, retentionDays: 7 }, licensed: () => licensed })
@@ -133,7 +140,8 @@ suite("Recorder and export", () => {
     recorder.stop()
   })
 
-  test("the training shape keeps only successful, complete examples", () => {
+  test("the training shape keeps only successful, complete examples", () => 
+{
     const chat = toTrainingLine(record())
     assert.deepStrictEqual(chat?.messages, [{ role: "user", content: "Write a haiku about tests" }, { role: "assistant", content: "Green lights, then red." }])
     const fim = toTrainingLine(record({ route: "fim", request: { prompt: "<PRE> def add(a, b): <SUF> \nprint(add(1, 2)) <MID>", prefix: "def add(a, b):", suffix: "\nprint(add(1, 2))" }, response: { text: " return a + b" } }))
@@ -177,12 +185,14 @@ interface Reply {
 }
 
 const request = (url: string, method: string, key: string, body?: unknown): Promise<Reply> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const target = new URL(url)
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request(
       { host: target.hostname, port: target.port, path: `${target.pathname}${target.search}`, method, headers: { Authorization: `Bearer ${key}`, ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {}) } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
@@ -195,7 +205,8 @@ const request = (url: string, method: string, key: string, body?: unknown): Prom
 
 const json = (reply: Reply) => JSON.parse(reply.body) as Record<string, unknown>
 
-suite("Gateway recording (in process)", function () {
+suite("Gateway recording (in process)", function () 
+{
   this.timeout(30_000)
   const dir = path.join(scratch, "gateway")
   const signing = generateSigningKeys()
@@ -208,7 +219,8 @@ suite("Gateway recording (in process)", function () {
   let recorder: Recorder
   let license: LicenseStore
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     backend = await startBackend()
     const file = path.join(dir, "gateway.json")
     fs.mkdirSync(dir, { recursive: true })
@@ -243,19 +255,22 @@ suite("Gateway recording (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
     await backend.close()
   })
 
   const client = () => new RemoteInferenceProvider({ baseUrl: url, token: alice })
-  const readAll = async (stream: AsyncIterable<{ text?: string; content?: string }>) => {
+  const readAll = async (stream: AsyncIterable<{ text?: string; content?: string }>) => 
+{
     let out = ""
     for await (const chunk of stream) out += chunk.text ?? chunk.content ?? ""
     return out
   }
 
-  test("without the licence feature nothing is kept, and the team route discloses nothing", async () => {
+  test("without the licence feature nothing is kept, and the team route discloses nothing", async () => 
+{
     assert.strictEqual(await readAll(client().chat({ model: "coder", messages: [{ role: "user", content: "hi" }] })), "Hello there")
     const list = json(await request(`${url}/twinny/v1/admin/recordings`, "GET", admin))
     assert.deepStrictEqual(list.records, [])
@@ -268,7 +283,8 @@ suite("Gateway recording (in process)", function () {
     assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings`, "GET", alice)).status, 403)
   })
 
-  test("with the licence, chat, autocomplete and embedding content is kept and disclosed", async () => {
+  test("with the licence, chat, autocomplete and embedding content is kept and disclosed", async () => 
+{
     license.install(issueLicense({ org: "Acme", seats: 10, features: ["recording"] }, signing.privateKeyPem).token)
     assert.deepStrictEqual((json(await request(`${url}/twinny/v1/team`, "GET", alice)).policy as { recording: string[] }).recording, ["chat", "fim", "embeddings"])
 
@@ -312,7 +328,8 @@ suite("Gateway recording (in process)", function () {
     assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings/00000000000000-deadbeef`, "GET", admin)).status, 404)
   })
 
-  test("a tool conversation is kept whole: the tools offered, the model's calls, and each result", async () => {
+  test("a tool conversation is kept whole: the tools offered, the model's calls, and each result", async () => 
+{
     const tools = [{ name: "read_file", description: "Reads a file.", parameters: { type: "object", properties: { path: { type: "string" } } } }]
     const first = [{ role: "user" as const, content: "What is in src/a.ts?" }]
     assert.strictEqual(await readAll(client().chat({ model: "coder", messages: first, tools })), "")
@@ -335,7 +352,8 @@ suite("Gateway recording (in process)", function () {
     assert.deepStrictEqual(answered.response, { content: "Hello there" })
   })
 
-  test("saving the configuration switches routes off live and the disclosure follows", async () => {
+  test("saving the configuration switches routes off live and the disclosure follows", async () => 
+{
     const snapshot = json(await request(`${url}/twinny/v1/admin/config`, "GET", admin))
     const saved = await request(`${url}/twinny/v1/admin/config`, "PUT", admin, { revision: snapshot.revision, recording: { chat: true, fim: false, embeddings: false, retentionDays: 30, dir: path.join(dir, "recordings"), store: "jsonl" } })
     assert.strictEqual(saved.status, 200, saved.body)

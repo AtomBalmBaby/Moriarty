@@ -21,8 +21,10 @@ const provider = (overrides: Partial<TwinnyProvider>): TwinnyProvider => ({
   ...overrides
 })
 
-suite("Secret shield", () => {
-  test("well-known tokens become numbered placeholders", () => {
+suite("Secret shield", () => 
+{
+  test("well-known tokens become numbered placeholders", () => 
+{
     const shield = new SecretShield()
     const out = shield.redact(`token ${GITHUB} and ${AWS} and again ${GITHUB}`)
     assert.strictEqual(
@@ -35,11 +37,13 @@ suite("Secret shield", () => {
     )
   })
 
-  test("an Anthropic key is named as one, not as an OpenAI key", () => {
+  test("an Anthropic key is named as one, not as an OpenAI key", () => 
+{
     assert.strictEqual(new SecretShield().redact(ANTHROPIC), "REDACTED_ANTHROPIC_KEY_1")
   })
 
-  test("private key blocks, URL passwords and secret-named values", () => {
+  test("private key blocks, URL passwords and secret-named values", () => 
+{
     const shield = new SecretShield()
     assert.strictEqual(shield.redact(PEM), "REDACTED_PRIVATE_KEY_1")
     assert.strictEqual(
@@ -56,7 +60,8 @@ suite("Secret shield", () => {
     )
   })
 
-  test("placeholders and ordinary code are left alone", () => {
+  test("placeholders and ordinary code are left alone", () => 
+{
     const shield = new SecretShield()
     const code = [
       "const apiKey = process.env.OPENAI_API_KEY",
@@ -70,7 +75,8 @@ suite("Secret shield", () => {
     assert.strictEqual(shield.withheld, false)
   })
 
-  test("restore puts real values back, even split across chunks", () => {
+  test("restore puts real values back, even split across chunks", () => 
+{
     const shield = new SecretShield()
     shield.redact(`key ${GITHUB}`)
     assert.strictEqual(shield.restore("use REDACTED_GITHUB_TOKEN_1 here"), `use ${GITHUB} here`)
@@ -83,7 +89,8 @@ suite("Secret shield", () => {
     assert.strictEqual(out, `const t = "${GITHUB}"`)
   })
 
-  test("only requests that leave the machine are shielded by default", () => {
+  test("only requests that leave the machine are shielded by default", () => 
+{
     assert.strictEqual(leavesMachine(provider({})), false)
     assert.strictEqual(leavesMachine(provider({ apiHostname: "127.0.0.1" })), false)
     assert.strictEqual(leavesMachine(provider({ apiHostname: "192.168.1.20" })), true)
@@ -93,17 +100,21 @@ suite("Secret shield", () => {
     assert.strictEqual(shouldShield(provider({ apiHostname: "gpu.lan" }), "off"), false)
   })
 
-  test("the client sends placeholders and hands back real values", async () => {
+  test("the client sends placeholders and hands back real values", async () => 
+{
     let sent = ""
     const inner = {
       id: "fake",
       capabilities: () => ["chat"],
       models: async () => [],
-      fim: () => (async function* () {})(),
+      fim: () => (async function* () 
+{})(),
       embeddings: async () => ({ vectors: [] }),
-      chat: (request) => {
+      chat: (request) => 
+{
         sent = JSON.stringify(request.messages)
-        return (async function* (): AsyncGenerator<ChatChunk> {
+        return (async function* (): AsyncGenerator<ChatChunk> 
+{
           yield { content: "Rotate REDACTED_AWS_" }
           yield { content: "ACCESS_KEY_1 now." }
         })()
@@ -115,7 +126,8 @@ suite("Secret shield", () => {
     for await (const chunk of client.chat(
       { model: "m", messages: [{ role: "user", content: `Is ${AWS} safe to commit?` }] },
       { onShield: (report) => (reported = report.length) }
-    )) {
+    )) 
+{
       reply += chunk.content
     }
     assert.ok(!sent.includes(AWS), "the key was sent")
@@ -124,17 +136,21 @@ suite("Secret shield", () => {
     assert.strictEqual(reported, 1)
   })
 
-  test("structured FIM context is shielded in every field", async () => {
+  test("structured FIM context is shielded in every field", async () => 
+{
     let sent = ""
     const inner = {
       id: "fake",
       capabilities: () => ["fim"],
       models: async () => [],
-      chat: () => (async function* () {})(),
+      chat: () => (async function* () 
+{})(),
       embeddings: async () => ({ vectors: [] }),
-      fim: (request) => {
+      fim: (request) => 
+{
         sent = JSON.stringify(request)
-        return (async function* () {
+        return (async function* () 
+{
           yield { text: "REDACTED_GITHUB_TOKEN_1" }
         })()
       }
@@ -160,7 +176,8 @@ suite("Secret shield", () => {
           { name: "IntelliSense context", text: `lsp ${GITHUB}` }
         ]
       }
-    })) {
+    })) 
+{
       reply += chunk.text
     }
     assert.ok(!sent.includes(GITHUB), "structured context leaked a secret")

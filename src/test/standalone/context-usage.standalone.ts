@@ -49,8 +49,6 @@ import {
   setContextClock
 } from "../../extension/inference/context-window"
 import { ChatChunk, ChatRequest } from "../../extension/inference/types"
-import { ContextDiagnostics, usageForDisplay } from "../../extension/tools/budget"
-import { formatContextLog } from "../../extension/tools/context-breakdown"
 import {
   CopilotSdkClient,
   CopilotSdkModel,
@@ -61,14 +59,17 @@ import {
   OptionalComponentInstaller,
   platformPackageName
 } from "../../extension/optional/component-installer"
-import { ContextUsageStore } from "../../extension/tools/budget"
+import { ContextDiagnostics, ContextUsageStore, usageForDisplay } from "../../extension/tools/budget"
+import { formatContextLog } from "../../extension/tools/context-breakdown"
 import { assembleNativeToolCallFragments } from "../../extension/tools/loop"
 
 const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
   ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
 
-test("the output cap goes to Chat Completions-style servers as max_tokens, and is omitted when unset", () => {
-  for (const kind of ["ollama", "llamacpp", "openai-compatible", "lmstudio"]) {
+test("the output cap goes to Chat Completions-style servers as max_tokens, and is omitted when unset", () => 
+{
+  for (const kind of ["ollama", "llamacpp", "openai-compatible", "lmstudio"]) 
+{
     const parameters = { maxTokens: 6144 }
     const streamed = buildStreamingRequest(provider(kind), conversation, parameters) as unknown as {
       max_tokens?: number
@@ -89,7 +90,8 @@ const conversation = [
   { role: "user", content: "Hi" }
 ] as ChatCompletionMessage[]
 
-test("chat context settings are declared under their runtime keys with window scope", () => {
+test("chat context settings are declared under their runtime keys with window scope", () => 
+{
   const packagePath = path.resolve(__dirname, "../../../package.json")
   const manifest = JSON.parse(fs.readFileSync(packagePath, "utf8")) as {
     contributes: { configuration: { properties: Record<string, unknown> } }
@@ -113,20 +115,24 @@ test("chat context settings are declared under their runtime keys with window sc
   assert.strictEqual(fallback.scope, "window")
 })
 
-test("OpenAI-style servers are asked to count a streamed request; others are not sent the option", () => {
-  for (const kind of ["ollama", "lmstudio", "llamacpp", "litellm", "openai-compatible", "openai"]) {
+test("OpenAI-style servers are asked to count a streamed request; others are not sent the option", () => 
+{
+  for (const kind of ["ollama", "lmstudio", "llamacpp", "litellm", "openai-compatible", "openai"]) 
+{
     assert.deepStrictEqual(
       (buildStreamingRequest(provider(kind), conversation) as { stream_options?: unknown }).stream_options,
       { include_usage: true },
       kind
     )
   }
-  for (const kind of ["anthropic", "gemini", "mistral", "qvac"]) {
+  for (const kind of ["anthropic", "gemini", "mistral", "qvac"]) 
+{
     assert.ok(!("stream_options" in buildStreamingRequest(provider(kind), conversation)), kind)
   }
 })
 
-test("llama.cpp receives the supported JSON Schema constraints instead of losing them", () => {
+test("llama.cpp receives the supported JSON Schema constraints instead of losing them", () => 
+{
   const schema = {
     type: "object",
     properties: {
@@ -151,7 +157,8 @@ test("llama.cpp receives the supported JSON Schema constraints instead of losing
   assert.deepStrictEqual(otherRequest.tools[0].function.parameters, schema, "other providers retain their exact schemas")
 })
 
-test("Anthropic is told to cache the system prompt, tools and steps so far of a tool conversation, and only of one", () => {
+test("Anthropic is told to cache the system prompt, tools and steps so far of a tool conversation, and only of one", () => 
+{
   const marked = (request: { messages: unknown[] }) =>
     (request.messages as Array<{ role: string; cache_control?: unknown }>).filter((m) => m.cache_control)
   const withTools = buildStreamingRequest(provider("anthropic"), conversation, { tools: [tool] })
@@ -176,15 +183,18 @@ test("Anthropic is told to cache the system prompt, tools and steps so far of a 
   assert.strictEqual(marked(buildStreamingRequest(provider("ollama"), conversation, { tools: [tool] })).length, 0)
 })
 
-test("a server that refuses stream_options is asked again without, and not asked for counts again", async () => {
+test("a server that refuses stream_options is asked again without, and not asked for counts again", async () => 
+{
   const bodies: Array<Record<string, unknown>> = []
   const client = {
     chat: {
       completions: {
-        create: async (body: Record<string, unknown>) => {
+        create: async (body: Record<string, unknown>) => 
+{
           bodies.push(body)
           if ("stream_options" in body) throw new Error("400 Extra inputs are not permitted: body.stream_options")
-          return (async function* () {
+          return (async function* () 
+{
             yield { choices: [{ delta: { content: "Hello" }, finish_reason: "stop" }] }
           })()
         }
@@ -198,15 +208,19 @@ test("a server that refuses stream_options is asked again without, and not asked
   logger.warn = (message) => records.push(message)
   logger.debug = (message) => records.push(message)
   logger.trace = (message) => records.push(message)
-  const read = async () => {
+  const read = async () => 
+{
     const chunks: ChatChunk[] = []
     for await (const chunk of fluencyChat(client, strict, { model: "m", messages: conversation })) chunks.push(chunk)
     return chunks.map((chunk) => chunk.content).join("")
   }
-  try {
+  try 
+{
     assert.strictEqual(await read(), "Hello")
     assert.strictEqual(await read(), "Hello")
-  } finally {
+  }
+ finally 
+{
     logger.info = info
     logger.warn = warn
     logger.debug = debug
@@ -234,12 +248,14 @@ test("a server that refuses stream_options is asked again without, and not asked
   assert.ok("stream_options" in buildStreamingRequest(provider("openai-compatible", { apiHostname: "other.example" }), conversation))
 })
 
-test("SDK cancellation ends its trace and ignores a late response without retrying", async () => {
+test("SDK cancellation ends its trace and ignores a late response without retrying", async () => 
+{
   let resolveCreate!: (stream: AsyncIterable<unknown>) => void
   const client = {
     chat: {
       completions: {
-        create: () => new Promise<AsyncIterable<unknown>>((resolve) => {
+        create: () => new Promise<AsyncIterable<unknown>>((resolve) => 
+{
           resolveCreate = resolve
         })
       }
@@ -253,7 +269,8 @@ test("SDK cancellation ends its trace and ignores a late response without retryi
   logger.debug = (message) => records.push(message)
   logger.trace = (message) => records.push(message)
   const chunks: ChatChunk[] = []
-  const consume = (async () => {
+  const consume = (async () => 
+{
     for await (const chunk of fluencyChat(
       client,
       provider("openai-compatible"),
@@ -264,14 +281,18 @@ test("SDK cancellation ends its trace and ignores a late response without retryi
       }
     )) chunks.push(chunk)
   })()
-  try {
+  try 
+{
     await new Promise<void>((resolve) => setImmediate(resolve))
     controller.abort()
-    resolveCreate((async function* () {
+    resolveCreate((async function* () 
+{
       yield { choices: [{ delta: { content: "late" }, finish_reason: "stop" }] }
     })())
     await consume
-  } finally {
+  }
+ finally 
+{
     logger.info = info
     logger.warn = warn
     logger.debug = debug
@@ -294,12 +315,15 @@ test("SDK cancellation ends its trace and ignores a late response without retryi
   )
 })
 
-const fakeServer = async (routes: Record<string, (body: unknown) => unknown>) => {
+const fakeServer = async (routes: Record<string, (body: unknown) => unknown>) => 
+{
   const hits: string[] = []
-  const server = http.createServer((req, res) => {
+  const server = http.createServer((req, res) => 
+{
     let raw = ""
     req.on("data", (chunk) => (raw += chunk))
-    req.on("end", () => {
+    req.on("end", () => 
+{
       hits.push(`${req.method} ${req.url}`)
       const route = routes[req.url ?? ""]
       const answer = route?.(raw ? JSON.parse(raw) : undefined)
@@ -323,24 +347,30 @@ const at = (port: number): Partial<TwinnyProvider> => ({
 let now = 0
 
 /** Each discovery test starts with no answers and a clock it controls. */
-const discovery = async (run: () => Promise<void>) => {
+const discovery = async (run: () => Promise<void>) => 
+{
   forgetContextWindows()
   now = 0
   setContextClock(() => now)
-  try {
+  try 
+{
     await run()
-  } finally {
+  }
+ finally 
+{
     setContextClock(() => Date.now())
     forgetContextWindows()
   }
 }
 
-test("the chat setting is Auto, a whole number of tokens, or invalid; the fallback is a positive whole number", () => {
+test("the chat setting is Auto, a whole number of tokens, or invalid; the fallback is a positive whole number", () => 
+{
   assert.deepStrictEqual(parseContextSetting("Auto"), { mode: "auto" })
   assert.deepStrictEqual(parseContextSetting(undefined), { mode: "auto" })
   assert.deepStrictEqual(parseContextSetting(4096), { mode: "override", tokens: 4_096 })
   assert.deepStrictEqual(parseContextSetting(" 65536 "), { mode: "override", tokens: 65_536 })
-  for (const bad of ["8k", "0", "-1", 1.5, 0]) {
+  for (const bad of ["8k", "0", "-1", 1.5, 0]) 
+{
     assert.strictEqual(parseContextSetting(bad).mode, "invalid", String(bad))
   }
   assert.strictEqual(resolveFallback(undefined), 65_536)
@@ -349,7 +379,8 @@ test("the chat setting is Auto, a whole number of tokens, or invalid; the fallba
 })
 
 test("Ollama: a loaded model's runtime context is confirmed, an unloaded model's Modelfile num_ctx is configured, and nothing is guessed", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     let loaded = false
     const server = await fakeServer({
       "/api/ps": () => ({
@@ -360,16 +391,19 @@ test("Ollama: a loaded model's runtime context is confirmed, an unloaded model's
             ]
           : []
       }),
-      "/api/show": (body) => {
+      "/api/show": (body) => 
+{
         const model = (body as { model: string }).model
         if (model === "tuned") return { parameters: "temperature 0.7\nnum_ctx                        16384" }
-        if (model === "qwen3-coder:30b") {
+        if (model === "qwen3-coder:30b") 
+{
           return { parameters: "temperature 0.7", model_info: { "qwen3moe.context_length": 262144 } }
         }
         return { parameters: "temperature 0.7" }
       }
     })
-    try {
+    try 
+{
       const qwen = provider("ollama", { ...at(server.port), modelName: "qwen3-coder:30b" })
       const unloaded = await contextCapacityOf(qwen, auto)
       assert.deepStrictEqual([unloaded.tokens, unloaded.source, unloaded.confirmed], [65_536, "fallback", false])
@@ -401,30 +435,37 @@ test("Ollama: a loaded model's runtime context is confirmed, an unloaded model's
         server.hits.every((hit) => / \/api\/(ps|show)$/.test(hit)),
         "only the model listing and its metadata are asked, never a generation request"
       )
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("llama.cpp: the per-slot context is confirmed with its slot count, whatever the model is called", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props": () => ({ default_generation_settings: { n_ctx: 8192 }, total_slots: 4 })
     })
-    try {
+    try 
+{
       const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "/mnt/models/not-the-served-name.gguf" }), auto)
       assert.deepStrictEqual(
         [capacity.tokens, capacity.source, capacity.confirmed, capacity.slots],
         [8_192, "runtime", true, 4]
       )
       assert.deepStrictEqual(server.hits, ["GET /props"], "a single-model server is asked once, without the model name")
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("equivalent OpenAI-compatible presets discover Strata context and reasoning from /props", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props": () => ({
         default_generation_settings: { n_ctx: 524288 },
@@ -432,8 +473,10 @@ test("equivalent OpenAI-compatible presets discover Strata context and reasoning
       }),
       "/v1/models": () => ({ data: [{ id: "m" }] })
     })
-    try {
-      for (const kind of ["openai-compatible", "llamacpp"]) {
+    try 
+{
+      for (const kind of ["openai-compatible", "llamacpp"]) 
+{
         const capacity = await contextCapacityOf(
           provider(kind, { ...at(server.port), modelName: "m" }),
           auto
@@ -448,48 +491,60 @@ test("equivalent OpenAI-compatible presets discover Strata context and reasoning
       assert.ok(probe.reasoningEfforts?.includes("medium"))
       assert.ok(probe.reasoningEfforts?.includes("xhigh"))
       assert.ok(server.hits.includes("GET /props"), "both presets reach endpoint metadata")
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("llama.cpp: a router-mode server that gives no size for plain /props is asked for the named model, without loading it", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props?model=m&autoload=false": () => ({ default_generation_settings: { n_ctx: 8192 }, total_slots: 4 })
     })
-    try {
+    try 
+{
       const capacity = await contextCapacityOf(provider("llamacpp", at(server.port)), auto)
       assert.deepStrictEqual([capacity.tokens, capacity.source, capacity.confirmed], [8_192, "runtime", true])
       assert.deepStrictEqual(server.hits, ["GET /props", "GET /props?model=m&autoload=false"])
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("llama.cpp: when neither probe confirms a size the fallback applies, and no probe loads a model", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props?model=m&autoload=false": () => undefined
     })
-    try {
+    try 
+{
       const capacity = await contextCapacityOf(provider("llamacpp", at(server.port)), auto)
       assert.deepStrictEqual([capacity.tokens, capacity.source, capacity.confirmed], [65_536, "fallback", false])
       assert.ok(server.hits.every((hit) => !hit.includes("autoload=true")), "nothing asks for a model to be loaded")
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("a failed probe is logged with its URL and status, and a server that gives no size is reported; the key is never logged", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props": () => ({ total_slots: 1 })
     })
     const records: string[] = []
     const { warn } = logger
     logger.warn = (message) => records.push(message)
-    try {
+    try 
+{
       const capacity = await contextCapacityOf(
         provider("llamacpp", { ...at(server.port), modelName: "m", apiKey: "secret-key" }),
         auto
@@ -504,7 +559,9 @@ test("a failed probe is logged with its URL and status, and a server that gives 
         "an answer that confirms no size is logged"
       )
       assert.ok(records.every((record) => !record.includes("secret-key")), "the API key is never logged")
-    } finally {
+    }
+ finally 
+{
       logger.warn = warn
       server.close()
     }
@@ -512,7 +569,8 @@ test("a failed probe is logged with its URL and status, and a server that gives 
 
 test("LM Studio: the loaded context is confirmed; the model's maximum is advertised only", () =>
 
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/api/v0/models": () => ({
         data: [
@@ -521,7 +579,8 @@ test("LM Studio: the loaded context is confirmed; the model's maximum is adverti
         ]
       })
     })
-    try {
+    try 
+{
       const loaded = await contextCapacityOf(provider("lmstudio", { ...at(server.port), modelName: "loaded" }), auto)
       assert.deepStrictEqual(
         [loaded.tokens, loaded.source, loaded.confirmed, loaded.advertised],
@@ -532,13 +591,16 @@ test("LM Studio: the loaded context is confirmed; the model's maximum is adverti
         [idle.tokens, idle.source, idle.confirmed, idle.advertised],
         [65_536, "fallback", false, 131_072]
       )
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("an OpenAI-compatible server: the smallest confirmed size wins; advertised maxima and malformed values confirm nothing", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/v1/models": () => ({
         data: [
@@ -549,7 +611,8 @@ test("an OpenAI-compatible server: the smallest confirmed size wins; advertised 
         ]
       })
     })
-    try {
+    try 
+{
       const both = await contextCapacityOf(provider("openai-compatible", { ...at(server.port), modelName: "both" }), auto)
       assert.deepStrictEqual([both.tokens, both.source, both.confirmed], [65_536, "configured", true])
       assert.strictEqual(both.considered.length, 2)
@@ -563,17 +626,21 @@ test("an OpenAI-compatible server: the smallest confirmed size wins; advertised 
 
       const malformed = await contextCapacityOf(provider("openai-compatible", { ...at(server.port), modelName: "malformed" }), auto)
       assert.deepStrictEqual([malformed.source, malformed.advertised], ["fallback", undefined])
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("a user's figure wins over the server; a figure that disagrees with the server or sits below 64K is reported", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props": () => ({ default_generation_settings: { n_ctx: 65536 } })
     })
-    try {
+    try 
+{
       const llama = provider("llamacpp", at(server.port))
       const above = await contextCapacityOf(llama, { setting: 131_072, fallback: 65_536 })
       assert.deepStrictEqual([above.tokens, above.source], [131_072, "override"])
@@ -585,14 +652,18 @@ test("a user's figure wins over the server; a figure that disagrees with the ser
 
       const same = await contextCapacityOf(llama, { setting: "65536", fallback: 65_536 })
       assert.deepStrictEqual([same.tokens, same.source, same.warning], [65_536, "override", undefined])
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("a hosted API is not asked and is never assumed to hold 64K; an invalid setting is reported and planned as Auto", () =>
-  discovery(async () => {
-    for (const kind of ["anthropic", "openai"]) {
+  discovery(async () => 
+{
+    for (const kind of ["anthropic", "openai"]) 
+{
       const capacity = await contextCapacityOf(provider(kind), auto)
       assert.deepStrictEqual([capacity.tokens, capacity.source, capacity.confirmed], [65_536, "fallback", false], kind)
     }
@@ -603,11 +674,13 @@ test("a hosted API is not asked and is never assumed to hold 64K; an invalid set
   }))
 
 test("a server that reports a window above the plausible maximum confirms nothing, and planning says it is an assumption", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props": () => ({ default_generation_settings: { n_ctx: 20_000_000 }, total_slots: 1 })
     })
-    try {
+    try 
+{
       const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), auto)
       assert.deepStrictEqual(
         [capacity.tokens, capacity.source, capacity.confirmed, capacity.assumed, capacity.basis],
@@ -615,17 +688,21 @@ test("a server that reports a window above the plausible maximum confirms nothin
       )
       assert.match(capacity.warning ?? "", /planning for 65536 tokens/)
       assert.ok(!/memory|VRAM|physical/i.test(capacity.warning ?? ""), `the wording is an estimate of prompt planning, not a physical measurement: ${capacity.warning}`)
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("a user's figure is shown as the user's own assumption, and a confirmed size is never called assumed", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     const server = await fakeServer({
       "/props": () => ({ default_generation_settings: { n_ctx: 32768 }, total_slots: 4 })
     })
-    try {
+    try 
+{
       const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), { setting: "131072", fallback: 65_536 })
       assert.deepStrictEqual([capacity.tokens, capacity.source, capacity.basis, capacity.assumed, capacity.slots], [131_072, "override", "user-setting", true, 4])
       assert.ok(capacity.confirmed === false, "a setting is not a server confirmation")
@@ -634,13 +711,16 @@ test("a user's figure is shown as the user's own assumption, and a confirmed siz
       assert.strictEqual(shown?.assumed, true, "the composer shows the figure as assumed, not as what the server holds")
       const exact = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), auto)
       assert.deepStrictEqual([exact.confirmed, exact.assumed, exact.basis], [true, false, "server-confirmed"])
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 test("answers are kept while fresh, asked again once stale, kept per model, and forgotten on a configuration change", () =>
-  discovery(async () => {
+  discovery(async () => 
+{
     let loaded = false
     const server = await fakeServer({
       "/api/ps": () => ({
@@ -648,7 +728,8 @@ test("answers are kept while fresh, asked again once stale, kept per model, and 
       }),
       "/api/show": () => ({ parameters: "temperature 0.7" })
     })
-    try {
+    try 
+{
       const qwen = provider("ollama", { ...at(server.port), modelName: "qwen3-coder:30b" })
       const tuned = provider("ollama", { ...at(server.port), modelName: "tuned" })
 
@@ -676,19 +757,23 @@ test("answers are kept while fresh, asked again once stale, kept per model, and 
       assert.strictEqual(knownContextCapacity(qwen, auto), undefined)
       await contextCapacityOf(qwen, auto)
       assert.strictEqual(server.hits.length, first + 8, "a configuration change forgets every answer")
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   }))
 
 
-test("a step cut off by a stop says so, and what is kept of a step is held to a size", () => {
+test("a step cut off by a stop says so, and what is kept of a step is held to a size", () => 
+{
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}`)))
   steps.start({ id: "0.0", name: "read_file", args: { path: "a.ts" } })
   steps.finish({ id: "0.0", index: 0, mode: "native", summary: "read `a.ts`", output: "x".repeat(9000), promptChars: 0 })
   assert.strictEqual(steps.steps[0].output, "x".repeat(9000), "a result well under the limit is kept whole")
-  const large = new ToolSteps(() => {})
+  const large = new ToolSteps(() => 
+{})
   large.start({ id: "0.0", name: "read_file", args: { path: "c.ts" } })
   large.finish({ id: "0.0", index: 0, mode: "native", summary: "read `c.ts`", output: "z".repeat(120_000), promptChars: 0 })
   assert.ok((large.steps[0].output ?? "").length < 100_100)
@@ -704,7 +789,8 @@ test("a step cut off by a stop says so, and what is kept of a step is held to a 
   return answer.then((run) => assert.strictEqual(run, false))
 })
 
-test("a tool call with no arguments goes back as {} so the SDKs can parse it", () => {
+test("a tool call with no arguments goes back as {} so the SDKs can parse it", () => 
+{
   // Anthropic streams nothing for a tool without parameters; fluency's
   // conversion then ran JSON.parse("") and the next step failed.
   const call = (args: string) =>
@@ -720,7 +806,8 @@ test("a tool call with no arguments goes back as {} so the SDKs can parse it", (
   assert.strictEqual(argsOf(sent.messages[2] as ChatCompletionMessage), "{}")
 })
 
-test("live usage is the estimate until the server counts, the count replaces it, and another conversation reads none", () => {
+test("live usage is the estimate until the server counts, the count replaces it, and another conversation reads none", () => 
+{
   const store = new ContextUsageStore()
   assert.strictEqual(store.read("chat-a"), undefined)
   store.record("chat-a", { tokens: 12_000, counted: false })
@@ -733,7 +820,8 @@ test("live usage is the estimate until the server counts, the count replaces it,
   assert.deepStrictEqual(store.read("chat-b"), { tokens: 3_000, counted: false })
 })
 
-test("Copilot automatic lowest-cost preference is preserved by normalization", () => {
+test("Copilot automatic lowest-cost preference is preserved by normalization", () => 
+{
   const enabled = normalizeProvider({
     id: "copilot",
     label: "Copilot",
@@ -757,7 +845,8 @@ test("Copilot automatic lowest-cost preference is preserved by normalization", (
   assert.strictEqual(disabled.modelName, "manual-model")
 })
 
-test("Copilot model pricing sorts known cost, context and name deterministically", () => {
+test("Copilot model pricing sorts known cost, context and name deterministically", () => 
+{
   const billing = (input: number, output: number, cacheRead?: number) => ({
     unit: "ai_credits" as const,
     raw: {},
@@ -777,7 +866,8 @@ test("Copilot model pricing sorts known cost, context and name deterministically
   assert.deepStrictEqual(sorted.map((model) => model.id), ["a-large", "b", "d", "c"])
 })
 
-test("Copilot lowest-cost selection uses 65536 minimum and context tie-breaker", () => {
+test("Copilot lowest-cost selection uses 65536 minimum and context tie-breaker", () => 
+{
   const billing = (input: number, output: number) => ({
     unit: "ai_credits" as const,
     raw: {},
@@ -793,7 +883,8 @@ test("Copilot lowest-cost selection uses 65536 minimum and context tie-breaker",
   assert.strictEqual(copilotKnownCost(undefined), undefined)
 })
 
-test("Copilot SDK context tiers retain prompt, total and output limits", async () => {
+test("Copilot SDK context tiers retain prompt, total and output limits", async () => 
+{
   const listedModel = {
     id: "mai-code-2-flash",
     name: "Mai Code",
@@ -847,7 +938,8 @@ test("Copilot SDK context tiers retain prompt, total and output limits", async (
   assert.strictEqual(long[0].maxOutputTokens, 16384)
 })
 
-test("Copilot SDK Linux glibc runtime selection does not request musl", () => {
+test("Copilot SDK Linux glibc runtime selection does not request musl", () => 
+{
   if (process.platform !== "linux") return
   ensureSdkRuntimePlatformDetection()
   const libc = detectLinuxLibc()
@@ -860,7 +952,8 @@ test("Copilot SDK Linux glibc runtime selection does not request musl", () => {
     ".local/share/moriarty/optional-components/copilot-sdk/package",
     "node_modules/@microsoft/copilot-sdk"
   )
-  if (fs.existsSync(path.join(sdkRoot, "dist/cjs/runtimeArtifacts.js"))) {
+  if (fs.existsSync(path.join(sdkRoot, "dist/cjs/runtimeArtifacts.js"))) 
+{
     const requireFromInstall = createRequire(path.join(sdkRoot, "package.json"))
     const runtimeArtifacts = requireFromInstall(
       path.join(sdkRoot, "dist/cjs/runtimeArtifacts.js")
@@ -869,7 +962,8 @@ test("Copilot SDK Linux glibc runtime selection does not request musl", () => {
   }
 })
 
-test("Copilot SDK explicit runtime wrapper resolves the glibc platform package", async () => {
+test("Copilot SDK explicit runtime wrapper resolves the glibc platform package", async () => 
+{
   if (process.platform !== "linux") return
   const installer = new OptionalComponentInstaller()
   const status = installer.status()
@@ -879,14 +973,16 @@ test("Copilot SDK explicit runtime wrapper resolves the glibc platform package",
   assert.strictEqual(fs.existsSync(runtimePath), true)
 })
 
-test("Copilot SDK installation status is visible through the optional component installer", () => {
+test("Copilot SDK installation status is visible through the optional component installer", () => 
+{
   const form = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/providers/provider-form.tsx"), "utf8")
   const manager = fs.readFileSync(path.resolve(__dirname, "../../../src/extension/providers/manager.ts"), "utf8")
   assert.match(form, /installCopilotSdk/)
   assert.match(form, /setCopilotStatus\(await getCopilotSdkStatus/)
   assert.match(manager, /\[PROVIDER_EVENT_NAME\.installCopilotSdk\]:/)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-copilot-install-"))
-  try {
+  try 
+{
     fs.mkdirSync(root, { recursive: true })
     const installer = new OptionalComponentInstaller(root)
     assert.strictEqual(installer.status().state, "missing")
@@ -901,12 +997,15 @@ test("Copilot SDK installation status is visible through the optional component 
     assert.strictEqual(installing.state, "installing")
     assert.strictEqual(installing.progress, 55)
     assert.match(installing.message || "", /Downloading/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("Copilot automatic model binding survives conversation restoration", () => {
+test("Copilot automatic model binding survives conversation restoration", () => 
+{
   const conversation = {
     id: "conversation-copilot",
     providerId: "copilot",
@@ -919,7 +1018,8 @@ test("Copilot automatic model binding survives conversation restoration", () => 
   assert.strictEqual(conversation.providerId, "copilot")
 })
 
-test("Copilot pricing tooltip retains unknown values as unknown", () => {
+test("Copilot pricing tooltip retains unknown values as unknown", () => 
+{
   const tooltip = copilotPricingTooltip({
     unit: "ai_credits",
     raw: {},
@@ -932,7 +1032,8 @@ test("Copilot pricing tooltip retains unknown values as unknown", () => {
   assert.strictEqual(copilotCompactCost(undefined), undefined)
 })
 
-test("Copilot billing normalization preserves raw prices and reports per-million AI credits", () => {
+test("Copilot billing normalization preserves raw prices and reports per-million AI credits", () => 
+{
   const billing = normalizeCopilotBilling({
     billing: {
       multiplier: 1,
@@ -959,7 +1060,8 @@ test("Copilot billing normalization preserves raw prices and reports per-million
   assert.strictEqual(billing?.refreshedAt, 1700000000000)
 })
 
-test("SDK prompt reuse sends only new Moriarty messages", () => {
+test("SDK prompt reuse sends only new Moriarty messages", () => 
+{
   const first = [
     { role: "user" as const, content: "Read file" },
     { role: "assistant" as const, content: "I will read it" }
@@ -969,7 +1071,8 @@ test("SDK prompt reuse sends only new Moriarty messages", () => {
   assert.strictEqual(promptDeltaForRequest(first, first), "")
 })
 
-test("SDK resident tool result does not replay the full conversation", () => {
+test("SDK resident tool result does not replay the full conversation", () => 
+{
   const previous = [
     { role: "user" as const, content: "Call add_one" }
   ]
@@ -988,7 +1091,8 @@ test("SDK resident tool result does not replay the full conversation", () => {
   assert.doesNotMatch(delta, /TOOL_CALL|TOOL_RESULT/)
 })
 
-test("SDK prompt projection omits native call markup and preserves legitimate repeated text", () => {
+test("SDK prompt projection omits native call markup and preserves legitimate repeated text", () => 
+{
   const projected = promptForRequest([
     { role: "user", content: "Repeat this" },
     {
@@ -1009,20 +1113,23 @@ test("SDK prompt projection omits native call markup and preserves legitimate re
   assert.strictEqual(createInferenceTrace().operationId.startsWith("operation-"), true)
 })
 
-test("SDK incremental text deltas are emitted once", () => {
+test("SDK incremental text deltas are emitted once", () => 
+{
   const stream = new CopilotSdkTextAggregator()
   assert.strictEqual(stream.delta("m1", "alpha"), "alpha")
   assert.strictEqual(stream.delta("m1", " beta"), " beta")
   assert.strictEqual(stream.delta("m1", " gamma"), " gamma")
 })
 
-test("SDK completed message is outside the delta aggregator", () => {
+test("SDK completed message is outside the delta aggregator", () => 
+{
   const stream = new CopilotSdkTextAggregator()
   assert.strictEqual(stream.delta("m1", "Correction"), "Correction")
   assert.strictEqual(stream.delta("m1", " is saved"), " is saved")
 })
 
-test("SDK resident known request IDs deliver without reconciliation", async () => {
+test("SDK resident known request IDs deliver without reconciliation", async () => 
+{
   let reconcileCalls = 0
   let handleCalls = 0
   const tracker = new CopilotSdkResidentToolTracker({
@@ -1033,11 +1140,13 @@ test("SDK resident known request IDs deliver without reconciliation", async () =
   const session = {
     rpc: {
       tools: {
-        listPendingRequests: async () => {
+        listPendingRequests: async () => 
+{
           reconcileCalls++
           return { items: [] }
         },
-        handlePendingToolCall: async () => {
+        handlePendingToolCall: async () => 
+{
           handleCalls++
           return { success: true }
         }
@@ -1051,7 +1160,8 @@ test("SDK resident known request IDs deliver without reconciliation", async () =
   assert.strictEqual(handleCalls, 1)
 })
 
-test("SDK resident reconciliation RPCs are serialized", async () => {
+test("SDK resident reconciliation RPCs are serialized", async () => 
+{
   let active = 0
   let maxActive = 0
   let reconcileCalls = 0
@@ -1062,7 +1172,8 @@ test("SDK resident reconciliation RPCs are serialized", async () => {
   const session = {
     rpc: {
       tools: {
-        listPendingRequests: async () => {
+        listPendingRequests: async () => 
+{
           reconcileCalls++
           active++
           maxActive = Math.max(maxActive, active)
@@ -1083,14 +1194,16 @@ test("SDK resident reconciliation RPCs are serialized", async () => {
   assert.strictEqual(maxActive, 1)
 })
 
-test("SDK replayed event envelopes are emitted once", () => {
+test("SDK replayed event envelopes are emitted once", () => 
+{
   const deduper = new CopilotSdkEventDeduper()
   assert.strictEqual(deduper.first("evt-1"), true)
   assert.strictEqual(deduper.first("evt-1"), false)
   assert.strictEqual(deduper.first("evt-2"), true)
 })
 
-test("identical native tool-call replay fragments are assembled once", () => {
+test("identical native tool-call replay fragments are assembled once", () => 
+{
   const fragment = {
     id: "call-alpha",
     name: "create_file",
@@ -1110,41 +1223,48 @@ const mockCopilotSession = (
     params: { requestId: string; result?: unknown },
     emit: (type: string, data: unknown) => void
   ) => unknown | Promise<unknown>
-) => {
+) => 
+{
   const handlers = new Map<string, Set<(event: { id: string; type: string; data: unknown }) => void>>()
   const pending = [...initialPending]
   const sendPrompts: string[] = []
   const handleCalls: Array<{ requestId: string; result?: unknown }> = []
   let disconnectCalls = 0
   let abortCalls = 0
-  const emit = (type: string, data: unknown) => {
+  const emit = (type: string, data: unknown) => 
+{
     const event = { id: `${type}-${++eventSequence}`, type, data }
     for (const handler of handlers.get(type) || []) handler(event)
   }
   let eventSequence = 0
   const session = {
     sessionId,
-    on: (type: string, handler: (event: { id: string; type: string; data: unknown }) => void) => {
+    on: (type: string, handler: (event: { id: string; type: string; data: unknown }) => void) => 
+{
       const set = handlers.get(type) || new Set<(event: { id: string; type: string; data: unknown }) => void>()
       set.add(handler)
       handlers.set(type, set)
       return () => set.delete(handler)
     },
-    send: async ({ prompt }: { prompt: string }) => {
+    send: async ({ prompt }: { prompt: string }) => 
+{
       sendPrompts.push(prompt)
       await sendPlan?.(prompt, emit)
     },
-    abort: async () => {
+    abort: async () => 
+{
       abortCalls++
       emit("session.idle", { mode: "default" })
     },
-    disconnect: async () => {
+    disconnect: async () => 
+{
       disconnectCalls++
     },
     rpc: {
       tools: {
         listPendingRequests: async () => ({ items: [...pending] }),
-        handlePendingToolCall: async (params: { requestId: string; result?: unknown }) => {
+        handlePendingToolCall: async (params: { requestId: string; result?: unknown }) => 
+{
           handleCalls.push(params)
           if (handlePlan) return await handlePlan(params, emit)
           const index = pending.findIndex((item) => item.requestId === params.requestId)
@@ -1177,11 +1297,13 @@ type MockCopilotSession = ReturnType<typeof mockCopilotSession>
 const productionCopilotProvider = (
   sessions: MockCopilotSession[],
   timeouts: { ack?: number; reconcile?: number; resumption?: number } = {}
-) => {
+) => 
+{
   let sessionIndex = 0
   const client = {
     getAuthStatus: async () => ({ isAuthenticated: true }),
-    createSession: async () => {
+    createSession: async () => 
+{
       const session = sessions[Math.min(sessionIndex++, sessions.length - 1)] as unknown as CopilotSdkSession
       if (!session) throw new Error("Mock SDK has no more sessions.")
       return session
@@ -1201,7 +1323,8 @@ const productionCopilotProvider = (
     }
   } as unknown as CopilotSdkClient
   const loadSdk = () => ({
-    CopilotClient: class {},
+    CopilotClient: class 
+{},
     RuntimeConnection: {},
     defineTool: (name: string, config: unknown) => ({ name, config }),
     approveAll: {}
@@ -1216,11 +1339,13 @@ const productionCopilotProvider = (
   return { provider: moriartyProvider, client, loadSdk, sendCount: () => sessionIndex }
 }
 
-test("legacy resident SDK: three consecutive tool rounds", { skip: true }, async () => {
+test("legacy resident SDK: three consecutive tool rounds", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-consecutive",
     [{ requestId: "request-1", toolCallId: "call-1", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-1",
         toolCallId: "call-1",
@@ -1232,8 +1357,10 @@ test("legacy resident SDK: three consecutive tool rounds", { skip: true }, async
         toolRequests: [{ toolCallId: "call-1", name: "create_file", arguments: { path: "a.ts" } }]
       })
     },
-    (params, emit) => {
-      if (params.requestId === "request-1") {
+    (params, emit) => 
+{
+      if (params.requestId === "request-1") 
+{
         const pending = session._pending as Array<{ requestId: string; toolCallId: string; toolName: string }>
         const index = pending.findIndex((item) => item.requestId === "request-1")
         if (index >= 0) pending.splice(index, 1)
@@ -1315,14 +1442,16 @@ test("legacy resident SDK: three consecutive tool rounds", { skip: true }, async
   assert.strictEqual(session.sendPrompts.length, 1)
 })
 
-test("legacy resident SDK: multiple simultaneous tool calls", { skip: true }, async () => {
+test("legacy resident SDK: multiple simultaneous tool calls", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-multiple",
     [
       { requestId: "request-a", toolCallId: "call-a", toolName: "read_file" },
       { requestId: "request-b", toolCallId: "call-b", toolName: "edit_lines" }
     ],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", { requestId: "request-a", toolCallId: "call-a", toolName: "read_file" })
       emit("external_tool.requested", { requestId: "request-b", toolCallId: "call-b", toolName: "edit_lines" })
       emit("assistant.message", {
@@ -1333,10 +1462,12 @@ test("legacy resident SDK: multiple simultaneous tool calls", { skip: true }, as
         ]
       })
     },
-    (params, emit) => {
+    (params, emit) => 
+{
       const index = session._pending.findIndex((item: { requestId: string }) => item.requestId === params.requestId)
       if (index >= 0) session._pending.splice(index, 1)
-      if (params.requestId === "request-b") {
+      if (params.requestId === "request-b") 
+{
         emit("assistant.message_delta", { messageId: "message-final", deltaContent: "Both done." })
         emit("session.idle", { mode: "default" })
       }
@@ -1386,11 +1517,13 @@ test("legacy resident SDK: multiple simultaneous tool calls", { skip: true }, as
   assert.ok(chunks2.some((chunk) => chunk.content === "Both done."))
 })
 
-test("legacy resident SDK: rejected tool-result RPC", { skip: true }, async () => {
+test("legacy resident SDK: rejected tool-result RPC", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-rejected",
     [{ requestId: "request-rejected", toolCallId: "call-rejected", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-rejected",
         toolCallId: "call-rejected",
@@ -1401,7 +1534,8 @@ test("legacy resident SDK: rejected tool-result RPC", { skip: true }, async () =
         toolRequests: [{ toolCallId: "call-rejected", name: "create_file", arguments: {} }]
       })
     },
-    async () => {
+    async () => 
+{
       throw new Error("RPC transport rejected")
     }
   )
@@ -1423,7 +1557,8 @@ test("legacy resident SDK: rejected tool-result RPC", { skip: true }, async () =
     ],
     tools: [tool]
   }
-  await assert.rejects(async () => {
+  await assert.rejects(async () => 
+{
     for await (const _chunk of provider.chat(request2, {
       trace: { operationId: "rejected-operation", requestId: "rejected-request-2" }
     })) void _chunk
@@ -1432,11 +1567,13 @@ test("legacy resident SDK: rejected tool-result RPC", { skip: true }, async () =
   assert.strictEqual(session.sendPrompts.length, 1)
 })
 
-test("legacy resident SDK: success:false tool-result RPC", { skip: true }, async () => {
+test("legacy resident SDK: success:false tool-result RPC", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-false",
     [{ requestId: "request-false", toolCallId: "call-false", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message", {
         messageId: "message-false",
         toolRequests: [{ toolCallId: "call-false", name: "create_file", arguments: {} }]
@@ -1462,7 +1599,8 @@ test("legacy resident SDK: success:false tool-result RPC", { skip: true }, async
     ],
     tools: [tool]
   }
-  await assert.rejects(async () => {
+  await assert.rejects(async () => 
+{
     for await (const _chunk of provider.chat(request2, {
       trace: { operationId: "false-operation", requestId: "false-request-2" }
     })) void _chunk
@@ -1471,11 +1609,13 @@ test("legacy resident SDK: success:false tool-result RPC", { skip: true }, async
   assert.strictEqual(session.sendPrompts.length, 1)
 })
 
-test("legacy resident SDK: uncertain acknowledgement timeout", { skip: true }, async () => {
+test("legacy resident SDK: uncertain acknowledgement timeout", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-timeout",
     [{ requestId: "request-timeout", toolCallId: "call-timeout", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-timeout",
         toolCallId: "call-timeout",
@@ -1510,7 +1650,8 @@ test("legacy resident SDK: uncertain acknowledgement timeout", { skip: true }, a
     ],
     tools: [tool]
   }
-  await assert.rejects(async () => {
+  await assert.rejects(async () => 
+{
     for await (const _chunk of provider.chat(request2, {
       trace: { operationId: "timeout-operation", requestId: "timeout-request-2" }
     })) void _chunk
@@ -1519,11 +1660,13 @@ test("legacy resident SDK: uncertain acknowledgement timeout", { skip: true }, a
   assert.strictEqual(session.sendPrompts.length, 1)
 })
 
-test("legacy resident SDK: late acknowledgement", { skip: true }, async () => {
+test("legacy resident SDK: late acknowledgement", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-late-ack",
     [{ requestId: "request-late", toolCallId: "call-late", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-late",
         toolCallId: "call-late",
@@ -1534,14 +1677,17 @@ test("legacy resident SDK: late acknowledgement", { skip: true }, async () => {
         toolRequests: [{ toolCallId: "call-late", name: "create_file", arguments: {} }]
       })
     },
-    (params, emit) => new Promise((resolve) => {
+    (params, emit) => new Promise((resolve) => 
+{
       void params
-      setTimeout(() => {
+      setTimeout(() => 
+{
         const index = session._pending.findIndex((item: { requestId: string }) =>
           item.requestId === "request-late")
         if (index >= 0) session._pending.splice(index, 1)
         resolve({ success: true })
-        setTimeout(() => {
+        setTimeout(() => 
+{
           emit("assistant.message_delta", { messageId: "message-late-final", deltaContent: "Late acknowledgement accepted." })
           emit("session.idle", { mode: "default" })
         }, 5)
@@ -1578,17 +1724,20 @@ test("legacy resident SDK: late acknowledgement", { skip: true }, async () => {
   assert.ok(chunks.some((chunk) => chunk.content === "Late acknowledgement accepted."))
 })
 
-test("legacy resident SDK: missed external event", { skip: true }, async () => {
+test("legacy resident SDK: missed external event", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-missed",
     [{ requestId: "request-missed", toolCallId: "call-missed", toolName: "read_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message", {
         messageId: "message-missed",
         toolRequests: [{ toolCallId: "call-missed", name: "read_file", arguments: { path: "a.ts" } }]
       })
     },
-    (params, emit) => {
+    (params, emit) => 
+{
       const index = session._pending.findIndex((item: { requestId: string }) => item.requestId === params.requestId)
       if (index >= 0) session._pending.splice(index, 1)
       emit("assistant.message_delta", { messageId: "message-missed-final", deltaContent: "Read complete." })
@@ -1631,12 +1780,15 @@ test("legacy resident SDK: missed external event", { skip: true }, async () => {
   assert.ok(chunks2.some((chunk) => chunk.content === "Read complete."))
 })
 
-test("legacy resident SDK: duplicate snapshot and external events", { skip: true }, async () => {
+test("legacy resident SDK: duplicate snapshot and external events", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-dedup",
     [{ requestId: "request-dedup", toolCallId: "call-dedup", toolName: "read_file" }],
-    (_prompt, emit) => {
-      for (let repeat = 0; repeat < 2; repeat++) {
+    (_prompt, emit) => 
+{
+      for (let repeat = 0; repeat < 2; repeat++) 
+{
         emit("external_tool.requested", {
           requestId: "request-dedup",
           toolCallId: "call-dedup",
@@ -1649,7 +1801,8 @@ test("legacy resident SDK: duplicate snapshot and external events", { skip: true
         })
       }
     },
-    (params, emit) => {
+    (params, emit) => 
+{
       const index = session._pending.findIndex((item: { requestId: string }) => item.requestId === params.requestId)
       if (index >= 0) session._pending.splice(index, 1)
       emit("assistant.message_delta", { messageId: "message-dedup-final", deltaContent: "Done once." })
@@ -1690,11 +1843,13 @@ test("legacy resident SDK: duplicate snapshot and external events", { skip: true
   )
 })
 
-test("legacy resident SDK: cancellation", { skip: true }, async () => {
+test("legacy resident SDK: cancellation", { skip: true }, async () => 
+{
   const session = mockCopilotSession(
     "session-cancel",
     [{ requestId: "request-cancel", toolCallId: "call-cancel", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-cancel",
         toolCallId: "call-cancel",
@@ -1730,7 +1885,8 @@ test("legacy resident SDK: cancellation", { skip: true }, async () => {
     ],
     tools: [tool]
   }
-  const consume = (async () => {
+  const consume = (async () => 
+{
     for await (const _chunk of provider.chat(request2, {
       signal: controller.signal,
       trace: { operationId: "cancel-operation", requestId: "cancel-request-2" }
@@ -1742,11 +1898,13 @@ test("legacy resident SDK: cancellation", { skip: true }, async () => {
   assert.strictEqual(session.sendPrompts.length, 1)
 })
 
-test("production Copilot SDK timeout replaces the resident session and retry does not deliver the tool twice", async () => {
+test("production Copilot SDK timeout replaces the resident session and retry does not deliver the tool twice", async () => 
+{
   const firstSession = mockCopilotSession(
     "session-timeout-replacement-1",
     [{ requestId: "request-timeout-replacement", toolCallId: "call-timeout-replacement", toolName: "list_dir" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-timeout-replacement",
         toolCallId: "call-timeout-replacement",
@@ -1766,7 +1924,8 @@ test("production Copilot SDK timeout replaces the resident session and retry doe
   const freshSession = mockCopilotSession(
     "session-timeout-replacement-2",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message_delta", {
         id: "delta-timeout-replacement-final",
         messageId: "message-timeout-replacement-final",
@@ -1806,7 +1965,8 @@ test("production Copilot SDK timeout replaces the resident session and retry doe
     trace: { operationId: "timeout-replacement-operation", requestId: "timeout-replacement-request-1" }
   })) void _chunk
 
-  await assert.rejects(async () => {
+  await assert.rejects(async () => 
+{
     for await (const _chunk of provider.chat(toolRequest, {
       trace: { operationId: "timeout-replacement-operation", requestId: "timeout-replacement-request-2" }
     })) void _chunk
@@ -1827,11 +1987,13 @@ test("production Copilot SDK timeout replaces the resident session and retry doe
   assert.ok(retryChunks.some((chunk) => chunk.content === "Fresh resumed answer."))
 })
 
-test("production Copilot SDK continues one resident session after Moriarty tool delivery", async () => {
+test("production Copilot SDK continues one resident session after Moriarty tool delivery", async () => 
+{
   const firstSession = mockCopilotSession(
     "session-stateless-1",
     [{ requestId: "request-stateless", toolCallId: "call-stateless", toolName: "list_dir" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-stateless",
         toolCallId: "call-stateless",
@@ -1847,7 +2009,8 @@ test("production Copilot SDK continues one resident session after Moriarty tool 
         }]
       })
     },
-    (params, emit) => {
+    (params, emit) => 
+{
       const index = firstSession._pending.findIndex((item: { requestId: string }) =>
         item.requestId === params.requestId)
       if (index >= 0) firstSession._pending.splice(index, 1)
@@ -1911,11 +2074,13 @@ test("production Copilot SDK continues one resident session after Moriarty tool 
   ))
 })
 
-test("production Copilot SDK resident context is replaced by authoritative Moriarty context", async () => {
+test("production Copilot SDK resident context is replaced by authoritative Moriarty context", async () => 
+{
   const oldSession = mockCopilotSession(
     "session-old-context",
     [{ requestId: "request-old", toolCallId: "call-old", toolName: "create_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-old",
         toolCallId: "call-old",
@@ -1930,7 +2095,8 @@ test("production Copilot SDK resident context is replaced by authoritative Moria
   const freshSession = mockCopilotSession(
     "session-fresh-context",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message_delta", { messageId: "message-fresh", deltaContent: "Fresh context answer." })
       emit("session.idle", { mode: "default" })
     }
@@ -1967,11 +2133,13 @@ test("production Copilot SDK resident context is replaced by authoritative Moria
   assert.ok(chunks.some((chunk) => chunk.content === "Fresh context answer."))
 })
 
-test("production Copilot SDK provider handoff closes the prior resident session", async () => {
+test("production Copilot SDK provider handoff closes the prior resident session", async () => 
+{
   const oldSession = mockCopilotSession(
     "session-handoff-old",
     [{ requestId: "request-handoff", toolCallId: "call-handoff", toolName: "read_file" }],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("external_tool.requested", {
         requestId: "request-handoff",
         toolCallId: "call-handoff",
@@ -1987,7 +2155,8 @@ test("production Copilot SDK provider handoff closes the prior resident session"
   const freshSession = mockCopilotSession(
     "session-handoff-fresh",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message_delta", { messageId: "message-handoff-fresh", deltaContent: "Handoff answer." })
       emit("session.idle", { mode: "default" })
     }
@@ -2020,7 +2189,8 @@ test("production Copilot SDK provider handoff closes the prior resident session"
   assert.ok(chunks.some((chunk) => chunk.content === "Handoff answer."))
 })
 
-test("SDK delta stream plus completed snapshot emits completed text only once", () => {
+test("SDK delta stream plus completed snapshot emits completed text only once", () => 
+{
   const stream = new CopilotSdkTextAggregator()
   let result = ""
   const rawEvents = [
@@ -2029,17 +2199,20 @@ test("SDK delta stream plus completed snapshot emits completed text only once", 
     { type: "delta", messageId: "m1", content: " saved." },
     { type: "completed", messageId: "m1", content: "Correction is saved." }
   ]
-  for (const event of rawEvents) {
+  for (const event of rawEvents) 
+{
     if (event.type === "delta") result += stream.delta(event.messageId, event.content)
   }
   assert.strictEqual(result, "Correction is saved.")
 })
 
-test("production Copilot SDK emits complete-message text when no delta arrived", async () => {
+test("production Copilot SDK emits complete-message text when no delta arrived", async () => 
+{
   const session = mockCopilotSession(
     "session-complete-only",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message", {
         id: "completed-text-only",
         messageId: "message-complete-only",
@@ -2065,11 +2238,13 @@ test("production Copilot SDK emits complete-message text when no delta arrived",
   )
 })
 
-test("production Copilot SDK correlates fragmented parallel native tool calls", async () => {
+test("production Copilot SDK correlates fragmented parallel native tool calls", async () => 
+{
   const session = mockCopilotSession(
     "session-fragmented-tools",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.reasoning_delta", {
         id: "reasoning-fragmented",
         reasoningId: "reasoning-fragmented",
@@ -2123,11 +2298,13 @@ test("production Copilot SDK correlates fragmented parallel native tool calls", 
   assert.ok(chunks.some((chunk) => chunk.reasoning === "I will inspect both paths."))
 })
 
-test("production Copilot SDK cleans listeners across repeated requests", async () => {
+test("production Copilot SDK cleans listeners across repeated requests", async () => 
+{
   const first = mockCopilotSession(
     "session-repeat-1",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message_delta", { id: "repeat-delta-1", messageId: "repeat-message-1", deltaContent: "Repeat once." })
       emit("session.idle", { mode: "default" })
     }
@@ -2135,14 +2312,16 @@ test("production Copilot SDK cleans listeners across repeated requests", async (
   const second = mockCopilotSession(
     "session-repeat-2",
     [],
-    (_prompt, emit) => {
+    (_prompt, emit) => 
+{
       emit("assistant.message_delta", { id: "repeat-delta-2", messageId: "repeat-message-2", deltaContent: "Repeat twice." })
       emit("session.idle", { mode: "default" })
     }
   )
   const { provider, sendCount } = productionCopilotProvider([first, second])
 
-  const collect = async (operationId: string) => {
+  const collect = async (operationId: string) => 
+{
     const chunks: ChatChunk[] = []
     for await (const chunk of provider.chat({
       model: "m",
@@ -2161,11 +2340,13 @@ test("production Copilot SDK cleans listeners across repeated requests", async (
   assert.strictEqual(second.sendPrompts.length, 1)
 })
 
-test("production Copilot SDK delayed text and reasoning chunks are emitted once", async () => {
+test("production Copilot SDK delayed text and reasoning chunks are emitted once", async () => 
+{
   const session = mockCopilotSession(
     "session-delayed-text",
     [],
-    async (_prompt, emit) => {
+    async (_prompt, emit) => 
+{
       await new Promise<void>((resolve) => setTimeout(resolve, 5))
       emit("assistant.message_delta", {
         id: "text-delta-1",
@@ -2210,7 +2391,8 @@ test("production Copilot SDK delayed text and reasoning chunks are emitted once"
   )
 })
 
-test("provider usage retains authoritative context breakdown fields", () => {
+test("provider usage retains authoritative context breakdown fields", () => 
+{
   const store = new ContextUsageStore()
   store.record("chat-c", {
     tokens: 1691,
@@ -2230,7 +2412,8 @@ test("provider usage retains authoritative context breakdown fields", () => {
   })
 })
 
-test("live usage without a conversation id is kept under the empty key, not mistaken for a named conversation", () => {
+test("live usage without a conversation id is kept under the empty key, not mistaken for a named conversation", () => 
+{
   const store = new ContextUsageStore()
   store.record(undefined, { tokens: 900, counted: false })
   assert.deepStrictEqual(store.read(""), { tokens: 900, counted: false })
@@ -2239,17 +2422,20 @@ test("live usage without a conversation id is kept under the empty key, not mist
 })
 
 
-test("the display shows configured capacity, estimated usage and projected threshold, and never labels the estimate as physical memory", () => {
+test("the display shows configured capacity, estimated usage and projected threshold, and never labels the estimate as physical memory", () => 
+{
   const locale = JSON.parse(fs.readFileSync(path.join(process.cwd(), "src", "webview", "assets", "locales", "en.json"), "utf8")) as Record<string, string>
   const row = locale["context-projection-display"]
   assert.ok(row !== undefined, "the composer row is written from the display state")
-  for (const part of ["{{capacity}}", "{{planningBudget}}", "{{used}}", "{{projectedThreshold}}", "{{thresholdPercent}}", "{{stale}}", "{{valid}}", "{{favourites}}"]) {
+  for (const part of ["{{capacity}}", "{{planningBudget}}", "{{used}}", "{{projectedThreshold}}", "{{thresholdPercent}}", "{{stale}}", "{{valid}}", "{{favourites}}"]) 
+{
     assert.ok(row.includes(part), `the row carries ${part}`)
   }
   assert.match(row, /configured capacity/i, "the configured capacity is named as itself")
   assert.match(row, /projected threshold/i, "the projected threshold is named as itself")
   assert.match(row, /not physical memory or KV-cache occupancy/i, "and the row says what the estimate is not")
-  for (const key of ["agent-settings-pruning-title", "agent-settings-max-utilization-title"]) {
+  for (const key of ["agent-settings-pruning-title", "agent-settings-max-utilization-title"]) 
+{
     const text = locale[key] ?? ""
     assert.ok(text.length > 0, `${key} exists`)
     assert.match(text, /not physical memory or KV-cache occupancy/i, `${key} keeps the estimate distinction`)
@@ -2257,7 +2443,8 @@ test("the display shows configured capacity, estimated usage and projected thres
   }
 })
 
-test("projection diagnostics reach the log and the display counters with actual numbers", () => {
+test("projection diagnostics reach the log and the display counters with actual numbers", () => 
+{
   const entry: ContextDiagnostics = {
     request: 2,
     capacity: { tokens: 4096, source: "override", confirmed: true },

@@ -29,7 +29,8 @@ interface PlanPageProps {
   onNavigate: (view: "people") => void
 }
 
-export const PlanPage = ({ plan, onInstall, onRemove, onNavigate }: PlanPageProps) => {
+export const PlanPage = ({ plan, onInstall, onRemove, onNavigate }: PlanPageProps) => 
+{
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -41,18 +42,24 @@ export const PlanPage = ({ plan, onInstall, onRemove, onNavigate }: PlanPageProp
   const share = Math.min(100, Math.round((plan.used / Math.max(1, plan.seats)) * 100))
   const left = daysUntil(plan.expiresAt ?? "")
 
-  const run = async (action: () => Promise<void>, done: string) => {
+  const run = async (action: () => Promise<void>, done: string) => 
+{
     setBusy(true)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await action()
       setToken("")
       setConfirming(false)
       setNotice(done)
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -135,7 +142,8 @@ export const PlanPage = ({ plan, onInstall, onRemove, onNavigate }: PlanPageProp
         </div>
         <form
           className="newkey"
-          onSubmit={(e) => {
+          onSubmit={(e) => 
+{
             e.preventDefault()
             if (token.trim()) void run(() => onInstall(token.trim()), "Licence installed. Seats and features apply at once.")
           }}

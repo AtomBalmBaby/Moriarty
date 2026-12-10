@@ -49,21 +49,29 @@ export interface DeletionAuthorizationContext {
   independentReason?: string
 }
 
-const canonical = (resource: string): string => {
+const canonical = (resource: string): string => 
+{
   const absolute = path.resolve(resource)
-  try {
+  try 
+{
     return fs.realpathSync.native(absolute)
-  } catch {
+  }
+ catch 
+{
     const parent = path.dirname(absolute)
-    try {
+    try 
+{
       return path.join(fs.realpathSync.native(parent), path.basename(absolute))
-    } catch {
+    }
+ catch 
+{
       return absolute
     }
   }
 }
 
-export class DestructiveApprovalStore {
+export class DestructiveApprovalStore 
+{
   private readonly session = new Map<string, DestructiveApproval>()
   private project: DestructiveApproval[]
   private deletions: SuccessfulFileDeletion[]
@@ -75,11 +83,13 @@ export class DestructiveApprovalStore {
     private readonly projectHome: () => string,
     private readonly firstDeletionAutoAllow: () => boolean = () => true,
     private readonly sessionId: () => string = () => "extension-session"
-  ) {
+  ) 
+{
     this.currentSessionId = sessionId()
     const saved = memento?.get<unknown>(DESTRUCTIVE_PROJECT_APPROVALS_KEY)
     this.project = Array.isArray(saved)
-      ? saved.filter((value): value is DestructiveApproval => {
+      ? saved.filter((value): value is DestructiveApproval => 
+{
           if (!value || typeof value !== "object") return false
           const item = value as Partial<DestructiveApproval>
           return (item.operation === "remove" || item.operation === "move" || item.operation === "rename" || item.operation === "delete-recreate")
@@ -89,7 +99,8 @@ export class DestructiveApprovalStore {
       : []
     const savedDeletions = memento?.get<unknown>(SESSION_FILE_DELETIONS_KEY)
     const stored = Array.isArray(savedDeletions)
-      ? savedDeletions.filter((value): value is SuccessfulFileDeletion => {
+      ? savedDeletions.filter((value): value is SuccessfulFileDeletion => 
+{
           if (!value || typeof value !== "object") return false
           const item = value as Partial<SuccessfulFileDeletion>
           return typeof item.projectHome === "string"
@@ -99,14 +110,16 @@ export class DestructiveApprovalStore {
             && typeof item.count === "number"
         })
       : []
-    for (const item of stored) {
+    for (const item of stored) 
+{
       const items = this.sessionDeletions.get(item.sessionId) ?? []
       this.sessionDeletions.set(item.sessionId, [...items, item])
     }
     this.deletions = this.sessionDeletions.get(this.currentSessionId) ?? []
   }
 
-  private ensureSession(): void {
+  private ensureSession(): void 
+{
     const next = this.sessionId()
     if (next === this.currentSessionId) return
     this.currentSessionId = next
@@ -114,7 +127,8 @@ export class DestructiveApprovalStore {
     this.deletions = this.sessionDeletions.get(next) ?? []
   }
 
-  private projectRelative(resource: string): string | undefined {
+  private projectRelative(resource: string): string | undefined 
+{
     const home = this.projectHome()
     if (!home) return undefined
     const absolute = canonical(resource)
@@ -124,18 +138,21 @@ export class DestructiveApprovalStore {
     return relative.split(path.sep).join("/")
   }
 
-  private deletionKey(resource: string): string | undefined {
+  private deletionKey(resource: string): string | undefined 
+{
     const relative = this.projectRelative(resource)
     if (!relative) return undefined
     return JSON.stringify([this.projectHome(), relative])
   }
 
-  private normalizedIdentity(resource: string): string {
+  private normalizedIdentity(resource: string): string 
+{
     const relative = this.projectRelative(resource)
     return relative ?? canonical(resource)
   }
 
-  private previousDeletion(resource: string): SuccessfulFileDeletion | undefined {
+  private previousDeletion(resource: string): SuccessfulFileDeletion | undefined 
+{
     this.ensureSession()
     const deletionKey = this.deletionKey(resource)
     return deletionKey === undefined
@@ -143,7 +160,8 @@ export class DestructiveApprovalStore {
       : this.deletions.find((item) => JSON.stringify([item.projectHome, item.resource]) === deletionKey)
   }
 
-  authorizeDeletion(resource: string, context: DeletionAuthorizationContext): DeletionAuthorizationDecision {
+  authorizeDeletion(resource: string, context: DeletionAuthorizationContext): DeletionAuthorizationDecision 
+{
     this.ensureSession()
     const key = this.key("remove", resource)
     const previous = this.previousDeletion(resource)
@@ -158,24 +176,33 @@ export class DestructiveApprovalStore {
     let approvalReason: string | undefined
     const relative = this.projectRelative(resource) ?? this.normalizedIdentity(resource)
 
-    if (context.independentReason) {
+    if (context.independentReason) 
+{
       exactReason = previous
         ? `independent reason: ${context.independentReason}; also previously auto-deleted in this session`
         : context.independentReason
       approvalReason = previous
         ? `${path.basename(relative)} has already been deleted once automatically. Approval is required for subsequent deletion operations in this session.\n(git has no copy of it as it is now)`
         : context.independentReason
-    } else if (grant) {
+    }
+ else if (grant) 
+{
       authorized = true
       exactReason = grant.lifetime === "project" ? "previously granted project authorization" : "previously granted session authorization"
-    } else if (setting && !previous && this.projectRelative(resource) !== undefined) {
+    }
+ else if (setting && !previous && this.projectRelative(resource) !== undefined) 
+{
       authorized = true
       automaticDeletion = true
       exactReason = "first deletion auto-allow for this file in the current session"
-    } else if (previous) {
+    }
+ else if (previous) 
+{
       exactReason = "previous successful automatic deletion of this file in the current session"
       approvalReason = `${path.basename(relative)} has already been deleted once automatically. Approval is required for subsequent deletion operations in this session.`
-    } else {
+    }
+ else 
+{
       exactReason = "first deletion auto-allow is disabled"
       approvalReason = "Deletion approval is required because the first-deletion automatic authorization setting is disabled."
     }
@@ -198,18 +225,22 @@ export class DestructiveApprovalStore {
     return decision
   }
 
-  private key(operation: DestructiveOperation, resource: string): string {
-    if (operation === "move" && resource.includes("→")) {
+  private key(operation: DestructiveOperation, resource: string): string 
+{
+    if (operation === "move" && resource.includes("→")) 
+{
       const [from, to] = resource.split("→", 2)
       return JSON.stringify([operation, canonical(from.trim()), canonical(to.trim())])
     }
-    if (operation === "rename" && resource.includes(",")) {
+    if (operation === "rename" && resource.includes(",")) 
+{
       return JSON.stringify([operation, resource.split(",").map((entry) => canonical(entry.trim())).sort()])
     }
     return JSON.stringify([operation, canonical(resource)])
   }
 
-  allows(operation: DestructiveOperation, resource: string): boolean {
+  allows(operation: DestructiveOperation, resource: string): boolean 
+{
     this.ensureSession()
     const key = this.key(operation, resource)
     if (this.session.has(key)) return true
@@ -225,7 +256,8 @@ export class DestructiveApprovalStore {
     )
   }
 
-  hasExplicitApproval(operation: DestructiveOperation, resource: string): boolean {
+  hasExplicitApproval(operation: DestructiveOperation, resource: string): boolean 
+{
     this.ensureSession()
     const key = this.key(operation, resource)
     if (this.session.has(key)) return true
@@ -235,7 +267,8 @@ export class DestructiveApprovalStore {
     )
   }
 
-  async recordSuccessfulAutomaticDeletion(resource: string): Promise<void> {
+  async recordSuccessfulAutomaticDeletion(resource: string): Promise<void> 
+{
     this.ensureSession()
     const relative = this.projectRelative(resource)
     if (!relative) return
@@ -253,7 +286,8 @@ export class DestructiveApprovalStore {
     await this.memento?.update(SESSION_FILE_DELETIONS_KEY, all)
   }
 
-  async add(operation: DestructiveOperation, resource: string, lifetime: "session" | "project"): Promise<void> {
+  async add(operation: DestructiveOperation, resource: string, lifetime: "session" | "project"): Promise<void> 
+{
     this.ensureSession()
     const approval: DestructiveApproval = {
       operation,
@@ -261,7 +295,8 @@ export class DestructiveApprovalStore {
       lifetime,
       ...(lifetime === "project" ? { projectHome: this.projectHome() } : {})
     }
-    if (lifetime === "session") {
+    if (lifetime === "session") 
+{
       this.session.set(this.key(operation, resource), approval)
       return
     }
@@ -271,7 +306,8 @@ export class DestructiveApprovalStore {
     await this.memento?.update(DESTRUCTIVE_PROJECT_APPROVALS_KEY, this.project)
   }
 
-  async revokeProject(match: (approval: DestructiveApproval) => boolean = () => true): Promise<number> {
+  async revokeProject(match: (approval: DestructiveApproval) => boolean = () => true): Promise<number> 
+{
     const removed = this.project.filter(match)
     if (!removed.length) return 0
     this.project = this.project.filter((approval) => !removed.includes(approval))
@@ -279,7 +315,8 @@ export class DestructiveApprovalStore {
     return removed.length
   }
 
-  projectApprovals(): DestructiveApproval[] {
+  projectApprovals(): DestructiveApproval[] 
+{
     return [...this.project]
   }
 }

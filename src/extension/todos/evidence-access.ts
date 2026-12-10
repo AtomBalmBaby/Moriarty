@@ -74,7 +74,8 @@ const pageKey = (request: object): string => JSON.stringify(Object.entries(reque
 /** `(stream, byte)` is the page position: pages are ordered by it, so the same cursor gives the same page. */
 const cursorOf = (stream: ResultStream, byte: number, key: string): string => `e1:${stream}:${byte}:${keyHash(key)}`
 
-const readCursor = (cursor: string, key: string): { stream: ResultStream; byte: number } | undefined => {
+const readCursor = (cursor: string, key: string): { stream: ResultStream; byte: number } | undefined => 
+{
   const parts = cursor.split(":")
   if (parts.length !== 4 || parts[0] !== "e1") return undefined
   const stream = parts[1] as ResultStream
@@ -87,7 +88,8 @@ const readCursor = (cursor: string, key: string): { stream: ResultStream; byte: 
 
 const findCursorOf = (rowid: number, key: string): string => `f1:${rowid}:${keyHash(key)}`
 
-const readFindCursor = (cursor: string, key: string): number | undefined => {
+const readFindCursor = (cursor: string, key: string): number | undefined => 
+{
   const parts = cursor.split(":")
   if (parts.length !== 3 || parts[0] !== "f1") return undefined
   const rowid = Number(parts[1])
@@ -96,10 +98,12 @@ const readFindCursor = (cursor: string, key: string): number | undefined => {
 }
 
 /** Every retained piece a request reaches, in byte order: a merged view can hold more than one. */
-const intersectAll = (from: number, to: number, ranges: ByteRange[]): ByteRange[] => {
+const intersectAll = (from: number, to: number, ranges: ByteRange[]): ByteRange[] => 
+{
   const ordered = [...ranges].sort((left, right) => left.fromByte - right.fromByte)
   const hits: ByteRange[] = []
-  for (const range of ordered) {
+  for (const range of ordered) 
+{
     const start = Math.max(from, range.fromByte)
     const end = Math.min(to, range.toByte)
     if (end > start) hits.push({ fromByte: start, toByte: end })
@@ -108,11 +112,13 @@ const intersectAll = (from: number, to: number, ranges: ByteRange[]): ByteRange[
 }
 
 /** The largest byte prefix of a covered span that fits the page bound, cut at a line boundary when one fits. */
-const cutToPage = (bytes: Buffer, from: number, to: number, limit: number): number => {
+const cutToPage = (bytes: Buffer, from: number, to: number, limit: number): number => 
+{
   if (bytes.subarray(from, to).toString("utf8").length <= limit) return to
   let end = from
   let lastLineEnd = from
-  for (let index = from; index < to; index += 1) {
+  for (let index = from; index < to; index += 1) 
+{
     if (bytes.subarray(from, index + 1).toString("utf8").length > limit) break
     end = index + 1
     if (bytes[index] === 10) lastLineEnd = end
@@ -121,18 +127,21 @@ const cutToPage = (bytes: Buffer, from: number, to: number, limit: number): numb
 }
 
 /** A merged presentation has no single byte object, so its lines are read off the ordered view itself. */
-const lineRunsOf = (bytes: Buffer, limit: number): LineRow[] => {
+const lineRunsOf = (bytes: Buffer, limit: number): LineRow[] => 
+{
   const runs: LineRow[] = []
   let lineNo = 1
   let start = 0
-  for (let index = 0; index < bytes.length && runs.length < limit; index += 1) {
+  for (let index = 0; index < bytes.length && runs.length < limit; index += 1) 
+{
     if (bytes[index] !== 10) continue
     const text = bytes.subarray(start, index).toString("utf8")
     runs.push({ line_no: lineNo, char_start: 0, char_end: text.length, byte_start: start, byte_end: index + 1 })
     lineNo += 1
     start = index + 1
   }
-  if (start < bytes.length && runs.length < limit) {
+  if (start < bytes.length && runs.length < limit) 
+{
     const text = bytes.subarray(start).toString("utf8")
     runs.push({ line_no: lineNo, char_start: 0, char_end: text.length, byte_start: start, byte_end: bytes.length })
   }
@@ -150,7 +159,8 @@ type Finder = (bytes: Buffer, from: number, to: number) => { fromByte: number; t
 type Pattern = { ok: true; find: Finder } | { ok: false; reason: string }
 
 /** Decoded positions are mapped back to the bytes they came from, never assumed equal to them. */
-const textFinder = (pattern: RegExp): Finder => (bytes, from, to) => {
+const textFinder = (pattern: RegExp): Finder => (bytes, from, to) => 
+{
   const text = bytes.subarray(from, to).toString("utf8")
   const match = pattern.exec(text)
   if (match === null) return undefined
@@ -159,11 +169,15 @@ const textFinder = (pattern: RegExp): Finder => (bytes, from, to) => {
 }
 
 /** Exact bounded raw-byte substring search, with the offsets it found staying in stored bytes. */
-const byteFinder = (pattern: Buffer): Finder => (bytes, from, to) => {
-  for (let index = from; index + pattern.length <= to; index += 1) {
+const byteFinder = (pattern: Buffer): Finder => (bytes, from, to) => 
+{
+  for (let index = from; index + pattern.length <= to; index += 1) 
+{
     let matched = true
-    for (let offset = 0; offset < pattern.length; offset += 1) {
-      if (bytes[index + offset] !== pattern[offset]) {
+    for (let offset = 0; offset < pattern.length; offset += 1) 
+{
+      if (bytes[index + offset] !== pattern[offset]) 
+{
         matched = false
         break
       }
@@ -224,7 +238,8 @@ export interface EvidenceAccessOptions {
 }
 
 /** The §4.3 service, over the same connection and boundary the repository owns. */
-export class ProjectEvidenceAccess implements EvidenceAccess {
+export class ProjectEvidenceAccess implements EvidenceAccess 
+{
   private readonly sqlite: SqliteFile
   private readonly scope: EvidenceAccessScope
   private readonly policySource: PolicySource
@@ -232,7 +247,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   private readonly blobsDirectory: string
   private readonly boundary?: SourceValidityBoundary
 
-  constructor(sqlite: SqliteFile, scope: EvidenceAccessScope, policySource: PolicySource, projectHome: string, options: EvidenceAccessOptions = {}) {
+  constructor(sqlite: SqliteFile, scope: EvidenceAccessScope, policySource: PolicySource, projectHome: string, options: EvidenceAccessOptions = {}) 
+{
     this.sqlite = sqlite
     this.scope = scope
     this.policySource = policySource
@@ -242,7 +258,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Resolve one observation by UUID, the invocation id as an optional alias. */
-  async get(observationId: string, callOptions?: { invocationId?: string }): Promise<EvidenceObservation> {
+  async get(observationId: string, callOptions?: { invocationId?: string }): Promise<EvidenceObservation> 
+{
     const snapshot = await this.snapshot(observationId, callOptions?.invocationId)
     if (!snapshot.observation) return { observationId, access: "missing", reason: "no observation with that identity is readable from this project" }
     const decision = this.decide(snapshot)
@@ -265,7 +282,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     if (named) result.path = this.canonicalOf(named)
     const hash = this.originalHashOf(snapshot)
     if (hash !== undefined) result.originalHash = hash
-    if (!snapshot.outcome) {
+    if (!snapshot.outcome) 
+{
       result.reason = "this observation has no recorded outcome, so nothing about its bytes can be reported"
       return result
     }
@@ -280,43 +298,51 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Bounded inclusive retrieval over retained content. Nothing here re-runs the tool that produced it. */
-  async range(observationId: string, request: RangeRequest): Promise<RetrievedSpan> {
+  async range(observationId: string, request: RangeRequest): Promise<RetrievedSpan> 
+{
     const snapshot = await this.snapshot(observationId)
     if (!snapshot.observation) return this.spanOf(snapshot, observationId, request, request.stream ?? "output", undefined, "not_retrievable", "no observation with that identity is readable from this project")
     const id = snapshot.observation.id
     const decision = this.decide(snapshot)
-    if (!decision.ok) {
+    if (!decision.ok) 
+{
       await this.record(snapshot, "range", request, "denied")
       return this.spanOf(snapshot, id, request, request.stream ?? "output", undefined, "not_retrievable", decision.reason)
     }
     const reading = await this.policySource.effective()
-    if (reading.state === "invalid") {
+    if (reading.state === "invalid") 
+{
       await this.record(snapshot, "range", request, "not_retrievable")
       return this.spanOf(snapshot, id, request, request.stream ?? "output", undefined, "not_retrievable", `the storage policy ${reading.reason}`)
     }
     const served = this.serveStream(snapshot, request.stream, true)
-    if (!served.ok) {
+    if (!served.ok) 
+{
       await this.record(snapshot, "range", request, "not_retrievable")
       return this.spanOf(snapshot, id, request, served.stream, undefined, "not_retrievable", served.reason)
     }
     const view = served.view
-    if (view.state.storageComplete === "evicted") {
+    if (view.state.storageComplete === "evicted") 
+{
       await this.record(snapshot, "range", request, "evicted")
       return this.spanOf(snapshot, id, request, view.stream, view, "evicted", `the bytes for this stream were evicted at ${view.evictedAt ?? "an unrecorded time"}; the coverage reported is what the store held, not what it still holds`)
     }
-    if (!view.bytes) {
+    if (!view.bytes) 
+{
       const state: RetrievalState = view.blobDigest !== undefined ? "unknown_content" : "not_retrievable"
       await this.record(snapshot, "range", request, state)
       return this.spanOf(snapshot, id, request, view.stream, view, state, view.unreadable ?? `nothing was retained for this stream (${view.state.gapReason ?? "no recorded gap"})`)
     }
     const target = this.targetOf(request, view)
-    if (!target.ok) {
+    if (!target.ok) 
+{
       await this.record(snapshot, "range", request, "not_retrievable")
       return this.spanOf(snapshot, id, request, view.stream, view, "not_retrievable", target.reason)
     }
     const bytes = view.bytes
     const pieces = intersectAll(target.fromByte, target.toByte, view.state.coverage)
-    if (pieces.length === 0) {
+    if (pieces.length === 0) 
+{
       await this.record(snapshot, "range", request, "missing_tail")
       return this.spanOf(snapshot, id, request, view.stream, view, "missing_tail", `the requested span lies past retained coverage: the store holds ${describeRanges(view.state.coverage)} of the ${view.state.originalBytes} bytes it received`)
     }
@@ -324,12 +350,19 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     const pagePieces: ByteRange[] = []
     let used = 0
     let pageCut = false
-    for (const piece of pieces) {
-      if (MAX_RETRIEVED_PAGE_CHARS - used <= 0) { pageCut = true; break }
+    for (const piece of pieces) 
+{
+      if (MAX_RETRIEVED_PAGE_CHARS - used <= 0) 
+{
+ pageCut = true; break 
+}
       const end = cutToPage(bytes, piece.fromByte, piece.toByte, MAX_RETRIEVED_PAGE_CHARS - used)
       pagePieces.push({ fromByte: piece.fromByte, toByte: end })
       used += bytes.subarray(piece.fromByte, end).toString("utf8").length
-      if (end < piece.toByte) { pageCut = true; break }
+      if (end < piece.toByte) 
+{
+ pageCut = true; break 
+}
     }
     const firstServed = pagePieces[0]
     const lastServed = pagePieces[pagePieces.length - 1]
@@ -338,7 +371,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     // A request that names lines answers with those lines: the separator after the last one is not part of the text.
     const servedText = lineFamily && raw.endsWith("\n") ? raw.slice(0, -1) : raw
     const presented = redactEvidence(servedText)
-    if (reading.reading.policy.redactionMode === "exclude_raw_secrets" && presented !== servedText) {
+    if (reading.reading.policy.redactionMode === "exclude_raw_secrets" && presented !== servedText) 
+{
       await this.record(snapshot, "range", request, "not_retrievable")
       return this.spanOf(snapshot, id, request, view.stream, view, "not_retrievable", `the stored bytes hold a raw secret this policy withholds from retrieval, so the text is not returned; coverage stops at byte ${lastServed.toByte}`, { fromByte: firstServed.fromByte, toByte: lastServed.toByte })
     }
@@ -352,7 +386,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     if (view.mergedFrom !== undefined) notes.push("this is a merged presentation, ordered by recorded chunk arrival; the ranges below are in the merged view, not in one stored byte object")
     const span = this.spanOf(snapshot, id, request, view.stream, view, state, notes.length > 0 ? notes.join("; ") : undefined, { fromByte: firstServed.fromByte, toByte: lastServed.toByte })
     if (pagePieces.length > 1) span.servedRanges = pagePieces
-    if (target.family === "lines" || target.family === "chars") {
+    if (target.family === "lines" || target.family === "chars") 
+{
       const firstLine = this.lineRowAt(view, target.fromByte)
       const lastLine = this.lineRowAt(view, Math.max(target.fromByte, lastServed.toByte - 1))
       if (firstLine !== undefined && lastLine !== undefined) span.coverage = { fromLine: firstLine.line_no, toLine: lastLine.line_no, fromByte: firstServed.fromByte, toByte: lastServed.toByte }
@@ -366,7 +401,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Literal and optional regex search over retained output. Zero matches is a successful result. */
-  async search(observationId: string, request: SearchRequest): Promise<SearchPage> {
+  async search(observationId: string, request: SearchRequest): Promise<SearchPage> 
+{
     const mode: SearchMode = request.mode ?? "literal"
     const limit = Math.max(1, Math.min(request.limit ?? MAX_SEARCH_MATCHES, MAX_SEARCH_MATCHES))
     const context = Math.max(0, Math.min(request.contextLines ?? 0, MAX_SEARCH_CONTEXT_LINES))
@@ -374,41 +410,49 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     if (!snapshot.observation) return { observationId, query: request.query, mode, stream: request.stream ?? "output", matchCount: 0, matches: [], state: "not_retrievable", reason: "no observation with that identity is readable from this project" }
     const id = snapshot.observation.id
     const decision = this.decide(snapshot)
-    if (!decision.ok) {
+    if (!decision.ok) 
+{
       await this.record(snapshot, "search", request, "denied")
       return this.pageOf(id, request, mode, request.stream ?? "output", [], "not_retrievable", decision.reason, 0, limit, context)
     }
     const reading = await this.policySource.effective()
-    if (reading.state === "invalid") {
+    if (reading.state === "invalid") 
+{
       await this.record(snapshot, "search", request, "not_retrievable")
       return this.pageOf(id, request, mode, request.stream ?? "output", [], "not_retrievable", `the storage policy ${reading.reason}`, 0, limit, context)
     }
     const served = this.serveStream(snapshot, request.stream, false)
-    if (!served.ok) {
+    if (!served.ok) 
+{
       await this.record(snapshot, "search", request, "not_retrievable")
       return this.pageOf(id, request, mode, served.stream, [], "not_retrievable", `${served.reason}, so no match count can be claimed`, 0, limit, context)
     }
     const view = served.view
-    if (view.state.storageComplete === "evicted") {
+    if (view.state.storageComplete === "evicted") 
+{
       await this.record(snapshot, "search", request, "evicted")
       return this.pageOf(id, request, mode, view.stream, [], "evicted", `the bytes for this stream were evicted at ${view.evictedAt ?? "an unrecorded time"}; no search ran over them`, 0, limit, context)
     }
-    if (!view.bytes) {
+    if (!view.bytes) 
+{
       const state: RetrievalState = view.blobDigest !== undefined ? "unknown_content" : "not_retrievable"
       await this.record(snapshot, "search", request, state)
       return this.pageOf(id, request, mode, view.stream, [], state, `${view.unreadable ?? `nothing was retained for this stream (${view.state.gapReason ?? "no recorded gap"})`}, so no match count can be claimed`, 0, limit, context)
     }
     const key = pageKey(request)
-    if (request.cursor !== undefined) {
+    if (request.cursor !== undefined) 
+{
       const position = readCursor(request.cursor, key)
-      if (position === undefined || position.stream !== view.stream) {
+      if (position === undefined || position.stream !== view.stream) 
+{
         await this.record(snapshot, "search", request, "not_retrievable")
         return this.pageOf(id, request, mode, view.stream, [], "not_retrievable", `the cursor does not belong to this request; it names ${(request.cursor ?? "").slice(0, 120)}`, 0, limit, context)
       }
     }
     const from = request.cursor === undefined ? 0 : (readCursor(request.cursor, key) as { stream: ResultStream; byte: number }).byte
     const pattern = this.patternFor(mode, request.query, view)
-    if (!pattern.ok) {
+    if (!pattern.ok) 
+{
       await this.record(snapshot, "search", request, "not_retrievable")
       return this.pageOf(id, request, mode, view.stream, [], "not_retrievable", pattern.reason, 0, limit, context)
     }
@@ -419,7 +463,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     let pageCut = false
     let lastByte = from
     let position = from
-    while (position < scanned && matches.length < limit) {
+    while (position < scanned && matches.length < limit) 
+{
       const found = pattern.find(view.bytes, position, scanned)
       if (found === undefined) break
       const row = this.lineRowAt(view, found.fromByte)
@@ -427,11 +472,15 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
       const full = redactEvidence(rawText)
       const shown = full.slice(0, SEARCH_PREVIEW_CHARS)
       const withheld = withholdsSecrets && full !== rawText
-      if (used + shown.length + 1 > MAX_RETRIEVED_PAGE_CHARS) { pageCut = true; break }
+      if (used + shown.length + 1 > MAX_RETRIEVED_PAGE_CHARS) 
+{
+ pageCut = true; break 
+}
       used += shown.length + 1
       const entry: SearchPage["matches"][number] = { ...(row === undefined ? {} : { line: row.line_no }), byte: found.fromByte, preview: withheld ? "" : shown }
       if (withheld) entry.withheld = true
-      if (context > 0 && row !== undefined) {
+      if (context > 0 && row !== undefined) 
+{
         entry.context = view.lines
           .filter((near) => near.line_no > row.line_no - context && near.line_no < row.line_no + context && near.line_no !== row.line_no)
           .sort((left, right) => left.line_no - right.line_no)
@@ -456,7 +505,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Filter within the scope this service was given: bounded, ordered by `(created_at, rowid)`, continuable. */
-  async find(filter: EvidenceFilter): Promise<EvidenceMatch[]> {
+  async find(filter: EvidenceFilter): Promise<EvidenceMatch[]> 
+{
     if (!this.scope.projectId) return []
     // A filter that names another project is refused as a whole; it names nothing this caller cannot name.
     if (filter.project !== undefined && filter.project !== this.scope.projectId) return []
@@ -467,28 +517,50 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     const conditions: string[] = ["observations.project_id = ?"]
     const values: SqlValue[] = [this.scope.projectId]
     const location = filter.path === undefined || filter.path.trim() === "" ? undefined : this.scope.roots.fromCanonical(filter.path.trim())
-    if (location !== undefined) {
+    if (location !== undefined) 
+{
       if (!this.mayRead(location.rootId)) return []
       conditions.push("EXISTS (SELECT 1 FROM observation_source AS source WHERE source.observation_id = observations.id AND source.root_id = ? AND source.path = ?)")
       values.push(location.rootId, location.path)
     }
-    if (filter.contentHash !== undefined) { conditions.push("EXISTS (SELECT 1 FROM observation_source AS source WHERE source.observation_id = observations.id AND source.content_hash = ?)"); values.push(filter.contentHash.trim()) }
-    if (filter.toolName !== undefined) { conditions.push("observations.tool_name = ?"); values.push(filter.toolName.trim()) }
-    if (filter.status !== undefined) { conditions.push("outcome.status = ?"); values.push(filter.status.trim()) }
-    if (filter.failed !== undefined) { conditions.push("observations.failed = ?"); values.push(filter.failed ? 1 : 0) }
-    if (filter.executed !== undefined) { conditions.push("observations.executed = ?"); values.push(filter.executed ? 1 : 0) }
-    if (filter.executionId !== undefined) { conditions.push("(observations.execution_id = ? OR outcome.execution_ref = ?)"); values.push(filter.executionId.trim(), filter.executionId.trim()) }
-    if (filter.since !== undefined) {
+    if (filter.contentHash !== undefined) 
+{
+ conditions.push("EXISTS (SELECT 1 FROM observation_source AS source WHERE source.observation_id = observations.id AND source.content_hash = ?)"); values.push(filter.contentHash.trim()) 
+}
+    if (filter.toolName !== undefined) 
+{
+ conditions.push("observations.tool_name = ?"); values.push(filter.toolName.trim()) 
+}
+    if (filter.status !== undefined) 
+{
+ conditions.push("outcome.status = ?"); values.push(filter.status.trim()) 
+}
+    if (filter.failed !== undefined) 
+{
+ conditions.push("observations.failed = ?"); values.push(filter.failed ? 1 : 0) 
+}
+    if (filter.executed !== undefined) 
+{
+ conditions.push("observations.executed = ?"); values.push(filter.executed ? 1 : 0) 
+}
+    if (filter.executionId !== undefined) 
+{
+ conditions.push("(observations.execution_id = ? OR outcome.execution_ref = ?)"); values.push(filter.executionId.trim(), filter.executionId.trim()) 
+}
+    if (filter.since !== undefined) 
+{
       if (!isIso(filter.since)) return []
       conditions.push("observations.created_at >= ?")
       values.push(filter.since)
     }
-    if (filter.until !== undefined) {
+    if (filter.until !== undefined) 
+{
       if (!isIso(filter.until)) return []
       conditions.push("observations.created_at <= ?")
       values.push(filter.until)
     }
-    if (filter.cursor !== undefined) {
+    if (filter.cursor !== undefined) 
+{
       const rowid = readFindCursor(filter.cursor, key)
       if (rowid === undefined) return []
       conditions.push("observations.rowid > ?")
@@ -496,7 +568,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     }
     const found = await this.sqlite.read((database) => rows<{ id: string; rowid: number }>(database, `SELECT observations.id, observations.rowid FROM todo_tool_observations AS observations LEFT JOIN evidence_outcomes AS outcome ON outcome.observation_id = observations.id WHERE ${conditions.join(" AND ")} ORDER BY observations.created_at, observations.rowid LIMIT ${limit}`, values))
     const matches: EvidenceMatch[] = []
-    for (const row of found) {
+    for (const row of found) 
+{
       const snapshot = await this.snapshot(row.id)
       if (!snapshot.observation || !this.decide(snapshot).ok) continue
       const named = snapshot.references.find((reference) => this.mayRead(reference.root_id))
@@ -516,7 +589,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
       const hash = this.originalHashOf(snapshot)
       if (hash !== undefined) match.contentHash = hash
       if (snapshot.observation.exit_code !== null) match.exitCode = snapshot.observation.exit_code
-      if (snapshot.outcome) {
+      if (snapshot.outcome) 
+{
         match.completeness = { captured: snapshot.outcome.capturedComplete, stored: snapshot.outcome.storageComplete }
         match.streams = [...snapshot.streams.values()].map((view) => ({ stream: view.stream, coverage: view.state.coverage }))
       }
@@ -533,7 +607,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
    * Facts for segments in this exact project/host/root scope. Source freshness comes from the repository's
    * validity boundary; retention, ranges and favourites come from the store, never from transcript text.
    */
-  async projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> {
+  async projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> 
+{
     const result = new Map<string, EvidenceProjectionFacts>()
     const ids = [...new Set(observationIds.map((id) => id.trim()).filter(Boolean))]
     if (!ids.length || this.boundary === undefined) return result
@@ -544,7 +619,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
       `SELECT observation_id FROM evidence_favourites WHERE project_id = ? AND observation_id IN (${ids.map(() => "?").join(", ")})`,
       [this.scope.projectId, ...ids]
     ).map((row) => row.observation_id)))
-    for (const id of ids) {
+    for (const id of ids) 
+{
       const snapshot = await this.snapshot(id)
       if (!snapshot.observation || !this.decide(snapshot).ok || !snapshot.outcome || snapshot.outcome.pending || snapshot.outcome.state !== "recorded") continue
       const references = snapshot.references.filter((reference) => this.mayRead(reference.root_id))
@@ -580,21 +656,27 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** One read: the rows Stage 1 wrote for this observation, plus the bytes those rows point at. */
-  private async snapshot(observationId: string, alias?: string): Promise<Snapshot> {
-    return this.sqlite.read((database) => {
+  private async snapshot(observationId: string, alias?: string): Promise<Snapshot> 
+{
+    return this.sqlite.read((database) => 
+{
       const observation = this.resolve(database, observationId, alias)
       if (!observation) return { observation: undefined, references: [], streams: new Map<ResultStream, StreamView>() }
       const outcome = storedOutcomeForObservation(database, this.scope.projectId, observation.id)
       const references = rows<ReferenceRow>(database, "SELECT root_id, path, role, content_hash, observed_version FROM observation_source WHERE observation_id = ? ORDER BY ordinal", [observation.id])
       const streams = new Map<ResultStream, StreamView>()
-      for (const state of outcome === undefined ? [] : outcome.streams) {
+      for (const state of outcome === undefined ? [] : outcome.streams) 
+{
         const view: StreamView = { stream: state.stream, state, storedBytes: state.storedBytes, lines: [], chunks: [], indexBounded: outcome?.lineIndex.bounded === true }
-        if (state.blobId) {
+        if (state.blobId) 
+{
           const blob = rows<BlobRow>(database, "SELECT id, content_digest, storage_kind, relative_path, inline_bytes, stored_bytes, evicted_at FROM evidence_blobs WHERE id = ?", [state.blobId])[0]
-          if (blob) {
+          if (blob) 
+{
             view.blobDigest = blob.content_digest
             if (blob.evicted_at !== null) view.evictedAt = blob.evicted_at
-            else {
+            else 
+{
               const read = this.bytesOf(blob)
               if ("bytes" in read) view.bytes = read.bytes
               else view.unreadable = read.reason
@@ -609,7 +691,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     })
   }
 
-  private resolve(database: Database, observationId: string, alias?: string): ObservationRow | undefined {
+  private resolve(database: Database, observationId: string, alias?: string): ObservationRow | undefined 
+{
     if (!this.scope.projectId) return undefined
     const wanted = observationId.trim()
     const byId = rows<ObservationRow>(database, "SELECT * FROM todo_tool_observations WHERE project_id = ? AND id = ?", [this.scope.projectId, wanted])[0]
@@ -622,7 +705,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Project, host and roots, decided before any content is read. */
-  private decide(snapshot: Snapshot): { ok: true } | { ok: false; reason: string } {
+  private decide(snapshot: Snapshot): { ok: true } | { ok: false; reason: string } 
+{
     const observation = snapshot.observation!
     if (observation.project_id !== this.scope.projectId) return { ok: false, reason: "the lookup is decided inside one project, and this record belongs to another" }
     if (this.scope.hostKey && observation.host_key && observation.host_key !== this.scope.hostKey) return { ok: false, reason: "the observation was recorded on a different extension host" }
@@ -630,7 +714,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return { ok: true }
   }
 
-  private mayRead(rootId: string): boolean {
+  private mayRead(rootId: string): boolean 
+{
     const root = this.scope.roots.byId(rootId)
     if (!root) return false
     if (this.scope.authorized) return this.scope.authorized(root)
@@ -638,12 +723,14 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return isWithin(this.home, root.locator)
   }
 
-  private canonicalOf(reference: ReferenceRow): string {
+  private canonicalOf(reference: ReferenceRow): string 
+{
     return this.scope.roots.canonicalPath({ rootId: reference.root_id, path: reference.path })
   }
 
   /** The fingerprint as it was observed: the recorded source hash, or the digest of the bytes as stored. */
-  private originalHashOf(snapshot: Snapshot): string | undefined {
+  private originalHashOf(snapshot: Snapshot): string | undefined 
+{
     const recorded = snapshot.references.find((reference) => reference.content_hash !== null && this.mayRead(reference.root_id))
     if (recorded) return recorded.content_hash ?? undefined
     const stored = [...snapshot.streams.values()].find((view) => view.blobDigest !== undefined)
@@ -651,9 +738,11 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Labelling only. The boundary says whether the recorded source still matches; the content served is what was stored. */
-  private async labelled(snapshot: Snapshot): Promise<boolean> {
+  private async labelled(snapshot: Snapshot): Promise<boolean> 
+{
     if (this.boundary === undefined) return false
-    for (const reference of snapshot.references) {
+    for (const reference of snapshot.references) 
+{
       if (reference.content_hash === null || !this.mayRead(reference.root_id)) continue
       const checked = await this.boundary.check({ path: this.canonicalOf(reference), role: reference.role as SourceRole, contentHash: reference.content_hash, observedVersion: reference.observed_version as ObservedVersion })
       if (checked.validity === "stale") return true
@@ -662,7 +751,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** Whether this record carries a stored preference. This reports what is stored; it decides no state and grants nothing. */
-  private async favoured(observationId: string): Promise<boolean> {
+  private async favoured(observationId: string): Promise<boolean> 
+{
     return this.sqlite.read((database) => (rows<{ n: number }>(database, "SELECT COUNT(*) AS n FROM evidence_favourites WHERE project_id = ? AND observation_id = ?", [this.scope.projectId, observationId])[0]?.n ?? 0) === 1)
   }
 
@@ -671,7 +761,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
    * runs first, the bytes are checked against the digest their own row claims, and content the store no longer
    * holds is reported as unavailable rather than reconstructed. Nothing here creates an observation or a blob.
    */
-  async componentOf(observationId: string, stream?: ResultStream): Promise<ConsolidationComponent | ConsolidationExclusion> {
+  async componentOf(observationId: string, stream?: ResultStream): Promise<ConsolidationComponent | ConsolidationExclusion> 
+{
     const snapshot = await this.snapshot(observationId)
     // A record this project cannot read is reported without echoing the identity it names (Rule 7).
     if (snapshot.observation === undefined) return { observationId: "", reason: "no observation with that identity is readable from this project" }
@@ -687,7 +778,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     if (view === undefined) return { observationId: id, reason: `the outcome recorded no ${stream ?? "output"} stream for this record` }
     if (view.state.storageComplete === "evicted") return { observationId: id, reason: `the byte object for ${view.stream} was evicted${view.evictedAt === undefined ? "" : ` at ${view.evictedAt}`}, so its content is not reconstructed` }
     if (view.bytes === undefined || view.blobDigest === undefined) return { observationId: id, reason: `no bytes are stored for the ${view.stream} stream${view.state.gapReason === undefined ? "" : ` (${view.state.gapReason})`}` }
-    if (createHash("sha256").update(view.bytes).digest("hex") !== view.blobDigest) {
+    if (createHash("sha256").update(view.bytes).digest("hex") !== view.blobDigest) 
+{
       return { observationId: id, reason: `the stored bytes no longer match the digest ${view.blobDigest} claims, so this contributor is not merged on trust` }
     }
     const lines = view.lines
@@ -709,7 +801,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** The stored bytes for a half-open range, exactly as the byte object holds them. */
-  async storedText(observationId: string, fromByte: number, toByte: number, stream?: ResultStream): Promise<string> {
+  async storedText(observationId: string, fromByte: number, toByte: number, stream?: ResultStream): Promise<string> 
+{
     const snapshot = await this.snapshot(observationId)
     if (snapshot.observation === undefined) return ""
     if (!this.decide(snapshot).ok) return ""
@@ -719,23 +812,27 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   private consolidator: EvidenceConsolidator | undefined
-  private reader(): EvidenceConsolidator {
+  private reader(): EvidenceConsolidator 
+{
     if (this.consolidator === undefined) this.consolidator = new EvidenceConsolidator({ sqlite: this.sqlite, scope: this.scope, reader: this })
     return this.consolidator
   }
 
   /** Lazy consolidation of compatible contributors. It writes the derived record, never a copy of its bytes. */
-  async consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal> {
+  async consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal> 
+{
     return this.reader().consolidate(request)
   }
 
   /** Read a range of the shared version through the contributors that hold it. */
-  async readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan> {
+  async readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan> 
+{
     return this.reader().readDerived(derivedRecordId, request)
   }
 
   /** The record already proved for these contributors. Read-only: the projection carries its id and runs, not the graph. */
-  async derivedReference(observationIds: readonly string[]): Promise<DerivedReference | undefined> {
+  async derivedReference(observationIds: readonly string[]): Promise<DerivedReference | undefined> 
+{
     return this.reader().referenceFor(observationIds)
   }
 
@@ -745,10 +842,12 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
    * reason that class carries, the runs the store holds and the gaps it does not. Zero facts with observations
    * present is reported as facts absent, never as no evidence, and nothing unknown is written as a default (Rule 4).
    */
-  async lookupSummary(path: string, acceptedFacts: number, registeredTools: readonly string[] = []): Promise<EvidenceLookupSummary> {
+  async lookupSummary(path: string, acceptedFacts: number, registeredTools: readonly string[] = []): Promise<EvidenceLookupSummary> 
+{
     const observations = await this.find({ path })
     const items: EvidenceLookupSummary["items"] = []
-    for (const match of observations) {
+    for (const match of observations) 
+{
       const snapshot = await this.snapshot(match.observationId)
       const view = [...snapshot.streams.values()][0]
       const state = this.findState(snapshot)
@@ -784,12 +883,14 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     }
   }
 
-  async planRetrieval(request: RetrievalPlanRequest): Promise<RetrievalPlan> {
+  async planRetrieval(request: RetrievalPlanRequest): Promise<RetrievalPlan> 
+{
     return this.reader().plan(request)
   }
 
   /** Whether this record's own source still matches what the boundary reads now. Unknown is not read as current. */
-  async matchesCurrentSource(observationId: string): Promise<boolean> {
+  async matchesCurrentSource(observationId: string): Promise<boolean> 
+{
     const snapshot = await this.snapshot(observationId)
     if (snapshot.observation === undefined || !this.decide(snapshot).ok) return false
     if (this.boundary === undefined) return false
@@ -800,13 +901,15 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** The class the existing boundary decides for one record, with the reason that class carries. Read-only; it changes nothing. */
-  async freshnessOf(observationId: string): Promise<{ class: ValidityClass; reason?: StaleReason }> {
+  async freshnessOf(observationId: string): Promise<{ class: ValidityClass; reason?: StaleReason }> 
+{
     const decided = await this.classifySnapshot(await this.snapshot(observationId))
     return { class: decided.class, ...(decided.reason === undefined ? {} : { reason: decided.reason }) }
   }
 
   /** The class, its reason and, when the source could not be read, the boundary's own words for one record. */
-  private async classifySnapshot(snapshot: Snapshot): Promise<{ class: ValidityClass; reason?: StaleReason; detail?: string }> {
+  private async classifySnapshot(snapshot: Snapshot): Promise<{ class: ValidityClass; reason?: StaleReason; detail?: string }> 
+{
     if (this.boundary === undefined) return { class: "unknown" }
     const reference = snapshot.references.filter((row) => this.mayRead(row.root_id) && row.content_hash !== null)[0]
     if (reference === undefined) return { class: "unknown" }
@@ -821,19 +924,23 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     }
   }
   /** The retrieval itself is an event: arguments and outcome, no copy of the bytes it read. A lookup never becomes evidence about evidence. */
-  private async record(snapshot: Snapshot, operation: "get" | "range" | "search" | "find", args: object, outcome: string): Promise<void> {
+  private async record(snapshot: Snapshot, operation: "get" | "range" | "search" | "find", args: object, outcome: string): Promise<void> 
+{
     if (!snapshot.observation) return
     const observationId = snapshot.observation.id
     const project = this.scope.projectId
-    await this.sqlite.write((database) => {
+    await this.sqlite.write((database) => 
+{
       // `execution_id` stays unset: a retrieval runs nothing, and no identity is invented for it.
       execute(database, "INSERT INTO evidence_access_events(id, project_id, observation_id, operation, arguments_json, outcome, execution_id, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)", [randomUUID(), project, observationId, operation, JSON.stringify(args), outcome, new Date().toISOString()])
     })
   }
   /** Which stream a request is answered from. A merged presentation is only offered where chunk order allows it. */
-  private serveStream(snapshot: Snapshot, requested: ResultStream | undefined, mergesAllowed: boolean): { ok: true; view: StreamView } | { ok: false; stream: ResultStream; reason: string } {
+  private serveStream(snapshot: Snapshot, requested: ResultStream | undefined, mergesAllowed: boolean): { ok: true; view: StreamView } | { ok: false; stream: ResultStream; reason: string } 
+{
     const views = [...snapshot.streams.values()]
-    if (requested === undefined || requested === "output") {
+    if (requested === undefined || requested === "output") 
+{
       if (views.length === 1) return { ok: true, view: views[0] }
       const terminal = views.find((view) => view.stream === "terminal")
       if (terminal !== undefined) return { ok: true, view: terminal }
@@ -842,7 +949,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     }
     const view = views.find((entry) => entry.stream === requested)
     if (view !== undefined) return { ok: true, view }
-    if (requested === "terminal") {
+    if (requested === "terminal") 
+{
       if (!mergesAllowed) return { ok: false, stream: "terminal", reason: "no merged transcript was captured, and a merged presentation is not searched; each stream can be read on its own" }
       const merged = this.mergedView(snapshot)
       if (merged === undefined) return { ok: false, stream: "terminal", reason: "no merged transcript was captured, and the recorded chunk order does not allow one; each stream can be read on its own" }
@@ -852,18 +960,21 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** A merged view exists only where every contributing stream has a chunk order that can be ordered without a tie. */
-  private mergedView(snapshot: Snapshot): StreamView | undefined {
+  private mergedView(snapshot: Snapshot): StreamView | undefined 
+{
     const views = [...snapshot.streams.values()].filter((view) => view.chunks.length > 0 && view.bytes !== undefined)
     if (views.length < 2) return undefined
     const entries = views.flatMap((view) => view.chunks.map((chunk) => ({ stream: view.stream, seq: chunk.seq, receivedAt: chunk.received_at, bytes: view.bytes as Buffer })))
     entries.sort((left, right) => left.receivedAt < right.receivedAt ? -1 : left.receivedAt > right.receivedAt ? 1 : left.seq - right.seq || STREAM_NAMES.indexOf(left.stream) - STREAM_NAMES.indexOf(right.stream))
-    for (let index = 1; index < entries.length; index += 1) {
+    for (let index = 1; index < entries.length; index += 1) 
+{
       if (entries[index - 1].receivedAt === entries[index].receivedAt && entries[index - 1].seq === entries[index].seq) return undefined
     }
     let bytes = Buffer.alloc(0)
     const coverage: ByteRange[] = []
     const mergedFrom: { stream: ResultStream; coverage: ByteRange[] }[] = []
-    for (const entry of entries) {
+    for (const entry of entries) 
+{
       const range = { fromByte: coverage.length === 0 ? 0 : coverage[coverage.length - 1].toByte, toByte: 0 }
       bytes = Buffer.concat([bytes, entry.bytes])
       range.toByte = bytes.length
@@ -876,35 +987,43 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return { stream: "terminal", state: { ...base.state, coverage }, bytes, storedBytes: bytes.length, lines: lineRunsOf(bytes, MAX_INDEXED_LINES), chunks: [], indexBounded: false, mergedFrom }
   }
 
-  private bytesOf(blob: BlobRow): { bytes: Buffer } | { reason: string } {
-    if (blob.storage_kind === "inline") {
+  private bytesOf(blob: BlobRow): { bytes: Buffer } | { reason: string } 
+{
+    if (blob.storage_kind === "inline") 
+{
       if (blob.inline_bytes === null) return { reason: "the row names no bytes" }
       return { bytes: blob.inline_bytes }
     }
     const file = path.join(this.blobsDirectory, blob.relative_path ?? "")
-    try {
+    try 
+{
       const bytes = fsSync.readFileSync(file)
       if (digestOf(bytes) !== blob.content_digest) return { reason: `the bytes at ${blob.relative_path} no longer match the digest the row claims, so this content cannot be verified` }
       return { bytes }
-    } catch (error) {
+    }
+ catch (error) 
+{
       return { reason: `the byte object at ${blob.relative_path} could not be read: ${error instanceof Error ? error.message : String(error)}` }
     }
   }
 
-  private targetOf(request: RangeRequest, view: StreamView): Target {
+  private targetOf(request: RangeRequest, view: StreamView): Target 
+{
     const chars = request.startChar !== undefined || request.endChar !== undefined
     const bytes = request.startByte !== undefined || request.endByte !== undefined
     // A fragment is one line plus character offsets inside it, so a line named with chars is the char family, not two.
     const lines = !chars && !bytes && (request.startLine !== undefined || request.endLine !== undefined)
     if ([lines, chars, bytes].filter(Boolean).length > 1) return { ok: false, reason: "a range names one coordinate family at a time; this request names lines, characters and stored bytes together" }
-    if (bytes) {
+    if (bytes) 
+{
       if (!Number.isSafeInteger(request.startByte) || (request.startByte as number) < 0) return { ok: false, reason: "byte offsets are zero-based whole numbers" }
       const end = request.endByte
       if (end !== undefined && (!Number.isSafeInteger(end) || end <= (request.startByte as number))) return { ok: false, reason: "a byte range is half-open [start,end), so end_byte must be greater than start_byte" }
       if (view.mergedFrom !== undefined) return { ok: false, reason: "byte offsets count stored bytes of one stream; a merged presentation has no single byte object" }
       return { ok: true, family: "bytes", fromByte: request.startByte as number, toByte: end ?? view.storedBytes }
     }
-    if (chars) {
+    if (chars) 
+{
       if (view.mergedFrom !== undefined) return { ok: false, reason: "character offsets count code units inside one stored line; a merged presentation has no single line index" }
       if (request.endLine !== undefined && request.endLine !== request.startLine) return { ok: false, reason: "character offsets count code units from the start of one line, so end_line must name the same line as start_line" }
       const line = view.lines.find((row) => row.line_no === request.startLine)
@@ -916,7 +1035,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
       const text = view.bytes === undefined ? "" : view.bytes.subarray(line.byte_start, line.byte_end).toString("utf8").replace(/\n$/, "")
       return { ok: true, family: "chars", fromByte: line.byte_start + Buffer.byteLength(text.slice(0, start - 1)), toByte: line.byte_start + Buffer.byteLength(text.slice(0, end)) }
     }
-    if (lines) {
+    if (lines) 
+{
       const start = request.startLine
       if (start === undefined || !Number.isSafeInteger(start) || start < 1) return { ok: false, reason: "line numbers are 1-based whole numbers, so start_line must name one" }
       const end = request.endLine ?? start
@@ -931,28 +1051,35 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return { ok: true, family: "whole", fromByte: 0, toByte: whole }
   }
 
-  private lineRowAt(view: StreamView, byte: number): LineRow | undefined {
+  private lineRowAt(view: StreamView, byte: number): LineRow | undefined 
+{
     return view.lines.find((row) => byte >= row.byte_start && byte < row.byte_end)
   }
 
-  private patternFor(mode: SearchMode, query: string, view: StreamView): Pattern {
+  private patternFor(mode: SearchMode, query: string, view: StreamView): Pattern 
+{
     if (!query) return { ok: false, reason: "the search names no query" }
-    if (mode === "literal") {
+    if (mode === "literal") 
+{
       // Byte-exact where the bytes are not decodable text; the tool's own rule otherwise, so a lowercase query reads any case.
       if (view.state.encoding !== "utf8") return { ok: true, find: byteFinder(Buffer.from(query, "utf8")) }
       return { ok: true, find: textFinder(new RegExp(escapeLiteral(query), query === query.toLowerCase() ? "i" : "")) }
     }
     if (view.state.encoding !== "utf8") return { ok: false, reason: `a regex runs over decoded text and these bytes are ${view.state.encoding}; the search was not run` }
     let pattern: RegExp
-    try {
+    try 
+{
       pattern = new RegExp(query, query === query.toLowerCase() ? "i" : "")
-    } catch (error) {
+    }
+ catch (error) 
+{
       return { ok: false, reason: `the regex does not compile: ${error instanceof Error ? error.message : String(error)}` }
     }
     return { ok: true, find: textFinder(pattern) }
   }
 
-  private findState(snapshot: Snapshot): RetrievalState {
+  private findState(snapshot: Snapshot): RetrievalState 
+{
     const views = [...snapshot.streams.values()]
     if (views.some((view) => view.state.storageComplete === "evicted")) return "evicted"
     if (views.some((view) => view.unreadable !== undefined)) return "unknown_content"
@@ -962,19 +1089,24 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
   }
 
   /** What every result reports: what was measured, what the store can name, and no coverage it does not have. */
-  private spanOf(snapshot: Snapshot, observationId: string, request: RangeRequest, stream: ResultStream, view: StreamView | undefined, state: RetrievalState, reason: string | undefined, served?: ByteRange): RetrievedSpan {
+  private spanOf(snapshot: Snapshot, observationId: string, request: RangeRequest, stream: ResultStream, view: StreamView | undefined, state: RetrievalState, reason: string | undefined, served?: ByteRange): RetrievedSpan 
+{
     const coverage: SpanCoverage = served === undefined ? { fromByte: 0, toByte: 0 } : { fromByte: served.fromByte, toByte: served.toByte }
-    if (served === undefined && view !== undefined && view.state.coverage.length > 0) {
+    if (served === undefined && view !== undefined && view.state.coverage.length > 0) 
+{
       coverage.fromByte = view.state.coverage[0].fromByte
       coverage.toByte = view.state.coverage[view.state.coverage.length - 1].toByte
     }
     const span: RetrievedSpan = { observationId, stream, requested: request, coverage, state }
-    if (view !== undefined) {
+    if (view !== undefined) 
+{
       span.completeness = { captured: view.state.capturedComplete, stored: view.state.storageComplete }
       span.encoding = view.state.encoding
       span.bytePreservation = view.state.bytePreservation
       if (view.mergedFrom !== undefined) span.mergedFrom = view.mergedFrom
-    } else if (snapshot.outcome !== undefined) {
+    }
+ else if (snapshot.outcome !== undefined) 
+{
       span.completeness = { captured: snapshot.outcome.capturedComplete, stored: snapshot.outcome.storageComplete }
     }
     const hash = this.originalHashOf(snapshot)
@@ -985,18 +1117,21 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return span
   }
 
-  private pageOf(observationId: string, request: SearchRequest, mode: SearchMode, stream: ResultStream, matches: SearchPage["matches"], state: RetrievalState, reason: string | undefined, scanned: number, limit: number, context: number): SearchPage {
+  private pageOf(observationId: string, request: SearchRequest, mode: SearchMode, stream: ResultStream, matches: SearchPage["matches"], state: RetrievalState, reason: string | undefined, scanned: number, limit: number, context: number): SearchPage 
+{
     const page: SearchPage = { observationId, query: request.query, mode, stream, matchCount: matches.length, matches, state }
     if (context > 0) page.contextLines = context
     if (reason !== undefined) page.reason = reason
-    if (scanned > 0 || state === "partial_prefix") {
+    if (scanned > 0 || state === "partial_prefix") 
+{
       page.scannedBytes = scanned
       page.matchLimit = limit
     }
     return page
   }
 
-  private provenanceOf(snapshot: Snapshot): RetrievedSpan["provenance"] {
+  private provenanceOf(snapshot: Snapshot): RetrievedSpan["provenance"] 
+{
     const observation = snapshot.observation!
     const named = snapshot.references.find((reference) => this.mayRead(reference.root_id))
     return { toolName: observation.tool_name, ...(named === undefined ? {} : { path: this.canonicalOf(named) }), observedAt: observation.created_at, ...(observation.execution_id === null ? {} : { executionId: observation.execution_id }) }

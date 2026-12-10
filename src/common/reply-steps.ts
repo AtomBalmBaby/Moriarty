@@ -8,7 +8,8 @@ import type { ChatCompletionMessage, ToolStepView } from "./types"
 export const attachLateSteps = (
   message: ChatCompletionMessage,
   late: ToolStepView[]
-): ChatCompletionMessage => {
+): ChatCompletionMessage => 
+{
   if (!late.length) return message
   const end = getThinkingMessage(messageText(message)).message.length
   const ids = new Set(late.map((step) => step.id))

@@ -44,7 +44,8 @@ const ALLOWED_FIELDS = [
 
 const MAX_FIELD_CHARS = 200
 
-const clean = (value: string | number | boolean): string => {
+const clean = (value: string | number | boolean): string => 
+{
   const text = String(value)
     .replace(/[\r\n\t]+/g, " ")
     .slice(0, MAX_FIELD_CHARS)
@@ -67,10 +68,13 @@ export const machineLogLine: LogFormat = (level, fields) =>
 export const createGatewayLog = (
   write: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
   format: LogFormat = machineLogLine
-): GatewayLog => {
-  const emit = (level: string, fields: Fields) => {
+): GatewayLog => 
+{
+  const emit = (level: string, fields: Fields) => 
+{
     const kept: Array<[string, string]> = []
-    for (const name of ALLOWED_FIELDS) {
+    for (const name of ALLOWED_FIELDS) 
+{
       const value = fields[name]
       if (value === undefined) continue
       kept.push([name, clean(value)])

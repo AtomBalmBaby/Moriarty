@@ -56,7 +56,8 @@ export interface LicenseInput {
 
 const days = (from: number, to: number) => Math.ceil((to - from) / DAY_MS)
 
-export const entitlementsFor = (license: LicenseInput | undefined, now = new Date()): Entitlements => {
+export const entitlementsFor = (license: LicenseInput | undefined, now = new Date()): Entitlements => 
+{
   const free = (status: PlanStatus, message: string, extra: Partial<Entitlements> = {}): Entitlements => ({
     status,
     seats: FREE_SEATS,
@@ -65,7 +66,8 @@ export const entitlementsFor = (license: LicenseInput | undefined, now = new Dat
     features: []
   })
   if (!license) return free("free", `Free plan: up to ${FREE_SEATS} active keys. Add a licence to raise the limit.`)
-  if (license.invalid !== undefined || !license.claims) {
+  if (license.invalid !== undefined || !license.claims) 
+{
     return free("invalid", `The installed licence is not usable (${license.invalid ?? "unknown reason"}); the free plan applies.`)
   }
   const { claims } = license
@@ -83,12 +85,15 @@ export const entitlementsFor = (license: LicenseInput | undefined, now = new Dat
   // to them: a token for fewer never takes a team below the free plan.
   const seats = Math.max(FREE_SEATS, claims.seats)
   const seatWord = `${seats} seat${seats === 1 ? "" : "s"}`
-  if (t < issued) {
+  if (t < issued) 
+{
     return free("invalid", `The licence for ${claims.org} is not valid until ${claims.issuedAt.slice(0, 10)}; the free plan applies until then.`, base)
   }
-  if (t < expires) {
+  if (t < expires) 
+{
     const left = days(t, expires)
-    if (left <= RENEWAL_NOTICE_DAYS) {
+    if (left <= RENEWAL_NOTICE_DAYS) 
+{
       return {
         status: "expiring",
         seats,
@@ -104,7 +109,8 @@ export const entitlementsFor = (license: LicenseInput | undefined, now = new Dat
     }
   }
   const graceEnds = expires + GRACE_DAYS * DAY_MS
-  if (t < graceEnds) {
+  if (t < graceEnds) 
+{
     const left = days(t, graceEnds)
     return {
       status: "grace",
@@ -130,13 +136,15 @@ export interface SeatHolder {
  * Keys made in the same millisecond keep the order they were given in,
  * which for the key store is the order they were made.
  */
-export const seatedKeyIds = (active: SeatHolder[], seats: number): Set<string> => {
+export const seatedKeyIds = (active: SeatHolder[], seats: number): Set<string> => 
+{
   const ordered = [...active].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   return new Set(ordered.slice(0, Math.max(0, seats)).map((key) => key.id))
 }
 
 /** Why one more key may not be made now, or nothing. */
-export const seatRefusal = (entitlements: Entitlements, activeKeys: number): string | undefined => {
+export const seatRefusal = (entitlements: Entitlements, activeKeys: number): string | undefined => 
+{
   if (activeKeys < entitlements.seats) return undefined
   const plan =
     entitlements.status === "free" || entitlements.status === "invalid" || entitlements.status === "expired"

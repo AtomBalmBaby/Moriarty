@@ -29,7 +29,8 @@ interface PoolWorker {
  * Scoring runs in worker threads (see `rerank-worker.ts`) so the extension
  * host stays responsive, and a candidate list is split across the pool.
  */
-export class Reranker {
+export class Reranker 
+{
   private readonly _data: RerankWorkerData
   private readonly _script: string | undefined
   private _pool: PoolWorker[] = []
@@ -37,7 +38,8 @@ export class Reranker {
   private _nextId = 1
   private _broken = false
 
-  constructor(modelDir = assetPath("models")) {
+  constructor(modelDir = assetPath("models")) 
+{
     this._data = {
       modelPath: path.join(modelDir, "reranker.onnx"),
       tokenizerPath: path.join(modelDir, "spm.model"),
@@ -47,7 +49,8 @@ export class Reranker {
   }
 
   /** Where the worker bundle lives: next to this file in the bundle, or under the tsc tree. */
-  private static findScript(): string | undefined {
+  private static findScript(): string | undefined 
+{
     return [
       assetPath("out", "rerank-worker.js"),
       path.join(__dirname, "rerank-worker.js"),
@@ -56,7 +59,8 @@ export class Reranker {
   }
 
   /** Where onnxruntime's wasm is: the bundle root, or node_modules in development. */
-  private static findWasmDir(): string {
+  private static findWasmDir(): string 
+{
     return (
       [
         assetPath("out"),
@@ -68,7 +72,8 @@ export class Reranker {
   }
 
   /** Resolves true once the model is usable, false if it cannot be. */
-  public get ready(): Promise<boolean> {
+  public get ready(): Promise<boolean> 
+{
     return this.pool()[0]?.ready ?? Promise.resolve(false)
   }
 
@@ -77,7 +82,8 @@ export class Reranker {
    * nothing when the model is unavailable so the caller can fall back to
    * the retrieval order.
    */
-  public async rerank(query: string, passages: string[]): Promise<number[] | undefined> {
+  public async rerank(query: string, passages: string[]): Promise<number[] | undefined> 
+{
     if (!passages.length) return []
     const pool = this.pool()
     if (!pool.length || !(await pool[0].ready)) return undefined
@@ -89,49 +95,65 @@ export class Reranker {
     const parts = Array.from({ length: workers }, (_, i) =>
       passages.slice(i * per, (i + 1) * per)
     ).filter((part) => part.length)
-    try {
+    try 
+{
       const results = await Promise.all(
         parts.map((part, i) => this.send(pool[i], query, part))
       )
       return results.flat()
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Reranking failed: ${messageOf(error)}`)
       return undefined
     }
   }
 
-  private send(entry: PoolWorker, query: string, passages: string[]): Promise<number[]> {
-    return entry.ready.then((ok) => {
+  private send(entry: PoolWorker, query: string, passages: string[]): Promise<number[]> 
+{
+    return entry.ready.then((ok) => 
+{
       if (!ok) throw new Error("reranker worker failed to load")
       const id = this._nextId++
-      return new Promise<number[]>((resolve, reject) => {
+      return new Promise<number[]>((resolve, reject) => 
+{
         entry.pending.set(id, { resolve, reject })
         entry.worker.postMessage({ id, query, passages } satisfies RerankRequest)
       })
     })
   }
 
-  private pool(): PoolWorker[] {
+  private pool(): PoolWorker[] 
+{
     if (this._broken || !this._script) return []
-    if (!this._pool.length) {
+    if (!this._pool.length) 
+{
       for (let i = 0; i < POOL_SIZE; i++) this._pool.push(this.spawn())
       this.touch()
     }
     return this._pool
   }
 
-  private spawn(): PoolWorker {
+  private spawn(): PoolWorker 
+{
     const worker = new Worker(this._script!, { workerData: this._data })
     const pending: PoolWorker["pending"] = new Map()
-    const ready = new Promise<boolean>((resolve) => {
+    const ready = new Promise<boolean>((resolve) => 
+{
       const startedAt = Date.now()
-      worker.on("message", (reply: RerankReply) => {
-        if ("ready" in reply) {
-          if (reply.ready) {
+      worker.on("message", (reply: RerankReply) => 
+{
+        if ("ready" in reply) 
+{
+          if (reply.ready) 
+{
             logger.info(`Reranker worker ready in ${Date.now() - startedAt}ms`)
-          } else {
+          }
+ else 
+{
             // Every worker in the pool fails the same way; say it once.
-            if (!this._broken) {
+            if (!this._broken) 
+{
               logger.warn(`Reranker unavailable, results keep retrieval order: ${reply.error}`)
             }
             this._broken = true
@@ -145,13 +167,15 @@ export class Reranker {
         if ("scores" in reply) request.resolve(reply.scores)
         else request.reject(new Error(reply.error))
       })
-      worker.on("error", (error) => {
+      worker.on("error", (error) => 
+{
         logger.error(`Reranker worker crashed: ${error.message}`)
         for (const request of pending.values()) request.reject(error)
         pending.clear()
         resolve(false)
       })
-      worker.on("exit", () => {
+      worker.on("exit", () => 
+{
         for (const request of pending.values()) request.reject(new Error("reranker worker exited"))
         pending.clear()
         resolve(false)
@@ -160,21 +184,24 @@ export class Reranker {
     return { worker, ready, pending }
   }
 
-  private touch() {
+  private touch() 
+{
     clearTimeout(this._idleTimer)
     this._idleTimer = setTimeout(() => this.shutdown(), IDLE_MS)
     this._idleTimer.unref?.()
   }
 
   /** Stops the workers; they are started again by the next search. */
-  public shutdown() {
+  public shutdown() 
+{
     clearTimeout(this._idleTimer)
     const pool = this._pool
     this._pool = []
     for (const entry of pool) void entry.worker.terminate()
   }
 
-  public dispose() {
+  public dispose() 
+{
     this.shutdown()
   }
 }

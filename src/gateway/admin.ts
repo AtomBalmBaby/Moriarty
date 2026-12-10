@@ -95,21 +95,29 @@ interface Paths {
 }
 
 /** Takes `--config <file>` out of the arguments and resolves the paths it implies. */
-const takeConfig = (argv: string[]): { rest: string[]; paths: Paths } => {
+const takeConfig = (argv: string[]): { rest: string[]; paths: Paths } => 
+{
   const rest: string[] = []
   let configFile: string | undefined
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
-    if (arg === "--config" || arg === "-c") {
+    if (arg === "--config" || arg === "-c") 
+{
       configFile = argv[++i]
       if (!configFile) throw new Error(`${arg} needs a file path.`)
-    } else if (arg.startsWith("--config=")) {
+    }
+ else if (arg.startsWith("--config=")) 
+{
       configFile = arg.slice("--config=".length)
-    } else {
+    }
+ else 
+{
       rest.push(arg)
     }
   }
-  if (!configFile) {
+  if (!configFile) 
+{
     return {
       rest,
       paths: {
@@ -141,7 +149,8 @@ const describeError = (error: unknown): string[] =>
 /*  Tables                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const table = (header: string[], rows: string[][], rightAlign: number[] = []): string[] => {
+const table = (header: string[], rows: string[][], rightAlign: number[] = []): string[] => 
+{
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)))
   const line = (cells: string[]) =>
     cells
@@ -157,31 +166,41 @@ const when = (iso: string) => iso.replace("T", " ").slice(0, 16)
 /*  keys                                                                      */
 /* -------------------------------------------------------------------------- */
 
-export const runKeys = (argv: string[], io: AdminIo): number => {
+export const runKeys = (argv: string[], io: AdminIo): number => 
+{
   let rest: string[]
   let paths: Paths
-  try {
+  try 
+{
     ({ rest, paths } = takeConfig(argv))
-  } catch (error) {
+  }
+ catch (error) 
+{
     for (const line of describeError(error)) io.err(line)
     return EXIT_CODE.config
   }
   const [command, ...args] = rest
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || command === "--help" || command === "-h") 
+{
     io.out(KEYS_HELP)
     return command ? EXIT_CODE.ok : EXIT_CODE.config
   }
 
   let store: KeyStore
-  try {
+  try 
+{
     store = KeyStore.open(paths.keysFile)
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
 
-  try {
-    switch (command) {
+  try 
+{
+    switch (command) 
+{
       case "create": {
         const admin = args.includes("--admin")
         const readOnly = args.includes("--read-only")
@@ -202,7 +221,8 @@ export const runKeys = (argv: string[], io: AdminIo): number => {
       case "list": {
         if (args.length) throw new Error("keys list takes no arguments.")
         const keys = store.list()
-        if (!keys.length) {
+        if (!keys.length) 
+{
           io.out(`No keys in ${store.file}. Create one with: twinny-server keys create <name>`)
           return EXIT_CODE.ok
         }
@@ -227,7 +247,9 @@ export const runKeys = (argv: string[], io: AdminIo): number => {
       default:
         throw new Error(`Unknown keys command "${command}". Try: twinny-server keys --help`)
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
@@ -237,23 +259,30 @@ export const runKeys = (argv: string[], io: AdminIo): number => {
 /*  invites                                                                   */
 /* -------------------------------------------------------------------------- */
 
-export const runInvites = (argv: string[], io: AdminIo): number => {
+export const runInvites = (argv: string[], io: AdminIo): number => 
+{
   let rest: string[]
   let paths: Paths
-  try {
+  try 
+{
     ({ rest, paths } = takeConfig(argv))
-  } catch (error) {
+  }
+ catch (error) 
+{
     for (const line of describeError(error)) io.err(line)
     return EXIT_CODE.config
   }
   const [command, ...args] = rest
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || command === "--help" || command === "-h") 
+{
     io.out(INVITES_HELP)
     return command ? EXIT_CODE.ok : EXIT_CODE.config
   }
-  try {
+  try 
+{
     const invites = InviteStore.open(invitesFileFor(paths.keysFile))
-    switch (command) {
+    switch (command) 
+{
       case "create": {
         const admin = args.includes("--admin")
         const replace = args.includes("--replace")
@@ -273,13 +302,16 @@ export const runInvites = (argv: string[], io: AdminIo): number => {
         )
         io.out(`Invite for "${record.name}"${admin ? " (admin)" : ""}${replace ? ", replacing their current key" : ""}; expires ${when(record.expiresAt)}.`)
         io.out("")
-        if (url) {
+        if (url) 
+{
           io.out(`Send ${record.name} this link. It opens VS Code and connects them:`)
           io.out("")
           io.out(`  ${inviteLink(url, code)}`)
           io.out("")
           io.out("For Cursor or VSCodium, replace vscode:// with cursor:// or vscodium://.")
-        } else {
+        }
+ else 
+{
           io.out(`  ${code}`)
           io.out("")
           io.out("Pass --url <gateway address> to print the link to send instead of the bare code.")
@@ -290,7 +322,8 @@ export const runInvites = (argv: string[], io: AdminIo): number => {
       case "list": {
         if (args.length) throw new Error("invites list takes no arguments.")
         const open = invites.pending()
-        if (!open.length) {
+        if (!open.length) 
+{
           io.out(`No open invites in ${invites.file}. Make one with: twinny-server invites create <name> --url <gateway>`)
           return EXIT_CODE.ok
         }
@@ -314,7 +347,9 @@ export const runInvites = (argv: string[], io: AdminIo): number => {
       default:
         throw new Error(`Unknown invites command "${command}". Try: twinny-server invites --help`)
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
@@ -324,43 +359,55 @@ export const runInvites = (argv: string[], io: AdminIo): number => {
 /*  license                                                                   */
 /* -------------------------------------------------------------------------- */
 
-export const runLicense = (argv: string[], io: AdminIo, now = new Date()): number => {
+export const runLicense = (argv: string[], io: AdminIo, now = new Date()): number => 
+{
   let rest: string[]
   let paths: Paths
-  try {
+  try 
+{
     ({ rest, paths } = takeConfig(argv))
-  } catch (error) {
+  }
+ catch (error) 
+{
     for (const line of describeError(error)) io.err(line)
     return EXIT_CODE.config
   }
   const [command, ...args] = rest
-  if (command === "--help" || command === "-h") {
+  if (command === "--help" || command === "-h") 
+{
     io.out(LICENSE_HELP)
     return EXIT_CODE.ok
   }
-  try {
+  try 
+{
     const keys = KeyStore.open(paths.keysFile)
     const license = LicenseStore.open(paths.licenseFile)
-    const show = () => {
+    const show = () => 
+{
       const summary = license.summary(keys.active(), now)
       io.out(`Plan: ${describePlan(summary)}`)
       io.out(`  ${summary.message}`)
       if (summary.licenseId) io.out(`  licence id: ${summary.licenseId}${summary.email ? `, contact ${summary.email}` : ""}`)
       io.out(`  file: ${license.file}${license.installed ? "" : " (none installed)"}`)
-      if (summary.unseated.length) {
+      if (summary.unseated.length) 
+{
         io.out(`  no seat (refused until seats are added or keys revoked): ${summary.unseated.join(", ")}`)
       }
     }
-    switch (command) {
+    switch (command) 
+{
       case undefined:
         show()
         return EXIT_CODE.ok
       case "set": {
         let token: string
-        if (args[0] === "--file") {
+        if (args[0] === "--file") 
+{
           if (!args[1] || args.length > 2) throw new Error("license set --file takes exactly one path.")
           token = fs.readFileSync(args[1], "utf8").trim()
-        } else {
+        }
+ else 
+{
           if (!args[0] || args.length > 1) throw new Error("license set takes exactly one token, or --file <path>.")
           token = args[0].trim()
         }
@@ -378,7 +425,9 @@ export const runLicense = (argv: string[], io: AdminIo, now = new Date()): numbe
       default:
         throw new Error(`Unknown license command "${command}". Try: twinny-server license --help`)
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(error instanceof LicenseError ? `Not installed: ${error.message}` : messageOf(error))
     return EXIT_CODE.config
   }
@@ -402,48 +451,63 @@ server need not be running. Recording itself needs a licence with the
 recording feature and the routes switched on under recording in the config.
 `
 
-export const runRecordings = (argv: string[], io: AdminIo, now = new Date()): number => {
+export const runRecordings = (argv: string[], io: AdminIo, now = new Date()): number => 
+{
   let rest: string[]
   let paths: Paths
-  try {
+  try 
+{
     ({ rest, paths } = takeConfig(argv))
-  } catch (error) {
+  }
+ catch (error) 
+{
     for (const line of describeError(error)) io.err(line)
     return EXIT_CODE.config
   }
   const [command, ...args] = rest
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || command === "--help" || command === "-h") 
+{
     io.out(RECORDINGS_HELP)
     return command ? EXIT_CODE.ok : EXIT_CODE.config
   }
-  try {
+  try 
+{
     const query: RecordingQuery = {}
     let format: "training" | "raw" = "training"
-    for (let i = 0; i < args.length; i++) {
+    for (let i = 0; i < args.length; i++) 
+{
       const arg = args[i]
-      const value = () => {
+      const value = () => 
+{
         const v = args[++i]
         if (!v) throw new Error(`${arg} needs a value.`)
         return v
       }
-      if (arg === "--route") {
+      if (arg === "--route") 
+{
         const route = value()
         if (!["chat", "fim", "embeddings"].includes(route)) throw new Error("--route must be chat, fim or embeddings.")
         query.route = route as RecordingQuery["route"]
-      } else if (arg === "--key") query.key = value()
+      }
+ else if (arg === "--key") query.key = value()
       else if (arg === "--since") query.since = parseSince(value(), now)
-      else if (arg === "--format") {
+      else if (arg === "--format") 
+{
         const f = value()
         if (f !== "training" && f !== "raw") throw new Error("--format must be training or raw.")
         format = f
-      } else throw new Error(`Unknown option ${arg}. Try: twinny-server recordings --help`)
+      }
+ else throw new Error(`Unknown option ${arg}. Try: twinny-server recordings --help`)
     }
     const store = openRecordingStore(paths.recording.store, paths.recording.dir)
-    try {
-      switch (command) {
+    try 
+{
+      switch (command) 
+{
         case "export": {
           let n = 0
-          for (const line of exportLines(store.each(query), format)) {
+          for (const line of exportLines(store.each(query), format)) 
+{
             io.out(line)
             n++
           }
@@ -459,10 +523,14 @@ export const runRecordings = (argv: string[], io: AdminIo, now = new Date()): nu
         default:
           throw new Error(`Unknown recordings command "${command}". Try: twinny-server recordings --help`)
       }
-    } finally {
+    }
+ finally 
+{
       store.close()
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
@@ -487,39 +555,56 @@ const totalsRow = (totals: UsageTotals): string[] => [
 
 const COUNT_HEADER = ["REQUESTS", "OK", "FAILED", "CANCELLED", "PROMPT TOK", "OUTPUT TOK", "AVG MS", "INDEX RUNS"]
 
-export const runUsage = (argv: string[], io: AdminIo, now = new Date()): number => {
+export const runUsage = (argv: string[], io: AdminIo, now = new Date()): number => 
+{
   let rest: string[]
   let paths: Paths
-  try {
+  try 
+{
     ({ rest, paths } = takeConfig(argv))
-  } catch (error) {
+  }
+ catch (error) 
+{
     for (const line of describeError(error)) io.err(line)
     return EXIT_CODE.config
   }
 
   let sinceText = "7d"
   let by: Grouping = "key-model"
-  try {
-    for (let i = 0; i < rest.length; i++) {
+  try 
+{
+    for (let i = 0; i < rest.length; i++) 
+{
       const arg = rest[i]
-      if (arg === "--help" || arg === "-h") {
+      if (arg === "--help" || arg === "-h") 
+{
         io.out(USAGE_HELP)
         return EXIT_CODE.ok
       }
-      if (arg === "--since") {
+      if (arg === "--since") 
+{
         sinceText = rest[++i] ?? ""
         if (!sinceText) throw new Error("--since needs a period.")
-      } else if (arg.startsWith("--since=")) {
+      }
+ else if (arg.startsWith("--since=")) 
+{
         sinceText = arg.slice("--since=".length)
-      } else if (arg === "--by") {
+      }
+ else if (arg === "--by") 
+{
         by = (rest[++i] ?? "") as Grouping
-      } else if (arg.startsWith("--by=")) {
+      }
+ else if (arg.startsWith("--by=")) 
+{
         by = arg.slice("--by=".length) as Grouping
-      } else {
+      }
+ else 
+{
         throw new Error(`Unknown option ${arg}. Try: twinny-server usage --help`)
       }
     }
-    if (!["key", "model", "key-model"].includes(by)) {
+    if (!["key", "model", "key-model"].includes(by)) 
+{
       throw new Error("--by must be key, model or key-model.")
     }
     const since = parseSince(sinceText, now)
@@ -544,12 +629,18 @@ export const runUsage = (argv: string[], io: AdminIo, now = new Date()): number 
     const rows: string[][] = []
     const keyHeader = by === "model" ? [] : ["KEY"]
     const modelHeader = by === "key" ? [] : ["MODEL"]
-    if (by === "key") {
+    if (by === "key") 
+{
       for (const [key, totals] of Object.entries(summary.byKey).sort()) rows.push([key, ...totalsRow(totals)])
-    } else if (by === "model") {
+    }
+ else if (by === "model") 
+{
       for (const [model, totals] of Object.entries(summary.byModel).sort()) rows.push([model, ...totalsRow(totals)])
-    } else {
-      for (const [key, models] of Object.entries(summary.byKeyAndModel).sort()) {
+    }
+ else 
+{
+      for (const [key, models] of Object.entries(summary.byKeyAndModel).sort()) 
+{
         for (const [model, totals] of Object.entries(models).sort()) rows.push([key, model, ...totalsRow(totals)])
       }
     }
@@ -558,7 +649,9 @@ export const runUsage = (argv: string[], io: AdminIo, now = new Date()): number 
     const right = COUNT_HEADER.map((_, i) => labels + i)
     for (const line of table(header, rows, right)) io.out(line)
     return EXIT_CODE.ok
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }

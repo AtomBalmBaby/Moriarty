@@ -31,20 +31,23 @@ const REQUEST_TIMEOUT_MS = 30_000
  * adding a listener costs a map insert rather than another global listener
  * with its own switch statement and its own cleanup to forget.
  */
-class WebviewBridge {
+class WebviewBridge 
+{
   private readonly _listeners = new Map<string, Set<Listener>>()
   private readonly _pending = new Map<string, Pending>()
   private _nextId = 0
   private readonly _vscode = acquireVsCodeApi()
 
-  constructor() {
+  constructor() 
+{
     window.addEventListener("message", this._receive)
   }
 
   /** Fire and forget. */
   public emit<K extends VoidPayloadEvent>(type: K): void
   public emit<K extends ClientEventName>(type: K, payload: PayloadOf<K>): void
-  public emit(type: string, payload?: unknown): void {
+  public emit(type: string, payload?: unknown): void 
+{
     webviewDebugLog(`[Webview] message.emit type=${type}`)
     this._vscode.postMessage({ type, data: payload } satisfies Envelope)
   }
@@ -64,12 +67,15 @@ class WebviewBridge {
     payload: PayloadOf<K>,
     options?: { timeoutMs?: number }
   ): Promise<ReplyOf<K>>
-  public request(type: string, payload?: unknown, options?: { timeoutMs?: number }): Promise<unknown> {
+  public request(type: string, payload?: unknown, options?: { timeoutMs?: number }): Promise<unknown> 
+{
     const id = `${type}:${this._nextId++}`
     webviewDebugLog(`[Webview] message.request type=${type} id=${id}`)
 
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+    return new Promise((resolve, reject) => 
+{
+      const timer = setTimeout(() => 
+{
         this._pending.delete(id)
         webviewDebugLog(`[Webview] message.timeout type=${type} id=${id}`)
         reject(new Error(`Timed out waiting for a reply to "${type}"`))
@@ -84,25 +90,30 @@ class WebviewBridge {
   public on<K extends ServerEventName>(
     type: K,
     listener: (data: ServerPayloadOf<K>) => void
-  ): Unsubscribe {
+  ): Unsubscribe 
+{
     const listeners = this._listeners.get(type) ?? new Set<Listener>()
     listeners.add(listener as Listener)
     this._listeners.set(type, listeners)
 
-    return () => {
+    return () => 
+{
       listeners.delete(listener as Listener)
       if (listeners.size === 0) this._listeners.delete(type)
     }
   }
 
-  private _receive = (event: MessageEvent): void => {
+  private _receive = (event: MessageEvent): void => 
+{
     const message: unknown = event.data
     if (!isEnvelope(message)) return
     webviewDebugLog(`[Webview] message.receive type=${message.type}`)
 
-    if (message.id) {
+    if (message.id) 
+{
       const pending = this._pending.get(message.id)
-      if (pending) {
+      if (pending) 
+{
         this._pending.delete(message.id)
         clearTimeout(pending.timer)
         webviewDebugLog(`[Webview] message.reply type=${message.type} id=${message.id}`)
@@ -113,7 +124,8 @@ class WebviewBridge {
     }
 
     // Iterate a copy: a listener is allowed to unsubscribe itself.
-    this._listeners.get(message.type)?.forEach((listener) => {
+    this._listeners.get(message.type)?.forEach((listener) => 
+{
       listener(message.data)
     })
   }

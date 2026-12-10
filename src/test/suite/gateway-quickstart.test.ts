@@ -29,8 +29,10 @@ const MODELS = [
   "deepseek-r1:70b"
 ]
 
-suite("quickstart model discovery", () => {
-  test("ranks models by what the name says about them", () => {
+suite("quickstart model discovery", () => 
+{
+  test("ranks models by what the name says about them", () => 
+{
     const chat = candidatesFor(MODELS, "chat")
     const fim = candidatesFor(MODELS, "fim")
     const embed = candidatesFor(MODELS, "embeddings")
@@ -46,7 +48,8 @@ suite("quickstart model discovery", () => {
     assert.strictEqual(describeModel("llama3.1:8b"), "")
   })
 
-  test("starter aliases fold chat and autocomplete when they share a model, and name the team defaults", () => {
+  test("starter aliases fold chat and autocomplete when they share a model, and name the team defaults", () => 
+{
     const shared = starterModels({ chat: "qwen2.5-coder:7b", fim: "qwen2.5-coder:7b", embeddings: "nomic-embed-text" })
     assert.deepStrictEqual(
       shared.map((m) => [m.alias, m.capabilities]),
@@ -63,7 +66,8 @@ suite("quickstart model discovery", () => {
     assert.deepStrictEqual(placeholders.teamDefaults, { chat: "chat", fim: "coder", embeddings: "embed" })
   })
 
-  test("--backend names any server kind; --ollama is the shorthand; a bare port says which server is usual there", () => {
+  test("--backend names any server kind; --ollama is the shorthand; a bare port says which server is usual there", () => 
+{
     const options: StarterOptions = {}
     applyBackendOption(options, "--ollama", "gpu-box")
     assert.deepStrictEqual(options.backend, { provider: "ollama", apiHostname: "gpu-box", apiPort: 11434, apiProtocol: "http" })
@@ -82,19 +86,25 @@ suite("quickstart model discovery", () => {
     assert.ok(written.models.every((m) => m.provider === "local-lmstudio"))
   })
 
-  test("servers that do not answer are simply absent", async () => {
+  test("servers that do not answer are simply absent", async () => 
+{
     const nothing = await discoverServers([{ provider: "ollama", apiHostname: "127.0.0.1", apiPort: 1, apiProtocol: "http" }], 1_000)
     assert.deepStrictEqual(nothing.servers, [])
   })
 
-  test("the terminal helpers stay plain without a TTY and measure text without escape codes", () => {
+  test("the terminal helpers stay plain without a TTY and measure text without escape codes", () => 
+{
     const colour = palette(true)
     assert.strictEqual(visibleLength(colour.bold(colour.accent("hello"))), 5)
     assert.strictEqual(palette(false).accent("x"), "x")
     const out: string[] = []
     const tui = new Tui({
-      stdin: Object.assign(new Readable({ read() {} }), { isTTY: false }) as never,
-      stdout: Object.assign(new Writable({ write(chunk: Buffer, _e: string, cb: () => void) { out.push(chunk.toString()); cb() } }), { isTTY: false }) as never,
+      stdin: Object.assign(new Readable({ read() 
+{} }), { isTTY: false }) as never,
+      stdout: Object.assign(new Writable({ write(chunk: Buffer, _e: string, cb: () => void) 
+{
+ out.push(chunk.toString()); cb() 
+} }), { isTTY: false }) as never,
       env: {}
     })
     assert.strictEqual(tui.colour, false)
@@ -107,19 +117,23 @@ suite("quickstart model discovery", () => {
     assert.ok(!text.includes(ESC), "no escape codes without a TTY")
   })
 
-  suite("against a fake Ollama", () => {
+  suite("against a fake Ollama", () => 
+{
     let backend: Backend
     let scratch: string
-    suiteSetup(async () => {
+    suiteSetup(async () => 
+{
       backend = await startBackend()
       scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-quickstart-"))
     })
-    suiteTeardown(async () => {
+    suiteTeardown(async () => 
+{
       await backend.close()
       fs.rmSync(scratch, { recursive: true, force: true })
     })
 
-    test("quickstart writes the discovered models and team defaults, then serves", async () => {
+    test("quickstart writes the discovered models and team defaults, then serves", async () => 
+{
       const dir = path.join(scratch, "discover")
       const file = path.join(dir, "twinny.gateway.json")
       fs.mkdirSync(dir, { recursive: true })
@@ -136,7 +150,8 @@ suite("quickstart model discovery", () => {
       child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
       const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)))
       const deadline = Date.now() + 10_000
-      while (!/Admin key for "ops"/.test(stdout) && child.exitCode === null && Date.now() < deadline) {
+      while (!/Admin key for "ops"/.test(stdout) && child.exitCode === null && Date.now() < deadline) 
+{
         await new Promise((r) => setTimeout(r, 25))
       }
       child.kill("SIGTERM")
@@ -163,12 +178,14 @@ suite("quickstart model discovery", () => {
       assert.match(stdout, /Next\n {4}1\. Open http:\/\/127\.0\.0\.1:8765\/admin/)
     })
 
-    test("with nothing listening the placeholders are written and the run says so", async () => {
+    test("with nothing listening the placeholders are written and the run says so", async () => 
+{
       const dir = path.join(scratch, "nobody")
       const file = path.join(dir, "twinny.gateway.json")
       fs.mkdirSync(dir, { recursive: true })
       const node = process.env.TWINNY_TEST_NODE || process.execPath
-      const result = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
+      const result = await new Promise<{ code: number | null; stdout: string }>((resolve) => 
+{
         const child = cp.spawn(node, [CLI, "quickstart", "--config", file, "--admin", "bad/name", "--ollama", "127.0.0.1:1"], {
           env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", HOME: dir },
           stdio: ["ignore", "pipe", "pipe"]

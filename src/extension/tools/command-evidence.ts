@@ -13,7 +13,6 @@
  * the command again, and nothing here grants access (Rule 7).
  */
 import type { CaptureCompleteness, CaptureMode, ExecutionState, ResultCapture, ResultGap, TerminationReason } from "../../common/types"
-
 import type { CapturedResult } from "../todos/evidence-store"
 import type { EvidenceAccess, RangeRequest, RetrievedSpan } from "../todos/types"
 
@@ -114,7 +113,8 @@ const MERGED_MODES: readonly CaptureMode[] = ["pty", "terminal_merged"]
 
 const bytesOf = (stream: CapturedStream): Buffer => Buffer.concat(stream.chunks.map((chunk) => chunk.bytes))
 
-const encodingOf = (bytes: Buffer): ResultCapture["encoding"] => {
+const encodingOf = (bytes: Buffer): ResultCapture["encoding"] => 
+{
   if (!Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)) return "bytes"
   return bytes.includes(0) ? "mixed" : "utf8"
 }
@@ -122,14 +122,16 @@ const encodingOf = (bytes: Buffer): ResultCapture["encoding"] => {
 /** Whether this transport can give this stream on its own. */
 
 /** Only states with no default get a line: a plain complete capture stays plain text (Rule 4), and coverage is never claimed that the capture does not have. */
-export const captureNotes = (facts: CommandCaptureFacts): string[] => {
+export const captureNotes = (facts: CommandCaptureFacts): string[] => 
+{
   const lost = facts.gaps.map((gap) => `capture ${gap.stream} partial: ${gap.fromByte}-${gap.toByte} reported lost past the bound`)
   return [...lost, ...facts.problems.filter((problem) => problem.kind === "rejected").map((problem) => `capture refused: ${problem.reason}`)]
 }
 const canGive = (mode: CaptureMode, stream: CommandStream): boolean =>
   MERGED_MODES.includes(mode) ? stream === "terminal" : mode === "pipes"
 
-export class CommandCapture {
+export class CommandCapture 
+{
   private readonly options: CommandCaptureOptions
   private readonly bound: number
   private executionId?: string
@@ -145,7 +147,8 @@ export class CommandCapture {
   private readonly inputEvents: CapturedInputEvent[] = []
   private readonly problems: CaptureProblem[] = []
 
-  constructor(options: CommandCaptureOptions) {
+  constructor(options: CommandCaptureOptions) 
+{
     this.options = options
     this.bound = options.maxCaptureBytes ?? Number.MAX_SAFE_INTEGER
     this.transport = options.captureMode
@@ -154,9 +157,11 @@ export class CommandCapture {
   }
 
   /** The point where a process really started. A second run on the same call is refused, not recorded as another execution. */
-  launch(executionId?: string): void {
+  launch(executionId?: string): void 
+{
     if (executionId !== undefined && this.executionId === undefined) this.executionId = executionId
-    if (this.executed) {
+    if (this.executed) 
+{
       this.problems.push({ kind: "rejected", reason: `this call already ran as execution ${this.executionId}; one command is one process, so a second run is not recorded` })
       return
     }
@@ -165,9 +170,11 @@ export class CommandCapture {
   }
 
   /** One arrival on one stream, in the order it came. */
-  record(stream: CommandStream, bytes: Buffer, at?: string): void {
+  record(stream: CommandStream, bytes: Buffer, at?: string): void 
+{
     const recorded = this.streamOf(stream)
-    if (!recorded.attached) {
+    if (!recorded.attached) 
+{
       this.problems.push({ stream, kind: "rejected", reason: `${stream} cannot be recorded for a ${this.transport} transport; those bytes belong to the merged transcript` })
       return
     }
@@ -175,7 +182,8 @@ export class CommandCapture {
     const fromByte = recorded.arrivedBytes
     recorded.arrivedBytes += bytes.length
     if (bytes.length === 0) return
-    if (recorded.acceptedBytes + bytes.length > this.bound) {
+    if (recorded.acceptedBytes + bytes.length > this.bound) 
+{
       recorded.lost.push({ fromByte, toByte: recorded.arrivedBytes })
       this.problems.push({ stream, kind: "bound", reason: `${stream} passed the capture bound of ${this.bound} bytes: ${bytes.length} arrived and are reported as lost` })
       return
@@ -183,11 +191,13 @@ export class CommandCapture {
     recorded.chunks.push({ seq: recorded.chunks.length, byteStart: fromByte, byteEnd: fromByte + bytes.length, receivedAt: arrivedAt, bytes })
     recorded.coverage.push({ fromByte, toByte: fromByte + bytes.length })
     recorded.acceptedBytes += bytes.length
-    if (!this.executed) {
+    if (!this.executed) 
+{
       this.problems.push({ stream, kind: "rejected", reason: `bytes arrived on ${stream} before anything was launched for this call` })
       return
     }
-    if (TERMINAL_STATES.includes(this.state)) {
+    if (TERMINAL_STATES.includes(this.state)) 
+{
       this.problems.push({ stream, kind: "rejected", reason: `bytes arrived on ${stream} after the capture had already settled as ${this.state}` })
       return
     }
@@ -195,8 +205,10 @@ export class CommandCapture {
   }
 
   /** An input write is metadata about the call, never output bytes. */
-  input(kind: CapturedInputEvent["kind"], byteCount: number, result: string, at?: string): void {
-    if (!Number.isInteger(byteCount) || byteCount < 0) {
+  input(kind: CapturedInputEvent["kind"], byteCount: number, result: string, at?: string): void 
+{
+    if (!Number.isInteger(byteCount) || byteCount < 0) 
+{
       this.problems.push({ kind: "rejected", reason: `an input event cannot carry ${byteCount} bytes` })
       return
     }
@@ -204,8 +216,10 @@ export class CommandCapture {
   }
 
   /** A lifecycle move. A capture that has settled stays settled; no later silence reopens it. */
-  transition(next: ExecutionState, at?: string): void {
-    if (TERMINAL_STATES.includes(this.state) && next !== this.state) {
+  transition(next: ExecutionState, at?: string): void 
+{
+    if (TERMINAL_STATES.includes(this.state) && next !== this.state) 
+{
       this.problems.push({ kind: "rejected", reason: `the capture had already settled as ${this.state}; ${next} cannot replace a terminal state` })
       return
     }
@@ -214,7 +228,8 @@ export class CommandCapture {
   }
 
   /** Nothing ran: the attempt is recorded as what it was, with no exit code it did not earn. */
-  notExecuted(state: ExecutionState, terminationReason?: TerminationReason): void {
+  notExecuted(state: ExecutionState, terminationReason?: TerminationReason): void 
+{
     this.executed = false
     this.state = state
     if (terminationReason !== undefined) this.terminationReason = terminationReason
@@ -222,16 +237,20 @@ export class CommandCapture {
   }
 
   /** The transport is recorded as what actually delivered the bytes, not as what was asked for. */
-  setTransport(mode: CaptureMode): void {
+  setTransport(mode: CaptureMode): void 
+{
     this.transport = mode
   }
 
   /** What the process actually ended with. Nothing is inferred: no code, no signal and no reason is `lost`, never success. */
-  settle(end: { exitCode?: number; signal?: string; terminationReason?: TerminationReason; at?: string }): void {
+  settle(end: { exitCode?: number; signal?: string; terminationReason?: TerminationReason; at?: string }): void 
+{
     if (!this.executed) return
-    if (TERMINAL_STATES.includes(this.state)) {
+    if (TERMINAL_STATES.includes(this.state)) 
+{
       // A claim that lands after the run settled cannot rewrite it: the state it reached is what is recorded.
-      if (end.exitCode !== undefined && this.exitCode === undefined) {
+      if (end.exitCode !== undefined && this.exitCode === undefined) 
+{
         this.problems.push({ kind: "rejected", reason: `a ${this.state} run reported exit ${end.exitCode} after it had settled; the terminal state stands and no exit code is claimed for it` })
       }
       return
@@ -240,22 +259,26 @@ export class CommandCapture {
     if (end.signal !== undefined) this.signal = end.signal
     if (end.terminationReason !== undefined) this.terminationReason = end.terminationReason
     const reason = this.terminationReason
-    if (reason === "timeout") {
+    if (reason === "timeout") 
+{
       this.state = "timed_out"
       this.finishedAt = end.at ?? new Date().toISOString()
       return
     }
-    if (reason === "cancel") {
+    if (reason === "cancel") 
+{
       this.state = "cancelled"
       this.finishedAt = end.at ?? new Date().toISOString()
       return
     }
-    if (reason === "spawn_error") {
+    if (reason === "spawn_error") 
+{
       this.state = "failed_to_start"
       this.finishedAt = end.at ?? new Date().toISOString()
       return
     }
-    if (this.exitCode === undefined && this.signal === undefined && reason === undefined) {
+    if (this.exitCode === undefined && this.signal === undefined && reason === undefined) 
+{
       this.problems.push({ kind: "rejected", reason: "the run ended with no exit code, no signal and no termination reason; it is recorded as lost, never as success" })
       this.state = "lost"
       return
@@ -266,7 +289,8 @@ export class CommandCapture {
   }
 
   /** The streams this capture can name, in order, as measured. */
-  streams(): CapturedStream[] {
+  streams(): CapturedStream[] 
+{
     return [...this.recorded.values()].filter((stream) => stream.attached).map((stream) => ({
       ...stream,
       chunks: stream.chunks.slice(),
@@ -280,7 +304,8 @@ export class CommandCapture {
     }))
   }
 
-  gaps(): ResultGap[] {
+  gaps(): ResultGap[] 
+{
     return this.streams().flatMap((stream) => stream.lost.map((range) => ({
       stream: stream.stream,
       reason: "capture_limit",
@@ -289,7 +314,8 @@ export class CommandCapture {
     })))
   }
 
-  facts(): CommandCaptureFacts {
+  facts(): CommandCaptureFacts 
+{
     const streams = this.streams()
     const facts: CommandCaptureFacts = {
       command: this.options.command,
@@ -320,7 +346,8 @@ export class CommandCapture {
   }
 
   /** The §4.8 record for one call. The invocation id comes from the caller; nothing here invents one. */
-  evidence(invocationId: string): CommandEvidence {
+  evidence(invocationId: string): CommandEvidence 
+{
     const facts = this.facts()
     const record: CommandEvidence = { invocationId, state: facts.state, captureMode: facts.captureMode, capturedComplete: facts.capturedComplete }
     if (facts.executionId !== undefined) record.executionId = facts.executionId
@@ -333,7 +360,8 @@ export class CommandCapture {
     if (facts.terminationReason !== undefined) record.terminationReason = facts.terminationReason
     const streams: { stdout?: string; stderr?: string; terminal?: string } = {}
     const chunkOrder: NonNullable<CommandEvidence["chunkOrder"]> = []
-    for (const stream of facts.streams) {
+    for (const stream of facts.streams) 
+{
       if (stream.arrivedBytes === 0) continue
       streams[stream.stream] = `bytes:${stream.arrivedBytes}`
       for (const chunk of stream.chunks) chunkOrder.push({ stream: stream.stream, seq: chunk.seq, byteStart: chunk.byteStart, byteEnd: chunk.byteEnd })
@@ -345,7 +373,8 @@ export class CommandCapture {
   }
 
   /** What Stage 1 stores: typed arguments, the identities this call named, and bytes in arrival order. */
-  capturedResult(invocationId: string, toolName = "run_command"): CapturedResult {
+  capturedResult(invocationId: string, toolName = "run_command"): CapturedResult 
+{
     const facts = this.facts()
     const buffers: Record<CommandStream, Buffer | undefined> = { stdout: undefined, stderr: undefined, terminal: undefined }
     for (const stream of facts.streams) if (stream.arrivedBytes > 0) buffers[stream.stream] = bytesOf(stream)
@@ -378,11 +407,13 @@ export class CommandCapture {
   }
 
   /** What the model copy should say about this capture beyond the plain result. */
-  notes(): string[] {
+  notes(): string[] 
+{
     return captureNotes(this.facts())
   }
 
-  private streamOf(stream: CommandStream): CapturedStream {
+  private streamOf(stream: CommandStream): CapturedStream 
+{
     const seen = this.recorded.get(stream)
     if (seen) return seen
     const created: CapturedStream = {
@@ -405,7 +436,8 @@ export class CommandCapture {
  * re-runs the command, and the scope the service enforces is the caller's: an execution id conveys no
  * permission (Rule 7), and nothing here names content a denied lookup cannot see.
  */
-export const readCommandOutput = async (access: EvidenceAccess, executionId: string, request: RangeRequest = { stream: "stdout" }): Promise<RetrievedSpan | undefined> => {
+export const readCommandOutput = async (access: EvidenceAccess, executionId: string, request: RangeRequest = { stream: "stdout" }): Promise<RetrievedSpan | undefined> => 
+{
   const matches = await access.find({ executionId, limit: 1 })
   if (matches.length === 0) return undefined
   return access.range(matches[0].observationId, request)

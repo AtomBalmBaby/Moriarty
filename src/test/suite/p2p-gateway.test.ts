@@ -19,22 +19,26 @@ const TOKEN = "0".repeat(32)
 const DEVICE = "a".repeat(64)
 
 /** Only what the gateway touches on a client. */
-class FakeClient {
+class FakeClient 
+{
   public connected = true
   public last?: { kind: string; body: Record<string, unknown> }
   public cancelled = false
   public connectError?: Error
   public models: RemoteModel[] = [{ name: "qwen3:8b" }, { name: "codellama:7b-code" }]
 
-  async connect() {
+  async connect() 
+{
     if (this.connectError) throw this.connectError
   }
 
-  async listModels() {
+  async listModels() 
+{
     return this.models
   }
 
-  infer(kind: string, body: Record<string, unknown>, handlers: InferenceHandlers) {
+  infer(kind: string, body: Record<string, unknown>, handlers: InferenceHandlers) 
+{
     this.last = { kind, body }
     const timers: ReturnType<typeof setTimeout>[] = []
     timers.push(
@@ -44,7 +48,8 @@ class FakeClient {
       setTimeout(() => handlers.onEnd(), 20)
     )
     return {
-      cancel: () => {
+      cancel: () => 
+{
         this.cancelled = true
         timers.forEach(clearTimeout)
       }
@@ -58,10 +63,12 @@ const request = (
   path: string,
   body?: string
 ): Promise<{ status: number; text: string; type?: string }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const req = http.request(
       { host: "127.0.0.1", port, method, path, headers: { "Content-Type": "application/json" } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.on("data", (chunk) => (text += chunk))
         res.on("end", () =>
@@ -74,8 +81,10 @@ const request = (
     req.end()
   })
 
-suite("P2P gateway routing", () => {
-  test("matches only the allowed routes with the right method", () => {
+suite("P2P gateway routing", () => 
+{
+  test("matches only the allowed routes with the right method", () => 
+{
     const base = `/p2p/${TOKEN}/${DEVICE}`
     assert.deepStrictEqual(matchGatewayRoute("GET", `${base}/api/tags`), {
       token: TOKEN,
@@ -94,7 +103,8 @@ suite("P2P gateway routing", () => {
     assert.strictEqual(matchGatewayRoute("GET", "/api/tags"), undefined)
   })
 
-  test("maps failures onto statuses the provider error text understands", () => {
+  test("maps failures onto statuses the provider error text understands", () => 
+{
     assert.strictEqual(statusForError(new P2pRequestError("timeout", "")), 504)
     assert.strictEqual(statusForError(new P2pRequestError("disconnected", "")), 503)
     assert.strictEqual(statusForError(new P2pRequestError("unauthorized", "")), 403)
@@ -103,15 +113,19 @@ suite("P2P gateway routing", () => {
   })
 })
 
-suite("P2P gateway server", () => {
+suite("P2P gateway server", () => 
+{
   let gateway: P2pGateway
   let client: FakeClient
   let port: number
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     client = new FakeClient()
-    gateway = new P2pGateway(async (deviceId) => {
-      if (deviceId !== DEVICE) {
+    gateway = new P2pGateway(async (deviceId) => 
+{
+      if (deviceId !== DEVICE) 
+{
         throw new P2pRequestError("unauthorized", "That device is no longer paired.")
       }
       return client as unknown as P2pClient
@@ -120,14 +134,16 @@ suite("P2P gateway server", () => {
     setP2pGateway(gateway)
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     setP2pGateway(undefined)
     await gateway.stop()
   })
 
   const base = () => gateway.addressFor(DEVICE)?.basePath || ""
 
-  test("points a P2P provider at itself, per job", () => {
+  test("points a P2P provider at itself, per job", () => 
+{
     const p2p: TwinnyProvider = {
       id: "1", label: "Home", modelName: "m", provider: "twinny-p2p", type: "chat", deviceId: DEVICE
     }
@@ -144,7 +160,8 @@ suite("P2P gateway server", () => {
     assert.strictEqual(resolveProviderEndpoint(ollama), ollama)
   })
 
-  test("lists models in Ollama's and OpenAI's shapes", async () => {
+  test("lists models in Ollama's and OpenAI's shapes", async () => 
+{
     const tags = await request(port, "GET", `${base()}/api/tags`)
     assert.strictEqual(tags.status, 200)
     assert.deepStrictEqual(
@@ -158,7 +175,8 @@ suite("P2P gateway server", () => {
     )
   })
 
-  test("streams an inference reply with the upstream status and type", async () => {
+  test("streams an inference reply with the upstream status and type", async () => 
+{
     const reply = await request(
       port,
       "POST",
@@ -172,7 +190,8 @@ suite("P2P gateway server", () => {
     assert.strictEqual(client.last?.body.prompt, "hi")
   })
 
-  test("refuses bad tokens, unknown routes and bodies without a model", async () => {
+  test("refuses bad tokens, unknown routes and bodies without a model", async () => 
+{
     const wrongToken = await request(port, "GET", `/p2p/${"f".repeat(32)}/${DEVICE}/api/tags`)
     assert.strictEqual(wrongToken.status, 404)
     const pull = await request(port, "POST", `${base()}/api/pull`, "{}")
@@ -182,7 +201,8 @@ suite("P2P gateway server", () => {
     assert.match(JSON.parse(noModel.text).error.message, /model/)
   })
 
-  test("reports an unpaired device and an unreachable one", async () => {
+  test("reports an unpaired device and an unreachable one", async () => 
+{
     const unpaired = await request(port, "GET", `/p2p/${gateway.token}/${"b".repeat(64)}/api/tags`)
     assert.strictEqual(unpaired.status, 403)
     assert.match(JSON.parse(unpaired.text).error.message, /no longer paired/)
@@ -194,14 +214,18 @@ suite("P2P gateway server", () => {
     assert.match(JSON.parse(offline.text).error.message, /Could not reach/)
   })
 
-  test("cancels the remote request when the caller hangs up", async () => {
+  test("cancels the remote request when the caller hangs up", async () => 
+{
     client.cancelled = false
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve) => 
+{
       const req = http.request(
         { host: "127.0.0.1", port, method: "POST", path: `${base()}/api/generate` },
-        (res) => {
+        (res) => 
+{
           // Hang up as soon as the first byte arrives.
-          res.once("data", () => {
+          res.once("data", () => 
+{
             req.destroy()
             setTimeout(resolve, 50)
           })

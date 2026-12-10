@@ -8,16 +8,21 @@ import { claimWrites, coversWrites, OperationAuthorization, WriteRequest } from 
 
 const HOST = "remote|ssh-a"
 
-const withDir = (run: (dir: string) => void) => () => {
+const withDir = (run: (dir: string) => void) => () => 
+{
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "operation-auth-")))
-  try {
+  try 
+{
     run(dir)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
-test("a claim covering exactly the approved write succeeds once", withDir((dir) => {
+test("a claim covering exactly the approved write succeeds once", withDir((dir) => 
+{
   const file = path.join(dir, "a.txt")
   const requests: WriteRequest[] = [{ operation: "edit", absolute: file }]
   const authorization = OperationAuthorization.issue(HOST, requests)
@@ -25,7 +30,8 @@ test("a claim covering exactly the approved write succeeds once", withDir((dir) 
   assert.equal(claimWrites(authorization, requests, HOST), false, "a spent authorization must not be claimed again")
 }))
 
-test("a peek before the claim neither spends the authorization nor is needed for it", withDir((dir) => {
+test("a peek before the claim neither spends the authorization nor is needed for it", withDir((dir) => 
+{
   const file = path.join(dir, "a.txt")
   const requests: WriteRequest[] = [{ operation: "edit", absolute: file }]
   const authorization = OperationAuthorization.issue(HOST, requests)
@@ -35,7 +41,8 @@ test("a peek before the claim neither spends the authorization nor is needed for
   assert.equal(coversWrites(authorization, requests, HOST), false, "a spent authorization no longer covers the write")
 }))
 
-test("a claim with the wrong operation, path or host fails without spending the authorization", withDir((dir) => {
+test("a claim with the wrong operation, path or host fails without spending the authorization", withDir((dir) => 
+{
   const file = path.join(dir, "a.txt")
   const other = path.join(dir, "b.txt")
   const authorization = OperationAuthorization.issue(HOST, [{ operation: "create", absolute: file }])
@@ -45,7 +52,8 @@ test("a claim with the wrong operation, path or host fails without spending the 
   assert.equal(claimWrites(authorization, [{ operation: "create", absolute: file }], HOST), true)
 }))
 
-test("a multi-path authorization needs every approved path, each once", withDir((dir) => {
+test("a multi-path authorization needs every approved path, each once", withDir((dir) => 
+{
   const [from, to] = [path.join(dir, "a.txt"), path.join(dir, "b.txt")]
   const authorization = OperationAuthorization.issue(HOST, [
     { operation: "move", absolute: from },
@@ -56,14 +64,16 @@ test("a multi-path authorization needs every approved path, each once", withDir(
   assert.equal(claimWrites(authorization, [{ operation: "move", absolute: to }, { operation: "move", absolute: from }], HOST), true)
 }))
 
-test("an ended authorization cannot be claimed", withDir((dir) => {
+test("an ended authorization cannot be claimed", withDir((dir) => 
+{
   const requests: WriteRequest[] = [{ operation: "remove", absolute: path.join(dir, "a.txt") }]
   const authorization = OperationAuthorization.issue(HOST, requests)
   authorization.end()
   assert.equal(claimWrites(authorization, requests, HOST), false)
 }))
 
-test("forged or copied authorizations are refused", withDir((dir) => {
+test("forged or copied authorizations are refused", withDir((dir) => 
+{
   const requests: WriteRequest[] = [{ operation: "edit", absolute: path.join(dir, "a.txt") }]
   assert.equal(claimWrites({}, requests, HOST), false)
   assert.equal(claimWrites(undefined, requests, HOST), false)
@@ -73,7 +83,8 @@ test("forged or copied authorizations are refused", withDir((dir) => {
   assert.equal(claimWrites(real, requests, HOST), true, "the genuine authorization is unaffected by the forgeries")
 }))
 
-test("a symlink retargeted after approval no longer matches the approved target", withDir((dir) => {
+test("a symlink retargeted after approval no longer matches the approved target", withDir((dir) => 
+{
   const first = path.join(dir, "first.txt")
   const second = path.join(dir, "second.txt")
   const link = path.join(dir, "link.txt")
@@ -92,7 +103,8 @@ type AuthModule = {
   claimWrites: (authorization: unknown, requests: readonly WriteRequest[], host: string) => boolean
 }
 
-test("an authorization issued by another copy of this module is accepted, a forgery still is not", withDir((dir) => {
+test("an authorization issued by another copy of this module is accepted, a forgery still is not", withDir((dir) => 
+{
   const requests: WriteRequest[] = [{ operation: "edit", absolute: path.join(dir, "a.txt") }]
   // In the extension host the shipped extension runs as a bundle that holds its own copy of this
   // module, so what one copy approves is claimed by the other. That is the same rule, so the set of

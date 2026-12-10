@@ -93,74 +93,93 @@ export interface CurrentResolutionOptions {
 /** A resolved lookup plus the record it started from, so the lookup can be recorded against it. */
 type Answer = { result: ResolvedLookup; originId?: string }
 
-export class CurrentEvidenceResolver {
-  constructor(private readonly options: CurrentResolutionOptions) {}
+export class CurrentEvidenceResolver 
+{
+  constructor(private readonly options: CurrentResolutionOptions) 
+{}
 
-  async resolve(request: ResolveCurrentRequest): Promise<ResolvedLookup> {
+  async resolve(request: ResolveCurrentRequest): Promise<ResolvedLookup> 
+{
     const answer = await this.answer(request)
-    if (answer.originId !== undefined && this.options.event !== undefined) {
+    if (answer.originId !== undefined && this.options.event !== undefined) 
+{
       await this.options.event(argumentsOf(request), answer.result.state, answer.originId)
     }
     return answer.result
   }
 
-  private async answer(request: ResolveCurrentRequest): Promise<Answer> {
+  private async answer(request: ResolveCurrentRequest): Promise<Answer> 
+{
     const id = (request.observationId ?? "").trim()
     const hash = (request.contentHash ?? "").trim()
-    if (!id && !hash) {
+    if (!id && !hash) 
+{
       return { result: { state: "not_found", reason: "the lookup names neither an observation id nor a recorded fingerprint" } }
     }
 
     let originId = id
-    if (!originId) {
+    if (!originId) 
+{
       const found = (await this.options.access.find({ contentHash: hash, ...(request.path ? { path: request.path } : {}) })).filter((match) => match.path !== undefined && this.allowed(match.path as string))
-      if (found.length === 0) {
+      if (found.length === 0) 
+{
         return { result: { state: "not_found", reason: `nothing this project can read recorded the fingerprint ${hash}` } }
       }
       const paths = [...new Set(found.map((match) => match.path).filter((path): path is string => path !== undefined))]
       const scoped = Boolean(request.path?.trim()) || Boolean(request.root?.trim())
-      if (paths.length > 1 && !scoped) {
+      if (paths.length > 1 && !scoped) 
+{
         return { result: { state: "ambiguous", previousObservationId: found[0].observationId, candidates: paths.slice(0, this.limit()) }, originId: found[0].observationId }
       }
       originId = found[0].observationId
     }
 
     const holder = this.options.projectOf === undefined ? undefined : await this.options.projectOf(originId)
-    if (holder !== undefined && holder !== this.options.scope.projectId) {
+    if (holder !== undefined && holder !== this.options.scope.projectId) 
+{
       return { result: { state: "permission_denied", reason: "that record belongs to another project, so nothing it holds can be read from here" }, originId }
     }
 
     const record = await this.options.access.get(originId)
-    if (record.access === "denied") {
+    if (record.access === "denied") 
+{
       return { result: { state: "permission_denied", reason: record.reason ?? "the lookup is outside the scope this project was given" }, originId }
     }
-    if (record.access !== "found") {
+    if (record.access !== "found") 
+{
       return { result: { state: "not_found", reason: record.reason ?? "no record with that identity is readable from this project" }, originId }
     }
 
     const references = this.options.index.referencesFor(originId)
-    if (references.length === 0) {
+    if (references.length === 0) 
+{
       return { result: { state: "not_applicable", reason: `the record names no source: ${record.toolName ?? "what happened"} says what was true then, not what is true now`, suggestedOperation: suggestFor(record.toolName) }, originId }
     }
-    if (record.completeness?.stored === "evicted") {
+    if (record.completeness?.stored === "evicted") 
+{
       return { result: { state: "history_unavailable", reason: "the content this record observed was evicted; the record stays history, and no current version of it can be claimed from it" }, originId }
     }
 
     const readable = references.filter((reference) => this.allowed(reference.path))
-    if (readable.length === 0) {
+    if (readable.length === 0) 
+{
       return { result: { state: "permission_denied", reason: "no source this record named is inside the roots this project was given" }, originId }
     }
     const wanted = (request.path ?? "").trim()
     const chosen = wanted === "" ? readable : readable.filter((reference) => reference.path === this.canonicalOf(wanted))
-    if (chosen.length === 0) {
+    if (chosen.length === 0) 
+{
       // A path this project may read but never recorded is missing history, not a denied one (Rule 6).
-      if (wanted !== "" && this.allowed(this.canonicalOf(wanted))) {
+      if (wanted !== "" && this.allowed(this.canonicalOf(wanted))) 
+{
         return { result: { state: "not_found", reason: `nothing was recorded for ${this.canonicalOf(wanted)}, so there is no version of it to resolve from this record` }, originId }
       }
       return { result: { state: "permission_denied", reason: "the path the lookup named is not a source this project recorded inside its scope" }, originId }
     }
-    if (chosen.length > 1) {
-      if (MULTI_FILE_SEARCH.includes(record.toolName ?? "")) {
+    if (chosen.length > 1) 
+{
+      if (MULTI_FILE_SEARCH.includes(record.toolName ?? "")) 
+{
         return { result: { state: "not_applicable", reason: `the record read ${chosen.length} files, so no single source has a current successor here`, suggestedOperation: "read the file you need with read_file" }, originId }
       }
       return { result: { state: "ambiguous", previousObservationId: originId, candidates: chosen.map((reference) => reference.path).slice(0, this.limit()) }, originId }
@@ -178,10 +197,12 @@ export class CurrentEvidenceResolver {
 
     // An authorized observation that already covers the verified content answers without another read.
     const already = await this.options.access.find({ path: reference.path, contentHash: verified, limit: this.limit() })
-    if (already.length > 0) {
+    if (already.length > 0) 
+{
       return { result: await this.reported(already[0].observationId, verified, reference.path, request, "recorded_observation", already[0].observationId === originId, first.checked.checkedAgainst), originId }
     }
-    if (first.checked.validity === "valid") {
+    if (first.checked.validity === "valid") 
+{
       // The record itself still describes the source: its own verified id answers, and no new version is invented.
       return { result: await this.reported(originId, verified, reference.path, request, "recorded_observation", true, first.checked.checkedAgainst), originId }
     }
@@ -189,18 +210,21 @@ export class CurrentEvidenceResolver {
     // Nothing covers it, so one explicit read is stored here. The safe validation is retried once first: a source
     // that moved during this lookup answers as a race, and no current claim is made from content already gone.
     const again = await this.verify(reference)
-    if (again.text !== first.text) {
+    if (again.text !== first.text) 
+{
       return { result: { state: "unknown", previousObservationId: originId, reason: "race: the source changed while this lookup was reading it, so no version of it is claimed as current" }, originId }
     }
     const stored = await this.options.store?.(lookupInput(reference, verified, first), originId)
-    if (stored === undefined) {
+    if (stored === undefined) 
+{
       return { result: { state: "unknown", previousObservationId: originId, reason: "the read was performed but no record of it could be stored" }, originId }
     }
     return { result: await this.reported(stored.id, verified, reference.path, request, "explicit_read_at_lookup_time", false, first.checked.checkedAgainst), originId }
   }
 
   /** A source that is gone answers as deleted. A recorded link is the only evidence of where it went. */
-  private async gone(originId: string, reference: ObservedSourceReference): Promise<Answer> {
+  private async gone(originId: string, reference: ObservedSourceReference): Promise<Answer> 
+{
     const recorded = this.options.index.recordedLinks(reference.path)[0]
     const link = recorded === undefined ? this.options.index.renamesFrom(reference.path) : recorded.to
     if (link === undefined) return { result: { state: "deleted", previousObservationId: originId }, originId }
@@ -211,7 +235,8 @@ export class CurrentEvidenceResolver {
   }
 
   /** What the boundary read for this reference, on the version the record named, and what it decided for it. */
-  private async verify(reference: ObservedSourceReference): Promise<{ checked: CheckedSourceReference; text: string }> {
+  private async verify(reference: ObservedSourceReference): Promise<{ checked: CheckedSourceReference; text: string }> 
+{
     const cache = new Map<string, SourceRead>()
     const checked = await this.options.boundary.check(reference, cache)
     const read = await this.options.boundary.read(checked.path, checked.checkedAgainst, cache)
@@ -219,8 +244,10 @@ export class CurrentEvidenceResolver {
   }
 
   /** The answer, with the small current range asked for carried in the same response. */
-  private async reported(observationId: string, contentHash: string, path: string, request: ResolveCurrentRequest, answeredFrom: "recorded_observation" | "explicit_read_at_lookup_time", unchanged: boolean, verifiedAgainst: ObservedVersion): Promise<ResolvedLookup> {
-    if (request.startLine === undefined || request.endLine === undefined) {
+  private async reported(observationId: string, contentHash: string, path: string, request: ResolveCurrentRequest, answeredFrom: "recorded_observation" | "explicit_read_at_lookup_time", unchanged: boolean, verifiedAgainst: ObservedVersion): Promise<ResolvedLookup> 
+{
+    if (request.startLine === undefined || request.endLine === undefined) 
+{
       return unchanged
         ? { state: "unchanged", observationId, contentHash, path, answeredFrom, verifiedAgainst }
         : { state: "current", observationId, contentHash, path, answeredFrom, verifiedAgainst }
@@ -238,36 +265,47 @@ export class CurrentEvidenceResolver {
       : { state: "current", observationId, contentHash, path, ...ref, ...served, answeredFrom, verifiedAgainst }
   }
 
-  private limit(): number {
+  private limit(): number 
+{
     return this.options.candidateLimit ?? MAX_AMBIGUOUS_CANDIDATES
   }
 
-  private canonicalOf(value: string): string {
+  private canonicalOf(value: string): string 
+{
     const roots = this.options.scope.roots
     return roots.canonicalPath(roots.fromCanonical(value))
   }
   /** The absolute path a canonical reference resolves to, through the roots this project already owns. */
-  private absoluteOf(canonical: string): string | undefined {
-    try {
+  private absoluteOf(canonical: string): string | undefined 
+{
+    try 
+{
       return this.options.scope.roots.absolutePath(this.options.scope.roots.fromCanonical(canonical))
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }
 
 
   /** Whether a path may be named at all: inside the roots, and not kept by the host's rules. */
-  private allowed(canonical: string): boolean {
+  private allowed(canonical: string): boolean 
+{
     return this.mayRead(canonical) && this.options.refused?.(this.absoluteOf(canonical) ?? canonical) === undefined
   }
 
   /** Permission scope, decided before any content is read. A denied lookup names no candidate. */
-  private mayRead(canonical: string): boolean {
+  private mayRead(canonical: string): boolean 
+{
     const roots = this.options.scope.roots
     let location
-    try {
+    try 
+{
       location = roots.fromCanonical(canonical)
-    } catch {
+    }
+ catch 
+{
       return false
     }
     const root = roots.byId(location.rootId)
@@ -292,11 +330,13 @@ const suggestFor = (toolName?: string): string =>
     ? "run the command again as its own authorized call; a stored run is history and nothing here reruns it"
     : "read the file you need with read_file, inside the roots this project was given"
 
-const argumentsOf = (request: ResolveCurrentRequest): Record<string, unknown> => {
+const argumentsOf = (request: ResolveCurrentRequest): Record<string, unknown> => 
+{
   const entries: Record<string, unknown> = {}
   for (const [key, value] of Object.entries({
     observation_id: request.observationId, content_hash: request.contentHash, path: request.path, root: request.root, start_line: request.startLine, end_line: request.endLine
-  })) {
+  })) 
+{
     if (value !== undefined) entries[key] = value
   }
   return entries

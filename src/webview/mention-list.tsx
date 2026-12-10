@@ -16,8 +16,10 @@ import { CategoryType, ContextItem } from "../common/types"
 
 import styles from "./styles/common.module.css"
 
-const getCategoryIcon = (category: CategoryType): string => {
-  switch (category) {
+const getCategoryIcon = (category: CategoryType): string => 
+{
+  switch (category) 
+{
     case "files":
       return "file"
     case "workspace":
@@ -48,13 +50,15 @@ export interface MentionListRef {
 }
 
 export const MentionList = forwardRef<MentionListRef, MentionListProps>(
-  (props, ref) => {
+  (props, ref) => 
+{
     const { t } = useTranslation()
     const [selectedIndex, setSelectedIndex] = useState(0)
     const [selectedCategory, setSelectedCategory] =
       useState<CategoryType | null>(null)
 
-    const categories = useMemo(() => {
+    const categories = useMemo(() => 
+{
       const orderedCategories: CategoryType[] = [
         "workspace",
         "problems",
@@ -69,7 +73,8 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       return orderedCategories.filter((cat) => availableCategories.has(cat))
     }, [props.items])
 
-    const categoryItems = useMemo(() => {
+    const categoryItems = useMemo(() => 
+{
       if (!selectedCategory) return []
       return props.items.filter((item) => item.category === selectedCategory)
     }, [props.items, selectedCategory])
@@ -80,25 +85,34 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     const visibleItems = isFlat ? props.items : categoryItems
     const showsItems = isFlat || Boolean(selectedCategory)
 
-    const selectItem = (index: number) => {
-      if (!showsItems) {
+    const selectItem = (index: number) => 
+{
+      if (!showsItems) 
+{
         const category = categories[index]
         const isTopLevel = topLevelItems.some(
           (item) => item.category === category
         )
-        if (isTopLevel) {
+        if (isTopLevel) 
+{
           const item = props.items.find((i) => i.category === category)
-          if (item) {
+          if (item) 
+{
             props.command({ id: item.name, label: item.name })
           }
-        } else {
+        }
+ else 
+{
           setSelectedCategory(category)
           setSelectedIndex(0)
         }
-      } else {
+      }
+ else 
+{
         // Symbols keep their `symbol:` ref in `id`; `path` is display text.
         const item = visibleItems[index]
-        if (item) {
+        if (item) 
+{
           props.command({
             id: item.id,
             label: item.name
@@ -107,52 +121,64 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       }
     }
 
-    const upHandler = () => {
+    const upHandler = () => 
+{
       const items = showsItems ? visibleItems : categories
       setSelectedIndex((selectedIndex + items.length - 1) % items.length)
     }
 
-    const downHandler = () => {
+    const downHandler = () => 
+{
       const items = showsItems ? visibleItems : categories
       setSelectedIndex((selectedIndex + 1) % items.length)
     }
 
-    const enterHandler = () => {
+    const enterHandler = () => 
+{
       selectItem(selectedIndex)
     }
 
-    useEffect(() => {
+    useEffect(() => 
+{
       setSelectedIndex(0)
     }, [props.items, selectedCategory])
 
-    useEffect(() => {
+    useEffect(() => 
+{
       const selectedElement = document.querySelector(
         `.${styles.dropdownSelected}`
       )
-      if (selectedElement) {
+      if (selectedElement) 
+{
         selectedElement.scrollIntoView({ block: "nearest", behavior: "auto" })
       }
     }, [selectedIndex])
 
     useImperativeHandle(ref, () => ({
-      onKeyDown: ({ event }: { event: KeyboardEvent }) => {
-        if (event.key === "ArrowUp") {
+      onKeyDown: ({ event }: { event: KeyboardEvent }) => 
+{
+        if (event.key === "ArrowUp") 
+{
           upHandler()
           return true
         }
 
-        if (event.key === "ArrowDown") {
+        if (event.key === "ArrowDown") 
+{
           downHandler()
           return true
         }
 
-        if (event.key === "Enter") {
+        if (event.key === "Enter") 
+{
           enterHandler()
           return true
         }
 
-        if (event.key === "Escape") {
-          if (selectedCategory) {
+        if (event.key === "Escape") 
+{
+          if (selectedCategory) 
+{
             setSelectedCategory(null)
             setSelectedIndex(0)
             return true
@@ -164,7 +190,8 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       }
     }))
 
-    if (!categories.length) {
+    if (!categories.length) 
+{
       return <div className="item">{t("no-result")}</div>
     }
 

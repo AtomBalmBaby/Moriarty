@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 
 import { redactSecrets } from "../../common/secret-shield"
 import type { ToolResultIntegrity } from "../../common/types"
-
 import { canRetrieveThrough, guidanceFor } from "../tools/response-guidance"
 
 export interface ToolEvidenceInput {
@@ -40,8 +39,10 @@ const END_KEYS = ["end_line", "endLine"]
 const FINGERPRINT = /\b(?:xxh64:[0-9a-f]{16}|xxh3_128:[0-9a-f]{32}|sha256:[0-9a-f]{64})\b/g
 const RESULT_ID = /\b(?:observation_id|item_id|itemId|id)"?\s*[:=]\s*"?([A-Za-z0-9._:-]{4,80})/g
 
-const firstValue = (args: Record<string, unknown>, keys: string[]): string | undefined => {
-  for (const key of keys) {
+const firstValue = (args: Record<string, unknown>, keys: string[]): string | undefined => 
+{
+  for (const key of keys) 
+{
     const value = args[key]
     if (typeof value === "string" && value.trim()) return value.trim()
   }
@@ -63,8 +64,10 @@ export const commandDigest = (command: string): string =>
 export const displayArguments = (args: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(args).filter(([key]) => key !== "command_sha256"))
 
-const positiveInteger = (args: Record<string, unknown>, keys: string[]): number | undefined => {
-  for (const key of keys) {
+const positiveInteger = (args: Record<string, unknown>, keys: string[]): number | undefined => 
+{
+  for (const key of keys) 
+{
     const value = Number(args[key])
     if (Number.isSafeInteger(value) && value > 0) return value
   }
@@ -80,7 +83,8 @@ const positiveInteger = (args: Record<string, unknown>, keys: string[]): number 
 export const redactEvidence = (text: string): string => redactSecrets(text)
   .replace(/(authorization\s*:\s*bearer\s+)[^\s]+/gi, "$1[REDACTED]")
   .replace(/\b(api[_-]?key|token|secret|password)\b(["']?\s*[:=]\s*)(["'])([^"'\n]{8,})\3/gi, "$1$2$3[REDACTED]$3")
-  .replace(/\b(api[_-]?key|secret|password|token)\b(["']?\s*[:=]\s*)([^\s"',;()]+)/gi, (match, key: string, separator: string, value: string) => {
+  .replace(/\b(api[_-]?key|secret|password|token)\b(["']?\s*[:=]\s*)([^\s"',;()]+)/gi, (match, key: string, separator: string, value: string) => 
+{
     if (value === "[REDACTED]") return match
     const looksSecret = key.toLowerCase() !== "token" || (value.length >= 20 && /\d/.test(value))
     return looksSecret ? `${key}${separator}[REDACTED]` : match
@@ -94,7 +98,8 @@ const unique = (values: string[], limit: number) => [...new Set(values)].slice(0
  * successful output are reduced to counts; only failures keep a short,
  * redacted excerpt, so the record stays bounded whatever the tool returned.
  */
-export const compactToolEvidence = (input: ToolEvidenceInput): CompactToolEvidence => {
+export const compactToolEvidence = (input: ToolEvidenceInput): CompactToolEvidence => 
+{
   const start = positiveInteger(input.args, START_KEYS)
   const end = positiveInteger(input.args, END_KEYS)
   const text = input.output ?? ""
@@ -122,7 +127,8 @@ export const compactToolEvidence = (input: ToolEvidenceInput): CompactToolEviden
   }
 }
 
-export const compactArguments = (evidence: CompactToolEvidence): Record<string, string> => {
+export const compactArguments = (evidence: CompactToolEvidence): Record<string, string> => 
+{
   const pairs: [string, string | number | undefined][] = [
     ["path", evidence.targetPath],
     ["command", evidence.command],
@@ -140,7 +146,8 @@ export const observationArguments = (evidence: CompactToolEvidence, declared?: R
 })
 
 /** The stored form of the evidence: JSON that never exceeds the evidence bound. */
-export const compactEvidenceText = (evidence: CompactToolEvidence): string => {
+export const compactEvidenceText = (evidence: CompactToolEvidence): string => 
+{
   const text = JSON.stringify(evidence)
   if (text.length <= MAX_EVIDENCE_TEXT) return text
   return JSON.stringify({
@@ -235,21 +242,27 @@ const hashOf = (text: string): string | undefined =>
     ?? text.match(/\b(?:final_hash|next_expected_hash): ([a-z0-9_]+:[a-f0-9]+)/i)?.[1]
     ?? text.match(/"(?:content_hash|final_hash|next_expected_hash)"\s*:\s*"([a-z0-9_]+:[a-f0-9]+)"/i)?.[1]
 
-const totalLinesOf = (text: string): number | undefined => {
+const totalLinesOf = (text: string): number | undefined => 
+{
   const value = Number(TOTAL_LINES.exec(text.slice(0, 400))?.[1])
   return Number.isSafeInteger(value) && value > 0 ? value : undefined
 }
 
-const jsonOutput = (text: string): Record<string, unknown> | undefined => {
-  try {
+const jsonOutput = (text: string): Record<string, unknown> | undefined => 
+{
+  try 
+{
     return JSON.parse(text) as Record<string, unknown>
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
 /** The lines a successful read showed, from its header, so a clamped or cut read is not recorded as the requested range. */
-const shownRange = (text: string): { start: number; end: number } | undefined => {
+const shownRange = (text: string): { start: number; end: number } | undefined => 
+{
   const header = READ_HEADER.exec(text.split("\n", 1)[0] ?? "")
   if (!header) return undefined
   if (header[5] !== undefined) return { start: Number(header[5]), end: Number(header[5]) }
@@ -258,7 +271,8 @@ const shownRange = (text: string): { start: number; end: number } | undefined =>
   return start >= 1 && end >= start ? { start, end } : undefined
 }
 
-const parseSources = (text: string, integrity?: ToolResultIntegrity): EvidenceSource[] => {
+const parseSources = (text: string, integrity?: ToolResultIntegrity): EvidenceSource[] => 
+{
   const header = READ_HEADER.exec(text.split("\n", 1)[0] ?? "")
   if (!header) return []
   const head = text.slice(0, 400)
@@ -280,17 +294,22 @@ const parseSources = (text: string, integrity?: ToolResultIntegrity): EvidenceSo
   return [source]
 }
 
-const parseHits = (text: string): EvidenceHit[] => {
+const parseHits = (text: string): EvidenceHit[] => 
+{
   const trimmed = text.trimStart()
   if (!trimmed.startsWith("{")) return []
   let parsed: { results?: unknown }
-  try {
+  try 
+{
     parsed = JSON.parse(trimmed) as { results?: unknown }
-  } catch {
+  }
+ catch 
+{
     return []
   }
   if (!Array.isArray(parsed.results)) return []
-  return parsed.results.slice(0, MAX_HITS).flatMap((hit): EvidenceHit[] => {
+  return parsed.results.slice(0, MAX_HITS).flatMap((hit): EvidenceHit[] => 
+{
     if (!hit || typeof hit !== "object") return []
     const { path, line, preview } = hit as Record<string, unknown>
     if (typeof path !== "string") return []
@@ -307,7 +326,8 @@ const parseHits = (text: string): EvidenceHit[] => {
  * cut at a line boundary, and flagged incomplete when the cap applied, so
  * no shortened copy is mistaken for the whole output.
  */
-export const preserveEvidence = (output: string, integrity?: ToolResultIntegrity, rawIntegrity?: ToolResultIntegrity): PreservedEvidence => {
+export const preserveEvidence = (output: string, integrity?: ToolResultIntegrity, rawIntegrity?: ToolResultIntegrity): PreservedEvidence => 
+{
   const text = output ?? ""
   const retainedComplete = text.length <= MAX_RETAINED_EVIDENCE_CHARS
   const complete = retainedComplete && (!integrity || integrity.status === "complete")
@@ -331,14 +351,19 @@ export const preserveEvidence = (output: string, integrity?: ToolResultIntegrity
  * language server reached. A hash is recorded only when the tool reported one, so a command with
  * unknown side effects never gets an invented fingerprint.
  */
-export const observedSourceReferences = (input: ObservedSourceInput): ObservedSourceReference[] => {
+export const observedSourceReferences = (input: ObservedSourceInput): ObservedSourceReference[] => 
+{
   let origin: ObservedVersion = input.origin?.origin ?? "disk"
   const editorVersion = input.origin?.editorVersion
-  if (input.failed) {
+  if (input.failed) 
+{
     let json: Record<string, unknown> | undefined
-    try {
+    try 
+{
       json = JSON.parse(input.output.trim().split("\n\n", 1)[0]) as Record<string, unknown>
-    } catch {
+    }
+ catch 
+{
       json = undefined
     }
     const persisted = json?.persisted === true
@@ -370,7 +395,8 @@ export const observedSourceReferences = (input: ObservedSourceInput): ObservedSo
     role,
     ...(hash === undefined ? {} : { contentHash: hash, totalLines: totalLinesOf(input.output) })
   })
-  if (input.name === "move_file") {
+  if (input.name === "move_file") 
+{
     const from = firstValue(input.args, FROM_KEYS)
     const to = firstValue(input.args, TO_KEYS)
     const hash = hashOf(input.output)
@@ -379,7 +405,8 @@ export const observedSourceReferences = (input: ObservedSourceInput): ObservedSo
     if (to) sides.push(reference(to, "moved_to", hash))
     return sides
   }
-  if (input.name === "rename_symbol") {
+  if (input.name === "rename_symbol") 
+{
     const renamed = [...input.output.matchAll(RENAME_HASH_LINE)].map((match) => ({ path: match[1], hash: match[2] }))
     if (renamed.length) return renamed.map(({ path, hash }) => withOrigin({ path, role: "modified", contentHash: hash }))
     const named = firstValue(input.args, PATH_KEYS)
@@ -393,25 +420,31 @@ export const observedSourceReferences = (input: ObservedSourceInput): ObservedSo
   if (outcome?.content_source === "buffer") origin = "buffer"
   const hash = hashOf(input.output)
   const base = reference(file, role, hash)
-  if (role === "created") {
+  if (role === "created") 
+{
     const total = base.totalLines
     return [{ ...base, ...(total ? { startLine: 1, endLine: total, complete: true } : { complete: true }) }]
   }
   let ranges: Array<{ startLine: number, endLine: number }> = []
-  try {
+  try 
+{
     const json = JSON.parse(input.output.trim().split("\n\n", 1)[0]) as { refreshed_ranges?: Array<{ start_line?: number, end_line?: number }> }
-    if (Array.isArray(json.refreshed_ranges)) {
+    if (Array.isArray(json.refreshed_ranges)) 
+{
       ranges = json.refreshed_ranges.flatMap((range) =>
         typeof range.start_line === "number" && typeof range.end_line === "number"
           ? [{ startLine: range.start_line, endLine: range.end_line }]
           : []
       )
     }
-  } catch {
+  }
+ catch 
+{
     ranges = []
   }
   if (ranges.length === 1) return [{ ...base, startLine: ranges[0].startLine, endLine: ranges[0].endLine, complete: true }]
-  if (ranges.length > 1) {
+  if (ranges.length > 1) 
+{
     return [{ ...base, startLine: ranges[0].startLine, endLine: ranges[ranges.length - 1].endLine, complete: false }]
   }
   return [base]
@@ -433,13 +466,15 @@ export const isDefinitionCriterion = (criterion: string): boolean => DEFINITION_
  * in <path>" is checked against that file the same as "`read_file`". A definition criterion
  * without a path is located by reconcileCriteria from fresh reads instead.
  */
-export const evidenceAnchors = (criterion: string): EvidenceAnchors => {
+export const evidenceAnchors = (criterion: string): EvidenceAnchors => 
+{
   const paths = unique([...criterion.matchAll(CODE_PATH)].map((match) => match[0]), 12)
   const pathSet = new Set(paths.map((path) => path.toLowerCase()))
   const backticked = [...criterion.matchAll(BACKTICKED)].map((match) => match[1].trim())
   const prose = paths.length > 0 ? codeIdentifiers(criterion) : []
   const seen = new Set<string>()
-  const symbols = [...backticked, ...prose].filter((symbol) => {
+  const symbols = [...backticked, ...prose].filter((symbol) => 
+{
     const key = symbol.toLowerCase()
     if (!symbol || pathSet.has(key) || seen.has(key)) return false
     seen.add(key)
@@ -459,14 +494,16 @@ export interface EvidenceExcerpt {
  * anchor, with a few lines of context, in source order. With no anchors the
  * head of the content is used. Gaps between kept ranges are marked with "…".
  */
-export const excerptEvidence = (content: string, anchors: string[], maxChars = MAX_EXCERPT_CHARS): EvidenceExcerpt => {
+export const excerptEvidence = (content: string, anchors: string[], maxChars = MAX_EXCERPT_CHARS): EvidenceExcerpt => 
+{
   const lines = content.split("\n")
   const lowered = lines.map((line) => line.toLowerCase())
   const needles = anchors.map((anchor) => anchor.toLowerCase()).filter(Boolean)
   const hits = lines.flatMap((_, index) => needles.length === 0 || needles.some((needle) => lowered[index].includes(needle)) ? [index] : [])
   if (needles.length > 0 && hits.length === 0) return { text: "", matched: false, truncated: false }
   const ranges: [number, number][] = []
-  for (const index of hits) {
+  for (const index of hits) 
+{
     const from = Math.max(0, index - EXCERPT_CONTEXT_LINES)
     const to = Math.min(lines.length - 1, index + EXCERPT_CONTEXT_LINES)
     const last = ranges[ranges.length - 1]
@@ -477,12 +514,15 @@ export const excerptEvidence = (content: string, anchors: string[], maxChars = M
   let used = 0
   let previous = -1
   let truncated = false
-  outer: for (const [from, to] of ranges) {
+  outer: for (const [from, to] of ranges) 
+{
     if (previous >= 0 && from > previous + 1) pieces.push("…")
-    for (let index = from; index <= to; index++) {
+    for (let index = from; index <= to; index++) 
+{
       const line = lines[index]
       const room = maxChars - used
-      if (line.length + 1 > room) {
+      if (line.length + 1 > room) 
+{
         if (room > 3) pieces.push(line.slice(0, room - 2) + "…")
         truncated = true
         break outer
@@ -517,7 +557,8 @@ export interface EvidenceWindow {
  * Names a criterion's proposition turns on: backticked symbols and code-like
  * identifiers (with an underscore, a capital, or a digit), outside file paths.
  */
-export const propositionNeedles = (criterion: string): string[] => {
+export const propositionNeedles = (criterion: string): string[] => 
+{
   const withoutPaths = criterion.replace(CODE_PATH, " ")
   const backticked = [...withoutPaths.matchAll(BACKTICKED)].map((match) => match[1].trim())
   const identifiers = [...withoutPaths.matchAll(IDENTIFIER)].map((match) => match[0]).filter((word) => /[_A-Z0-9]/.test(word))
@@ -530,21 +571,26 @@ export const codeIdentifiers = (criterion: string): string[] =>
     .map((match) => match[0])
     .filter((word) => /_|[a-z][A-Z]|\d/.test(word))
 
-const numberedLine = (line: string): number | undefined => {
+const numberedLine = (line: string): number | undefined => 
+{
   const match = /^(\d+): /.exec(line)
   return match ? Number(match[1]) : undefined
 }
 
-const numberedRange = (lines: string[]): { start: number; end: number } | undefined => {
+const numberedRange = (lines: string[]): { start: number; end: number } | undefined => 
+{
   const numbers = lines.map(numberedLine).filter((value): value is number => value !== undefined)
   return numbers.length ? { start: numbers[0], end: numbers[numbers.length - 1] } : undefined
 }
 
-const boundedText = (lines: string[]): { text: string; truncated: boolean } => {
+const boundedText = (lines: string[]): { text: string; truncated: boolean } => 
+{
   const kept: string[] = []
   let used = 0
-  for (const line of lines) {
-    if (used + line.length + 1 > MAX_WINDOW_CHARS) {
+  for (const line of lines) 
+{
+    if (used + line.length + 1 > MAX_WINDOW_CHARS) 
+{
       const room = MAX_WINDOW_CHARS - used
       if (room > 4) kept.push(line.slice(0, room - 2) + "…")
       return { text: kept.join("\n"), truncated: true }
@@ -560,26 +606,34 @@ const boundedText = (lines: string[]): { text: string; truncated: boolean } => {
  * the needles it holds. Without needles, the head of the lines is one window.
  * Nothing is dropped here: budgeting is the caller's decision.
  */
-export const evidenceWindows = (lines: string[], needles: string[], context: number): EvidenceWindow[] => {
+export const evidenceWindows = (lines: string[], needles: string[], context: number): EvidenceWindow[] => 
+{
   const lowered = lines.map((line) => line.toLowerCase())
   const terms = needles.map((needle) => needle.toLowerCase()).filter(Boolean)
   const spans: { from: number; to: number; needles: Set<string> }[] = []
-  if (terms.length === 0) {
+  if (terms.length === 0) 
+{
     if (lines.length) spans.push({ from: 0, to: Math.min(lines.length, HEAD_LINES) - 1, needles: new Set() })
-  } else {
-    for (let index = 0; index < lines.length && spans.length < MAX_WINDOWS; index++) {
+  }
+ else 
+{
+    for (let index = 0; index < lines.length && spans.length < MAX_WINDOWS; index++) 
+{
       const matched = terms.filter((term) => lowered[index].includes(term))
       if (!matched.length) continue
       const from = Math.max(0, index - context)
       const to = Math.min(lines.length - 1, index + context)
       const last = spans[spans.length - 1]
-      if (last && from <= last.to + 1) {
+      if (last && from <= last.to + 1) 
+{
         last.to = Math.max(last.to, to)
         matched.forEach((term) => last.needles.add(term))
-      } else spans.push({ from, to, needles: new Set(matched) })
+      }
+ else spans.push({ from, to, needles: new Set(matched) })
     }
   }
-  return spans.map((span) => {
+  return spans.map((span) => 
+{
     const bounded = boundedText(lines.slice(span.from, span.to + 1))
     const range = numberedRange(lines.slice(span.from, span.to + 1))
     return {
@@ -610,7 +664,8 @@ export interface CoverageGap {
   reason: "missing_source" | "absent_symbol" | "evicted" | "inaccessible" | "incomplete"
 }
 
-export const samePath = (recorded: string, anchor: string) => {
+export const samePath = (recorded: string, anchor: string) => 
+{
   const left = recorded.toLowerCase()
   const right = anchor.toLowerCase()
   return left === right || left.endsWith("/" + right)
@@ -624,10 +679,12 @@ const argumentPaths = (record: EvidenceRecord): string[] =>
  * A path needs a read of that file, or a successful change to it; a symbol
  * needs retained output or a command argument that contains it.
  */
-export const evidenceGaps = (anchors: EvidenceAnchors, records: EvidenceRecord[]): CoverageGap[] => {
+export const evidenceGaps = (anchors: EvidenceAnchors, records: EvidenceRecord[]): CoverageGap[] => 
+{
   const usable = records.filter((record) => !record.failed)
   const gaps: CoverageGap[] = []
-  for (const path of anchors.paths) {
+  for (const path of anchors.paths) 
+{
     const readRecords = usable.filter((record) => record.sources.some((source) => samePath(source.path, path)))
     const readCovered = readRecords.some((record) =>
       record.retained &&
@@ -643,7 +700,8 @@ export const evidenceGaps = (anchors: EvidenceAnchors, records: EvidenceRecord[]
     else if (readRecords.length > 0) gaps.push({ anchor: path, reason: "evicted" })
     else gaps.push({ anchor: path, reason: "missing_source" })
   }
-  for (const symbol of anchors.symbols) {
+  for (const symbol of anchors.symbols) 
+{
     const needle = symbol.toLowerCase()
     const covered = usable.some((record) =>
       (record.content?.toLowerCase().includes(needle) ?? false) || JSON.stringify(record.arguments).toLowerCase().includes(needle))
@@ -685,7 +743,8 @@ const GAP_DEFAULT_ACTIONS: Record<CoverageGap["reason"], string> = {
   incomplete: "read the relevant lines again"
 }
 
-export const describeGap = (gap: CoverageGap, facts?: GapGuidanceFacts): string => {
+export const describeGap = (gap: CoverageGap, facts?: GapGuidanceFacts): string => 
+{
   const description = GAP_DESCRIPTIONS[gap.reason](gap.anchor)
   if (facts === undefined) return `${description}; ${GAP_DEFAULT_ACTIONS[gap.reason]}`
   return `${description}. ${guidanceFor({

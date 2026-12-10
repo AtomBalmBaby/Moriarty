@@ -16,21 +16,24 @@ const REASONING_FLUSH_MS = 200
  * among the reply's tool steps as it happened. `take` hands the rounds to the
  * reply that keeps them and clears here for the next turn.
  */
-export const useReasoningRounds = (replyText: () => string = () => "") => {
+export const useReasoningRounds = (replyText: () => string = () => "") => 
+{
   const [rounds, setRounds] = useState<LiveReasoningRound[]>([])
   const roundsRef = useRef<LiveReasoningRound[]>([])
   const timerRef = useRef<ReturnType<typeof setTimeout>>()
 
   useEffect(() => () => clearTimeout(timerRef.current), [])
 
-  const commit = useCallback((next: LiveReasoningRound[]) => {
+  const commit = useCallback((next: LiveReasoningRound[]) => 
+{
     clearTimeout(timerRef.current)
     timerRef.current = undefined
     roundsRef.current = next
     setRounds(next)
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyOnReasoning, ({ round, text }) => {
+  useServerEvent(EVENT_NAME.twinnyOnReasoning, ({ round, text }) => 
+{
     const next = appendReasoning(roundsRef.current, round, text, Date.now(), () => ({
       at: replyText().length,
       order: nextActivityOrder()
@@ -38,14 +41,16 @@ export const useReasoningRounds = (replyText: () => string = () => "") => {
     if (next === roundsRef.current) return
     roundsRef.current = next
     if (timerRef.current !== undefined) return
-    timerRef.current = setTimeout(() => {
+    timerRef.current = setTimeout(() => 
+{
       timerRef.current = undefined
       setRounds(roundsRef.current)
     }, REASONING_FLUSH_MS)
   })
 
   /** Closes the round still streaming, if any: its answer or tool calls began, or the reply was interrupted. */
-  const close = useCallback((complete: boolean) => {
+  const close = useCallback((complete: boolean) => 
+{
     const next = closeReasoning(roundsRef.current, complete, Date.now())
     if (next !== roundsRef.current) commit(next)
   }, [commit])
@@ -56,7 +61,8 @@ export const useReasoningRounds = (replyText: () => string = () => "") => {
   const snapshot = useCallback((): ReasoningRoundView[] => toReasoningViews(roundsRef.current), [])
 
   /** Closes what is still streaming and returns the rounds for the reply that keeps them. */
-  const take = useCallback((complete: boolean): ReasoningRoundView[] | undefined => {
+  const take = useCallback((complete: boolean): ReasoningRoundView[] | undefined => 
+{
     const views = toReasoningViews(closeReasoning(roundsRef.current, complete, Date.now()))
     commit([])
     return views.length ? views : undefined

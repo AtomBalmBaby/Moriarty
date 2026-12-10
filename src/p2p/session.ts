@@ -20,7 +20,8 @@ export const SESSION_EVENT = {
   close: "close"
 } as const
 
-export class PeerSession extends EventEmitter {
+export class PeerSession extends EventEmitter 
+{
   public readonly remotePublicKeyHex: string
   private readonly _decoder: FrameDecoder
   private _finished = false
@@ -28,7 +29,8 @@ export class PeerSession extends EventEmitter {
   constructor(
     public readonly stream: PeerStream,
     maxFrameBytes?: number
-  ) {
+  ) 
+{
     super()
     this.remotePublicKeyHex = toHex(stream.remotePublicKey)
     this._decoder = new FrameDecoder(maxFrameBytes)
@@ -39,16 +41,21 @@ export class PeerSession extends EventEmitter {
     stream.on("close", this.onClose)
   }
 
-  public get closed(): boolean {
+  public get closed(): boolean 
+{
     return this._finished || this.stream.destroyed
   }
 
   /** Returns false when the frame could not be written. */
-  public send(frame: unknown): boolean {
+  public send(frame: unknown): boolean 
+{
     if (this.closed) return false
-    try {
+    try 
+{
       return this.stream.write(encodeFrame(frame))
-    } catch {
+    }
+ catch 
+{
       return false
     }
   }
@@ -59,28 +66,40 @@ export class PeerSession extends EventEmitter {
    * stream is torn down for good shortly after in case the peer never
    * answers the end.
    */
-  public close(error?: Error) {
+  public close(error?: Error) 
+{
     if (this._finished) return
-    try {
-      if (error) {
+    try 
+{
+      if (error) 
+{
         this.stream.destroy(error)
-      } else {
+      }
+ else 
+{
         this.stream.end()
-        setTimeout(() => {
+        setTimeout(() => 
+{
           if (!this.stream.destroyed) this.stream.destroy()
         }, CLOSE_GRACE_MS).unref?.()
       }
-    } catch {
+    }
+ catch 
+{
       // Already gone.
     }
     this.finish(error)
   }
 
-  private onData = (chunk: Buffer) => {
+  private onData = (chunk: Buffer) => 
+{
     let frames: unknown[]
-    try {
+    try 
+{
       frames = this._decoder.push(chunk)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.close(error instanceof Error ? error : new Error(String(error)))
       return
     }
@@ -94,7 +113,8 @@ export class PeerSession extends EventEmitter {
 
   private onClose = () => this.finish()
 
-  private finish(error?: Error) {
+  private finish(error?: Error) 
+{
     if (this._finished) return
     this._finished = true
     this.stream.removeListener("data", this.onData)

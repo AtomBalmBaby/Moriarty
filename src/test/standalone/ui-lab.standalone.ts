@@ -12,11 +12,13 @@ import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import { redactEvidence } from "../../extension/todos/evidence"
 import { UI_LAB_REPLAY_LEGACY_KEY,UiLabReplayStore } from "../../extension/ui-lab-replay-store"
 
-test("UI Lab live observation replays a bounded journal and reconnects read-only", () => {
+test("UI Lab live observation replays a bounded journal and reconnects read-only", () => 
+{
   const hub = new LiveObservationHub(3)
   const deliveries: Array<{ type: string; data: unknown }> = []
   const observer = {
-    emitObserved(type: string, data: unknown) {
+    emitObserved(type: string, data: unknown) 
+{
       deliveries.push({ type, data })
     }
   } as unknown as ExtensionBridge
@@ -43,7 +45,8 @@ test("UI Lab live observation replays a bounded journal and reconnects read-only
   assert.equal(deliveries.length, count)
 })
 
-test("UI Lab observation journal can be cleared", () => {
+test("UI Lab observation journal can be cleared", () => 
+{
   const hub = new LiveObservationHub()
   hub.publish("twinny-add-message", { role: "assistant", content: "hello" } as never)
   assert.equal(hub.snapshot().length, 1)
@@ -51,7 +54,8 @@ test("UI Lab observation journal can be cleared", () => {
   assert.equal(hub.snapshot().length, 0)
 })
 
-test("UI Lab live observation redacts credentials before journal and delivery", () => {
+test("UI Lab live observation redacts credentials before journal and delivery", () => 
+{
   const githubToken = "ghp_" + "A".repeat(36)
   const anthropicKey = "sk-ant-" + "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890"
   const value = {
@@ -73,7 +77,8 @@ test("UI Lab live observation redacts credentials before journal and delivery", 
   assert.doesNotMatch(JSON.stringify(hub.snapshot()), new RegExp(anthropicKey))
 })
 
-test("provider credential payloads never enter the UI Lab journal", () => {
+test("provider credential payloads never enter the UI Lab journal", () => 
+{
   const hub = new LiveObservationHub()
   const value = {
     providerId: "provider-1",
@@ -94,7 +99,8 @@ test("provider credential payloads never enter the UI Lab journal", () => {
   assert.doesNotMatch(JSON.stringify(redacted), /sk-proj-|github-token-value|very-secret-value|another-secret-value/)
 })
 
-test("provider credentials are excluded from Lab and evidence for both SecretShield modes", () => {
+test("provider credentials are excluded from Lab and evidence for both SecretShield modes", () => 
+{
   const provider: TwinnyProvider = {
     id: "credential-regression",
     label: "Credential regression",
@@ -107,7 +113,8 @@ test("provider credentials are excluded from Lab and evidence for both SecretShi
   registerProviderCredential(provider.apiKey)
   const credential = provider.apiKey ?? ""
 
-  for (const mode of ["off", "always"] satisfies SecretShieldMode[]) {
+  for (const mode of ["off", "always"] satisfies SecretShieldMode[]) 
+{
     const protectedPayload = {
       role: "assistant",
       content: `provider credential ${credential}`,
@@ -125,7 +132,8 @@ test("provider credentials are excluded from Lab and evidence for both SecretShi
   }
 })
 
-test("replay recording deduplicates cumulative reasoning and keeps a periodic full checkpoint", () => {
+test("replay recording deduplicates cumulative reasoning and keeps a periodic full checkpoint", () => 
+{
   const hub = new LiveObservationHub(2000)
   hub.publish("twinny-on-reasoning", { round: "r1", text: "A" } as never)
   hub.publish("twinny-on-reasoning", { round: "r1", text: "AB" } as never)
@@ -140,13 +148,15 @@ test("replay recording deduplicates cumulative reasoning and keeps a periodic fu
   assert.equal(events[2].recordingKind, "delta")
   assert.equal((events[2].data as { text: string }).text, "C")
 
-  for (let index = 0; index < 22; index++) {
+  for (let index = 0; index < 22; index++) 
+{
     hub.publish("twinny-on-loading", { operationId: `op-${index}` } as never)
   }
   assert.ok(hub.replayFixture().events.some((event) => event.recordingKind === "checkpoint"))
 })
 
-test("supplied Agent Bench native-edit recording imports with 147 ordered events", () => {
+test("supplied Agent Bench native-edit recording imports with 147 ordered events", () => 
+{
   const events = Array.from({ length: 147 }, (_, index) => ({
     id: `replay-${index + 2}`,
     sequence: index + 2,
@@ -199,7 +209,8 @@ test("supplied Agent Bench native-edit recording imports with 147 ordered events
   assert.equal(result.fixture?.events.length, 147)
 })
 
-test("Agent Bench recording export and import preserves sanitized replay data separately", () => {
+test("Agent Bench recording export and import preserves sanitized replay data separately", () => 
+{
   const live = new LiveObservationHub(2000)
   live.publish("twinny-on-loading", { operationId: "op-1", apiKey: "secret-live-key" } as never)
   live.publish("twinny-on-reasoning", { round: "r1", operationId: "op-1", text: "A" } as never)
@@ -225,14 +236,16 @@ test("Agent Bench recording export and import preserves sanitized replay data se
   assert.equal(other.replayFixture().events.length, 0)
 })
 
-test("Agent Bench recording import rejects malformed, unsupported and oversized inputs", () => {
+test("Agent Bench recording import rejects malformed, unsupported and oversized inputs", () => 
+{
   const hub = new LiveObservationHub()
   for (const malformed of [
     null,
     {},
     { format: "moriarty-agent-bench-recording", formatVersion: 99, metadata: {}, retention: {}, counts: {}, events: [] },
     { format: "other", formatVersion: 1 }
-  ]) {
+  ]) 
+{
     const result = hub.importRecordingPackage(malformed)
     assert.equal(result.imported, false)
     assert.ok(result.error)
@@ -260,7 +273,8 @@ test("Agent Bench recording import rejects malformed, unsupported and oversized 
   assert.match(result.error ?? "", /too many/i)
 })
 
-test("replay fixture is recorded-only and discloses unavailable timing and reconstruction", () => {
+test("replay fixture is recorded-only and discloses unavailable timing and reconstruction", () => 
+{
   const fixturePath = path.join(process.cwd(), "src/test/fixtures/ui-lab-replay.json")
   const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as {
     source: string
@@ -277,7 +291,8 @@ test("replay fixture is recorded-only and discloses unavailable timing and recon
   assert.equal(JSON.stringify(fixture).includes("token"), false)
 })
 
-test("Moriarty playground autoload setting is declared and startup uses it", () => {
+test("Moriarty playground autoload setting is declared and startup uses it", () => 
+{
   const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
     contributes: { configuration: { properties: Record<string, unknown> } }
   }
@@ -297,7 +312,8 @@ test("Moriarty playground autoload setting is declared and startup uses it", () 
   assert.match(activation, /uiLabProvider\.createOrShow/)
 })
 
-test("Replay visual and read-only identity is present in the Lab UI", () => {
+test("Replay visual and read-only identity is present in the Lab UI", () => 
+{
   const css = fs.readFileSync(path.join(process.cwd(), "src/webview/styles/lab.module.css"), "utf8")
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
   assert.match(css, /repeating-linear-gradient/)
@@ -311,7 +327,8 @@ test("Replay visual and read-only identity is present in the Lab UI", () => {
   assert.doesNotMatch(ui, /twinnyChatMessage|twinnyToolApproval|twinnyRunInTerminal/)
 })
 
-test("observation filtering coalesces exact duplicates and cumulative updates from complete payloads", () => {
+test("observation filtering coalesces exact duplicates and cumulative updates from complete payloads", () => 
+{
   const hub = new LiveObservationHub(20, {
     cumulativeWindowMs: 250,
     exactDuplicateWindowMs: 1000,
@@ -336,12 +353,14 @@ test("observation filtering coalesces exact duplicates and cumulative updates fr
   assert.doesNotThrow(() => JSON.stringify(hub.snapshot()))
 })
 
-test("spam filtering reserves journal space for lifecycle, tool and warning observations", () => {
+test("spam filtering reserves journal space for lifecycle, tool and warning observations", () => 
+{
   const hub = new LiveObservationHub(8, {
     cumulativeWindowMs: 250,
     exactDuplicateWindowMs: 1000
   })
-  for (let index = 0; index < 100; index++) {
+  for (let index = 0; index < 100; index++) 
+{
     hub.publish("twinny-inference-progress", {
       operationId: "busy",
       progress: { label: `progress-${index}` }
@@ -360,9 +379,11 @@ test("spam filtering reserves journal space for lifecycle, tool and warning obse
   assert.equal(hub.unfilteredSnapshot().length, 104)
 })
 
-test("observation storm unfiltered mode retains every sanitized event and source throttles completion output", () => {
+test("observation storm unfiltered mode retains every sanitized event and source throttles completion output", () => 
+{
   const hub = new LiveObservationHub(20)
-  for (let index = 0; index < 500; index++) {
+  for (let index = 0; index < 500; index++) 
+{
     hub.publish("twinny-on-completion", {
       role: "assistant",
       content: "x".repeat(index + 1)
@@ -379,7 +400,8 @@ test("observation storm unfiltered mode retains every sanitized event and source
   assert.match(generation, /now - lastCompletionEmitAt < 50/)
 })
 
-test("progressive streams merge by operation and retain bounded update metadata", () => {
+test("progressive streams merge by operation and retain bounded update metadata", () => 
+{
   const hub = new LiveObservationHub(50)
   hub.publish("twinny-on-loading", { operationId: "op-A", continuation: 0 } as never)
   hub.publish("twinny-on-completion", { operationId: "op-A", role: "assistant", content: "a" } as never)
@@ -401,11 +423,13 @@ test("progressive streams merge by operation and retain bounded update metadata"
   assert.equal(progress.operationId, "op-A")
 })
 
-test("stream storm memory and retained payload measurements stay bounded", () => {
+test("stream storm memory and retained payload measurements stay bounded", () => 
+{
   const hub = new LiveObservationHub(100, { unfilteredLimit: 500 })
   const before = process.memoryUsage().heapUsed
   let longText = ""
-  for (let index = 0; index < 5000; index++) {
+  for (let index = 0; index < 5000; index++) 
+{
     longText += index % 100 === 0 ? "\ncheckpoint" : "x"
     hub.publish("twinny-on-completion", {
       operationId: "long-op",
@@ -423,7 +447,8 @@ test("stream storm memory and retained payload measurements stay bounded", () =>
   assert.ok(after - before < 100_000_000)
 })
 
-test("persistent newest/jump controls and manual-follow behavior are present", () => {
+test("persistent newest/jump controls and manual-follow behavior are present", () => 
+{
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
   assert.match(ui, /Jump to Oldest/)
   assert.match(ui, /Jump to Newest/)
@@ -432,7 +457,8 @@ test("persistent newest/jump controls and manual-follow behavior are present", (
   assert.match(ui, /Retained payload/)
 })
 
-test("Lab shared observation direction defaults newest-first and persists across reload", () => {
+test("Lab shared observation direction defaults newest-first and persists across reload", () => 
+{
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
   assert.match(ui, /OBSERVATION_DIRECTION_KEY/)
   assert.match(ui, /moriarty\.uiLab\.observationDirection/)
@@ -442,14 +468,16 @@ test("Lab shared observation direction defaults newest-first and persists across
   assert.match(ui, /localStorage\.setItem/)
 })
 
-test("Live, History and Replay share one newest/oldest presentation order", () => {
+test("Live, History and Replay share one newest/oldest presentation order", () => 
+{
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
   assert.match(ui, /orderedObservations\(/)
   assert.equal((ui.match(/orderedObservations\(/g) ?? []).length >= 4, true)
   assert.doesNotMatch(ui, /slice\(\)\.reverse\(\).*replayProjection|replayProjectionValue\.projected\.map/)
 })
 
-test("direction switching does not alter replay chronological event processing", () => {
+test("direction switching does not alter replay chronological event processing", () => 
+{
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
   assert.match(ui, /setReplayIndex\(\(index\) => Math\.min\(index \+ 1/)
   assert.match(ui, /replayFixture\.events\.length/)
@@ -457,7 +485,8 @@ test("direction switching does not alter replay chronological event processing",
   assert.match(ui, /Toggle observation direction/)
 })
 
-test("progressive observations keep item keys and viewport follow is directional", () => {
+test("progressive observations keep item keys and viewport follow is directional", () => 
+{
   const ui = fs.readFileSync(path.join(process.cwd(), "src/webview/lab.tsx"), "utf8")
   assert.match(ui, /key=\{observation\.id\}/)
   assert.match(ui, /followingNewestRef/)
@@ -465,7 +494,8 @@ test("progressive observations keep item keys and viewport follow is directional
   assert.match(ui, /onScroll/)
 })
 
-test("UI Lab replay migrates recordings larger than 128 MiB off globalState and retains bounded disk tail", () => {
+test("UI Lab replay migrates recordings larger than 128 MiB off globalState and retains bounded disk tail", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-ui-lab-replay-"))
   const values = new Map<string, unknown>()
   const events = Array.from({ length: 130 }, (_, index) => ({
@@ -483,7 +513,8 @@ test("UI Lab replay migrates recordings larger than 128 MiB off globalState and 
     globalStorageUri: { fsPath: root },
     globalState: {
       get: (key: string) => values.get(key),
-      update: async (key: string, value: unknown) => {
+      update: async (key: string, value: unknown) => 
+{
         if (value === undefined) values.delete(key)
         else values.set(key, value)
       }
@@ -501,7 +532,8 @@ test("UI Lab replay migrates recordings larger than 128 MiB off globalState and 
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("UI Lab persistence audit keeps replay data disk-backed and conversation persistence independent", () => {
+test("UI Lab persistence audit keeps replay data disk-backed and conversation persistence independent", () => 
+{
   const live = fs.readFileSync(path.join(process.cwd(), "src/extension/live-observation.ts"), "utf8")
   const store = fs.readFileSync(path.join(process.cwd(), "src/extension/ui-lab-replay-store.ts"), "utf8")
   const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")

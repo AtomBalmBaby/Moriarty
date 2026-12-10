@@ -8,7 +8,8 @@ export type IntentPlanValidation = { plan?: IntentTaskPlan; diagnostic?: string 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-const stringList = (value: unknown, minimum: number): string[] | undefined => {
+const stringList = (value: unknown, minimum: number): string[] | undefined => 
+{
   if (!Array.isArray(value) || value.length < minimum || value.some((entry) => typeof entry !== "string" || !entry.trim())) return undefined
   const normalized = value.map((entry) => (entry as string).trim())
   if (normalized.some((entry) => entry.length > 2000)) return undefined
@@ -22,7 +23,8 @@ const hasOnlyKeys = (record: Record<string, unknown>, allowed: readonly string[]
   Object.keys(record).find((key) => !allowed.includes(key))
 
 /** A repository-relative path: no absolute roots, no parent traversal, no empty segments. */
-const repositoryPath = (value: unknown): string | undefined => {
+const repositoryPath = (value: unknown): string | undefined => 
+{
   if (typeof value !== "string" || value.length < 1 || value.length > 500) return undefined
   const trimmed = value.trim()
   if (!trimmed || trimmed.startsWith("/") || trimmed.includes("\\") || /^[A-Za-z]:/.test(trimmed)) return undefined
@@ -39,11 +41,13 @@ export const CRITERION_FIELDS = Object.fromEntries(
 ) as Record<CriterionVerificationKind, readonly string[]>
 
 /** Validates one typed verification descriptor. Required fields and allowed values are checked; wording is never interpreted. */
-const verificationOf = (value: unknown, path: string): { verification?: CriterionVerification; diagnostic?: string } => {
+const verificationOf = (value: unknown, path: string): { verification?: CriterionVerification; diagnostic?: string } => 
+{
   if (!isRecord(value)) return { diagnostic: path + " must be an object." }
   const declared = value.kind
   const kind = typeof declared === "string" && Object.prototype.hasOwnProperty.call(CRITERION_FIELDS, declared) ? declared as CriterionVerificationKind : undefined
-  if (!kind) {
+  if (!kind) 
+{
     return { diagnostic: path + ".kind must be one of " + Object.keys(CRITERION_FIELDS).join(", ") + "." }
   }
   const unknownField = hasOnlyKeys(value, CRITERION_FIELDS[kind])
@@ -52,12 +56,14 @@ const verificationOf = (value: unknown, path: string): { verification?: Criterio
   const identityOf = (): SourceIdentity | undefined => value.identity === "registered_tool" || value.identity === "implementation_symbol" ? value.identity : undefined
   const identityDiagnostic = path + ".identity must be registered_tool or implementation_symbol when given; received " + received(value.identity) + "."
   /** Identity is optional. Omitted, the symbol names the target and the verifier resolves it; given, it must be one of the two identities. */
-  const identityField = (): { identity?: SourceIdentity; diagnostic?: string } => {
+  const identityField = (): { identity?: SourceIdentity; diagnostic?: string } => 
+{
     if (value.identity === undefined) return {}
     const identity = identityOf()
     return identity ? { identity } : { diagnostic: identityDiagnostic }
   }
-  switch (kind) {
+  switch (kind) 
+{
     case "evidence_lookup_completed":
 
       return { verification: { kind } as CriterionVerification }
@@ -120,13 +126,15 @@ const ANSWER_FIELD_KIND: Record<AnswerField, CriterionVerificationKind> = { path
  * Validates the objective values a final answer must state. Each field must be established by a typed source criterion of
  * the same plan that names the same identity, symbol, and path; the answer's wording is never interpreted.
  */
-const answerRequirementsOf = (value: unknown, tasks: IntentTaskDefinition[]): { requirements?: AnswerRequirement[]; diagnostic?: string } => {
+const answerRequirementsOf = (value: unknown, tasks: IntentTaskDefinition[]): { requirements?: AnswerRequirement[]; diagnostic?: string } => 
+{
   if (value === undefined) return { requirements: [] }
   if (!Array.isArray(value) || value.length > 10) return { diagnostic: "plan.answer must be an array of at most 10 answer requirements." }
   const ids = new Set<string>()
   const criteria = tasks.flatMap((task) => task.criteria)
   const requirements: AnswerRequirement[] = []
-  for (const [index, raw] of value.entries()) {
+  for (const [index, raw] of value.entries()) 
+{
     const at = "plan.answer[" + index + "]"
     if (!isRecord(raw)) return { diagnostic: at + " must be an object." }
     const unknownField = hasOnlyKeys(raw, ["id", "source", "fields"])
@@ -143,14 +151,17 @@ const answerRequirementsOf = (value: unknown, tasks: IntentTaskDefinition[]): { 
     if (source.path !== undefined && (typeof source.path !== "string" || !source.path.trim())) return { diagnostic: at + ".source.path must name a workspace file when given." }
     const sourcePath = typeof source.path === "string" ? source.path.trim() : undefined
     const fieldNames = Object.keys(ANSWER_FIELD_KIND)
-    if (!Array.isArray(fields) || fields.length < 1 || new Set(fields).size !== fields.length || fields.some((field) => !fieldNames.includes(field))) {
+    if (!Array.isArray(fields) || fields.length < 1 || new Set(fields).size !== fields.length || fields.some((field) => !fieldNames.includes(field))) 
+{
       return { diagnostic: at + ".fields must be a non-empty list of unique values from " + fieldNames.join(", ") + "." }
     }
     const identity = source.identity as SourceIdentity | undefined
     const symbol = source.symbol
-    for (const field of fields as AnswerField[]) {
+    for (const field of fields as AnswerField[]) 
+{
       const kind = ANSWER_FIELD_KIND[field]
-      const established = criteria.some((criterion) => {
+      const established = criteria.some((criterion) => 
+{
         const verification = criterion.verification
         if (verification.kind !== kind || !("symbol" in verification) || verification.symbol !== symbol) return false
         if (sourcePath !== undefined && verification.path !== sourcePath) return false
@@ -164,11 +175,13 @@ const answerRequirementsOf = (value: unknown, tasks: IntentTaskDefinition[]): { 
 }
 
 /** Validates the typed criteria of one task. Identifiers must be unique and every descriptor must be well-formed. */
-const typedCriteriaOf = (value: unknown, path: string): { criteria?: TypedCriterion[]; diagnostic?: string } => {
+const typedCriteriaOf = (value: unknown, path: string): { criteria?: TypedCriterion[]; diagnostic?: string } => 
+{
   if (!Array.isArray(value) || value.length < 1 || value.length > 20) return { diagnostic: path + ".criteria must contain 1-20 typed criteria." }
   const ids = new Set<string>()
   const criteria: TypedCriterion[] = []
-  for (const [index, raw] of value.entries()) {
+  for (const [index, raw] of value.entries()) 
+{
     const at = path + ".criteria[" + index + "]"
     if (!isRecord(raw)) return { diagnostic: at + " must be an object." }
     const unknownField = hasOnlyKeys(raw, ["id", "description", "verification"])
@@ -185,10 +198,12 @@ const typedCriteriaOf = (value: unknown, path: string): { criteria?: TypedCriter
   return { criteria }
 }
 
-export const validateIntentTaskPlan = (value: unknown): IntentPlanValidation => {
+export const validateIntentTaskPlan = (value: unknown): IntentPlanValidation => 
+{
   if (!isRecord(value)) return { diagnostic: "Plan must be an object." }
   const { planId, version, revision, goal, constraints, tasks, answer: answerInput } = value
-  if (typeof planId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(planId)) {
+  if (typeof planId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(planId)) 
+{
     return { diagnostic: "plan.planId must be a stable identifier (1-128 letters, digits, dot, underscore, colon, or dash)." }
   }
   if (version !== 1) return { diagnostic: "plan.version must be 1." }
@@ -200,7 +215,8 @@ export const validateIntentTaskPlan = (value: unknown): IntentPlanValidation => 
 
   const ids = new Set<string>()
   const normalizedTasks: IntentTaskPlan["tasks"] = []
-  for (const [index, raw] of tasks.entries()) {
+  for (const [index, raw] of tasks.entries()) 
+{
     const path = "plan.tasks[" + index + "]"
     if (!isRecord(raw)) return { diagnostic: path + " must be an object." }
     const { id, title, description, acceptanceCriteria, criteria: typedCriteria, dependencies } = raw
@@ -209,13 +225,15 @@ export const validateIntentTaskPlan = (value: unknown): IntentPlanValidation => 
     ids.add(id)
     if (typeof title !== "string" || !title.trim() || title.length > 500) return { diagnostic: path + ".title must contain 1-500 characters." }
     if (typeof description !== "string" || !description.trim() || description.length > 8000) return { diagnostic: path + ".description must contain 1-8,000 characters." }
-    if (acceptanceCriteria !== undefined) {
+    if (acceptanceCriteria !== undefined) 
+{
       return { diagnostic: path + ".acceptanceCriteria is no longer accepted; give typed criteria as criteria[] with a stable id, a description, and a verification descriptor." }
     }
     const result = typedCriteriaOf(typedCriteria, path)
     if (!result.criteria) return { diagnostic: result.diagnostic }
     const contradiction = contradictoryCriteria(result.criteria)
-    if (contradiction) {
+    if (contradiction) 
+{
       return { diagnostic: path + " is unsatisfiable: criterion " + contradiction.requirement.id + " requires a workspace_mutation, but criterion " + contradiction.prohibition.id + " prohibits every mutating tool call in the same task. Move one of them to a different task or remove it." }
     }
     const taskDependencies = dependencies === undefined ? [] : stringList(dependencies, 0)
@@ -223,15 +241,18 @@ export const validateIntentTaskPlan = (value: unknown): IntentPlanValidation => 
     normalizedTasks.push({ id, title: title.trim(), description: description.trim(), criteria: result.criteria, dependencies: taskDependencies })
   }
 
-  for (const task of normalizedTasks) {
-    for (const dependency of task.dependencies) {
+  for (const task of normalizedTasks) 
+{
+    for (const dependency of task.dependencies) 
+{
       if (!ids.has(dependency)) return { diagnostic: "Task " + task.id + " depends on unknown task " + dependency + "." }
     }
   }
   const visiting = new Set<string>()
   const visited = new Set<string>()
   const byId = new Map(normalizedTasks.map((task) => [task.id, task]))
-  const visit = (id: string): boolean => {
+  const visit = (id: string): boolean => 
+{
     if (visiting.has(id)) return false
     if (visited.has(id)) return true
     visiting.add(id)

@@ -31,7 +31,8 @@ const request = (
   body?: unknown,
   headers: Record<string, string> = {}
 ): Promise<{ status: number; body: Record<string, unknown>; text: string }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const url = new URL(target)
     const req = http.request(
       {
@@ -41,15 +42,20 @@ const request = (
         method,
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json", ...headers }
       },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
-        res.on("end", () => {
+        res.on("end", () => 
+{
           let parsed: Record<string, unknown> = {}
-          try {
+          try 
+{
             parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-          } catch {
+          }
+ catch 
+{
             // The admin page is HTML.
           }
           resolve({ status: res.statusCode ?? 0, body: parsed, text })
@@ -63,7 +69,8 @@ const request = (
 const message = (response: { body: Record<string, unknown> }): string =>
   String((response.body.error as { message?: string } | undefined)?.message ?? "")
 
-const build = (dir: string, demo: boolean) => {
+const build = (dir: string, demo: boolean) => 
+{
   const config = parseGatewayConfig(
     {
       listen: { host: "127.0.0.1", port: 0 },
@@ -90,13 +97,15 @@ const build = (dir: string, demo: boolean) => {
   return { server, keys, invites }
 }
 
-suite("Gateway demo mode (in process)", function () {
+suite("Gateway demo mode (in process)", function () 
+{
   this.timeout(20_000)
   let server: GatewayServer
   let keys: KeyStore
   let url: string
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const built = build(path.join(scratch, "demo"), true)
     server = built.server
     keys = built.keys
@@ -106,11 +115,13 @@ suite("Gateway demo mode (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
   })
 
-  test("the page is marked as a demo and the visitor is a read-only admin", async () => {
+  test("the page is marked as a demo and the visitor is a read-only admin", async () => 
+{
     const page = await request(`${url}/admin`, "GET", undefined)
     assert.match(page.text, /<html[^>]* data-demo="1"/)
 
@@ -119,14 +130,16 @@ suite("Gateway demo mode (in process)", function () {
     assert.strictEqual(who.body.key, DEMO_VISITOR)
     assert.strictEqual(who.body.admin, true)
 
-    for (const route of ["keys", "usage", "invites", "config", "license", "peers"]) {
+    for (const route of ["keys", "usage", "invites", "config", "license", "peers"]) 
+{
       const read = await request(`${url}/twinny/v1/admin/${route}`, "GET", DEMO_VISITOR_TOKEN)
       assert.notStrictEqual(read.status, 401, route)
       assert.notStrictEqual(read.status, 403, route)
     }
   })
 
-  test("the visitor changes nothing, reads no recorded content and runs no model", async () => {
+  test("the visitor changes nothing, reads no recorded content and runs no model", async () => 
+{
     const before = keys.list().length
     const attempts: [string, string, unknown?][] = [
       ["POST", "keys", { name: "mallory", admin: true }],
@@ -137,7 +150,8 @@ suite("Gateway demo mode (in process)", function () {
       ["DELETE", "license"],
       ["POST", "provider-models", { provider: { provider: "ollama", apiHostname: "10.0.0.1" } }]
     ]
-    for (const [method, route, body] of attempts) {
+    for (const [method, route, body] of attempts) 
+{
       const refused = await request(`${url}/twinny/v1/admin/${route}`, method, DEMO_VISITOR_TOKEN, body)
       assert.strictEqual(refused.status, 403, `${method} ${route}`)
       assert.match(message(refused), /public demo/)
@@ -151,7 +165,8 @@ suite("Gateway demo mode (in process)", function () {
     assert.strictEqual(chat.status, 403)
   })
 
-  test("a guest invite opens into a key that holds no seat, and guests are bounded", async () => {
+  test("a guest invite opens into a key that holds no seat, and guests are bounded", async () => 
+{
     const made = await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)
     assert.strictEqual(made.status, 201, JSON.stringify(made.body))
     assert.ok(isInviteCode(made.body.code))
@@ -187,7 +202,8 @@ suite("Gateway demo mode (in process)", function () {
     assert.match(message(full), /as many guests/)
   })
 
-  test("a guest key stops after its hour", async () => {
+  test("a guest key stops after its hour", async () => 
+{
     const guest = keys.active().find((key) => isGuestName(key.name))
     assert.ok(guest)
     const sweep = (now: number) => server.seats.sweepGuests(now)
@@ -206,26 +222,33 @@ suite("Gateway demo mode (in process)", function () {
   })
 })
 
-suite("Gateway without demo mode", function () {
+suite("Gateway without demo mode", function () 
+{
   this.timeout(20_000)
 
-  test("the visitor token and the guest route do not exist", async () => {
+  test("the visitor token and the guest route do not exist", async () => 
+{
     const { server } = build(path.join(scratch, "plain"), false)
     const { url } = await server.start()
-    try {
+    try 
+{
       const page = await request(`${url}/admin`, "GET", undefined)
       assert.doesNotMatch(page.text, /data-demo/)
       assert.strictEqual((await request(`${url}/twinny/v1/whoami`, "GET", DEMO_VISITOR_TOKEN)).status, 401)
       assert.strictEqual((await request(`${url}/twinny/v1/admin/keys`, "GET", DEMO_VISITOR_TOKEN)).status, 401)
       assert.strictEqual((await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)).status, 404)
-    } finally {
+    }
+ finally 
+{
       await server.stop()
     }
   })
 })
 
-suite("Demo helpers and serve flags", () => {
-  test("the invite throttle counts per address and forgets after an hour", () => {
+suite("Demo helpers and serve flags", () => 
+{
+  test("the invite throttle counts per address and forgets after an hour", () => 
+{
     const throttle = new InviteThrottle(2)
     const t0 = Date.parse("2026-09-17T10:00:00Z")
     assert.ok(throttle.admit("a", t0))
@@ -235,7 +258,8 @@ suite("Demo helpers and serve flags", () => {
     assert.ok(throttle.admit("a", t0 + 60 * 60_000 + 5))
   })
 
-  test("an output cap lowers what a request asks for and fills in what it leaves out", () => {
+  test("an output cap lowers what a request asks for and fills in what it leaves out", () => 
+{
     const seen: (number | undefined)[] = []
     const client = {
       id: "fake",
@@ -251,7 +275,8 @@ suite("Demo helpers and serve flags", () => {
     assert.strictEqual(capped.client.id, "fake")
   })
 
-  test("serve takes --port, --host and --demo", () => {
+  test("serve takes --port, --host and --demo", () => 
+{
     assert.deepStrictEqual(parseServeArgs(["-c", "x.json", "--port", "8790", "--host", "0.0.0.0", "--demo"]), {
       config: "x.json",
       port: 8790,

@@ -15,7 +15,8 @@ import { PluginIcon, PluginPage } from "./plugins"
 const VIEW_PREFIX = "plugin:"
 
 /** The plugin the URL names, so a link can point at one. */
-const openedInHash = (): string | undefined => {
+const openedInHash = (): string | undefined => 
+{
   const hash = location.hash.replace(/^#/, "")
   return hash.startsWith(VIEW_PREFIX) ? hash.slice(VIEW_PREFIX.length) : undefined
 }
@@ -27,27 +28,37 @@ interface MemberAppProps {
   onSignOut: (reason?: string) => void
 }
 
-export const MemberApp = ({ apiKey, who, onSignOut }: MemberAppProps) => {
+export const MemberApp = ({ apiKey, who, onSignOut }: MemberAppProps) => 
+{
   const [plugins, setPlugins] = useState<PluginSummary[] | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [opened, setOpenedState] = useState<string | undefined>(openedInHash)
 
-  const setOpened = useCallback((id: string) => {
+  const setOpened = useCallback((id: string) => 
+{
     setOpenedState(id)
-    try {
+    try 
+{
       history.replaceState(null, "", `#${VIEW_PREFIX}${id}`)
-    } catch {
+    }
+ catch 
+{
       // Nothing to remember.
     }
   }, [])
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const answer = await api<{ plugins: PluginSummary[] }>("/twinny/v1/admin/plugins", apiKey)
       setPlugins(answer.plugins)
       setError(undefined)
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
+    }
+ catch (e) 
+{
+      if (e instanceof ApiError && e.status === 401) 
+{
         onSignOut(e.message)
         return
       }
@@ -56,9 +67,11 @@ export const MemberApp = ({ apiKey, who, onSignOut }: MemberAppProps) => {
   }, [apiKey, onSignOut])
 
   // Sharing can change while the tab is open; look again every minute.
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
-    const timer = setInterval(() => {
+    const timer = setInterval(() => 
+{
       if (document.visibilityState === "visible") void load()
     }, 60_000)
     return () => clearInterval(timer)

@@ -143,12 +143,14 @@ export interface PluginSummary {
   access?: PluginAccess
 }
 
-export class PluginError extends Error {
+export class PluginError extends Error 
+{
   constructor(
     message: string,
     /** The HTTP status a route should answer with. */
     public readonly status: number
-  ) {
+  ) 
+{
     super(message)
     this.name = "PluginError"
   }
@@ -172,11 +174,15 @@ interface PluginsFile {
   access?: Record<string, PluginAccess>
 }
 
-const parsePluginsFile = (text: string, file: string): PluginsFile => {
+const parsePluginsFile = (text: string, file: string): PluginsFile => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(
       `${file} is not valid JSON: ${messageOf(error)}`
     )
@@ -186,16 +192,22 @@ const parsePluginsFile = (text: string, file: string): PluginsFile => {
     parsed.version !== 1 ||
     !Array.isArray(parsed.enabled) ||
     !parsed.enabled.every((id) => typeof id === "string")
-  ) {
+  ) 
+{
     throw new Error(`${file} is not a twinny-server plugins file.`)
   }
   const access: Record<string, PluginAccess> = {}
-  if (parsed.access !== undefined) {
+  if (parsed.access !== undefined) 
+{
     if (!isRecord(parsed.access)) throw new Error(`${file} has a malformed access section.`)
-    for (const [id, entry] of Object.entries(parsed.access)) {
-      try {
+    for (const [id, entry] of Object.entries(parsed.access)) 
+{
+      try 
+{
         access[id] = parseAccess(entry)
-      } catch (error) {
+      }
+ catch (error) 
+{
         throw new Error(`${file} has a malformed access entry for "${id}": ${messageOf(error)}`)
       }
     }
@@ -208,50 +220,63 @@ export const pluginsFileFor = (keysFile: string): string =>
   path.join(path.dirname(keysFile), "plugins.json")
 
 /** Which plugins are on and who they are shared with; a small file, rewritten atomically. */
-export class PluginStore {
+export class PluginStore 
+{
   private _enabled: string[] = []
   private _access: Record<string, PluginAccess> = {}
 
-  constructor(public readonly file: string) {}
+  constructor(public readonly file: string) 
+{}
 
-  public static open(file: string): PluginStore {
+  public static open(file: string): PluginStore 
+{
     const store = new PluginStore(file)
     store.reload()
     return store
   }
 
-  public enabled(): string[] {
+  public enabled(): string[] 
+{
     return [...this._enabled]
   }
 
-  public isEnabled(id: string): boolean {
+  public isEnabled(id: string): boolean 
+{
     return this._enabled.includes(id)
   }
 
-  public setEnabled(id: string, enabled: boolean): void {
+  public setEnabled(id: string, enabled: boolean): void 
+{
     const without = this._enabled.filter((entry) => entry !== id)
     this._enabled = enabled ? [...without, id] : without
     this.save()
   }
 
   /** Who a plugin is shared with; nobody unless an admin said otherwise. */
-  public access(id: string): PluginAccess {
+  public access(id: string): PluginAccess 
+{
     return this._access[id] ?? NO_ACCESS
   }
 
-  public setAccess(id: string, access: PluginAccess): void {
+  public setAccess(id: string, access: PluginAccess): void 
+{
     const others = Object.fromEntries(Object.entries(this._access).filter(([entry]) => entry !== id))
     this._access = isShared(access) ? { ...others, [id]: access } : others
     this.save()
   }
 
-  public reload(): void {
-    try {
+  public reload(): void 
+{
+    try 
+{
       const file = parsePluginsFile(fs.readFileSync(this.file, "utf8"), this.file)
       this._enabled = file.enabled
       this._access = file.access ?? {}
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._enabled = []
         this._access = {}
         return
@@ -260,7 +285,8 @@ export class PluginStore {
     }
   }
 
-  private save(): void {
+  private save(): void 
+{
     const content: PluginsFile = {
       version: 1,
       enabled: this._enabled,
@@ -299,16 +325,19 @@ export const PLUGINS_UNLICENSED =
  * plugin on starts it; off stops it and forgets the instance, so a plugin
  * switched on again starts fresh from its file.
  */
-export class PluginHost {
+export class PluginHost 
+{
   private readonly _running = new Map<string, PluginInstance>()
   private readonly _byId = new Map<string, GatewayPlugin>()
   public readonly events: PluginEventBus
 
-  constructor(private readonly _options: PluginHostOptions) {
+  constructor(private readonly _options: PluginHostOptions) 
+{
     this.events = new PluginEventBus(_options.now ?? Date.now, (error) =>
       _options.log.error({ event: "plugin.event-handler-failed", message: messageOf(error) })
     )
-    for (const plugin of _options.plugins) {
+    for (const plugin of _options.plugins) 
+{
       if (!PLUGIN_ID_PATTERN.test(plugin.id))
         throw new Error(`"${plugin.id}" is not a valid plugin id.`)
       if (this._byId.has(plugin.id))
@@ -317,14 +346,17 @@ export class PluginHost {
     }
   }
 
-  public get licensed(): boolean {
+  public get licensed(): boolean 
+{
     return this._options.licensed?.() ?? true
   }
 
   /** Starts every plugin the store says is on, while the plan allows. Unknown ids are left alone. */
-  public start(): void {
+  public start(): void 
+{
     if (!this.licensed) return
-    for (const id of this._options.store.enabled()) {
+    for (const id of this._options.store.enabled()) 
+{
       if (this._byId.has(id) && !this._running.has(id)) this.run(id)
     }
   }
@@ -334,20 +366,24 @@ export class PluginHost {
    * now allows them, stops them all if it no longer does. Their switch is
    * left as it was, so a renewed licence brings them straight back.
    */
-  public async refresh(): Promise<void> {
-    if (this.licensed) {
+  public async refresh(): Promise<void> 
+{
+    if (this.licensed) 
+{
       this.start()
       return
     }
     for (const id of [...this._running.keys()]) await this.halt(id)
   }
 
-  public async stop(): Promise<void> {
+  public async stop(): Promise<void> 
+{
     for (const id of [...this._running.keys()]) await this.halt(id)
   }
 
   /** Everything bundled, with who each shareable plugin is shared with: the admin's view. */
-  public list(): PluginSummary[] {
+  public list(): PluginSummary[] 
+{
     return [...this._byId.values()].map((plugin) => ({
       ...this.summary(plugin),
       ...(plugin.memberRoutes ? { access: this._options.store.access(plugin.id) } : {})
@@ -355,27 +391,33 @@ export class PluginHost {
   }
 
   /** What a developer may open: running, shareable plugins shared with them. Nothing about who else. */
-  public listFor(principal: string): PluginSummary[] {
+  public listFor(principal: string): PluginSummary[] 
+{
     return [...this._byId.values()]
       .filter((plugin) => this._running.has(plugin.id) && this.shares(plugin, principal))
       .map((plugin) => this.summary(plugin))
   }
 
-  public access(id: string): PluginAccess {
+  public access(id: string): PluginAccess 
+{
     const plugin = this.plugin(id)
     if (!plugin.memberRoutes) throw new PluginError(`The ${plugin.name} plugin is for admins only.`, 404)
     return this._options.store.access(id)
   }
 
   /** Shares a plugin, or stops sharing it; takes effect with the next request. */
-  public setAccess(id: string, input: unknown): PluginAccess {
+  public setAccess(id: string, input: unknown): PluginAccess 
+{
     const plugin = this.plugin(id)
     if (!plugin.memberRoutes)
       throw new PluginError(`The ${plugin.name} plugin is for admins only and cannot be shared.`, 400)
     let access: PluginAccess
-    try {
+    try 
+{
       access = parseAccess(input)
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw new PluginError(messageOf(error), 400)
     }
     this._options.store.setAccess(id, access)
@@ -386,27 +428,32 @@ export class PluginHost {
    * Why a developer may not make this request, or nothing when they may:
    * the plugin must be shared with them and name the route as theirs.
    */
-  public refuseMember(id: string, principal: string, method: string, path: string): string | undefined {
+  public refuseMember(id: string, principal: string, method: string, path: string): string | undefined 
+{
     const plugin = this.plugin(id)
     if (!this.shares(plugin, principal)) return `The ${plugin.name} plugin is not shared with ${principal}. An admin can share it on the Plugins page.`
     if (!memberMay(plugin.memberRoutes ?? [], method, path)) return `Only an admin can do that in the ${plugin.name} plugin.`
     return undefined
   }
 
-  public has(id: string): boolean {
+  public has(id: string): boolean 
+{
     return this._byId.has(id)
   }
 
-  public isEnabled(id: string): boolean {
+  public isEnabled(id: string): boolean 
+{
     return this._running.has(id)
   }
 
   /** The running instance, for tests and for the gateway's own checks. */
-  public instance(id: string): PluginInstance | undefined {
+  public instance(id: string): PluginInstance | undefined 
+{
     return this._running.get(id)
   }
 
-  public enable(id: string): PluginSummary {
+  public enable(id: string): PluginSummary 
+{
     const plugin = this.plugin(id)
     if (!this.licensed) throw new PluginError(PLUGINS_UNLICENSED, 403)
     if (!this._running.has(id)) this.run(id)
@@ -414,7 +461,8 @@ export class PluginHost {
     return this.summary(plugin)
   }
 
-  public async disable(id: string): Promise<PluginSummary> {
+  public async disable(id: string): Promise<PluginSummary> 
+{
     const plugin = this.plugin(id)
     await this.halt(id)
     this._options.store.setEnabled(id, false)
@@ -425,15 +473,19 @@ export class PluginHost {
   public async handle(
     id: string,
     request: PluginRequest
-  ): Promise<PluginResponse> {
+  ): Promise<PluginResponse> 
+{
     const plugin = this.plugin(id)
     if (!this.licensed) throw new PluginError(PLUGINS_UNLICENSED, 403)
     const instance = this._running.get(id)
     if (!instance)
       throw new PluginError(`The ${plugin.name} plugin is switched off.`, 409)
-    try {
+    try 
+{
       return await instance.handle(request)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (error instanceof PluginError)
         return { status: error.status, body: { error: { message: error.message } } }
       this._options.log.error({
@@ -453,28 +505,34 @@ export class PluginHost {
   }
 
   /** Hands a public (no credential) request to a running plugin that has public routes. */
-  public async handlePublic(id: string, request: PublicPluginRequest): Promise<PluginResponse> {
+  public async handlePublic(id: string, request: PublicPluginRequest): Promise<PluginResponse> 
+{
     const plugin = this.plugin(id)
     if (!this.licensed) throw new PluginError(PLUGINS_UNLICENSED, 403)
     const instance = this._running.get(id)
     if (!instance) throw new PluginError(`The ${plugin.name} plugin is switched off.`, 409)
     if (!instance.handlePublic) throw new PluginError(`The ${plugin.name} plugin has no public routes.`, 404)
-    try {
+    try 
+{
       return await instance.handlePublic(request)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (error instanceof PluginError) return { status: error.status, body: { error: { message: error.message } } }
       this._options.log.error({ event: "plugin.failed", reason: id, message: messageOf(error) })
       return { status: 500, body: { error: { message: messageOf(error) } } }
     }
   }
 
-  private plugin(id: string): GatewayPlugin {
+  private plugin(id: string): GatewayPlugin 
+{
     const plugin = this._byId.get(id)
     if (!plugin) throw new PluginError(`No plugin "${id}" is bundled.`, 404)
     return plugin
   }
 
-  private summary(plugin: GatewayPlugin): PluginSummary {
+  private summary(plugin: GatewayPlugin): PluginSummary 
+{
     return {
       id: plugin.id,
       name: plugin.name,
@@ -484,11 +542,13 @@ export class PluginHost {
     }
   }
 
-  private shares(plugin: GatewayPlugin, principal: string): boolean {
+  private shares(plugin: GatewayPlugin, principal: string): boolean 
+{
     return !!plugin.memberRoutes && grants(this._options.store.access(plugin.id), principal)
   }
 
-  private run(id: string): void {
+  private run(id: string): void 
+{
     const plugin = this.plugin(id)
     const dataDir = path.join(this._options.dataDir, "plugins", id)
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
@@ -510,7 +570,8 @@ export class PluginHost {
     this._options.log.info({ event: "plugin.started", reason: id })
   }
 
-  private async halt(id: string): Promise<void> {
+  private async halt(id: string): Promise<void> 
+{
     const instance = this._running.get(id)
     if (!instance) return
     this._running.delete(id)

@@ -33,15 +33,18 @@ export interface TransportDispatchRequest {
   onOutput?: (stream: "stdout" | "stderr", bytes: Uint8Array) => void
 }
 
-export function encodeShellArgument(value: string): string {
+export function encodeShellArgument(value: string): string 
+{
   return Buffer.from(value, "utf8").toString("base64")
 }
 
-export function decodeShellArgument(value: string): string {
+export function decodeShellArgument(value: string): string 
+{
   return Buffer.from(value, "base64").toString("utf8")
 }
 
-export function buildBashDispatch(commandBase64: string, stdoutFileBase64: string, stderrFileBase64: string, completionNonce: string): string {
+export function buildBashDispatch(commandBase64: string, stdoutFileBase64: string, stderrFileBase64: string, completionNonce: string): string 
+{
   const nonce = completionNonce
   return [
     `printf 'MI1 START ${nonce}\\n' >&3`,

@@ -45,7 +45,8 @@ export interface BackupOptions {
 }
 
 /** `twinny-backup-20260920-031500.tar.gz`, `.enc` when encrypted. */
-export const archiveName = (nowMs: number, encrypted: boolean): string => {
+export const archiveName = (nowMs: number, encrypted: boolean): string => 
+{
   const stamp = new Date(nowMs).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "").replace("T", "-")
   return `twinny-backup-${stamp}.tar.gz${encrypted ? ".enc" : ""}`
 }
@@ -56,17 +57,23 @@ const sha256 = (data: Buffer): string =>
   createHash("sha256").update(data as Uint8Array).digest("hex")
 
 /** Every plain file under `dir`, relative with forward slashes, sorted. */
-const walk = (dir: string, skip: (relative: string) => boolean = () => false): string[] => {
+const walk = (dir: string, skip: (relative: string) => boolean = () => false): string[] => 
+{
   const out: string[] = []
-  const visit = (current: string) => {
+  const visit = (current: string) => 
+{
     let entries: fs.Dirent[]
-    try {
+    try 
+{
       entries = fs.readdirSync(current, { withFileTypes: true })
-    } catch (error) {
+    }
+ catch (error) 
+{
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return
       throw error
     }
-    for (const entry of entries) {
+    for (const entry of entries) 
+{
       const absolute = path.join(current, entry.name)
       const relative = path.relative(dir, absolute).split(path.sep).join("/")
       if (skip(relative)) continue
@@ -78,7 +85,8 @@ const walk = (dir: string, skip: (relative: string) => boolean = () => false): s
   return out.sort()
 }
 
-const isInside = (parent: string, child: string): boolean => {
+const isInside = (parent: string, child: string): boolean => 
+{
   const relative = path.relative(parent, child)
   return !!relative && !relative.startsWith("..") && !path.isAbsolute(relative)
 }
@@ -96,30 +104,39 @@ const isSqliteSidecar = (file: string): boolean => /\.sqlite-(wal|shm)$|\.snapsh
  * original, in the same private directory; it is read back and removed.
  * Without node:sqlite the file is read as it is.
  */
-const snapshotSqlite = (file: string): Buffer => {
+const snapshotSqlite = (file: string): Buffer => 
+{
   const sqlite = loadSqlite()
   if (!sqlite) return fs.readFileSync(file)
   const snapshot = `${file}.${process.pid}.${Date.now()}.snapshot`
   const db = new sqlite.DatabaseSync(file)
-  try {
+  try 
+{
     db.prepare("VACUUM INTO ?").run(snapshot)
     return fs.readFileSync(snapshot)
-  } finally {
+  }
+ finally 
+{
     db.close()
     fs.rmSync(snapshot, { force: true })
   }
 }
 
 /** Reads what a backup should carry, as tar entries with archive-relative names. */
-export const collectFiles = (paths: GatewayPaths, includeRecordings: boolean): TarEntry[] => {
+export const collectFiles = (paths: GatewayPaths, includeRecordings: boolean): TarEntry[] => 
+{
   const entries: TarEntry[] = []
-  const add = (name: string, file: string) => {
+  const add = (name: string, file: string) => 
+{
     let data: Buffer
     let stat: fs.Stats
-    try {
+    try 
+{
       data = isSqliteFile(file) ? snapshotSqlite(file) : fs.readFileSync(file)
       stat = fs.statSync(file)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return
       throw error
     }
@@ -153,7 +170,8 @@ export interface BuiltArchive {
 }
 
 /** Gathers, packs, compresses and (when a passphrase is set) encrypts. */
-export const buildArchive = (paths: GatewayPaths, options: BackupOptions): BuiltArchive => {
+export const buildArchive = (paths: GatewayPaths, options: BackupOptions): BuiltArchive => 
+{
   const now = options.now?.() ?? Date.now()
   const files = collectFiles(paths, options.includeRecordings)
   const manifest: BackupManifest = {
@@ -183,16 +201,21 @@ export interface OpenedArchive {
 }
 
 /** Reads an archive back; needs the passphrase for an encrypted one. */
-export const openArchive = (data: Buffer, passphrase?: string): OpenedArchive => {
+export const openArchive = (data: Buffer, passphrase?: string): OpenedArchive => 
+{
   let compressed = data
-  if (isEncryptedArchive(data)) {
+  if (isEncryptedArchive(data)) 
+{
     if (!passphrase) throw new Error("This backup is encrypted; the passphrase is needed to open it.")
     compressed = decryptArchive(data, passphrase)
   }
   let tar: Buffer
-  try {
+  try 
+{
     tar = gunzipSync(compressed as Uint8Array)
-  } catch {
+  }
+ catch 
+{
     throw new Error("This is not a twinny backup (not gzip).")
   }
   const entries = unpackTar(tar)
@@ -200,7 +223,8 @@ export const openArchive = (data: Buffer, passphrase?: string): OpenedArchive =>
   if (!manifestEntry) throw new Error("This is not a twinny backup (no manifest).")
   const manifest = JSON.parse(manifestEntry.data.toString("utf8")) as BackupManifest
   if (manifest.version !== 1) throw new Error(`Backup version ${String(manifest.version)} is newer than this server understands.`)
-  for (const entry of entries) {
+  for (const entry of entries) 
+{
     if (entry.name === "manifest.json") continue
     const listed = manifest.files.find((file) => file.path === entry.name)
     if (!listed || listed.sha256 !== sha256(entry.data))
@@ -210,11 +234,13 @@ export const openArchive = (data: Buffer, passphrase?: string): OpenedArchive =>
 }
 
 /** Where an archive entry goes on this machine, or nothing when it has no place. */
-export const targetFor = (name: string, paths: GatewayPaths): string | undefined => {
+export const targetFor = (name: string, paths: GatewayPaths): string | undefined => 
+{
   const [kind, ...rest] = name.split("/")
   const relative = rest.join("/")
   if (!relative || rest.some((part) => part === "..")) return undefined
-  switch (kind) {
+  switch (kind) 
+{
     case "config":
       return paths.configFile
     case "data":
@@ -235,11 +261,14 @@ export interface RestorePlan {
   skipped: string[]
 }
 
-export const planRestore = (opened: OpenedArchive, paths: GatewayPaths): RestorePlan => {
+export const planRestore = (opened: OpenedArchive, paths: GatewayPaths): RestorePlan => 
+{
   const plan: RestorePlan = { writes: [], skipped: [] }
-  for (const entry of opened.entries) {
+  for (const entry of opened.entries) 
+{
     const to = targetFor(entry.name, paths)
-    if (!to) {
+    if (!to) 
+{
       plan.skipped.push(entry.name)
       continue
     }
@@ -254,9 +283,11 @@ export const planRestore = (opened: OpenedArchive, paths: GatewayPaths): Restore
  * `-wal`/`-shm`: left behind by a gateway that was killed rather than
  * stopped, SQLite would replay those frames over the restored snapshot.
  */
-export const restoreArchive = (opened: OpenedArchive, paths: GatewayPaths): string[] => {
+export const restoreArchive = (opened: OpenedArchive, paths: GatewayPaths): string[] => 
+{
   const written: string[] = []
-  for (const entry of opened.entries) {
+  for (const entry of opened.entries) 
+{
     const to = targetFor(entry.name, paths)
     if (!to) continue
     fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })

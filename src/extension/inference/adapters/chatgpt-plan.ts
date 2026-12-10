@@ -42,7 +42,8 @@ let accessFactory: (() => ChatGPTPlanAccess) | undefined
 /** Installed by the extension host; the headless gateway never owns OAuth state. */
 export const setChatGPTPlanAccessFactory = (
   factory: (() => ChatGPTPlanAccess) | undefined
-) => {
+) => 
+{
   accessFactory = factory
 }
 
@@ -54,9 +55,11 @@ export interface ChatGPTPlanEndpoints {
 const SENSITIVE_MODEL_METADATA_KEY =
   /^(authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|account|account[-_]?id|account[-_]?identifier|organization|organization[-_]?id|organization[-_]?identifier|user|user[-_]?id|user[-_]?identifier|subject|email|email[-_]?address)$/i
 
-export const redactChatGPTPlanModelMetadata = (value: unknown): unknown => {
+export const redactChatGPTPlanModelMetadata = (value: unknown): unknown => 
+{
   if (Array.isArray(value)) return value.map((entry) => redactChatGPTPlanModelMetadata(entry))
-  if (value && typeof value === "object") {
+  if (value && typeof value === "object") 
+{
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
         key,
@@ -69,8 +72,10 @@ export const redactChatGPTPlanModelMetadata = (value: unknown): unknown => {
   return value
 }
 
-const defaultAccess = (): ChatGPTPlanAccess => {
-  if (!accessFactory) {
+const defaultAccess = (): ChatGPTPlanAccess => 
+{
+  if (!accessFactory) 
+{
     throw new InferenceError(
       "authentication",
       "Twinny has no ChatGPT Plan authentication session."
@@ -79,7 +84,8 @@ const defaultAccess = (): ChatGPTPlanAccess => {
   return accessFactory()
 }
 
-const authError = (error: unknown) => {
+const authError = (error: unknown) => 
+{
   if (error instanceof InferenceError) return error
   return new InferenceError(
     "authentication",
@@ -88,9 +94,11 @@ const authError = (error: unknown) => {
   )
 }
 
-const completionInput = (request: FimRequest): string => {
+const completionInput = (request: FimRequest): string => 
+{
   const context = request.context
-  if (!context) {
+  if (!context) 
+{
     return [
       "PREFIX",
       "--------",
@@ -108,7 +116,8 @@ const completionInput = (request: FimRequest): string => {
   if (context.language) sections.push(`Language: ${context.language}`)
   if (context.fileName) sections.push(`File: ${context.fileName}`)
   if (context.repoName) sections.push(`Repository: ${context.repoName}`)
-  if (context.files?.length) {
+  if (context.files?.length) 
+{
     sections.push(
       "RELATED CONTEXT",
       ...context.files.map(
@@ -135,7 +144,8 @@ const failure = (event: {
   response?: { error?: { code?: string; message?: string } | null }
   error?: { code?: string; message?: string }
   message?: string
-}) => {
+}) => 
+{
   const problem = event.response?.error || event.error
   const code = problem?.code || event.code || undefined
   const message = problem?.message || event.message || "The response failed."
@@ -146,26 +156,33 @@ const failure = (event: {
   return error
 }
 
-export class ChatGPTPlanInferenceProvider implements InferenceProvider {
+export class ChatGPTPlanInferenceProvider implements InferenceProvider 
+{
   public readonly id: string
 
   constructor(
     private readonly _config: TwinnyProvider,
     private readonly _access?: ChatGPTPlanAccess,
     private readonly _endpoints: ChatGPTPlanEndpoints = {}
-  ) {
+  ) 
+{
     this.id = _config.provider
   }
 
-  public capabilities(): InferenceCapability[] {
+  public capabilities(): InferenceCapability[] 
+{
     return ["fim", "chat"]
   }
 
-  public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
+  public async models(options?: InferenceOptions): Promise<InferenceModel[]> 
+{
     let token: string
-    try {
+    try 
+{
       token = await (this._access || defaultAccess()).getAccessToken()
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw authError(error)
     }
     const response = await fetch(this._endpoints.models || MODELS_URL, {
@@ -182,9 +199,12 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
         [key: string]: unknown
       }>
     }
-    try {
+    try 
+{
       payload = JSON.parse(raw) as typeof payload
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.trace(
         `[Inference] ${JSON.stringify({
           timestamp: new Date().toISOString(),
@@ -226,11 +246,15 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
   public async *chat(
     request: ChatRequest,
     options?: InferenceOptions
-  ): AsyncGenerator<ChatChunk> {
+  ): AsyncGenerator<ChatChunk> 
+{
     let token: string
-    try {
+    try 
+{
       token = await (this._access || defaultAccess()).getAccessToken()
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw authError(error)
     }
 
@@ -275,7 +299,8 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
     }, { provider: this._config.provider, model: body.model, url, payload: body })
     let state = "consumer-stopped"
     let failureReason: unknown
-    try {
+    try 
+{
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -297,18 +322,21 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
       const reasoning: string[] = []
       const calls: ChatToolCall[] = []
       const preparing = new Map<string, ChatToolCall>()
-      for await (const event of responseEvents(response.body)) {
+      for await (const event of responseEvents(response.body)) 
+{
         attempt.firstResponse(event.type)
         diagnosticEvent("transport", "provider.raw_event", {
           operationId: trace.operationId,
           requestId: trace.requestId,
           step: trace.toolLoopStep
         }, { event })
-        if (options?.signal?.aborted) {
+        if (options?.signal?.aborted) 
+{
           state = "cancelled"
           return
         }
-        switch (event.type) {
+        switch (event.type) 
+{
           case "response.output_text.delta":
           case "response.refusal.delta":
             if (event.delta) text.push(event.delta)
@@ -317,7 +345,8 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
             if (event.delta) reasoning.push(event.delta)
             break
           case "response.output_item.added": {
-            if (event.item?.type === "function_call") {
+            if (event.item?.type === "function_call") 
+{
               const item = event.item as typeof event.item & { id?: string }
               const id = item.call_id || item.id || `call_${preparing.size}`
               const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
@@ -334,7 +363,8 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
           }
           case "response.function_call_arguments.delta": {
             const argumentEvent = event as typeof event & { item_id?: string }
-            if (typeof argumentEvent.item_id === "string" && typeof argumentEvent.delta === "string") {
+            if (typeof argumentEvent.item_id === "string" && typeof argumentEvent.delta === "string") 
+{
               const id = argumentEvent.item_id
               const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
               existing.arguments += argumentEvent.delta
@@ -347,7 +377,8 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
             break
           }
           case "response.output_item.done": {
-            if (event.item?.type === "function_call" && event.item.name) {
+            if (event.item?.type === "function_call" && event.item.name) 
+{
               const item = event.item as typeof event.item & { id?: string }
               const id = item.call_id || item.id || `call_${calls.length}`
               const rawArguments = event.item.arguments ?? ""
@@ -379,7 +410,8 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
                 }
               : undefined
             if (text.length) yield { content: text.join("") }
-            if (reasoning.length) {
+            if (reasoning.length) 
+{
               yield { content: "", reasoning: reasoning.join("") }
             }
             const finishReason: ChatFinishReason = "stop"
@@ -412,11 +444,15 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
         }
       }
       throw new Error("ChatGPT Plan response ended without response.completed.")
-    } catch (error) {
+    }
+ catch (error) 
+{
       state = options?.signal?.aborted ? "cancelled" : "failed"
       failureReason = error
       throw error
-    } finally {
+    }
+ finally 
+{
       if (options?.signal?.aborted && state === "consumer-stopped")
         state = "cancelled"
       attempt.finish(state, failureReason)
@@ -426,11 +462,15 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
   public async *fim(
     request: FimRequest,
     options?: InferenceOptions
-  ): AsyncGenerator<FimChunk> {
+  ): AsyncGenerator<FimChunk> 
+{
     let token: string
-    try {
+    try 
+{
       token = await (this._access || defaultAccess()).getAccessToken()
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw authError(error)
     }
 
@@ -461,7 +501,8 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
     let failureReason: unknown
     const started = Date.now()
     let firstDeltaAt: number | undefined
-    try {
+    try 
+{
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -477,16 +518,21 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
         throw new Error("OpenAI answered without a response stream.")
 
       const deltas: string[] = []
-      for await (const event of responseEvents(response.body)) {
+      for await (const event of responseEvents(response.body)) 
+{
         attempt.firstResponse(event.type)
-        if (options?.signal?.aborted) {
+        if (options?.signal?.aborted) 
+{
           state = "cancelled"
           return
         }
-        switch (event.type) {
+        switch (event.type) 
+{
           case "response.output_text.delta":
-            if (event.delta) {
-              if (firstDeltaAt === undefined) {
+            if (event.delta) 
+{
+              if (firstDeltaAt === undefined) 
+{
                 firstDeltaAt = Date.now()
                 attempt.firstResponse("response.output_text.delta")
                 logger.trace(
@@ -530,11 +576,15 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider {
         }
       }
       throw new Error("ChatGPT Plan response ended without response.completed.")
-    } catch (error) {
+    }
+ catch (error) 
+{
       state = options?.signal?.aborted ? "cancelled" : "failed"
       failureReason = error
       throw error
-    } finally {
+    }
+ finally 
+{
       if (options?.signal?.aborted && state === "consumer-stopped")
         state = "cancelled"
       attempt.finish(state, failureReason)

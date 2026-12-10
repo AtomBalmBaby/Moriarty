@@ -86,7 +86,8 @@ const expected = (key: string, options: readonly string[], given: unknown): stri
 const hasControlChar = (value: string): boolean => [...value].some((character) => character.charCodeAt(0) < 33 || character.charCodeAt(0) === 127)
 
 /** A branch name Git would accept, or the documented word `current`. */
-const validBranch = (value: string): boolean => {
+const validBranch = (value: string): boolean => 
+{
   if (value === "current") return true
   if (value.length === 0 || hasControlChar(value)) return false
   if (/[~^:*?[]/.test(value)) return false
@@ -107,8 +108,10 @@ const plainName = (value: string): boolean => value.length > 0 && !hasControlCha
 /** One field as the file gave it, or the line a user can act on. */
 type FieldAnswer = { problem: string } | { value: unknown }
 
-const readField = (key: string, given: unknown, home: string): FieldAnswer => {
-  switch (key) {
+const readField = (key: string, given: unknown, home: string): FieldAnswer => 
+{
+  switch (key) 
+{
     case "workflow.mode":
       return GIT_WORKFLOW_MODES.includes(given as string) ? { value: given } : { problem: expected("git.workflow.mode", GIT_WORKFLOW_MODES, given) }
     case "workflow.plainCommit":
@@ -138,7 +141,8 @@ const readField = (key: string, given: unknown, home: string): FieldAnswer => {
     case "auth.env": {
       if (!isRecord(given)) return { problem: `git.auth.env must map a documented Git name to an env reference, not ${Array.isArray(given) ? "an array" : String(given)}` }
       const references: Record<string, ConfigValue> = {}
-      for (const [name, value] of Object.entries(given as Record<string, unknown>)) {
+      for (const [name, value] of Object.entries(given as Record<string, unknown>)) 
+{
         if (!GIT_CREDENTIAL_ENV_NAMES.includes(name as typeof GIT_CREDENTIAL_ENV_NAMES[number]))
           return { problem: `git.auth.env.${name} is not a documented credential name; the file may name ${GIT_CREDENTIAL_ENV_NAMES.join(", ")}` }
         const reference = parseConfigValue(value)
@@ -154,7 +158,8 @@ const readField = (key: string, given: unknown, home: string): FieldAnswer => {
 }
 
 /** The human block as the file gave it: a name and an email, either of which may be an env reference. */
-const readHuman = (given: unknown, label: string): FieldAnswer => {
+const readHuman = (given: unknown, label: string): FieldAnswer => 
+{
   if (!isRecord(given)) return { problem: `${label} must be an object with a name and an email, not ${Array.isArray(given) ? "an array" : String(given)}` }
   const name = given.name
   if (typeof name !== "string" || name.trim().length === 0) return { problem: `${label}.name must name the person, not ${JSON.stringify(name)}` }
@@ -164,17 +169,32 @@ const readHuman = (given: unknown, label: string): FieldAnswer => {
 }
 
 /** Reads one layer into flat validated values, collecting every problem it can name in one pass. */
-const collectLayer = (source: Record<string, unknown>, label: string, home: string, reported: string[]): { values: FlatValues; problems: string[] } => {
+const collectLayer = (source: Record<string, unknown>, label: string, home: string, reported: string[]): { values: FlatValues; problems: string[] } => 
+{
   const values: FlatValues = {}
   const problems: string[] = []
-  for (const [key, section] of Object.entries(source)) {
-    if (!GIT_OWNED_KEYS.includes(key)) { reported.push(`${label}.${key}`); continue }
+  for (const [key, section] of Object.entries(source)) 
+{
+    if (!GIT_OWNED_KEYS.includes(key)) 
+{
+ reported.push(`${label}.${key}`); continue 
+}
     if (section === undefined || section === null) continue
-    if (!isRecord(section)) { problems.push(`${label}.${key} must be an object, not ${Array.isArray(section) ? "an array" : String(section)}`); continue }
-    for (const [field, given] of Object.entries(section as Record<string, unknown>)) {
+    if (!isRecord(section)) 
+{
+ problems.push(`${label}.${key} must be an object, not ${Array.isArray(section) ? "an array" : String(section)}`); continue 
+}
+    for (const [field, given] of Object.entries(section as Record<string, unknown>)) 
+{
       const keyPath = `${label}.${key}.${field}`
-      if (!(GIT_SECTION_FIELDS[key] as readonly string[]).includes(field)) { reported.push(keyPath); continue }
-      if (looksLikeSecretName(field)) { problems.push(`${keyPath} would name a credential value; only env variable names belong in ${label}.auth`); continue }
+      if (!(GIT_SECTION_FIELDS[key] as readonly string[]).includes(field)) 
+{
+ reported.push(keyPath); continue 
+}
+      if (looksLikeSecretName(field)) 
+{
+ problems.push(`${keyPath} would name a credential value; only env variable names belong in ${label}.auth`); continue 
+}
       const answer = key === "identity" && field === "human" ? readHuman(given, keyPath) : readField(`${key}.${field}`, given, home)
       if ("problem" in answer) problems.push(answer.problem)
       else values[`${key}.${field}`] = answer.value
@@ -200,10 +220,12 @@ const DEFAULT_FLAT: FlatValues = {
 }
 
 /** Defaults, then the user layer, then the project file: the highest layer that names a key decides it. */
-const mergeLayers = (project: FlatValues, user: FlatValues, reported: string[], path: string, source: "defaults" | "config.json"): EffectiveGitConfig => {
+const mergeLayers = (project: FlatValues, user: FlatValues, reported: string[], path: string, source: "defaults" | "config.json"): EffectiveGitConfig => 
+{
   const chosen: FlatValues = {}
   const origins: Record<string, GitConfigLayer> = {}
-  for (const key of GIT_CONFIG_KEYS) {
+  for (const key of GIT_CONFIG_KEYS) 
+{
     const origin: GitConfigLayer = project[key] !== undefined ? "project" : user[key] !== undefined ? "user" : "default"
     origins[key] = origin
     chosen[key] = project[key] ?? user[key] ?? DEFAULT_FLAT[key]
@@ -226,14 +248,18 @@ const mergeLayers = (project: FlatValues, user: FlatValues, reported: string[], 
 const sourceOf = (reference: ConfigValue | undefined): string => (reference === undefined ? "not configured" : describeConfigReference(reference))
 
 /** A remote as it may be shown: a URL that carries credentials is printed without them. */
-export const sanitizeRemoteForDisplay = (remote: string): string => {
+export const sanitizeRemoteForDisplay = (remote: string): string => 
+{
   if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(remote)) return remote
-  try {
+  try 
+{
     const url = new URL(remote)
     if (!url.username && !url.password) return url.toString()
     const login = url.username ? `${url.username}${url.password ? "[credential withheld]" : ""}` : "[credential withheld]"
     return `${url.protocol}//${login}@${url.host}${url.pathname}`
-  } catch {
+  }
+ catch 
+{
     // A URL that will not parse is shown as the name it was given, with the credential part removed.
     return remote.replace(/\/\/[^/@]+@/, "//[credential withheld]@")
   }
@@ -244,14 +270,16 @@ export const sanitizeRemoteForDisplay = (remote: string): string => {
  * then the project file. Nothing is written, and an invalid value is reported instead of being quietly
  * replaced by a default.
  */
-const interpretDocument = (document: DocumentReading, userPreferences: GitUserPreferences, home: string): GitConfigReading => {
+const interpretDocument = (document: DocumentReading, userPreferences: GitUserPreferences, home: string): GitConfigReading => 
+{
   if (document.state === "invalid") return { state: "invalid", path: document.path, reason: document.reason }
   const file = document.reading.path
   const reported: string[] = []
   const problems: string[] = []
   const projectValues: FlatValues = {}
   const section = document.reading.document.git
-  if (section !== undefined && section !== null) {
+  if (section !== undefined && section !== null) 
+{
     if (!isRecord(section)) return { state: "invalid", path: file, reason: `git must be an object, not ${Array.isArray(section) ? "an array" : String(section)}` }
     const read = collectLayer(section as Record<string, unknown>, "git", home, reported)
     for (const problem of read.problems) problems.push(`${problem}; the file was left as it is`)
@@ -277,12 +305,14 @@ export interface GitConfigSource {
   last(): GitConfigReading | undefined
 }
 
-export const createGitConfigSource = (projectHome: string, userPreferences: GitUserPreferences = {}, home = process.env.HOME ?? ""): GitConfigSource => {
+export const createGitConfigSource = (projectHome: string, userPreferences: GitUserPreferences = {}, home = process.env.HOME ?? ""): GitConfigSource => 
+{
   const documents = createDocumentSource(projectHome)
   let last: GitConfigReading | undefined
   let lastDocument: DocumentReading | undefined
   return {
-    effective: async () => {
+    effective: async () => 
+{
       const document = await documents.effective()
       // A file that did not change answers with the same reading, as the evidence source does.
       if (last && lastDocument === document) return last
@@ -296,7 +326,8 @@ export const createGitConfigSource = (projectHome: string, userPreferences: GitU
 }
 
 /** The line a diagnostic or a test reads: what is in force, which layer decided it, and what was not read. */
-export const describeGitConfig = (reading: GitConfigReading): string => {
+export const describeGitConfig = (reading: GitConfigReading): string => 
+{
   if (reading.state === "invalid") return `${reading.path}: ${reading.reason}`
   const effective = reading.reading
   const config = effective.config

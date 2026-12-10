@@ -135,11 +135,13 @@ export interface GatewayAddress {
 }
 
 /** A listen failure the operator can act on. */
-export class GatewayListenError extends Error {
+export class GatewayListenError extends Error 
+{
   constructor(
     message: string,
     public readonly code: string | undefined
-  ) {
+  ) 
+{
     super(message)
     this.name = "GatewayListenError"
   }
@@ -161,7 +163,8 @@ type AuthResult =
 const MINUTE_MS = 60_000
 
 /** `plugins/<id>[/<action>[/<rest>]]` on the admin API, taken apart. */
-const matchPluginRoute = (route: string): { id: string; action?: string; rest?: string } | undefined => {
+const matchPluginRoute = (route: string): { id: string; action?: string; rest?: string } | undefined => 
+{
   const match = /^plugins\/([a-z][a-z0-9-]{1,31})(?:\/(enable|disable|access|api)(?:\/(.*))?)?$/.exec(route)
   return match ? { id: match[1], ...(match[2] ? { action: match[2] } : {}), ...(match[3] !== undefined ? { rest: match[3] } : {}) } : undefined
 }
@@ -177,23 +180,27 @@ const sendPluginFailure = (res: http.ServerResponse, error: unknown): void =>
 const tokenMatches = (
   presented: string | undefined,
   expected: string
-): boolean => {
+): boolean => 
+{
   if (!presented) return false
   const a = Buffer.from(presented, "utf8")
   const b = Buffer.from(expected, "utf8")
-  if (a.length !== b.length) {
+  if (a.length !== b.length) 
+{
     timingSafeEqual(b, b)
     return false
   }
   return timingSafeEqual(a, b)
 }
 
-const bearerOf = (header: string | undefined): string | undefined => {
+const bearerOf = (header: string | undefined): string | undefined => 
+{
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header || "")
   return match ? match[1] : undefined
 }
 
-export class GatewayServer {
+export class GatewayServer 
+{
   private readonly _server: http.Server
   private readonly _gate: InferenceGate
   private readonly _signIns: SignInRequests
@@ -205,7 +212,8 @@ export class GatewayServer {
   private _nextId = 1
   private _address?: GatewayAddress
 
-  constructor(private readonly _options: GatewayServerOptions) {
+  constructor(private readonly _options: GatewayServerOptions) 
+{
     this._server = http.createServer(
       (req, res) =>
         void this.handle(req, res).catch((error) =>
@@ -238,38 +246,47 @@ export class GatewayServer {
     this._server.requestTimeout = 0
   }
 
-  public get address(): GatewayAddress | undefined {
+  public get address(): GatewayAddress | undefined 
+{
     return this._address
   }
 
   /** Requests at the models now, plugins' included. */
-  public get active(): number {
+  public get active(): number 
+{
     return this._gate.active
   }
 
   /** The way in to the models, for plugins as for developers. */
-  public get gate(): InferenceGate {
+  public get gate(): InferenceGate 
+{
     return this._gate
   }
 
   /** Who holds a seat on the plan; the demo's guests do not. */
-  public get seats(): SeatBook {
+  public get seats(): SeatBook 
+{
     return this._seats
   }
 
-  public get routes(): RouteTable {
+  public get routes(): RouteTable 
+{
     return this._options.configuration?.routes ?? this._options.routes
   }
 
   /** The configuration in force: the last admin save, else what the process started with. */
-  private get config(): GatewayConfig {
+  private get config(): GatewayConfig 
+{
     return this._options.configuration?.current ?? this._options.config
   }
 
-  public start(): Promise<GatewayAddress> {
+  public start(): Promise<GatewayAddress> 
+{
     const { host, port } = this._options.config.listen
-    return new Promise((resolve, reject) => {
-      const onError = (error: NodeJS.ErrnoException) => {
+    return new Promise((resolve, reject) => 
+{
+      const onError = (error: NodeJS.ErrnoException) => 
+{
         const message =
           error.code === "EADDRINUSE"
             ? `Port ${port} on ${host} is already in use. Stop the other process or change listen.port.`
@@ -281,7 +298,8 @@ export class GatewayServer {
         reject(new GatewayListenError(message, error.code))
       }
       this._server.once("error", onError)
-      this._server.listen(port, host, () => {
+      this._server.listen(port, host, () => 
+{
         this._server.removeListener("error", onError)
         const bound = this._server.address() as AddressInfo
         const shownHost =
@@ -291,7 +309,8 @@ export class GatewayServer {
           port: bound.port,
           url: `http://${shownHost}:${bound.port}`
         }
-        if (this._options.demo) {
+        if (this._options.demo) 
+{
           this._seats.sweepGuests()
           this._guestSweep = setInterval(
             () => this._seats.sweepGuests(),
@@ -309,7 +328,8 @@ export class GatewayServer {
    * then aborts what is left and closes every connection. Resolves within
    * the grace period plus a moment, whatever a backend does.
    */
-  public async stop(reason = "The gateway is shutting down."): Promise<void> {
+  public async stop(reason = "The gateway is shutting down."): Promise<void> 
+{
     if (this._draining) return
     this._draining = true
     if (this._guestSweep) clearInterval(this._guestSweep)
@@ -321,7 +341,8 @@ export class GatewayServer {
     )
 
     const deadline = Date.now() + shutdownGraceMs
-    while (this._gate.active > 0 && Date.now() < deadline) {
+    while (this._gate.active > 0 && Date.now() < deadline) 
+{
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
     this._gate.abortAll(new InferenceError("cancelled", reason))
@@ -330,7 +351,8 @@ export class GatewayServer {
     // An aborted handler ends its stream with a terminal frame; give it a
     // moment to write that before the sockets are pulled.
     const settle = Date.now() + 1_000
-    while (this._gate.active > 0 && Date.now() < settle) {
+    while (this._gate.active > 0 && Date.now() < settle) 
+{
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -351,13 +373,16 @@ export class GatewayServer {
    * compared against the shared token, if one is still accepted. The key
    * file is reread first when it changed, so a revocation is immediate.
    */
-  private authenticate(header: string | undefined): AuthResult {
+  private authenticate(header: string | undefined): AuthResult 
+{
     const presented = bearerOf(header)
-    if (!presented) {
+    if (!presented) 
+{
       return { refused: "No gateway key was sent. Enter one on the provider." }
     }
     const { keys, token, demo } = this._options
-    if (demo && presented === DEMO_VISITOR_TOKEN) {
+    if (demo && presented === DEMO_VISITOR_TOKEN) 
+{
       return {
         principal: DEMO_VISITOR,
         shared: false,
@@ -365,7 +390,8 @@ export class GatewayServer {
         visitor: true
       }
     }
-    if (KeyStore.looksLikeKey(presented)) {
+    if (KeyStore.looksLikeKey(presented)) 
+{
       keys.refresh()
       const record = keys.verify(presented)
       if (!record) return { refused: keys.explain(presented) }
@@ -378,7 +404,8 @@ export class GatewayServer {
         ...(record.admin && record.readOnly ? { readOnly: true } : {})
       }
     }
-    if (token && tokenMatches(presented, token)) {
+    if (token && tokenMatches(presented, token)) 
+{
       return { principal: SHARED_PRINCIPAL, shared: true, admin: false }
     }
     return {
@@ -395,10 +422,14 @@ export class GatewayServer {
     action: string,
     target?: string,
     details?: Record<string, string | number | boolean>
-  ): void {
-    try {
+  ): void 
+{
+    try 
+{
       this._options.audit?.record({ action, actor, target, details, from: clientAddress(req) })
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._options.log.error({
         event: "audit.failed",
         message: messageOf(error)
@@ -407,17 +438,21 @@ export class GatewayServer {
   }
 
   /** The audit log routes: a filtered listing with the chain's verdict, and a full export. */
-  private handleAudit(route: string, url: URL, req: http.IncomingMessage, res: http.ServerResponse) {
+  private handleAudit(route: string, url: URL, req: http.IncomingMessage, res: http.ServerResponse) 
+{
     const audit = this._options.audit
-    if (!audit) {
+    if (!audit) 
+{
       sendMessage(res, 404, "This gateway keeps no audit log.")
       return
     }
-    if (req.method !== "GET") {
+    if (req.method !== "GET") 
+{
       sendMethodNotAllowed(res, ["GET"], "The audit log is read with GET.")
       return
     }
-    if (route === "audit/export") {
+    if (route === "audit/export") 
+{
       const text = audit.export()
       res.writeHead(200, {
         "Content-Type": "application/x-ndjson; charset=utf-8",
@@ -452,13 +487,16 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     auth: { principal: string; admin: boolean; shared: boolean }
-  ) {
+  ) 
+{
     const route = url.pathname
       .slice(ADMIN_API_PREFIX.length)
       .replace(/\/+$/, "")
-    if (!auth.admin) {
+    if (!auth.admin) 
+{
       // A demo's guests are strangers, not developers: sharing with everyone does not reach them.
-      if (!auth.shared && !this._seats.isGuest(auth.principal) && (route === "plugins" || route.startsWith("plugins/"))) {
+      if (!auth.shared && !this._seats.isGuest(auth.principal) && (route === "plugins" || route.startsWith("plugins/"))) 
+{
         await this.handleMemberPlugins(route, url, req, res, auth.principal)
         return
       }
@@ -472,8 +510,10 @@ export class GatewayServer {
       this._options.log.warn({ event: "admin.refused", key: auth.principal })
       return
     }
-    if (route === "provider-models") {
-      if (req.method !== "POST") {
+    if (route === "provider-models") 
+{
+      if (req.method !== "POST") 
+{
         sendMethodNotAllowed(
           res,
           ["POST"],
@@ -481,7 +521,8 @@ export class GatewayServer {
         )
         return
       }
-      if (!this._options.configuration || this._draining) {
+      if (!this._options.configuration || this._draining) 
+{
         sendMessage(
           res,
           503,
@@ -489,7 +530,8 @@ export class GatewayServer {
         )
         return
       }
-      try {
+      try 
+{
         const body = await readJsonBody(req)
         sendJson(
           res,
@@ -499,7 +541,9 @@ export class GatewayServer {
             this._options.keys.active().length
           )
         )
-      } catch (error) {
+      }
+ catch (error) 
+{
         sendMessage(
           res,
           400,
@@ -508,8 +552,10 @@ export class GatewayServer {
       }
       return
     }
-    if (route === "config") {
-      if (req.method !== "GET" && req.method !== "PUT") {
+    if (route === "config") 
+{
+      if (req.method !== "GET" && req.method !== "PUT") 
+{
         sendMethodNotAllowed(
           res,
           ["GET", "PUT"],
@@ -517,12 +563,14 @@ export class GatewayServer {
         )
         return
       }
-      if (this._draining) {
+      if (this._draining) 
+{
         sendMessage(res, 503, "The gateway is shutting down.")
         return
       }
       const configuration = this._options.configuration
-      if (!configuration) {
+      if (!configuration) 
+{
         sendMessage(
           res,
           503,
@@ -530,14 +578,17 @@ export class GatewayServer {
         )
         return
       }
-      try {
-        if (req.method === "GET") {
+      try 
+{
+        if (req.method === "GET") 
+{
           sendJson(res, 200, configuration.snapshot())
           return
         }
         const body = await readJsonBody(req, 256 * 1024)
         const current = this.authenticate(req.headers.authorization)
-        if ("refused" in current || !current.admin) {
+        if ("refused" in current || !current.admin) 
+{
           sendMessage(
             res,
             403,
@@ -564,7 +615,9 @@ export class GatewayServer {
         })
         this.audit(req, auth.principal, "config.saved", undefined, { models: saved.models.length })
         sendJson(res, 200, saved)
-      } catch (error) {
+      }
+ catch (error) 
+{
         sendJson(res, error instanceof ConfigurationConflict ? 409 : 400, {
           error: {
             message: messageOf(error)
@@ -573,37 +626,45 @@ export class GatewayServer {
       }
       return
     }
-    if (route === "license") {
+    if (route === "license") 
+{
       await this.handleLicense(req, res, auth)
       return
     }
-    if (route === "signin" || route.startsWith("signin/")) {
+    if (route === "signin" || route.startsWith("signin/")) 
+{
       await this.handleAdminSignIn(route, req, res, auth)
       return
     }
-    if (route === "invites" || route.startsWith("invites/")) {
+    if (route === "invites" || route.startsWith("invites/")) 
+{
       await this.handleAdminInvites(route, req, res, auth)
       return
     }
-    if (route === "recordings" || route.startsWith("recordings/")) {
+    if (route === "recordings" || route.startsWith("recordings/")) 
+{
       await this.handleRecordings(route, url, req, res)
       return
     }
-    if (route === "peers" || route.startsWith("peers/")) {
+    if (route === "peers" || route.startsWith("peers/")) 
+{
       this.handlePeers(route, req, res, auth)
       return
     }
-    if (route === "plugins" || route.startsWith("plugins/")) {
+    if (route === "plugins" || route.startsWith("plugins/")) 
+{
       await this.handlePlugins(route, url, req, res, auth)
       return
     }
-    if (route === "audit" || route === "audit/export") {
+    if (route === "audit" || route === "audit/export") 
+{
       this.handleAudit(route, url, req, res)
       return
     }
     const revoke = /^keys\/([0-9a-f]{8})\/revoke$/.exec(route)
     const wantsPost = route === "keys" && req.method === "POST"
-    if (!wantsPost && !revoke && req.method !== "GET") {
+    if (!wantsPost && !revoke && req.method !== "GET") 
+{
       res.setHeader("Allow", "GET")
       sendError(
         res,
@@ -611,7 +672,8 @@ export class GatewayServer {
       )
       return
     }
-    if (revoke && req.method !== "POST") {
+    if (revoke && req.method !== "POST") 
+{
       res.setHeader("Allow", "POST")
       sendError(
         res,
@@ -619,8 +681,10 @@ export class GatewayServer {
       )
       return
     }
-    try {
-      if (wantsPost) {
+    try 
+{
+      if (wantsPost) 
+{
         // Make a key from the page. The secret goes back once, in this
         // reply, and nowhere else; the log gets the name only.
         const body = await readJsonBody(req)
@@ -629,7 +693,8 @@ export class GatewayServer {
         const readOnly = admin && body.readOnly === true
         this._options.keys.reload()
         const refusal = this._seats.refuse(name)
-        if (refusal) {
+        if (refusal) 
+{
           sendRefusal(res, 409, "inference-failure", refusal)
           this._options.log.warn({
             event: "admin.key-refused",
@@ -657,13 +722,15 @@ export class GatewayServer {
         })
         return
       }
-      if (revoke) {
+      if (revoke) 
+{
         const id = revoke[1]
         this._options.keys.reload()
         const target = this._options.keys
           .list()
           .find((k) => k.id === id && !k.revokedAt)
-        if (!target) {
+        if (!target) 
+{
           sendRefusal(
             res,
             404,
@@ -672,7 +739,8 @@ export class GatewayServer {
           )
           return
         }
-        if (target.name === auth.principal) {
+        if (target.name === auth.principal) 
+{
           sendRefusal(
             res,
             400,
@@ -695,12 +763,14 @@ export class GatewayServer {
         })
         return
       }
-      switch (route) {
+      switch (route) 
+{
         case "usage": {
           const now = new Date()
           const since = parseSince(url.searchParams.get("since") || "7d", now)
           const usage = this._options.usage
-          if (!usage) {
+          if (!usage) 
+{
             sendJson(res, 200, {
               since,
               until: now,
@@ -738,7 +808,9 @@ export class GatewayServer {
         default:
           sendError(res, new InferenceError("inference-failure", "Not found."))
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       sendRefusal(
         res,
         400,
@@ -754,14 +826,18 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     auth: { principal: string }
-  ) {
+  ) 
+{
     const peers = this._options.peers
-    if (!peers) {
+    if (!peers) 
+{
       sendMessage(res, 503, "This gateway was started without peer support.")
       return
     }
-    if (route === "peers") {
-      if (req.method !== "GET") {
+    if (route === "peers") 
+{
+      if (req.method !== "GET") 
+{
         sendMethodNotAllowed(res, ["GET"], "Use GET to list peers.")
         return
       }
@@ -773,16 +849,19 @@ export class GatewayServer {
       return
     }
     const match = /^peers\/(p[0-9]+)\/disconnect$/.exec(route)
-    if (!match) {
+    if (!match) 
+{
       sendMessage(res, 404, "Not found.")
       return
     }
-    if (req.method !== "POST") {
+    if (req.method !== "POST") 
+{
       sendMethodNotAllowed(res, ["POST"], "Disconnecting is POST only.")
       return
     }
     const target = peers.snapshot().find((peer) => peer.id === match[1])
-    if (!target || !peers.disconnect(match[1])) {
+    if (!target || !peers.disconnect(match[1])) 
+{
       sendMessage(res, 404, "No connected peer with that id.")
       return
     }
@@ -803,12 +882,14 @@ export class GatewayServer {
     req: http.IncomingMessage,
     socket: import("node:net").Socket,
     head: Buffer
-  ) {
+  ) 
+{
     const refuse = (
       status: number,
       error: InferenceError,
       headers?: Record<string, string>
-    ) => {
+    ) => 
+{
       refuseUpgrade(socket, status, toErrorBody(error), headers)
       this._options.log.warn({
         event: "peer.refused",
@@ -817,17 +898,22 @@ export class GatewayServer {
       })
     }
     let url: URL
-    try {
+    try 
+{
       url = new URL(req.url || "/", "http://gateway")
-    } catch {
+    }
+ catch 
+{
       refuse(400, new InferenceError("inference-failure", "Invalid request URL."))
       return
     }
-    if (url.pathname !== peerRoutePath()) {
+    if (url.pathname !== peerRoutePath()) 
+{
       refuse(404, new InferenceError("inference-failure", "Not found."))
       return
     }
-    if (!isUpgradeRequest(req)) {
+    if (!isUpgradeRequest(req)) 
+{
       refuse(
         400,
         new InferenceError(
@@ -838,7 +924,8 @@ export class GatewayServer {
       return
     }
     const peers = this._options.peers
-    if (!peers) {
+    if (!peers) 
+{
       refuse(
         503,
         new InferenceError(
@@ -849,13 +936,15 @@ export class GatewayServer {
       return
     }
     const auth = this.authenticate(req.headers.authorization)
-    if ("refused" in auth) {
+    if ("refused" in auth) 
+{
       refuse(401, new InferenceError("authentication", auth.refused), {
         "WWW-Authenticate": "Bearer"
       })
       return
     }
-    if (auth.shared) {
+    if (auth.shared) 
+{
       refuse(
         403,
         new InferenceError(
@@ -865,7 +954,8 @@ export class GatewayServer {
       )
       return
     }
-    if (this._draining) {
+    if (this._draining) 
+{
       refuse(
         503,
         new InferenceError(
@@ -875,7 +965,8 @@ export class GatewayServer {
       )
       return
     }
-    if (!hasTeamPool(this.config)) {
+    if (!hasTeamPool(this.config)) 
+{
       refuse(
         404,
         new InferenceError(
@@ -899,9 +990,11 @@ export class GatewayServer {
     url: URL,
     req: http.IncomingMessage,
     res: http.ServerResponse
-  ) {
+  ) 
+{
     const recorder = this._options.recorder
-    if (!recorder) {
+    if (!recorder) 
+{
       sendMessage(
         res,
         503,
@@ -909,14 +1002,17 @@ export class GatewayServer {
       )
       return
     }
-    if (req.method !== "GET") {
+    if (req.method !== "GET") 
+{
       sendMethodNotAllowed(res, ["GET"], "Recordings are read-only here.")
       return
     }
     const query: RecordingQuery = {}
     const routeParam = url.searchParams.get("route")
-    if (routeParam) {
-      if (!isInferenceCapability(routeParam)) {
+    if (routeParam) 
+{
+      if (!isInferenceCapability(routeParam)) 
+{
         sendMessage(res, 400, "route must be chat, fim or embeddings.")
         return
       }
@@ -925,8 +1021,10 @@ export class GatewayServer {
     const key = url.searchParams.get("key")
     if (key) query.key = key
     const outcome = url.searchParams.get("outcome")
-    if (outcome) {
-      if (outcome !== "ok" && outcome !== "error" && outcome !== "cancelled") {
+    if (outcome) 
+{
+      if (outcome !== "ok" && outcome !== "error" && outcome !== "cancelled") 
+{
         sendMessage(res, 400, "outcome must be ok, error or cancelled.")
         return
       }
@@ -941,7 +1039,8 @@ export class GatewayServer {
     const limit = Number(url.searchParams.get("limit") ?? "")
     if (Number.isInteger(limit) && limit > 0) query.limit = limit
 
-    if (route === "recordings") {
+    if (route === "recordings") 
+{
       sendJson(res, 200, {
         ...recorder.store.list(query),
         summary: recorder.summary(),
@@ -949,7 +1048,8 @@ export class GatewayServer {
       })
       return
     }
-    if (route === "recordings/export") {
+    if (route === "recordings/export") 
+{
       const format =
         url.searchParams.get("format") === "raw" ? "raw" : "training"
       const name = `twinny-recordings-${query.route ?? "all"}-${new Date().toISOString().slice(0, 10)}.jsonl`
@@ -959,7 +1059,8 @@ export class GatewayServer {
         "Cache-Control": "no-store"
       })
       let lines = 0
-      for (const line of exportLines(recorder.store.each(query), format)) {
+      for (const line of exportLines(recorder.store.each(query), format)) 
+{
         if (!res.write(`${line}\n`))
           await new Promise((resolve) => res.once("drain", resolve))
         lines++
@@ -973,7 +1074,8 @@ export class GatewayServer {
       return
     }
     const one = /^recordings\/([0-9]{14}-[0-9a-f]{8})$/.exec(route)
-    if (one) {
+    if (one) 
+{
       const record = recorder.store.get(one[1])
       if (!record)
         sendMessage(res, 404, "No such recording.")
@@ -991,14 +1093,17 @@ export class GatewayServer {
   private handleDemoInvite(
     req: http.IncomingMessage,
     res: http.ServerResponse
-  ) {
+  ) 
+{
     const demo = this._options.demo
     const invites = this._options.invites
-    if (!demo || !invites) {
+    if (!demo || !invites) 
+{
       sendMessage(res, 404, "Not found.")
       return
     }
-    if (req.method !== "POST") {
+    if (req.method !== "POST") 
+{
       sendMethodNotAllowed(
         res,
         ["POST"],
@@ -1006,12 +1111,14 @@ export class GatewayServer {
       )
       return
     }
-    if (this._draining) {
+    if (this._draining) 
+{
       sendMessage(res, 503, "The gateway is shutting down.")
       return
     }
     req.resume()
-    if (!this._guestInvites?.admit(clientAddress(req))) {
+    if (!this._guestInvites?.admit(clientAddress(req))) 
+{
       sendMessage(
         res,
         429,
@@ -1021,9 +1128,11 @@ export class GatewayServer {
       this._options.log.warn({ event: "demo.invite-refused", reason: "address" })
       return
     }
-    try {
+    try 
+{
       this._options.keys.reload()
-      if (this._seats.guests(invites) >= demo.maxGuests) {
+      if (this._seats.guests(invites) >= demo.maxGuests) 
+{
         sendMessage(
           res,
           429,
@@ -1052,7 +1161,9 @@ export class GatewayServer {
         expiresAt: made.record.expiresAt,
         guestMinutes: Math.round(demo.guestTtlMs / MINUTE_MS)
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       sendJson(res, error instanceof InviteError ? error.status : 400, {
         error: {
           message: messageOf(error)
@@ -1070,9 +1181,12 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     auth: { principal: string }
-  ) {
-    if (route === "signin") {
-      if (req.method !== "GET") {
+  ) 
+{
+    if (route === "signin") 
+{
+      if (req.method !== "GET") 
+{
         sendMethodNotAllowed(res, ["GET"], "Use GET to list sign-in requests.")
         return
       }
@@ -1080,18 +1194,22 @@ export class GatewayServer {
       return
     }
     const match = /^signin\/([A-Za-z0-9-]{9})\/(approve|deny)$/.exec(route)
-    if (!match || req.method !== "POST") {
+    if (!match || req.method !== "POST") 
+{
       sendMessage(res, 404, "Not found.")
       return
     }
     const [, rawCode, action] = match
-    if (!isUserCode(rawCode)) {
+    if (!isUserCode(rawCode)) 
+{
       sendMessage(res, 400, "That is not a sign-in code.")
       return
     }
     const userCode = normalizeUserCode(rawCode)
-    try {
-      if (action === "deny") {
+    try 
+{
+      if (action === "deny") 
+{
         this._signIns.deny(userCode)
         this._options.log.info({
           event: "signin.denied",
@@ -1116,18 +1234,21 @@ export class GatewayServer {
       const existing = this._options.keys
         .active()
         .find((key) => key.name === name)
-      if (existing && !replace) {
+      if (existing && !replace) 
+{
         throw new Error(
           `An active key named "${name}" already exists. Approve with "replace" to revoke it and make a new one, or pick another name.`
         )
       }
-      if (existing && existing.name === auth.principal) {
+      if (existing && existing.name === auth.principal) 
+{
         throw new Error(
           "That is the key you are signed in with. Pick another name or make the key by hand."
         )
       }
       const refusal = this._seats.refuse(name, { replace })
-      if (refusal) {
+      if (refusal) 
+{
         sendMessage(res, 409, refusal)
         this._options.log.warn({
           event: "signin.refused",
@@ -1137,7 +1258,8 @@ export class GatewayServer {
         })
         return
       }
-      const made = this._signIns.approve(userCode, () => {
+      const made = this._signIns.approve(userCode, () => 
+{
         if (existing) this._options.keys.revoke(existing.id)
         const { key, record } = this._options.keys.create(name, { admin })
         return { key, name: record.name }
@@ -1157,7 +1279,9 @@ export class GatewayServer {
         ...(admin ? { admin: true } : {}),
         ...(existing ? { replaced: existing.id } : {})
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       sendMessage(
         res,
         400,
@@ -1175,15 +1299,20 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     auth: { principal: string; admin: boolean }
-  ) {
+  ) 
+{
     const invites = this._options.invites
-    if (!invites) {
+    if (!invites) 
+{
       sendMessage(res, 404, "This gateway does not keep invites.")
       return
     }
-    try {
-      if (route === "invites") {
-        if (req.method === "GET") {
+    try 
+{
+      if (route === "invites") 
+{
+        if (req.method === "GET") 
+{
           // A demo's guest invites are the visitors' own business, not the team's.
           sendJson(res, 200, {
             invites: invites
@@ -1192,7 +1321,8 @@ export class GatewayServer {
           })
           return
         }
-        if (req.method !== "POST") {
+        if (req.method !== "POST") 
+{
           sendMethodNotAllowed(
             res,
             ["GET", "POST"],
@@ -1213,7 +1343,8 @@ export class GatewayServer {
         // sent, and again when it is opened, since keys may have been made since.
         this._options.keys.reload()
         const refusal = this._seats.refuse(name, { replace })
-        if (refusal) {
+        if (refusal) 
+{
           sendMessage(res, 409, refusal)
           this._options.log.warn({
             event: "invite.refused",
@@ -1238,11 +1369,13 @@ export class GatewayServer {
         return
       }
       const match = /^invites\/([0-9a-f]{8})$/.exec(route)
-      if (!match) {
+      if (!match) 
+{
         sendMessage(res, 404, "Not found.")
         return
       }
-      if (req.method !== "DELETE") {
+      if (req.method !== "DELETE") 
+{
         sendMethodNotAllowed(
           res,
           ["DELETE"],
@@ -1250,7 +1383,8 @@ export class GatewayServer {
         )
         return
       }
-      if (!invites.revoke(match[1])) {
+      if (!invites.revoke(match[1])) 
+{
         sendMessage(res, 404, "No open invite with that id.")
         return
       }
@@ -1261,7 +1395,9 @@ export class GatewayServer {
       })
       this.audit(req, auth.principal, "invite.withdrawn", match[1])
       sendJson(res, 200, { id: match[1], status: "withdrawn" })
-    } catch (error) {
+    }
+ catch (error) 
+{
       const status = error instanceof InviteError ? error.status : 400
       sendJson(res, status, {
         error: {
@@ -1282,15 +1418,20 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     auth: { principal: string; admin: boolean }
-  ) {
+  ) 
+{
     const plugins = this._options.plugins
-    if (!plugins) {
+    if (!plugins) 
+{
       sendMessage(res, 404, "This gateway has no plugins.")
       return
     }
-    try {
-      if (route === "plugins") {
-        if (req.method !== "GET") {
+    try 
+{
+      if (route === "plugins") 
+{
+        if (req.method !== "GET") 
+{
           sendMethodNotAllowed(res, ["GET"], "Use GET to list plugins.")
           return
         }
@@ -1301,21 +1442,26 @@ export class GatewayServer {
         return
       }
       const match = matchPluginRoute(route)
-      if (!match || !plugins.has(match.id)) {
+      if (!match || !plugins.has(match.id)) 
+{
         sendMessage(res, 404, "No such plugin.")
         return
       }
       const { id, action, rest } = match
-      if (action === "access") {
-        if (rest !== undefined) {
+      if (action === "access") 
+{
+        if (rest !== undefined) 
+{
           sendMessage(res, 404, "Not found.")
           return
         }
-        if (req.method === "GET") {
+        if (req.method === "GET") 
+{
           sendJson(res, 200, { access: plugins.access(id) })
           return
         }
-        if (req.method !== "PUT") {
+        if (req.method !== "PUT") 
+{
           sendMethodNotAllowed(res, ["GET", "PUT"], "Use GET or PUT for who a plugin is shared with.")
           return
         }
@@ -1325,8 +1471,10 @@ export class GatewayServer {
         sendJson(res, 200, { access })
         return
       }
-      if (action === "enable" || action === "disable") {
-        if (req.method !== "POST") {
+      if (action === "enable" || action === "disable") 
+{
+        if (req.method !== "POST") 
+{
           sendMethodNotAllowed(res, ["POST"], "Switching a plugin is POST.")
           return
         }
@@ -1341,12 +1489,15 @@ export class GatewayServer {
         sendJson(res, 200, { plugin: summary })
         return
       }
-      if (action !== "api") {
+      if (action !== "api") 
+{
         sendMessage(res, 404, "Not found.")
         return
       }
       await this.forwardToPlugin(plugins, id, rest ?? "", url, req, res, auth.principal, false)
-    } catch (error) {
+    }
+ catch (error) 
+{
       req.resume()
       sendPluginFailure(res, error)
     }
@@ -1363,16 +1514,21 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     principal: string
-  ) {
+  ) 
+{
     const plugins = this._options.plugins
-    if (!plugins) {
+    if (!plugins) 
+{
       req.resume()
       sendMessage(res, 404, "This gateway has no plugins.")
       return
     }
-    try {
-      if (route === "plugins") {
-        if (req.method !== "GET") {
+    try 
+{
+      if (route === "plugins") 
+{
+        if (req.method !== "GET") 
+{
           req.resume()
           sendMethodNotAllowed(res, ["GET"], "Use GET to list plugins.")
           return
@@ -1381,7 +1537,8 @@ export class GatewayServer {
         return
       }
       const match = matchPluginRoute(route)
-      if (!match || !match.action || !plugins.has(match.id)) {
+      if (!match || !match.action || !plugins.has(match.id)) 
+{
         req.resume()
         sendMessage(res, 404, "No such plugin.")
         return
@@ -1390,14 +1547,17 @@ export class GatewayServer {
         match.action === "api"
           ? plugins.refuseMember(match.id, principal, req.method ?? "GET", normalPluginPath(match.rest))
           : "Only an admin can switch or share a plugin."
-      if (refusal) {
+      if (refusal) 
+{
         req.resume()
         sendRefusal(res, 403, "authentication", refusal)
         this._options.log.warn({ event: "plugin.member-refused", key: principal, reason: match.id })
         return
       }
       await this.forwardToPlugin(plugins, match.id, match.rest ?? "", url, req, res, principal, true)
-    } catch (error) {
+    }
+ catch (error) 
+{
       req.resume()
       sendPluginFailure(res, error)
     }
@@ -1413,7 +1573,8 @@ export class GatewayServer {
     res: http.ServerResponse,
     principal: string,
     member: boolean
-  ) {
+  ) 
+{
     const path = normalPluginPath(rest)
     const answer = await plugins.handle(id, {
       method: req.method ?? "GET",
@@ -1430,13 +1591,16 @@ export class GatewayServer {
   }
 
   /** A plugin's browser-facing routes: no credential; the plugin decides what to show. */
-  private async handlePublicPlugin(id: string, rest: string, url: URL, req: http.IncomingMessage, res: http.ServerResponse) {
+  private async handlePublicPlugin(id: string, rest: string, url: URL, req: http.IncomingMessage, res: http.ServerResponse) 
+{
     const plugins = this._options.plugins
-    if (!plugins || !plugins.has(id)) {
+    if (!plugins || !plugins.has(id)) 
+{
       sendMessage(res, 404, "Not found.")
       return
     }
-    try {
+    try 
+{
       const answer = await plugins.handlePublic(id, {
         method: req.method ?? "GET",
         path: rest,
@@ -1448,7 +1612,8 @@ export class GatewayServer {
         },
         address: clientAddress(req),
         body: () => readJsonBody(req, 64 * 1024),
-        ...(() => {
+        ...(() => 
+{
           // A developer's key, when one is sent, names the caller; a bad one is simply absent.
           if (!req.headers.authorization) return {}
           const auth = this.authenticate(req.headers.authorization)
@@ -1457,7 +1622,9 @@ export class GatewayServer {
       })
       req.resume()
       sendPlugin(res, answer)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const status = error instanceof PluginError ? error.status : 400
       sendMessage(res, status, messageOf(error))
     }
@@ -1468,20 +1635,24 @@ export class GatewayServer {
    * check, the name rules and the replace semantics are the same as on the
    * People page. Used by sign-in plugins to mint a key for a verified person.
    */
-  public async inviteFor(input: { name: string; admin?: boolean; replace?: boolean; ttlMs?: number; createdBy: string }): Promise<{ code: string; expiresAt: string }> {
+  public async inviteFor(input: { name: string; admin?: boolean; replace?: boolean; ttlMs?: number; createdBy: string }): Promise<{ code: string; expiresAt: string }> 
+{
     const invites = this._options.invites
     if (!invites) throw new PluginError("This gateway does not keep invites.", 503)
     this._options.keys.reload()
     const refusal = this._seats.refuse(input.name, { replace: input.replace })
     if (refusal) throw new PluginError(refusal, 409)
-    try {
+    try 
+{
       const made = invites.create(
         { name: input.name, admin: input.admin, replace: input.replace, createdBy: input.createdBy, ttlMs: input.ttlMs },
         (candidate) => this._options.keys.active().some((key) => key.name === candidate)
       )
       this._options.audit?.record({ action: "invite.created", actor: input.createdBy, target: input.name, details: { ...(input.admin ? { admin: true } : {}), ...(input.replace ? { replace: true } : {}) } })
       return { code: made.code, expiresAt: made.record.expiresAt }
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (error instanceof InviteError) throw new PluginError(error.message, error.status)
       throw error
     }
@@ -1494,28 +1665,35 @@ export class GatewayServer {
   private async handleJoin(
     req: http.IncomingMessage,
     res: http.ServerResponse
-  ) {
-    if (req.method !== "POST") {
+  ) 
+{
+    if (req.method !== "POST") 
+{
       sendMethodNotAllowed(res, ["POST"], "Join is POST only.")
       return
     }
-    if (this._draining) {
+    if (this._draining) 
+{
       sendMessage(res, 503, "The gateway is shutting down.")
       return
     }
     const invites = this._options.invites
-    if (!invites) {
+    if (!invites) 
+{
       sendMessage(res, 404, "This gateway does not accept invites.")
       return
     }
-    try {
+    try 
+{
       const body = await readJsonBody(req, 4 * 1024)
-      const result = invites.redeem(body.code, body.machine, (invite) => {
+      const result = invites.redeem(body.code, body.machine, (invite) => 
+{
         this._options.keys.reload()
         const existing = this._options.keys
           .active()
           .find((key) => key.name === invite.name)
-        if (existing && !invite.replace) {
+        if (existing && !invite.replace) 
+{
           throw new InviteError(
             `A key named "${invite.name}" was made since this invite was sent. Ask your admin for a new invite.`,
             409
@@ -1538,7 +1716,9 @@ export class GatewayServer {
       })
       this.audit(req, result.name, "invite.opened", result.name, { ...(result.admin ? { admin: true } : {}) })
       sendJson(res, 201, result)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const status = error instanceof InviteError ? error.status : 400
       if (status === 409)
         this._options.log.warn({ event: "invite.refused", reason: "no-seat" })
@@ -1558,20 +1738,26 @@ export class GatewayServer {
     pathname: string,
     req: http.IncomingMessage,
     res: http.ServerResponse
-  ) {
-    if (req.method !== "POST") {
+  ) 
+{
+    if (req.method !== "POST") 
+{
       sendMethodNotAllowed(res, ["POST"], "Sign-in routes are POST only.")
       return
     }
-    if (this._draining) {
+    if (this._draining) 
+{
       sendMessage(res, 503, "The gateway is shutting down.")
       return
     }
-    try {
+    try 
+{
       const body = await readJsonBody(req, 4 * 1024)
-      if (pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_SIGNIN_POLL_PATH}`) {
+      if (pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_SIGNIN_POLL_PATH}`) 
+{
         const result = this._signIns.poll(body.deviceCode)
-        if (result.status === "approved") {
+        if (result.status === "approved") 
+{
           this._options.log.info({
             event: "signin.collected",
             key: result.name
@@ -1591,7 +1777,9 @@ export class GatewayServer {
         code: started.userCode
       })
       sendJson(res, 201, started)
-    } catch (error) {
+    }
+ catch (error) 
+{
       sendMessage(
         res,
         400,
@@ -1610,25 +1798,31 @@ export class GatewayServer {
     pathname: string,
     req: http.IncomingMessage,
     res: http.ServerResponse
-  ) {
-    if (req.method !== "POST") {
+  ) 
+{
+    if (req.method !== "POST") 
+{
       req.resume()
       sendMethodNotAllowed(res, ["POST"], "Page links are POST only.")
       return
     }
-    if (this._draining) {
+    if (this._draining) 
+{
       req.resume()
       sendMessage(res, 503, "The gateway is shutting down.")
       return
     }
-    if (pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_PAGE_LINK_PATH}`) {
+    if (pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_PAGE_LINK_PATH}`) 
+{
       req.resume()
       const auth = this.authenticate(req.headers.authorization)
-      if ("refused" in auth) {
+      if ("refused" in auth) 
+{
         sendError(res, new InferenceError("authentication", auth.refused), { "WWW-Authenticate": "Bearer" })
         return
       }
-      if (auth.shared || auth.visitor || this._seats.isGuest(auth.principal)) {
+      if (auth.shared || auth.visitor || this._seats.isGuest(auth.principal)) 
+{
         sendRefusal(
           res,
           403,
@@ -1644,23 +1838,28 @@ export class GatewayServer {
       sendJson(res, 201, link)
       return
     }
-    try {
+    try 
+{
       const body = await readJsonBody(req, 4 * 1024)
       const opened = this._pageLinks.open(body.code)
-      if (!opened) {
+      if (!opened) 
+{
         sendMessage(res, 410, "This sign-in link was used already or has expired. Open the page from VS Code again.")
         return
       }
       // Revoked or unseated in the minute since: say why, as the key would.
       const auth = this.authenticate(`Bearer ${opened.key}`)
-      if ("refused" in auth) {
+      if ("refused" in auth) 
+{
         sendError(res, new InferenceError("authentication", auth.refused))
         return
       }
       this._options.log.info({ event: "page-link.opened", key: opened.name })
       this.audit(req, opened.name, "page.signed-in", opened.name, { link: true, ...(auth.admin ? { admin: true } : {}) })
       sendJson(res, 200, { key: opened.key, name: opened.name })
-    } catch (error) {
+    }
+ catch (error) 
+{
       sendMessage(res, 400, messageOf(error))
     }
   }
@@ -1674,15 +1873,19 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     auth: { principal: string }
-  ) {
+  ) 
+{
     const license = this._options.license
-    if (!license) {
+    if (!license) 
+{
       sendMessage(res, 503, "This gateway was started without licence support.")
       return
     }
     const plan = () => license.summary(this._seats.holders())
-    try {
-      switch (req.method) {
+    try 
+{
+      switch (req.method) 
+{
         case "GET":
           license.refresh()
           sendJson(res, 200, plan())
@@ -1720,7 +1923,9 @@ export class GatewayServer {
             "Use GET, PUT or DELETE for the licence."
           )
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       sendMessage(
         res,
         400,
@@ -1739,8 +1944,10 @@ export class GatewayServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     error: unknown
-  ) {
-    try {
+  ) 
+{
+    try 
+{
       this._options.log.error({
         event: "request.crashed",
         route: (req.url || "/").split("?")[0],
@@ -1749,22 +1956,30 @@ export class GatewayServer {
       req.resume()
       if (res.headersSent || res.writableEnded) res.destroy()
       else sendRefusal(res, 500, "inference-failure", "The gateway failed.")
-    } catch {
+    }
+ catch 
+{
       res.destroy()
     }
   }
 
-  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) 
+{
     let url: URL
-    try {
+    try 
+{
       url = new URL(req.url || "/", "http://gateway")
-    } catch {
+    }
+ catch 
+{
       sendMessage(res, 400, "Invalid request URL.")
       return
     }
 
-    if (url.pathname === HEALTH_PATH) {
-      if (req.method !== "GET") {
+    if (url.pathname === HEALTH_PATH) 
+{
+      if (req.method !== "GET") 
+{
         res.setHeader("Allow", "GET")
         sendJson(res, 405, { status: "method-not-allowed" })
         return
@@ -1775,8 +1990,10 @@ export class GatewayServer {
       return
     }
 
-    if (url.pathname === ADMIN_PATH || url.pathname === `${ADMIN_PATH}/`) {
-      if (req.method !== "GET") {
+    if (url.pathname === ADMIN_PATH || url.pathname === `${ADMIN_PATH}/`) 
+{
+      if (req.method !== "GET") 
+{
         res.setHeader("Allow", "GET")
         sendJson(res, 405, { status: "method-not-allowed" })
         return
@@ -1793,14 +2010,17 @@ export class GatewayServer {
       return
     }
 
-    if (url.pathname === METRICS_PATH) {
+    if (url.pathname === METRICS_PATH) 
+{
       const metrics = this._options.metrics
-      if (!metrics) {
+      if (!metrics) 
+{
         sendMessage(res, 404, "Metrics are off on this gateway.")
         return
       }
       const auth = this.authenticate(req.headers.authorization)
-      if ("refused" in auth || !auth.admin) {
+      if ("refused" in auth || !auth.admin) 
+{
         sendError(res, new InferenceError("authentication", "refused" in auth ? auth.refused : "Metrics need an admin key."), {
           "WWW-Authenticate": "Bearer"
         })
@@ -1823,41 +2043,48 @@ export class GatewayServer {
     if (
       url.pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_SIGNIN_PATH}` ||
       url.pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_SIGNIN_POLL_PATH}`
-    ) {
+    ) 
+{
       await this.handleSignIn(url.pathname, req, res)
       return
     }
-    if (url.pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_JOIN_PATH}`) {
+    if (url.pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_JOIN_PATH}`) 
+{
       await this.handleJoin(req, res)
       return
     }
     if (
       url.pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_PAGE_LINK_PATH}` ||
       url.pathname === `${REMOTE_PROTOCOL_BASE}${REMOTE_PAGE_LINK_OPEN_PATH}`
-    ) {
+    ) 
+{
       await this.handlePageLink(url.pathname, req, res)
       return
     }
-    if (url.pathname === `${REMOTE_PROTOCOL_BASE}${DEMO_INVITE_PATH}`) {
+    if (url.pathname === `${REMOTE_PROTOCOL_BASE}${DEMO_INVITE_PATH}`) 
+{
       this.handleDemoInvite(req, res)
       return
     }
     const publicPlugin = /^\/twinny\/v1\/plugins\/([a-z][a-z0-9-]{1,31})(?:\/(.*))?$/.exec(url.pathname)
-    if (publicPlugin) {
+    if (publicPlugin) 
+{
       await this.handlePublicPlugin(publicPlugin[1], (publicPlugin[2] ?? "").replace(/\/+$/, ""), url, req, res)
       return
     }
 
     const adminApi = url.pathname.startsWith(ADMIN_API_PREFIX)
     const match = adminApi ? undefined : matchRemoteRoute(url.pathname)
-    if (!match && !adminApi) {
+    if (!match && !adminApi) 
+{
       sendError(res, new InferenceError("inference-failure", "Not found."))
       return
     }
 
     // The token gate comes before anything that could touch a provider.
     const auth = this.authenticate(req.headers.authorization)
-    if ("refused" in auth) {
+    if ("refused" in auth) 
+{
       sendError(res, new InferenceError("authentication", auth.refused), {
         "WWW-Authenticate": "Bearer"
       })
@@ -1871,7 +2098,8 @@ export class GatewayServer {
     const { principal } = auth
 
     // A read-only admin sees everything on the page and changes nothing.
-    if (auth.readOnly && adminApi && req.method !== "GET") {
+    if (auth.readOnly && adminApi && req.method !== "GET") 
+{
       req.resume()
       sendRefusal(
         res,
@@ -1884,7 +2112,8 @@ export class GatewayServer {
 
     // The demo's visitor looks and touches nothing: reads of the admin API
     // (never recorded content) and the routes that describe the gateway.
-    if (auth.visitor) {
+    if (auth.visitor) 
+{
       const refusal = adminApi
         ? req.method !== "GET"
           ? "This is the public demo, so changes are switched off. Run your own with: npx twinny-server quickstart"
@@ -1894,19 +2123,22 @@ export class GatewayServer {
         : match && isInferenceCapability(match.route)
           ? "The demo page's visitor cannot run models. Use \"Try it in VS Code\" for a guest key."
           : undefined
-      if (refusal) {
+      if (refusal) 
+{
         req.resume()
         sendRefusal(res, 403, "authentication", refusal)
         return
       }
     }
 
-    if (adminApi || !match) {
+    if (adminApi || !match) 
+{
       await this.handleAdmin(url, req, res, auth)
       return
     }
 
-    if (this._draining) {
+    if (this._draining) 
+{
       sendError(
         res,
         new InferenceError(
@@ -1926,7 +2158,8 @@ export class GatewayServer {
     const workspaceHeader = req.headers["x-twinny-workspace"]
     const workspace = typeof workspaceHeader === "string" ? workspaceHeader.slice(0, 200) : undefined
 
-    if (!isInferenceCapability(match.route)) {
+    if (!isInferenceCapability(match.route)) 
+{
       const outcome = await handleRemoteRequest(match.route, req, res, {
         models: routes.models,
         route: routes.route,
@@ -1935,7 +2168,8 @@ export class GatewayServer {
           shared: auth.shared,
           ...(auth.admin ? { admin: true } : {})
         },
-        status: async () => {
+        status: async () => 
+{
           const status = await routes.checkBackends()
           for (const backend of status.backends) this._options.metrics?.backend(backend.provider, backend.ok, backend.ms / 1000)
           const peers = this._options.peers
@@ -1950,7 +2184,8 @@ export class GatewayServer {
             )
           }
         },
-        team: () => {
+        team: () => 
+{
           const configured = policyForExtensions(routes.policy())
           const recording = this._options.recorder?.active() ?? []
           const config = this.config
@@ -1996,7 +2231,8 @@ export class GatewayServer {
       signal: left.signal
     })
     res.removeListener("close", onClose)
-    if (admission.kind === "gone") {
+    if (admission.kind === "gone") 
+{
       this._options.log.info({
         event: "request.abandoned",
         id,
@@ -2006,7 +2242,8 @@ export class GatewayServer {
       })
       return
     }
-    if (admission.kind === "refused") {
+    if (admission.kind === "refused") 
+{
       sendError(res, refusalError(admission), { "Retry-After": "1" })
       this._options.log.warn({
         event: "request.refused",
@@ -2031,7 +2268,8 @@ export class GatewayServer {
       policyLicensed &&
       !agentPolicyIsEmpty(routes.policy()?.agent) &&
       req.headers[AGENT_RULES_HEADER.toLowerCase()] !== "1"
-    try {
+    try 
+{
       const outcome = await handleRemoteRequest(capability, req, res, {
         models: routes.models,
         route: ticket.route,
@@ -2040,9 +2278,11 @@ export class GatewayServer {
         capture,
         ...(agentRules
           ? {
-              inspect: (route: string, body: unknown) => {
+              inspect: (route: string, body: unknown) => 
+{
                 if (route !== "chat" || !isAgentRequest(body)) return undefined
-                if ((routes.policy()?.secretShield ?? "offMachine") !== "off") {
+                if ((routes.policy()?.secretShield ?? "offMachine") !== "off") 
+{
                   return new RemoteRequestError(
                     "Autonomous agent mode is incompatible with gateway Secret Shield. Set gateway policy secretShield to off; ordinary chat and FIM may retain shielding.",
                     403,
@@ -2055,7 +2295,8 @@ export class GatewayServer {
           : {})
       })
       const ms = Date.now() - started
-      if (capture && recorder && outcome.captured && outcome.alias) {
+      if (capture && recorder && outcome.captured && outcome.alias) 
+{
         recorder.record({
           key: principal,
           route: capability,
@@ -2104,7 +2345,9 @@ export class GatewayServer {
         ...(outcome.usage?.promptTokens !== undefined ? { promptTokens: outcome.usage.promptTokens } : {}),
         ...(outcome.usage?.completionTokens !== undefined ? { completionTokens: outcome.usage.completionTokens } : {})
       })
-    } catch {
+    }
+ catch 
+{
       // The handler reports every failure as an outcome; this is belt and braces.
       this._options.log.error({
         event: "request.crashed",
@@ -2117,7 +2360,9 @@ export class GatewayServer {
           new InferenceError("inference-failure", "The gateway failed.")
         )
       else res.destroy()
-    } finally {
+    }
+ finally 
+{
       ticket.finish()
     }
   }

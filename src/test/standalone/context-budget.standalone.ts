@@ -22,13 +22,16 @@ import { EditSink, WorkspaceTools, workspaceTools } from "../../extension/tools/
 type Call = { id: string; name: string; arguments: string }
 type Reply = string | { text?: string; calls?: Call[] }
 
-const scripted = (replies: Reply[]) => {
+const scripted = (replies: Reply[]) => 
+{
   const client = {
     id: "scripted",
-    chat() {
+    chat() 
+{
       const next = replies.shift() ?? ""
       const reply = typeof next === "string" ? { text: next } : next
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         if (reply.calls) yield { content: "", toolCalls: reply.calls, finishReason: "stop" }
         if (reply.text) yield { content: reply.text }
       })()
@@ -37,18 +40,21 @@ const scripted = (replies: Reply[]) => {
   return client
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   for await (const chunk of stream) void chunk
 }
 
-const workspace = (files: Record<string, string>) => {
+const workspace = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage7-"))
   for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content)
   return root
 }
 
 /** A file under the read line limit whose whole read is about `chars` characters. */
-const sourceFile = (chars: number) => {
+const sourceFile = (chars: number) => 
+{
   const line = "y".repeat(700)
   return Array.from({ length: Math.floor(chars / 704) }, (_, i) => `${i}: ${line}`).join("\n")
 }
@@ -58,7 +64,8 @@ const ask = (content: string): ChatRequest => ({ model: "m", messages: [{ role: 
 const historyOf = (chars: number): ChatRequest["messages"] => [{ role: "user", content: "x".repeat(chars) }]
 const limitsFor = (outputTokens: number) => () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: outputTokens })
 
-const recordedWorkspace = async (files: Record<string, string>, conversationId: string) => {
+const recordedWorkspace = async (files: Record<string, string>, conversationId: string) => 
+{
   const root = workspace(files)
   const projectHome = resolveProjectTodoStorage([{ scheme: "file", fsPath: root }])
   const database = await prepareProjectTodoStorage(projectHome)
@@ -72,12 +79,14 @@ const recordedWorkspace = async (files: Record<string, string>, conversationId: 
 const preTrimOf = (entry: ContextDiagnostics) =>
   entry.estimatedPromptTokens + entry.removed.olderResults.tokens + entry.removed.freshResults.tokens
 
-test("a 128K window with a 6144 output reserve plans a prompt budget that does not look exhausted at 30K", async () => {
+test("a 128K window with a 6144 output reserve plans a prompt budget that does not look exhausted at 30K", async () => 
+{
   const plan = planContext(131_072, 131_072, 6144)
   assert.deepStrictEqual([plan.window, plan.margin, plan.reserved, plan.limit], [131_072, 13_107, 6144, 111_821])
   assert.strictEqual(plan.threshold, plan.limit, "the threshold is the budget left after reserve and margin")
   const root = workspace({ "a.ts": sourceFile(85_000) })
-  try {
+  try 
+{
     const entries: ContextDiagnostics[] = []
     await collect(
       withTools(scripted([{ calls: [read("1", "a.ts")] }, "Done."]), workspaceTools(root), {
@@ -88,7 +97,8 @@ test("a 128K window with a 6144 output reserve plans a prompt budget that does n
       }).chat({ model: "m", messages: [...historyOf(90_000), { role: "user", content: "Read a.ts." }] })
     )
     assert.ok(entries.length > 0, "the loop reported its requests")
-    for (const entry of entries) {
+    for (const entry of entries) 
+{
       assert.strictEqual(entry.reserved, 6144, `request ${entry.request}: the reserve is its own fact`)
       assert.strictEqual(entry.margin, 13_107, `request ${entry.request}: the margin is its own fact`)
       assert.strictEqual(entry.threshold, entry.promptBudget, `request ${entry.request}: the budget is reported apart from raw capacity`)
@@ -98,12 +108,15 @@ test("a 128K window with a 6144 output reserve plans a prompt budget that does n
     assert.ok(last.estimatedPromptTokens < last.threshold, `${last.estimatedPromptTokens} tokens of a ${last.threshold}-token budget is not exhaustion`)
     assert.strictEqual(last.exhausted, false, "a request that fits its budget is not called exhausted")
     assert.ok(last.removed.olderResults.results === 0 && last.removed.freshResults.results === 0, "nothing was trimmed for a request that fits")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("an output maximum larger than the window is reported as a reservation problem, not as context usage", async () => {
+test("an output maximum larger than the window is reported as a reservation problem, not as context usage", async () => 
+{
   const plan = planContext(4096, 131_072, 6144)
   assert.deepStrictEqual(plan.reservation, {
     setting: "twinny.chatInferenceMaxOutputTokens",
@@ -112,7 +125,8 @@ test("an output maximum larger than the window is reported as a reservation prob
     cannotFit: true
   })
   const root = workspace({})
-  try {
+  try 
+{
     const entries: ContextDiagnostics[] = []
     await collect(
       withTools(scripted(["Answered."]), workspaceTools(root), {
@@ -141,18 +155,22 @@ test("an output maximum larger than the window is reported as a reservation prob
     assert.strictEqual(refused[0].exhausted, false, "a refused plan is not reported as an exhausted context")
     assert.strictEqual(refused[0].remainingTokens, 0, "no negative budget is reported")
     assert.match(refused[0].reason, /cannot fit/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("the projector trims against the budget left after reserve and margin, not raw capacity", async () => {
+test("the projector trims against the budget left after reserve and margin, not raw capacity", async () => 
+{
   const window = 131_072
   const plan = planContext(window, 131_072, 6144)
   // Sized so the request is over its budget but nowhere near the raw window.
   const historyChars = Math.round((plan.threshold + 4000) * DEFAULT_CHARS_PER_TOKEN) - 2 * 85_000
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
-  try {
+  try 
+{
     const entries: ContextDiagnostics[] = []
     await collect(
       withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."]), workspaceTools(root), {
@@ -169,16 +187,20 @@ test("the projector trims against the budget left after reserve and margin, not 
     assert.ok(beforeTrim < last.capacity.tokens, `${beforeTrim} never reached raw capacity, so raw capacity is not what triggered trimming`)
     assert.ok(last.estimatedPromptTokens <= last.threshold, "it stopped at the threshold's budget")
     assert.strictEqual(last.exhausted, false, "trimmed back inside the budget is not exhaustion")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("tool definitions and the closing prompt are counted in the utilization the threshold compares against", async () => {
+test("tool definitions and the closing prompt are counted in the utilization the threshold compares against", async () => 
+{
   const window = 131_072
   const plan = planContext(window, 131_072, 6144)
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
-  try {
+  try 
+{
     const parts: Array<{ chars: number; schemas: number; closing: number }> = []
     const entries: ContextDiagnostics[] = []
     const tools = workspaceTools(root)
@@ -190,7 +212,8 @@ test("tool definitions and the closing prompt are counted in the utilization the
         generationLimits: limitsFor(6144),
         requestContext: () => "Stage 7 task state.",
         onContext: (entry) => entries.push(entry),
-        onRequest: (chars, _step, _mode, _tokens, breakdown) => {
+        onRequest: (chars, _step, _mode, _tokens, breakdown) => 
+{
           const row = (name: string) => breakdown.rows.find((line) => line.row === name)?.chars ?? 0
           parts.push({ chars, schemas: row("schemas"), closing: row("closing") })
         }
@@ -198,7 +221,8 @@ test("tool definitions and the closing prompt are counted in the utilization the
     )
     assert.ok(parts.length > 0 && parts.length === entries.length, "each request reported both its parts and its estimate")
     const estimator = new TokenEstimator()
-    for (let i = 0; i < parts.length; i++) {
+    for (let i = 0; i < parts.length; i++) 
+{
       assert.ok(
         Math.abs(entries[i].estimatedPromptTokens - estimator.tokens(parts[i].chars)) <= 1,
         `request ${i + 1}: the estimate compared against the threshold is the whole request`
@@ -209,17 +233,21 @@ test("tool definitions and the closing prompt are counted in the utilization the
     assert.ok(offered !== undefined, "the tool definitions counted in what was compared")
     assert.ok(closing !== undefined, "the closing prompt counted in what was compared")
     assert.ok(entries.some((entry) => entry.threshold < entry.capacity.tokens), "the threshold it was compared against is the budget, not raw capacity")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("a tool-result ceiling holds at its maximum at a 256K window and does not omit what the window plainly allows", async () => {
+test("a tool-result ceiling holds at its maximum at a 256K window and does not omit what the window plainly allows", async () => 
+{
   const plan = planContext(262_144, 1_000_000, 200_000)
   assert.strictEqual(plan.resultChars, 173_015, "the share of the window, inside the ceiling")
   assert.strictEqual(planContext(400_000, 1_000_000, 6144).resultChars, 200_000, "the ceiling holds where a bigger window would exceed it")
   const root = workspace({ "a.ts": sourceFile(150_000) })
-  try {
+  try 
+{
     const budgets: ResultBudget[] = []
     await collect(
       withTools(scripted([{ calls: [read("1", "a.ts")] }, "Done."]), workspaceTools(root), {
@@ -233,12 +261,15 @@ test("a tool-result ceiling holds at its maximum at a 256K window and does not o
     assert.ok(budgets.length > 0, "the result was budgeted")
     assert.strictEqual(budgets[0].reason, "kept whole", `a result the window plainly allows is kept: ${budgets[0].reason}`)
     assert.ok(!budgets.some((entry) => entry.reason === "omitted: no room"), "nothing was omitted for lack of room")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("a provider that counts tokens very differently corrects the estimate within its clamp and moves the result budget", () => {
+test("a provider that counts tokens very differently corrects the estimate within its clamp and moves the result budget", () => 
+{
   const estimator = new TokenEstimator()
   assert.strictEqual(estimator.charsPerToken, DEFAULT_CHARS_PER_TOKEN)
   estimator.observe(10_000, 5_000)
@@ -252,20 +283,26 @@ test("a provider that counts tokens very differently corrects the estimate withi
   assert.strictEqual(planContext(131_072, 1_000_000, 6144, loose.charsPerToken).resultChars, 157_286)
 })
 
-test("a repeated read-only call with unchanged source version does not execute the tool", async () => {
+test("a repeated read-only call with unchanged source version does not execute the tool", async () => 
+{
   const { root, repository, scope } = await recordedWorkspace({ "a.ts": "MARKER\nline 1 of a\nline 2 of a\n" }, "stage7-repeat-visible")
-  try {
+  try 
+{
     const access = await repository.evidenceAccess(scope)
     const base = workspaceTools(root, [], { evidence: { access } })
     const ran: string[] = []
-    const tools: WorkspaceTools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } }
+    const tools: WorkspaceTools = { ...base, run: async (call, context) => 
+{
+ ran.push(call.name); return base.run(call, context) 
+} }
     const steps: ToolStep[] = []
     await collect(
       withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."]), tools, {
         mode: "native",
         contextWindow: () => 131_072,
         onStep: (step) => steps.push(step),
-        onToolResult: async (call, result) => {
+        onToolResult: async (call, result) => 
+{
           const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage7-visible-${ran.length}` })
           return observation.id
         }
@@ -275,23 +312,30 @@ test("a repeated read-only call with unchanged source version does not execute t
     assert.ok(steps[1].summary.includes("not run again"), steps[1].summary)
     const observations = await repository.projectObservations(scope, { toolName: "read_file" })
     assert.strictEqual(observations.length, 1, "one invocation recorded; a guarded repeat records none")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("a compacted result stays answerable from stored evidence without executing the tool again", async () => {
+test("a compacted result stays answerable from stored evidence without executing the tool again", async () => 
+{
   const MIN_FRESH_CHARS = 400
   const { root, repository, scope } = await recordedWorkspace(
     { "a.ts": sourceFile(2000), "b.ts": sourceFile(2000) },
     "stage7-compacted"
   )
-  try {
+  try 
+{
     const access = await repository.evidenceAccess(scope)
     const base = workspaceTools(root, [], { evidence: { access } })
     const ran: string[] = []
-    const tools: WorkspaceTools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } }
+    const tools: WorkspaceTools = { ...base, run: async (call, context) => 
+{
+ ran.push(call.name); return base.run(call, context) 
+} }
     const steps: ToolStep[] = []
     const budgets: ResultBudget[] = []
     const ids: string[] = []
@@ -304,7 +348,8 @@ test("a compacted result stays answerable from stored evidence without executing
         registeredTools: ["read_file", "query_evidence"],
         onBudget: (entry) => budgets.push(entry),
         onStep: (step) => steps.push(step),
-        onToolResult: async (call, result) => {
+        onToolResult: async (call, result) => 
+{
           const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage7-compacted-${ran.length}` })
           ids.push(observation.id)
           return observation.id
@@ -323,24 +368,32 @@ test("a compacted result stays answerable from stored evidence without executing
     const span = await access.range(ids[0], {})
     assert.equal(span.state, "retained", "lookup still serves the record the answer came from")
     assert.ok((span.text ?? "").length > 0, "and the bytes it reports are the ones stored")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the repeat is refused with what lookup actually reports", async () => {
+test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the repeat is refused with what lookup actually reports", async () => 
+{
   const MIN_FRESH_CHARS = 400
-  const runCase = async (historyChars: number, registeredTools: readonly string[]) => {
+  const runCase = async (historyChars: number, registeredTools: readonly string[]) => 
+{
     const { root, repository, scope } = await recordedWorkspace(
       { "a.ts": sourceFile(2000), "b.ts": sourceFile(2000) },
       `stage7-no-room-${historyChars}`
     )
-    try {
+    try 
+{
       const access = await repository.evidenceAccess(scope)
       const base = workspaceTools(root, [], { evidence: { access } })
       const ran: string[] = []
-      const tools: WorkspaceTools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } }
+      const tools: WorkspaceTools = { ...base, run: async (call, context) => 
+{
+ ran.push(call.name); return base.run(call, context) 
+} }
       const steps: ToolStep[] = [], budgets: ResultBudget[] = [], ids: string[] = []
       await collect(
         withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "a.ts")] }, "Done."]), tools, {
@@ -351,7 +404,8 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
           registeredTools,
           onBudget: (entry) => budgets.push(entry),
           onStep: (step) => steps.push(step),
-          onToolResult: async (call, result) => {
+          onToolResult: async (call, result) => 
+{
             const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage7-no-room-${ran.length}` })
             ids.push(observation.id)
             return observation.id
@@ -362,7 +416,9 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
       const lookup = await access.range(ids[0] ?? "", {})
       repository.close()
       return { ran, steps, budgets, lookup }
-    } finally {
+    }
+ finally 
+{
       fs.rmSync(root, { recursive: true, force: true })
     }
   }
@@ -384,16 +440,19 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
   assert.ok(!alsoRefused!.output.includes("query_evidence"), `no tool outside this reply's registered set is named: ${alsoRefused!.output}`)
 })
 
-test("a side-effecting call is never replayed by a projection or compaction decision", async () => {
+test("a side-effecting call is never replayed by a projection or compaction decision", async () => 
+{
   const { root, repository, scope } = await recordedWorkspace({ "a.ts": "one\n" }, "stage7-side-effect")
-  try {
+  try 
+{
     const access = await repository.evidenceAccess(scope)
     const ran: string[] = []
     const edits: EditSink = {
       mode: "apply",
       read: async (file) => fs.readFileSync(file, "utf8"),
       edit: async () => ({ ok: true, message: "not used here" }),
-      create: async (file, content) => {
+      create: async (file, content) => 
+{
         ran.push("create_file")
         fs.writeFileSync(file, content)
         return { ok: true, message: "written", persisted: true }
@@ -409,7 +468,8 @@ test("a side-effecting call is never replayed by a projection or compaction deci
         maxSteps: 6,
         reuseStoredResult: storedResultAnswerer(access),
         onStep: (step) => steps.push(step),
-        onToolResult: async (named, result) => {
+        onToolResult: async (named, result) => 
+{
           const observation = await recordToolResult({ repository, scope }, named, result, { invocationId: `stage7-write-${ran.length}` })
           return observation.id
         }
@@ -419,19 +479,23 @@ test("a side-effecting call is never replayed by a projection or compaction deci
     assert.ok(!steps.some((step) => step.summary.includes("not run again")), `a write is never answered from a previous call: ${steps.map((s) => s.summary).join(" | ")}`)
     const observations = await repository.projectObservations(scope, { toolName: "create_file" })
     assert.strictEqual(observations.length, 2, "both invocations are recorded as what actually ran")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("exhausted means still over budget after trimming, not the estimate before trimming", async () => {
+test("exhausted means still over budget after trimming, not the estimate before trimming", async () => 
+{
   const window = 131_072
   const plan = planContext(window, 131_072, 6144)
   const root = workspace(
     Object.fromEntries(["a", "b", "c", "d", "e"].map((name) => [`${name}.ts`, sourceFile(85_000)]))
   )
-  try {
+  try 
+{
     const entries: ContextDiagnostics[] = []
     const replies: Reply[] = [{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "c.ts")] }, { calls: [read("4", "d.ts")] }, { calls: [read("5", "e.ts")] }, "Done."]
     await collect(
@@ -461,12 +525,15 @@ test("exhausted means still over budget after trimming, not the estimate before 
     assert.ok(stuck[0].estimatedPromptTokens > plan.limit, "nothing could be trimmed back")
     assert.strictEqual(stuck[0].exhausted, true, "what is still over budget after trimming is what exhaustion means")
     assert.match(stuck[0].reason, /still over budget after trimming/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("confirmed, assumed and advertised capacities are reported distinctly, and a warning appears only below the agent minimum", async () => {
+test("confirmed, assumed and advertised capacities are reported distinctly, and a warning appears only below the agent minimum", async () => 
+{
   const big = resolveCapacity({ confirmed: [{ source: "runtime", tokens: 262_144 }], advertised: 1_048_576 }, { mode: "auto" }, 65_536)
   assert.strictEqual(big.warning, undefined, "a window at or above the minimum is not a warning")
   assert.deepStrictEqual([big.tokens, big.confirmed, big.assumed, big.basis], [262_144, true, false, "server-confirmed"])

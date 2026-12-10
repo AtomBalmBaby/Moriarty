@@ -12,29 +12,36 @@ interface CopyButtonProps {
   copiedTitle?: string
 }
 
-export const CopyButton = ({ text, title, className, copiedTitle }: CopyButtonProps) => {
+export const CopyButton = ({ text, title, className, copiedTitle }: CopyButtonProps) => 
+{
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<number | undefined>(undefined)
 
-  useEffect(() => () => {
+  useEffect(() => () => 
+{
     if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
   }, [])
 
-  const copy = async (event: React.MouseEvent<HTMLButtonElement>) => {
+  const copy = async (event: React.MouseEvent<HTMLButtonElement>) => 
+{
     event.preventDefault()
     event.stopPropagation()
     if (!text) return
-    try {
+    try 
+{
       await navigator.clipboard.writeText(text)
       setCopied(true)
       if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
       timerRef.current = window.setTimeout(() => setCopied(false), COPIED_MS)
-    } catch {
+    }
+ catch 
+{
       setCopied(false)
     }
   }
 
-  const clearCopied = () => {
+  const clearCopied = () => 
+{
     if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
     timerRef.current = undefined
     setCopied(false)

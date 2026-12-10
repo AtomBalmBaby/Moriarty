@@ -18,7 +18,8 @@ export interface HttpMcpClientOptions {
 const DEFAULT_START_TIMEOUT_MS = 15_000
 const DEFAULT_CALL_TIMEOUT_MS = 30_000
 
-export class HttpMcpClient {
+export class HttpMcpClient 
+{
   private _client?: Client
   private _transport?: StreamableHTTPClientTransport
   private _started?: Promise<void>
@@ -27,20 +28,25 @@ export class HttpMcpClient {
     readonly name: string,
     private readonly _config: HttpMcpServerConfig,
     private readonly _options: HttpMcpClientOptions
-  ) {}
+  ) 
+{}
 
-  async start(): Promise<void> {
+  async start(): Promise<void> 
+{
     if (this._started) return this._started
-    this._started = this.begin().catch((error) => {
+    this._started = this.begin().catch((error) => 
+{
       this.close().catch(() => undefined)
       throw error
     })
     return this._started
   }
 
-  private async begin() {
+  private async begin() 
+{
     const url = new URL(this._config.url)
-    if (!/[hH][tT][tT][pP][sS]?:/.test(url.protocol)) {
+    if (!/[hH][tT][tT][pP][sS]?:/.test(url.protocol)) 
+{
       throw new Error(`The MCP server ${this.name} URL must use http or https.`)
     }
     this._transport = new StreamableHTTPClientTransport(url, {
@@ -50,14 +56,18 @@ export class HttpMcpClient {
     const controller = new AbortController()
     const timeoutMs = this._config.timeoutMs ?? this._options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS
     const timer = setTimeout(() => controller.abort(), timeoutMs)
-    try {
+    try 
+{
       await this._client.connect(this._transport, { signal: controller.signal } as never)
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timer)
     }
   }
 
-  async listTools(): Promise<Array<{ name: string; description?: string; inputSchema?: unknown }>> {
+  async listTools(): Promise<Array<{ name: string; description?: string; inputSchema?: unknown }>> 
+{
     await this.start()
     const result = await this._client!.listTools()
     return (result.tools ?? []).map((tool) => ({
@@ -67,12 +77,14 @@ export class HttpMcpClient {
     }))
   }
 
-  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean }> {
+  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean }> 
+{
     await this.start()
     const controller = new AbortController()
     const timeoutMs = this._config.timeoutMs ?? this._options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
     const timer = setTimeout(() => controller.abort(), timeoutMs)
-    try {
+    try 
+{
       const combined = new AbortController()
       const onAbort = () => combined.abort()
       if (signal) signal.addEventListener("abort", onAbort, { once: true })
@@ -81,13 +93,17 @@ export class HttpMcpClient {
         signal: combined.signal
       } as never)) as { content?: unknown[]; structuredContent?: unknown; isError?: boolean }
       return { text: contentText(result), isError: result.isError === true }
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timer)
     }
   }
 
-  async close(): Promise<void> {
-    if (this._transport) {
+  async close(): Promise<void> 
+{
+    if (this._transport) 
+{
       await this._transport.close()
       this._transport = undefined
     }
@@ -96,8 +112,10 @@ export class HttpMcpClient {
   }
 }
 
-export const contentText = (result: { content?: unknown[]; structuredContent?: unknown; isError?: boolean } | undefined): string => {
-  const parts = (result?.content ?? []).map((item) => {
+export const contentText = (result: { content?: unknown[]; structuredContent?: unknown; isError?: boolean } | undefined): string => 
+{
+  const parts = (result?.content ?? []).map((item) => 
+{
     const part = item as { type?: string; text?: string; name?: string; uri?: string; resource?: { uri?: string; text?: string } }
     if (part.type === "text" && typeof part.text === "string") return part.text
     if (part.type === "image") return "[image]"

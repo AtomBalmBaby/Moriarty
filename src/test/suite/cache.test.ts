@@ -6,8 +6,10 @@ import {
   LRUCache
 } from "../../extension/completion/cache"
 
-suite("Completion cache", () => {
-  test("evicts the least recently used entry", () => {
+suite("Completion cache", () => 
+{
+  test("evicts the least recently used entry", () => 
+{
     const lru = new LRUCache<string>(2)
     lru.set("a", "1")
     lru.set("b", "2")
@@ -18,7 +20,8 @@ suite("Completion cache", () => {
     assert.strictEqual(lru.get("c"), "3")
   })
 
-  test("keys preserve whitespace and token boundaries", () => {
+  test("keys preserve whitespace and token boundaries", () => 
+{
     const lru = new LRUCache<string>(5)
     lru.setCache({ prefix: "foo  bar\n", suffix: "\n baz" }, "x")
     assert.strictEqual(lru.getCache({ prefix: "foo  bar\n", suffix: "\n baz" }), "x")
@@ -29,17 +32,20 @@ suite("Completion cache", () => {
     )
   })
 
-  test("separates documents, providers and document versions", () => {
+  test("separates documents, providers and document versions", () => 
+{
     const lru = new LRUCache<string>(5)
     const context = { prefix: "const value = ", suffix: "\n" }
     lru.setCache(context, "one", "file-a/model-a/v1")
     assert.strictEqual(lru.getCache(context, "file-a/model-a/v1"), "one")
-    for (const scope of ["file-b/model-a/v1", "file-a/model-b/v1", "file-a/model-a/v2"]) {
+    for (const scope of ["file-b/model-a/v1", "file-a/model-b/v1", "file-a/model-a/v2"]) 
+{
       assert.strictEqual(lru.getCache(context, scope), undefined)
     }
   })
 
-  test("prefix/suffix delimiter text cannot collide", () => {
+  test("prefix/suffix delimiter text cannot collide", () => 
+{
     const lru = new LRUCache<string>(5)
     assert.notStrictEqual(
       lru.getKey({ prefix: "a #### b", suffix: "c" }),
@@ -47,21 +53,24 @@ suite("Completion cache", () => {
     )
   })
 
-  suite("suggestion continuation", () => {
+  suite("suggestion continuation", () => 
+{
     const last: LastSuggestion = {
       prefix: "const total = ",
       suffix: "\nexport {}",
       completion: "items.reduce((a, b) => a + b, 0)"
     }
 
-    test("never continues a suggestion from another file or provider", () => {
+    test("never continues a suggestion from another file or provider", () => 
+{
       const scoped = { ...last, scope: "file-a/model-a" }
       assert.strictEqual(getSuggestionContinuation(scoped, last, scoped.scope), last.completion)
       assert.strictEqual(getSuggestionContinuation(scoped, last, "file-b/model-a"), undefined)
       assert.strictEqual(getSuggestionContinuation(scoped, last, "file-a/model-b"), undefined)
     })
 
-    test("a suggestion made in an empty file dies once anything else is typed", () => {
+    test("a suggestion made in an empty file dies once anything else is typed", () => 
+{
       const empty: LastSuggestion = {
         prefix: "",
         suffix: "",
@@ -88,7 +97,8 @@ suite("Completion cache", () => {
       )
     })
 
-    test("a suggestion made in an empty file dies once anything else is typed", () => {
+    test("a suggestion made in an empty file dies once anything else is typed", () => 
+{
       const empty: LastSuggestion = {
         prefix: "",
         suffix: "",
@@ -115,7 +125,8 @@ suite("Completion cache", () => {
       )
     })
 
-    test("serves the remainder after the user types part of it", () => {
+    test("serves the remainder after the user types part of it", () => 
+{
       assert.strictEqual(
         getSuggestionContinuation(last, {
           prefix: "const total = items.red",
@@ -125,14 +136,16 @@ suite("Completion cache", () => {
       )
     })
 
-    test("re-serves the whole suggestion at the same position", () => {
+    test("re-serves the whole suggestion at the same position", () => 
+{
       assert.strictEqual(
         getSuggestionContinuation(last, { ...last }),
         last.completion
       )
     })
 
-    test("gives nothing once the suggestion is fully typed", () => {
+    test("gives nothing once the suggestion is fully typed", () => 
+{
       assert.strictEqual(
         getSuggestionContinuation(last, {
           prefix: last.prefix + last.completion,
@@ -142,7 +155,8 @@ suite("Completion cache", () => {
       )
     })
 
-    test("gives nothing when the typed text diverges", () => {
+    test("gives nothing when the typed text diverges", () => 
+{
       assert.strictEqual(
         getSuggestionContinuation(last, {
           prefix: "const total = itemz",
@@ -152,7 +166,8 @@ suite("Completion cache", () => {
       )
     })
 
-    test("gives nothing when the suffix changed", () => {
+    test("gives nothing when the suffix changed", () => 
+{
       assert.strictEqual(
         getSuggestionContinuation(last, {
           prefix: "const total = items",
@@ -162,7 +177,8 @@ suite("Completion cache", () => {
       )
     })
 
-    test("gives nothing when the cursor moved elsewhere", () => {
+    test("gives nothing when the cursor moved elsewhere", () => 
+{
       assert.strictEqual(
         getSuggestionContinuation(last, {
           prefix: "something else entirely",
@@ -173,7 +189,8 @@ suite("Completion cache", () => {
       assert.strictEqual(getSuggestionContinuation(undefined, last), undefined)
     })
 
-    test("survives the prefix window sliding forward by a line", () => {
+    test("survives the prefix window sliding forward by a line", () => 
+{
       const longPrefix = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n")
       const suggestion: LastSuggestion = {
         prefix: longPrefix + "\nconst total = ",

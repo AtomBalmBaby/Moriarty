@@ -42,9 +42,11 @@ const SEARCH_MODES = ["literal", "regex"]
 const STREAMS = ["stdout", "stderr", "terminal", "payload", "output"]
 
 /** Rule 4: what a default would say is not written. A state has no default, so it is never dropped. */
-const sparse = (value: Record<string, unknown>): Record<string, unknown> => {
+const sparse = (value: Record<string, unknown>): Record<string, unknown> => 
+{
   const kept: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(value)) {
+  for (const [key, item] of Object.entries(value)) 
+{
     if (item === undefined || item === null) continue
     if (Array.isArray(item) && item.length === 0) continue
     if (typeof item === "object" && !Array.isArray(item) && Object.keys(item as object).length === 0) continue
@@ -71,10 +73,12 @@ const provenanceOf = (provenance?: RetrievedSpan["provenance"]): Record<string, 
 })
 
 /** A whole number as the tool declares it, with its own lower bound. A byte offset counts from 0. */
-const wholeNumber = (a: ArgumentReader, name: string, minimum: number, phrasing: string): number | undefined => {
+const wholeNumber = (a: ArgumentReader, name: string, minimum: number, phrasing: string): number | undefined => 
+{
   const raw = a.raw(name)
   if (raw === undefined) return undefined
-  if (typeof raw !== "number") {
+  if (typeof raw !== "number") 
+{
     throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${QUERY_EVIDENCE_TOOL}: ${name} must be integer, got ${typeof raw}.`, {
       required_argument: name,
       recovery: `Send ${name} as a JSON integer.`
@@ -82,7 +86,8 @@ const wholeNumber = (a: ArgumentReader, name: string, minimum: number, phrasing:
   }
   const value = a.number(name)
   if (value === undefined) return undefined
-  if (!Number.isSafeInteger(value) || value < minimum) {
+  if (!Number.isSafeInteger(value) || value < minimum) 
+{
     throw new ToolArgumentError(argumentFailure("invalid_range", `${QUERY_EVIDENCE_TOOL}: ${name} must be ${phrasing}, got "${describeValue(value)}".`, {
       required_argument: name,
       recovery: `Send ${name} as ${phrasing}.`
@@ -91,10 +96,12 @@ const wholeNumber = (a: ArgumentReader, name: string, minimum: number, phrasing:
   return value
 }
 
-const choiceOf = (a: ArgumentReader, name: string, allowed: string[], fallback: string | undefined): string => {
+const choiceOf = (a: ArgumentReader, name: string, allowed: string[], fallback: string | undefined): string => 
+{
   const value = a.text(name)?.trim()
   if (value === undefined || value === "") return fallback ?? ""
-  if (!allowed.includes(value)) {
+  if (!allowed.includes(value)) 
+{
     throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${QUERY_EVIDENCE_TOOL}: ${name} must be one of ${allowed.join(", ")}, got "${value}".`, {
       required_argument: name,
       recovery: `Send ${name} as one of ${allowed.join(", ")}, or leave it out.`
@@ -106,7 +113,8 @@ const choiceOf = (a: ArgumentReader, name: string, allowed: string[], fallback: 
 const isIso = (value: string): boolean => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)
 
 /** What the call asks for, from what it sent: a query is a search, coordinates are a range, a list of ids is a consolidation. */
-const operationOf = (a: ArgumentReader): string => {
+const operationOf = (a: ArgumentReader): string => 
+{
   const named = choiceOf(a, "operation", OPERATIONS, undefined)
   if (named) return named
   if (Array.isArray(a.raw("observation_ids"))) return "consolidate"
@@ -123,7 +131,8 @@ const staysPlain = (span: RetrievedSpan): boolean =>
   span.continuation === undefined && (span.text?.length ?? 0) <= PLAIN_RESULT_CHARS
 
 /** What the store still holds for this observation, per stream, for a delivery that is not whole. */
-const retainedCoverageOf = async (access: EvidenceAccess, observationId: string): Promise<Record<string, unknown> | undefined> => {
+const retainedCoverageOf = async (access: EvidenceAccess, observationId: string): Promise<Record<string, unknown> | undefined> => 
+{
   const record = await access.get(observationId)
   if (record.access !== "found" || record.streams === undefined) return undefined
   return sparse({
@@ -132,9 +141,11 @@ const retainedCoverageOf = async (access: EvidenceAccess, observationId: string)
   })
 }
 
-const rangeResult = async (access: EvidenceAccess, span: RetrievedSpan): Promise<ToolResult> => {
+const rangeResult = async (access: EvidenceAccess, span: RetrievedSpan): Promise<ToolResult> => 
+{
   const served = span.text ?? ""
-  if (staysPlain(span)) {
+  if (staysPlain(span)) 
+{
     const note = span.reason === undefined ? "" : "\n" + span.reason
     return { output: `${served}${note}`, summary: `${QUERY_EVIDENCE_TOOL} · ${span.provenance?.toolName ?? "recorded result"} answered from stored content`, observationId: span.observationId }
   }
@@ -162,7 +173,8 @@ const rangeResult = async (access: EvidenceAccess, span: RetrievedSpan): Promise
   return { output: JSON.stringify(value), summary: `${QUERY_EVIDENCE_TOOL} · ${span.state} · ${span.stream}`, observationId: span.observationId }
 }
 
-const searchResult = (page: SearchPage): ToolResult => {
+const searchResult = (page: SearchPage): ToolResult => 
+{
   const value = sparse({
     operation: "search",
     state: page.state,
@@ -187,7 +199,8 @@ const searchResult = (page: SearchPage): ToolResult => {
   return { output: JSON.stringify(value), summary: `${QUERY_EVIDENCE_TOOL} · ${page.state} · ${page.matchCount} match${page.matchCount === 1 ? "" : "es"}`, observationId: page.observationId }
 }
 
-const findResult = (filter: EvidenceFilter, matches: { observationId: string; toolName: string; path?: string; contentHash?: string; observedAt: string; status: string; failed: boolean; executed: boolean; exitCode?: number; state: RetrievalState; completeness?: { captured: string; stored: string }; streams?: { stream: ResultStream; coverage: ByteRange[] }[]; historical?: boolean; cursor?: string }[]): ToolResult => {
+const findResult = (filter: EvidenceFilter, matches: { observationId: string; toolName: string; path?: string; contentHash?: string; observedAt: string; status: string; failed: boolean; executed: boolean; exitCode?: number; state: RetrievalState; completeness?: { captured: string; stored: string }; streams?: { stream: ResultStream; coverage: ByteRange[] }[]; historical?: boolean; cursor?: string }[]): ToolResult => 
+{
   const value = sparse({
     operation: "find",
     total: matches.length,
@@ -223,16 +236,19 @@ const refusedResult = (operation: string, decision: string, reason: string): Too
 const ONE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** A consolidation names a set of real observations, never a path or a guessed identity. */
-const idsArgument = (a: ArgumentReader, name: string): string[] => {
+const idsArgument = (a: ArgumentReader, name: string): string[] => 
+{
   const raw = a.raw(name)
-  if (!Array.isArray(raw)) {
+  if (!Array.isArray(raw)) 
+{
     throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${QUERY_EVIDENCE_TOOL}: ${name} must be a list of observation UUIDs recorded by this project.`, {
       required_argument: name,
       recovery: `Send ${name} as an array of observation UUIDs, or read one observation with observation_id.`
     }))
   }
   const ids = raw.map((value) => String(value).trim()).filter((value) => ONE_UUID.test(value)).slice(0, MAX_CONSOLIDATION_COMPONENTS)
-  if (ids.length === 0) {
+  if (ids.length === 0) 
+{
     throw new ToolArgumentError(argumentFailure("missing_argument", `${QUERY_EVIDENCE_TOOL}: ${name} names no observation UUID this project recorded.`, {
       required_argument: name,
       recovery: `Send at least one recorded observation UUID in ${name}.`
@@ -242,9 +258,11 @@ const idsArgument = (a: ArgumentReader, name: string): string[] => {
 }
 
 /** The consolidate answer: the plan it decided, and the derived record only when content was genuinely merged. */
-const consolidateRun = async (access: EvidenceAccess, registeredTools: readonly string[], request: RetrievalPlanRequest): Promise<ToolResult> => {
+const consolidateRun = async (access: EvidenceAccess, registeredTools: readonly string[], request: RetrievalPlanRequest): Promise<ToolResult> => 
+{
   const plan = await access.planRetrieval(request)
-  if (plan.action === "reuse") {
+  if (plan.action === "reuse") 
+{
     const span = await access.range(plan.throughObservationId as string, {
       ...(request.stream === undefined ? {} : { stream: request.stream }),
       ...(request.startLine === undefined ? {} : { startLine: request.startLine }),
@@ -252,7 +270,8 @@ const consolidateRun = async (access: EvidenceAccess, registeredTools: readonly 
     })
     return rangeResult(access, span)
   }
-  if (plan.action !== "consolidate") {
+  if (plan.action !== "consolidate") 
+{
     return {
       output: JSON.stringify(sparse({
         operation: "consolidate",
@@ -267,7 +286,8 @@ const consolidateRun = async (access: EvidenceAccess, registeredTools: readonly 
     }
   }
   const record = await access.consolidate({ observationIds: request.observationIds, stream: request.stream })
-  if ("state" in record) {
+  if ("state" in record) 
+{
     return {
       output: JSON.stringify(sparse({ operation: "consolidate", plan: plan.action, state: record.state, reason: record.reason, components: record.components })),
       summary: `${QUERY_EVIDENCE_TOOL} · consolidate refused`,
@@ -310,7 +330,8 @@ const planRequestFrom = (a: ArgumentReader): RetrievalPlanRequest => ({
 })
 
 /** A derived record read as a range: the runs its contributors hold, the gaps no one holds, and nothing invented. */
-const referenceRun = async (access: EvidenceAccess, registeredTools: readonly string[], a: ArgumentReader): Promise<ToolResult> => {
+const referenceRun = async (access: EvidenceAccess, registeredTools: readonly string[], a: ArgumentReader): Promise<ToolResult> => 
+{
   const derivedId = a.text("derived_record_id")?.trim() ?? ""
   const startLine = wholeNumber(a, "start_line", 1, "a line number from 1")
   const endLine = wholeNumber(a, "end_line", 1, "a line number from 1")
@@ -327,7 +348,8 @@ const referenceRun = async (access: EvidenceAccess, registeredTools: readonly st
     reason: span.reason
   })
   const runs: { fromLine: number; toLine: number }[] = []
-  for (const piece of span.served) {
+  for (const piece of span.served) 
+{
     const last = runs[runs.length - 1]
     if (last !== undefined && last.toLine + 1 === piece.fromLine) last.toLine = piece.toLine
     else runs.push({ fromLine: piece.fromLine, toLine: piece.toLine })
@@ -376,19 +398,22 @@ const queryEvidence = (access: EvidenceAccess, registeredTools: readonly string[
     { name: "since", description: "For find: ISO time to start filtering observations from.", optional: true, type: "string" },
     { name: "until", description: "For find: ISO time to filter observations up to.", optional: true, type: "string" }
   ],
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader(QUERY_EVIDENCE_TOOL, raw)
     const operation = operationOf(a)
     if (operation === "consolidate") return consolidateRun(access, registeredTools, planRequestFrom(a))
     if (operation === "reference") return referenceRun(access, registeredTools, a)
     const id = a.text("observation_id")?.trim()
-    if (operation !== "find" && !id) {
+    if (operation !== "find" && !id) 
+{
       throw new ToolArgumentError(argumentFailure("missing_argument", `${QUERY_EVIDENCE_TOOL} needs observation_id for a ${operation}: the UUID of the recorded result to read from.`, {
         required_argument: "observation_id",
         recovery: `Send observation_id, or use ${QUERY_EVIDENCE_TOOL} with operation find inside this project's scope to look one up.`
       }))
     }
-    if (operation === "get") {
+    if (operation === "get") 
+{
       const record = await access.get(id as string)
       if (record.access !== "found") return refusedResult("get", record.access, record.reason ?? "the lookup was refused before any content was read")
       const value = sparse({
@@ -414,7 +439,8 @@ const queryEvidence = (access: EvidenceAccess, registeredTools: readonly string[
       })
       return { output: JSON.stringify(value), summary: `${QUERY_EVIDENCE_TOOL} · get · ${record.toolName ?? "observation"}`, observationId: record.observationId }
     }
-    if (operation === "range") {
+    if (operation === "range") 
+{
       const request = sparse({
         stream: choiceOf(a, "stream", STREAMS, undefined) || undefined,
         start_line: wholeNumber(a, "start_line", 1, "a line number from 1"),
@@ -435,9 +461,11 @@ const queryEvidence = (access: EvidenceAccess, registeredTools: readonly string[
       })
       return rangeResult(access, span)
     }
-    if (operation === "search") {
+    if (operation === "search") 
+{
       const query = a.text("query")?.trim()
-      if (!query) {
+      if (!query) 
+{
         throw new ToolArgumentError(argumentFailure("missing_argument", `${QUERY_EVIDENCE_TOOL} needs query for a search; nothing was searched.`, {
           required_argument: "query",
           recovery: "Send query as a JSON string, or use operation range for a bounded span."
@@ -463,7 +491,8 @@ const queryEvidence = (access: EvidenceAccess, registeredTools: readonly string[
       limit: wholeNumber(a, "limit", 1, "a whole number from 1"),
       cursor: a.text("cursor")?.trim()
     }
-    if (Object.keys(sparse(filter as Record<string, unknown>)).length === 0) {
+    if (Object.keys(sparse(filter as Record<string, unknown>)).length === 0) 
+{
       throw new ToolArgumentError(argumentFailure("missing_argument", `${QUERY_EVIDENCE_TOOL} find needs at least one filter, so it does not list everything this project holds.`, {
         required_argument: "path, tool, content_hash, status, since or until",
         recovery: `Send one filter, or read one observation with ${QUERY_EVIDENCE_TOOL} using observation_id.`
@@ -474,10 +503,12 @@ const queryEvidence = (access: EvidenceAccess, registeredTools: readonly string[
   }
 })
 
-const isoArgument = (a: ArgumentReader, name: string): string | undefined => {
+const isoArgument = (a: ArgumentReader, name: string): string | undefined => 
+{
   const value = a.text(name)?.trim()
   if (value === undefined || value === "") return undefined
-  if (!isIso(value)) {
+  if (!isIso(value)) 
+{
     throw new ToolArgumentError(argumentFailure("invalid_range", `${QUERY_EVIDENCE_TOOL}: ${name} must be an ISO time such as 2026-11-24T00:00:00Z, got "${value}".`, {
       required_argument: name,
       recovery: `Send ${name} as an ISO time, or leave it out.`
@@ -487,10 +518,12 @@ const isoArgument = (a: ArgumentReader, name: string): string | undefined => {
 }
 
 /** A line number as this tool declares it: whole, from 1. */
-const lineNumber = (a: ArgumentReader, name: string): number | undefined => {
+const lineNumber = (a: ArgumentReader, name: string): number | undefined => 
+{
   const value = a.number(name)
   if (value === undefined) return undefined
-  if (!Number.isSafeInteger(value) || value < 1) {
+  if (!Number.isSafeInteger(value) || value < 1) 
+{
     throw new ToolArgumentError(argumentFailure("invalid_range", `${RESOLVE_CURRENT_TOOL}: ${name} must be a whole line number from 1, got "${describeValue(value)}".`, {
       required_argument: name,
       recovery: `Send ${name} as a whole line number from 1, or leave it out.`
@@ -500,7 +533,8 @@ const lineNumber = (a: ArgumentReader, name: string): number | undefined => {
 }
 
 /** A resolution is status-bearing, so the envelope carries it; a state has no default and is never dropped (Rule 4). */
-const resolutionResult = (answer: ResolvedLookup): ToolResult => {
+const resolutionResult = (answer: ResolvedLookup): ToolResult => 
+{
   const value = sparse({
     state: answer.state,
     observation_id: "observationId" in answer ? answer.observationId : undefined,
@@ -542,11 +576,13 @@ const resolveCurrentEvidence = (resolve: CurrentEvidenceResolver): Tool => ({
     { name: "start_line", description: "First line of the current range to return with the answer, from 1.", optional: true, type: "integer" },
     { name: "end_line", description: "Last line of that range, inclusive.", optional: true, type: "integer" }
   ],
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader(RESOLVE_CURRENT_TOOL, raw)
     const observationId = a.text("observation_id")?.trim()
     const contentHash = a.text("content_hash")?.trim()
-    if (!observationId && !contentHash) {
+    if (!observationId && !contentHash) 
+{
       throw new ToolArgumentError(argumentFailure("missing_argument", `${RESOLVE_CURRENT_TOOL} needs observation_id, or content_hash with path or root enough to name which record.`, {
         required_argument: "observation_id",
         recovery: `Send observation_id, or ${RESOLVE_CURRENT_TOOL} with content_hash plus path.`
@@ -577,7 +613,8 @@ const ONE_ITEM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
  * that record. A refusal names nothing it cannot reach, and nothing here echoes `favourite: false`, an empty
  * array or a null placeholder (Rule 4). The evidence itself is never repeated.
  */
-const favouriteResult = (outcome: FavouriteOutcome): ToolResult => {
+const favouriteResult = (outcome: FavouriteOutcome): ToolResult => 
+{
   const value = sparse({
     state: outcome.state,
     observation_id: outcome.observationId,
@@ -603,34 +640,40 @@ const setEvidenceFavourite = (favourites: FavouriteService): Tool => ({
     { name: "request_id", description: "A non-empty unique id for this call; reuse only when retrying the same one.", type: "string" }
   ],
   readOnly: false,
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader(SET_EVIDENCE_FAVOURITE_TOOL, raw)
-    if (Array.isArray(a.raw("observation_id"))) {
+    if (Array.isArray(a.raw("observation_id"))) 
+{
       throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${SET_EVIDENCE_FAVOURITE_TOOL}: observation_id must be one observation UUID, not a list. Nothing was written.`, {
         required_argument: "observation_id",
         recovery: "Send one observation UUID; another preference is another call."
       }))
     }
     const id = a.text("observation_id")?.trim()
-    if (!id) {
+    if (!id) 
+{
       throw new ToolArgumentError(argumentFailure("missing_argument", `${SET_EVIDENCE_FAVOURITE_TOOL} needs observation_id: the one record this preference is for.`, {
         required_argument: "observation_id",
         recovery: `Send one observation UUID, or look it up with ${QUERY_EVIDENCE_TOOL}.`
       }))
     }
-    if (!ONE_ITEM.test(id)) {
+    if (!ONE_ITEM.test(id)) 
+{
       throw new ToolArgumentError(argumentFailure("invalid_argument_type", `${SET_EVIDENCE_FAVOURITE_TOOL}: observation_id must be exactly one observation UUID, got "${describeValue(id)}". Nothing was written.`, {
         required_argument: "observation_id",
         recovery: "Send one UUID as it was recorded; a second preference needs its own call."
       }))
     }
-    if (!a.sent("favourite")) {
+    if (!a.sent("favourite")) 
+{
       throw new ToolArgumentError(argumentFailure("missing_argument", `${SET_EVIDENCE_FAVOURITE_TOOL} needs favourite: true to hold this record, false to release it.`, {
         required_argument: "favourite",
         recovery: "Send favourite as a JSON boolean."
       }))
     }
-    if (!a.sent("request_id")) {
+    if (!a.sent("request_id")) 
+{
       throw new ToolArgumentError(argumentFailure("missing_argument", `${SET_EVIDENCE_FAVOURITE_TOOL} needs request_id, so this call can be recognised as the same request when it is retried.`, {
         required_argument: "request_id",
         recovery: "Generate a non-empty unique id and reuse it only for an exact retry of this call."
@@ -641,7 +684,8 @@ const setEvidenceFavourite = (favourites: FavouriteService): Tool => ({
 })
 
 /** Stage 3's retrieval tool, plus Stage 5's lookup and Stage 6's single-item preference when they are registered with it. */
-export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService, registeredTools: readonly string[] = []): Tool[] => {
+export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService, registeredTools: readonly string[] = []): Tool[] => 
+{
   // A tool can only be recommended when it is actually registered for this reply.
   const names = [...registeredTools, QUERY_EVIDENCE_TOOL, ...(current === undefined ? [] : [RESOLVE_CURRENT_TOOL])]
   return [
@@ -655,14 +699,16 @@ export const evidenceTools = (access: EvidenceAccess, current?: CurrentEvidenceR
  * Adds the tool to a set that is assembled elsewhere, without changing how its existing tools dispatch. A
  * call that is not one of these goes to the set's own run, so nothing about an existing tool changes.
  */
-export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService): WorkspaceTools => {
+export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess, current?: CurrentEvidenceResolver, favourites?: FavouriteService): WorkspaceTools => 
+{
   const added = evidenceTools(access, current, favourites, tools.tools.map((tool) => tool.name)).filter((tool) => !tools.tools.some((candidate) => candidate.name === tool.name))
   if (added.length === 0) return tools
   const run = tools.run
   return {
     ...tools,
     tools: [...tools.tools, ...added],
-    async run(call, context) {
+    async run(call, context) 
+{
       const tool = added.find((candidate) => candidate.name === call.name)
       if (tool !== undefined) return tool.run(call.args, context)
       return run(call, context)
@@ -679,7 +725,8 @@ export const withEvidenceTools = (tools: WorkspaceTools, access: EvidenceAccess,
  */
 export type StoredResultReader = (call: ToolCall, observationId?: string) => Promise<ToolResult | undefined>
 
-export const storedResultAnswerer = (access: EvidenceAccess): StoredResultReader => async (call, observationId) => {
+export const storedResultAnswerer = (access: EvidenceAccess): StoredResultReader => async (call, observationId) => 
+{
   // A retrieval answers from the store by its own request, so a repeat of it is not a rerun of anything: the
   // loop runs the call again and the service serves the range that call asked for.
   if (!observationId || call.name === QUERY_EVIDENCE_TOOL) return undefined

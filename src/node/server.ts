@@ -64,7 +64,8 @@ interface PeerState {
 const DEFAULT_MAX_IN_FLIGHT = 4
 const DEFAULT_PAIRING_IDLE_MS = 60_000
 
-export class TwinnyNode extends EventEmitter {
+export class TwinnyNode extends EventEmitter 
+{
   public readonly publicKey: Buffer
   public readonly publicKeyHex: string
   private readonly _ollama: OllamaProxy
@@ -74,35 +75,42 @@ export class TwinnyNode extends EventEmitter {
   private _pairing?: PairingWindow
   private _pairingTimer?: ReturnType<typeof setTimeout>
 
-  constructor(private readonly _options: TwinnyNodeOptions) {
+  constructor(private readonly _options: TwinnyNodeOptions) 
+{
     super()
     this.publicKey = keyPairFromSeed(_options.seed).publicKey
     this.publicKeyHex = toHex(this.publicKey)
     this._ollama = new OllamaProxy(_options.ollamaUrl)
   }
 
-  public get name(): string {
+  public get name(): string 
+{
     return this._options.name
   }
 
-  public get ollama(): OllamaProxy {
+  public get ollama(): OllamaProxy 
+{
     return this._ollama
   }
 
-  public get trust(): TrustStore {
+  public get trust(): TrustStore 
+{
     return this._options.trust
   }
 
   /** The UDP port paired devices reach this node on, once started. */
-  public get port(): number | undefined {
+  public get port(): number | undefined 
+{
     return this._dht?.io.serverSocket.address().port
   }
 
-  public get pairingOpen(): boolean {
+  public get pairingOpen(): boolean 
+{
     return !!this._pairing?.isOpen()
   }
 
-  public get connectedPeers(): Array<{ publicKey: string; trusted: boolean }> {
+  public get connectedPeers(): Array<{ publicKey: string; trusted: boolean }> 
+{
     return [...this._peers.values()].map(({ session, trusted }) => ({
       publicKey: session.remotePublicKeyHex,
       trusted
@@ -113,7 +121,8 @@ export class TwinnyNode extends EventEmitter {
   /*  Lifecycle                                                                */
   /* ------------------------------------------------------------------------ */
 
-  public async start(): Promise<void> {
+  public async start(): Promise<void> 
+{
     if (this._dht) return
     const dht = new DHT({
       seed: this._options.seed,
@@ -133,7 +142,8 @@ export class TwinnyNode extends EventEmitter {
     this.log(`listening as ${this.publicKeyHex} on UDP port ${this.port}`)
   }
 
-  public async stop(): Promise<void> {
+  public async stop(): Promise<void> 
+{
     this.closePairing()
     for (const state of [...this._peers.values()]) state.session.close()
     this._peers.clear()
@@ -149,7 +159,8 @@ export class TwinnyNode extends EventEmitter {
    * Opens a pairing window and returns the code to show the person. Any
    * earlier window is closed: there is only ever one code that works.
    */
-  public openPairing(ttlMs = PAIRING_CODE_TTL_MS): string {
+  public openPairing(ttlMs = PAIRING_CODE_TTL_MS): string 
+{
     this.closePairing()
     this._pairing = new PairingWindow(ttlMs)
     this._pairingTimer = setTimeout(() => this.closePairing(), ttlMs)
@@ -158,22 +169,26 @@ export class TwinnyNode extends EventEmitter {
     return code
   }
 
-  public closePairing() {
+  public closePairing() 
+{
     if (this._pairingTimer) clearTimeout(this._pairingTimer)
     this._pairingTimer = undefined
     const wasOpen = this.pairingOpen
     this._pairing?.close()
     this._pairing = undefined
     // Whoever came in on the strength of the window and never paired goes.
-    for (const state of [...this._peers.values()]) {
+    for (const state of [...this._peers.values()]) 
+{
       if (!state.trusted) state.session.close()
     }
     if (wasOpen) this.emit(NODE_EVENT.pairingClosed)
   }
 
   /** Cut every session with a peer, e.g. one that was just untrusted. */
-  public disconnectPeer(publicKeyHex: string) {
-    for (const state of [...this._peers.values()]) {
+  public disconnectPeer(publicKeyHex: string) 
+{
+    for (const state of [...this._peers.values()]) 
+{
       if (state.session.remotePublicKeyHex === publicKeyHex) state.session.close()
     }
   }
@@ -182,18 +197,21 @@ export class TwinnyNode extends EventEmitter {
   /*  Connections                                                              */
   /* ------------------------------------------------------------------------ */
 
-  private allows(remotePublicKeyHex: string): boolean {
+  private allows(remotePublicKeyHex: string): boolean 
+{
     return this.trust.has(remotePublicKeyHex) || this.pairingOpen
   }
 
-  private onConnection = (stream: PeerStream) => {
+  private onConnection = (stream: PeerStream) => 
+{
     const session = new PeerSession(stream)
     const hex = session.remotePublicKeyHex
     const trusted = this.trust.has(hex)
 
     // The firewall already said no to anyone else, but the window may have
     // closed between the handshake starting and finishing.
-    if (!trusted && !this.pairingOpen) {
+    if (!trusted && !this.pairingOpen) 
+{
       this.log(`turned away ${hex.slice(0, 8)}: not paired and no pairing code is open`)
       session.close(new Error("Not paired"))
       return
@@ -201,7 +219,8 @@ export class TwinnyNode extends EventEmitter {
 
     const state: PeerState = { session, trusted, inFlight: new Map() }
     this._peers.set(session, state)
-    if (!trusted) {
+    if (!trusted) 
+{
       state.idleTimer = setTimeout(
         () => session.close(new Error("Pairing timed out")),
         this._options.pairingIdleMs ?? DEFAULT_PAIRING_IDLE_MS
@@ -209,7 +228,8 @@ export class TwinnyNode extends EventEmitter {
     }
 
     session.on(SESSION_EVENT.frame, (raw: unknown) => this.onFrame(state, raw))
-    session.on(SESSION_EVENT.close, () => {
+    session.on(SESSION_EVENT.close, () => 
+{
       if (state.idleTimer) clearTimeout(state.idleTimer)
       for (const controller of state.inFlight.values()) controller.abort()
       state.inFlight.clear()
@@ -221,19 +241,23 @@ export class TwinnyNode extends EventEmitter {
     this.emit(NODE_EVENT.peerConnected, { publicKey: hex, trusted })
   }
 
-  private onFrame(state: PeerState, raw: unknown) {
+  private onFrame(state: PeerState, raw: unknown) 
+{
     const frame = parseClientFrame(raw)
-    if (!frame) {
+    if (!frame) 
+{
       this.log(`ignoring malformed frame from ${state.session.remotePublicKeyHex}`)
       return
     }
 
-    if (frame.type === "pair") {
+    if (frame.type === "pair") 
+{
       this.handlePair(state, frame.id, frame.secret, frame.name)
       return
     }
 
-    if (!state.trusted) {
+    if (!state.trusted) 
+{
       this.reply(state, {
         id: frame.id,
         type: "error",
@@ -244,7 +268,8 @@ export class TwinnyNode extends EventEmitter {
       return
     }
 
-    switch (frame.type) {
+    switch (frame.type) 
+{
       case "ping":
         void this.handlePing(state, frame.id)
         break
@@ -263,17 +288,20 @@ export class TwinnyNode extends EventEmitter {
   /*  Handlers                                                                 */
   /* ------------------------------------------------------------------------ */
 
-  private handlePair(state: PeerState, id: string, secret: string, name?: string) {
+  private handlePair(state: PeerState, id: string, secret: string, name?: string) 
+{
     const hex = state.session.remotePublicKeyHex
 
-    if (state.trusted) {
+    if (state.trusted) 
+{
       // Already paired; answering again is harmless and lets a device that
       // lost its own record recover without a new code.
       this.reply(state, { id, type: "paired", node: this.info() })
       return
     }
 
-    if (!this._pairing?.isOpen()) {
+    if (!this._pairing?.isOpen()) 
+{
       this.reply(state, {
         id,
         type: "error",
@@ -285,7 +313,8 @@ export class TwinnyNode extends EventEmitter {
     }
 
     const ok = this._pairing.verify(secret)
-    if (!ok) {
+    if (!ok) 
+{
       this.reply(state, {
         id,
         type: "error",
@@ -307,24 +336,31 @@ export class TwinnyNode extends EventEmitter {
     this.closePairing()
   }
 
-  private async handlePing(state: PeerState, id: string) {
+  private async handlePing(state: PeerState, id: string) 
+{
     const ollama = await this._ollama.isUp()
     this.reply(state, { id, type: "pong", node: this.info(), ollama })
   }
 
-  private async handleModels(state: PeerState, id: string) {
-    try {
+  private async handleModels(state: PeerState, id: string) 
+{
+    try 
+{
       const models = await this._ollama.listModels()
       this.reply(state, { id, type: "models", models })
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.fail(state, id, "upstream", error)
     }
   }
 
-  private async handleInference(state: PeerState, frame: InferenceFrame) {
+  private async handleInference(state: PeerState, frame: InferenceFrame) 
+{
     const { id, type, request } = frame
     const limit = this._options.maxInFlightPerPeer ?? DEFAULT_MAX_IN_FLIGHT
-    if (state.inFlight.size >= limit) {
+    if (state.inFlight.size >= limit) 
+{
       this.reply(state, {
         id,
         type: "error",
@@ -343,7 +379,8 @@ export class TwinnyNode extends EventEmitter {
       model: request.model
     })
 
-    try {
+    try 
+{
       await this._ollama.relay(type, request, controller.signal, {
         head: (status, contentType) =>
           this.reply(state, { id, type: "head", status, contentType }),
@@ -351,7 +388,9 @@ export class TwinnyNode extends EventEmitter {
         end: () => this.reply(state, { id, type: "end" }),
         error: (code, message) => this.reply(state, { id, type: "error", code, message })
       })
-    } finally {
+    }
+ finally 
+{
       state.inFlight.delete(id)
     }
   }
@@ -360,7 +399,8 @@ export class TwinnyNode extends EventEmitter {
   /*  Helpers                                                                  */
   /* ------------------------------------------------------------------------ */
 
-  private info(): NodeInfo {
+  private info(): NodeInfo 
+{
     return {
       name: this._options.name,
       publicKey: this.publicKeyHex,
@@ -368,11 +408,13 @@ export class TwinnyNode extends EventEmitter {
     }
   }
 
-  private reply(state: PeerState, frame: NodeFrame) {
+  private reply(state: PeerState, frame: NodeFrame) 
+{
     state.session.send(frame)
   }
 
-  private fail(state: PeerState, id: string, code: P2pErrorCode, error: unknown) {
+  private fail(state: PeerState, id: string, code: P2pErrorCode, error: unknown) 
+{
     this.reply(state, {
       id,
       type: "error",
@@ -381,7 +423,8 @@ export class TwinnyNode extends EventEmitter {
     })
   }
 
-  private log(message: string) {
+  private log(message: string) 
+{
     this.emit(NODE_EVENT.log, message)
   }
 }

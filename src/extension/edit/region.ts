@@ -27,7 +27,8 @@ export interface Hunk {
  * undo stop. Edits made by anyone else are followed so the line numbers
  * stay right; one that cuts through a tracked line breaks the region.
  */
-export class DiffRegion {
+export class DiffRegion 
+{
   public readonly document: vscode.TextDocument
   public range: vscode.Range
   /** Absolute line numbers of the old lines still shown. */
@@ -43,19 +44,22 @@ export class DiffRegion {
   private _first = true
   private _applying = false
 
-  constructor(private readonly _editor: vscode.TextEditor, range: vscode.Range) {
+  constructor(private readonly _editor: vscode.TextEditor, range: vscode.Range) 
+{
     this.document = _editor.document
     this.range = range
   }
 
   /** Replace the region with a layout; resolves false once it cannot. */
-  public render(layout: DiffLayout): Promise<boolean> {
+  public render(layout: DiffLayout): Promise<boolean> 
+{
     this._queue = this._queue.then(() => this.replace(layout))
     return this._queue
   }
 
   /** The two sides of the diff as the document shows them right now. */
-  public sides(): { baseline: string; proposed: string } {
+  public sides(): { baseline: string; proposed: string } 
+{
     const lines = this.document.getText(this.range).split("\n")
     const base = this.range.start.line
     const removed = new Set(this.removed.map((line) => line - base))
@@ -67,7 +71,8 @@ export class DiffRegion {
   }
 
   /** The current state as a layout, so it can be rendered again later. */
-  public snapshot(): DiffLayout {
+  public snapshot(): DiffLayout 
+{
     const base = this.range.start.line
     const local = (span: Span) => ({ ...span, line: span.line - base })
     return {
@@ -84,7 +89,8 @@ export class DiffRegion {
     editor: vscode.TextEditor,
     verdict: "accept" | "reject",
     hunk?: number
-  ): Promise<boolean> {
+  ): Promise<boolean> 
+{
     await this._queue
     if (this.broken) return false
     const hunks = this.hunks
@@ -94,29 +100,37 @@ export class DiffRegion {
     const last = settled.size === this.removed.length + this.added.length
 
     let ok = true
-    if (doomed.length) {
+    if (doomed.length) 
+{
       this._applying = true
-      try {
+      try 
+{
         ok = await editor.edit(
-          (builder) => {
-            for (const range of lineRuns(this.document, doomed)) {
+          (builder) => 
+{
+            for (const range of lineRuns(this.document, doomed)) 
+{
               builder.delete(range)
             }
           },
           { undoStopBefore: false, undoStopAfter: last }
         )
-      } finally {
+      }
+ finally 
+{
         this._applying = false
       }
     }
-    if (!ok) {
+    if (!ok) 
+{
       this.broken = true
       return false
     }
 
     // Forget the settled hunks and close the gaps the deletions left.
     const gone = [...doomed].sort((a, b) => a - b)
-    const shift = (line: number) => {
+    const shift = (line: number) => 
+{
       let n = 0
       while (n < gone.length && gone[n] < line) n++
       return line - n
@@ -139,21 +153,25 @@ export class DiffRegion {
   }
 
   /** Nothing left to decide. */
-  public get done() {
+  public get done() 
+{
     return !this.removed.length && !this.added.length
   }
 
   /** The diff lines grouped into runs of neighbours. */
-  public get hunks(): Hunk[] {
+  public get hunks(): Hunk[] 
+{
     const lines = [
       ...this.removed.map((line) => ({ line, removed: true })),
       ...this.added.map((line) => ({ line, removed: false }))
     ].sort((a, b) => a.line - b.line)
     const hunks: Hunk[] = []
-    for (const { line, removed } of lines) {
+    for (const { line, removed } of lines) 
+{
       let hunk = hunks[hunks.length - 1]
       const previous = hunk && Math.max(...hunk.removed, ...hunk.added)
-      if (!hunk || line !== previous + 1) {
+      if (!hunk || line !== previous + 1) 
+{
         hunk = { line, removed: [], added: [] }
         hunks.push(hunk)
       }
@@ -166,10 +184,12 @@ export class DiffRegion {
   /** Follow changes somebody else made; false when they were our own. */
   public track(
     changes: readonly vscode.TextDocumentContentChangeEvent[]
-  ): boolean {
+  ): boolean 
+{
     if (this._applying) return false
     if (this.broken) return true
-    for (const change of changes) {
+    for (const change of changes) 
+{
       const first = change.range.start.line
       const last = change.range.end.line
       const delta = change.text.split("\n").length - 1 - (last - first)
@@ -178,7 +198,8 @@ export class DiffRegion {
       // one are gone (merged into the first); a tracked line among them
       // means the diff no longer describes the document.
       const gone = (line: number) => line > first && line <= last
-      if (this.removed.some(gone) || this.added.some(gone)) {
+      if (this.removed.some(gone) || this.added.some(gone)) 
+{
         this.broken = true
         return true
       }
@@ -205,22 +226,28 @@ export class DiffRegion {
     return true
   }
 
-  private async replace(layout: DiffLayout): Promise<boolean> {
+  private async replace(layout: DiffLayout): Promise<boolean> 
+{
     if (this.broken) return false
     const start = this.range.start
-    if (layout.text !== this.document.getText(this.range)) {
+    if (layout.text !== this.document.getText(this.range)) 
+{
       this._applying = true
       let ok: boolean
-      try {
+      try 
+{
         ok = await this._editor.edit(
           (builder) => builder.replace(this.range, layout.text),
           { undoStopBefore: this._first, undoStopAfter: false }
         )
-      } finally {
+      }
+ finally 
+{
         this._applying = false
       }
       this._first = false
-      if (!ok) {
+      if (!ok) 
+{
         this.broken = true
         return false
       }
@@ -253,7 +280,8 @@ const DIFF_COLORS = {
 }
 
 /** A "-" or "+" in the gutter, the SVG way, so no text moves. */
-const gutterMarker = (sign: "-" | "+") => {
+const gutterMarker = (sign: "-" | "+") => 
+{
   const svg =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\">" +
     "<text x=\"8\" y=\"12.5\" text-anchor=\"middle\" font-family=\"monospace\" " +
@@ -289,24 +317,31 @@ export const diffWordDecoration = (sign: "-" | "+") =>
 const lineRuns = (
   document: vscode.TextDocument,
   lines: number[]
-): vscode.Range[] => {
+): vscode.Range[] => 
+{
   const sorted = [...lines].sort((a, b) => a - b)
   const runs: vscode.Range[] = []
-  for (let i = 0; i < sorted.length; ) {
+  for (let i = 0; i < sorted.length; ) 
+{
     const first = sorted[i]
     let last = first
     while (i + 1 < sorted.length && sorted[i + 1] === last + 1) last = sorted[++i]
     i++
-    if (last + 1 < document.lineCount) {
+    if (last + 1 < document.lineCount) 
+{
       runs.push(new vscode.Range(first, 0, last + 1, 0))
-    } else if (first > 0) {
+    }
+ else if (first > 0) 
+{
       runs.push(
         new vscode.Range(
           document.lineAt(first - 1).range.end,
           document.lineAt(last).range.end
         )
       )
-    } else {
+    }
+ else 
+{
       runs.push(new vscode.Range(0, 0, last, document.lineAt(last).range.end.character))
     }
   }
@@ -314,7 +349,8 @@ const lineRuns = (
 }
 
 /** Where `text` ends when inserted at `start`. */
-const endOf = (start: vscode.Position, text: string): vscode.Range => {
+const endOf = (start: vscode.Position, text: string): vscode.Range => 
+{
   const lines = text.split("\n")
   const last = lines[lines.length - 1]
   const end =

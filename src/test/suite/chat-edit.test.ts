@@ -34,50 +34,61 @@ const fakeContext = (root: string) => ({
 
 const ORIGINAL = "const a = 1\nfunction f() {\n  return a\n}\n"
 
-suite("Chat edit_file", () => {
+suite("Chat edit_file", () => 
+{
   let service: InlineEditService
   let file: string
   let tempRoot: string
   let closeWorkspace: (() => Promise<void>) | undefined
   let originalVisibility: "background" | "visible" | undefined
 
-  const openWorkspace = async (root: string): Promise<() => Promise<void>> => {
+  const openWorkspace = async (root: string): Promise<() => Promise<void>> => 
+{
     const saved = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
-    const update = (deleteCount: number, folders: { uri: vscode.Uri; name: string }[]) => new Promise<void>((resolve, reject) => {
-      const subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    const update = (deleteCount: number, folders: { uri: vscode.Uri; name: string }[]) => new Promise<void>((resolve, reject) => 
+{
+      const subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => 
+{
         subscription.dispose()
         resolve()
       })
-      if (!vscode.workspace.updateWorkspaceFolders(0, deleteCount, ...folders as vscode.WorkspaceFolder[])) {
+      if (!vscode.workspace.updateWorkspaceFolders(0, deleteCount, ...folders as vscode.WorkspaceFolder[])) 
+{
         subscription.dispose()
         reject(new Error("Could not update the VS Code test workspace folders"))
       }
     })
     await update(saved.length, [{ uri: vscode.Uri.file(root), name: "chat-edit-test" }])
-    return async () => {
+    return async () => 
+{
       const current = vscode.workspace.workspaceFolders?.length ?? 0
       await update(current, saved)
     }
   }
 
-  setup(async () => {
+  setup(async () => 
+{
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-edit-"))
     file = path.join(tempRoot, "a.ts")
     fs.writeFileSync(file, ORIGINAL)
-    try {
+    try 
+{
       closeWorkspace = await openWorkspace(tempRoot)
       service = new InlineEditService(fakeContext(tempRoot), new GenerationTracker())
       const config = vscode.workspace.getConfiguration("twinny")
       originalVisibility = config.inspect<string>("chatToolsEditorVisibility")?.globalValue as "background" | "visible" | undefined
       await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
-    } catch (error) {
+    }
+ catch (error) 
+{
       await closeWorkspace?.()
       fs.rmSync(tempRoot, { recursive: true, force: true })
       throw error
     }
   })
 
-  test("host acceptance and undo handlers keep partial acceptance and Keep all", async function () {
+  test("host acceptance and undo handlers keep partial acceptance and Keep all", async function () 
+{
     this.timeout(30000)
     const context = fakeContext(tempRoot)
     const bridge = { handleAll: () => undefined, handle: () => undefined, emit: () => undefined } as unknown as ExtensionBridge
@@ -133,17 +144,27 @@ suite("Chat edit_file", () => {
     assert.strictEqual(fs.readFileSync(d, "utf8"), "keep d\n")
   })
 
-  teardown(async () => {
-    try {
+  teardown(async () => 
+{
+    try 
+{
       service.dispose()
-    } finally {
+    }
+ finally 
+{
       await vscode.workspace.getConfiguration("twinny").update("chatToolsEditorVisibility", originalVisibility, vscode.ConfigurationTarget.Global)
-      try {
+      try 
+{
         await vscode.commands.executeCommand("workbench.action.closeAllEditors")
-      } finally {
-        try {
+      }
+ finally 
+{
+        try 
+{
           await closeWorkspace?.()
-        } finally {
+        }
+ finally 
+{
           closeWorkspace = undefined
           fs.rmSync(tempRoot, { recursive: true, force: true })
         }
@@ -151,7 +172,8 @@ suite("Chat edit_file", () => {
     }
   })
 
-  const edit = (find: string, replace: string, mode: ChatEditMode) => {
+  const edit = (find: string, replace: string, mode: ChatEditMode) => 
+{
     const current =
       vscode.workspace.textDocuments.find((d) => d.uri.fsPath === file)?.getText() ??
       fs.readFileSync(file, "utf8")
@@ -164,7 +186,8 @@ suite("Chat edit_file", () => {
 
   // Disabled with the native closed-document undo test: VS Code's Electron
   // harness does not reliably expose a saved text edit as one undo event.
-  test.skip("apply writes and saves each edit in turn, and undo takes one back", async () => {
+  test.skip("apply writes and saves each edit in turn, and undo takes one back", async () => 
+{
     const first = await edit("  return a", "  return a + 1", "apply")
     assert.deepStrictEqual([first.ok, first.pending], [true, undefined])
     assert.match(first.message, /^Applied and saved: .*a\.ts line 3 changed/)
@@ -178,7 +201,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual(document.getText(), "const a = 1\nfunction f() {\n  return a + 1\n}\n")
   })
 
-  test("review shows a pending diff, writes nothing until accepted, and holds further edits", async () => {
+  test("review shows a pending diff, writes nothing until accepted, and holds further edits", async () => 
+{
     const said = await edit("  return a", "  return a + 1", "review")
     assert.deepStrictEqual([said.ok, said.pending], [true, true])
     assert.match(said.message, /^Proposed: the change to .*a\.ts line 3/)
@@ -196,7 +220,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual(documentText(), "const a = 1\nfunction f() {\n  return a + 1\n}\n")
   })
 
-  test("what a reply changed is listed, opens beside what it was, and can be undone", async function () {
+  test("what a reply changed is listed, opens beside what it was, and can be undone", async function () 
+{
     this.timeout(30000)
     const dir = path.dirname(file)
     const view = new WorkspaceView(dir)
@@ -244,7 +269,8 @@ suite("Chat edit_file", () => {
     assert.match((await editor.undo("no-such-reply")).error ?? "", /no longer keeps/)
   })
 
-  test("files a command changes join the reply's changes, and undo puts them back", async function () {
+  test("files a command changes join the reply's changes, and undo puts them back", async function () 
+{
     this.timeout(30000)
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-cmd-changes-"))
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" })
@@ -286,7 +312,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual(await plain.record(), undefined)
   })
 
-  test("an edit that removes lines takes their line breaks too", async () => {
+  test("an edit that removes lines takes their line breaks too", async () => 
+{
     const removed = await edit("function f() {\n  return a\n}\n", "", "apply")
     assert.ok(removed.ok, removed.message)
     assert.strictEqual(fs.readFileSync(file, "utf8"), "const a = 1\n")
@@ -299,27 +326,32 @@ suite("Chat edit_file", () => {
     assert.strictEqual(fs.readFileSync(tail, "utf8"), "const a = 1")
   })
 
-  test("refuses when the lines changed since the model read them", async () => {
+  test("refuses when the lines changed since the model read them", async () => 
+{
     const plan = planReplacement(ORIGINAL, "const a = 1", "const a = 2") as Replacement
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
     await editor.edit((b) => b.insert(new vscode.Position(0, 0), "// hi\n"))
-    for (const mode of ["apply", "review"] as const) {
+    for (const mode of ["apply", "review"] as const) 
+{
       const said = await service.chatEdit({ file, ...plan }, mode)
       assert.deepStrictEqual([said.ok, said.message.startsWith("Not changed: the file changed")], [false, true])
     }
   })
 
-    test("create_file save-time formatting is reconciled and replacement is idempotent", async () => {
+    test("create_file save-time formatting is reconciled and replacement is idempotent", async () => 
+{
       const target = path.join(path.dirname(file), "formatted-create.ts")
       const documentUri = vscode.Uri.file(target)
       let applied = false
-      const listener = vscode.workspace.onWillSaveTextDocument((event) => {
+      const listener = vscode.workspace.onWillSaveTextDocument((event) => 
+{
         if (event.document.uri.toString() !== documentUri.toString() || applied) return
         applied = true
         event.waitUntil(Promise.resolve([vscode.TextEdit.insert(new vscode.Position(0, 0), "// formatted\n")]))
       })
-      try {
+      try 
+{
         const first = await service.chatCreate(target, "export const created = 1\n", "apply", undefined, "create-formatted-1")
         assert.strictEqual(first.ok, true, first.message)
         assert.strictEqual(first.createStatus, "created_and_transformed")
@@ -335,12 +367,15 @@ suite("Chat edit_file", () => {
         assert.strictEqual(replacement.ok, true)
         assert.strictEqual(replacement.createStatus, "replaced")
         assert.strictEqual(replacement.message, "File was not created. Existing file contents have been replaced instead.")
-      } finally {
+      }
+ finally 
+{
         listener.dispose()
       }
     })
 
-  test("create_file in apply mode makes the folders and replaces existing files", async () => {
+  test("create_file in apply mode makes the folders and replaces existing files", async () => 
+{
     const target = path.join(path.dirname(file), "deep", "er", "b.ts")
     const made = await service.chatCreate(target, "export const b = 1\n", "apply")
     assert.deepStrictEqual([made.ok, made.pending], [true, undefined])
@@ -351,13 +386,15 @@ suite("Chat edit_file", () => {
     assert.strictEqual(fs.readFileSync(target, "utf8"), "x")
   })
 
-  test("create_file applies the effective editor visibility setting to actual reveals", async () => {
+  test("create_file applies the effective editor visibility setting to actual reveals", async () => 
+{
     const config = vscode.workspace.getConfiguration("twinny")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     const tabFor = (uri: vscode.Uri) => vscode.window.tabGroups.all
       .flatMap((group) => group.tabs)
       .find((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString())
-    try {
+    try 
+{
       await config.update("chatToolsEditorVisibility", "background", vscode.ConfigurationTarget.Global)
       const activeBefore = await vscode.workspace.openTextDocument(file)
       await vscode.window.showTextDocument(activeBefore, { preview: false })
@@ -366,10 +403,12 @@ suite("Chat edit_file", () => {
       const backgroundTargetUri = vscode.Uri.file(backgroundTarget)
       const activeEvents: string[] = []
       const visibleEvents: string[] = []
-      const activeListener = vscode.window.onDidChangeActiveTextEditor((editor) => {
+      const activeListener = vscode.window.onDidChangeActiveTextEditor((editor) => 
+{
         if (editor) activeEvents.push(editor.document.uri.toString())
       })
-      const visibleListener = vscode.window.onDidChangeVisibleTextEditors((editors) => {
+      const visibleListener = vscode.window.onDidChangeVisibleTextEditors((editors) => 
+{
         visibleEvents.push(...editors.map((editor) => editor.document.uri.toString()))
       })
       const background = await service.chatCreate(backgroundTarget, "export const background = true\n", "apply")
@@ -387,12 +426,15 @@ suite("Chat edit_file", () => {
       assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), vscode.Uri.file(visibleTarget).toString(), "visible create takes focus")
       assert.strictEqual(tabFor(vscode.Uri.file(visibleTarget))?.isPreview, false, "visible create uses a persistent tab")
 
-    } finally {
+    }
+ finally 
+{
       await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
     }
   })
 
-  test("create_file is a no-op for identical content and rejects directories", async () => {
+  test("create_file is a no-op for identical content and rejects directories", async () => 
+{
     const target = path.join(path.dirname(file), "same-create.ts")
     fs.writeFileSync(target, "export const same = true\n")
     const noOp = await service.chatCreate(target, "export const same = true\n", "apply")
@@ -406,10 +448,12 @@ suite("Chat edit_file", () => {
     assert.match(directory.message, /directory/)
   })
 
-  test("background create review mode refuses instead of opening a pending editor", async () => {
+  test("background create review mode refuses instead of opening a pending editor", async () => 
+{
     const config = vscode.workspace.getConfiguration("twinny")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
-    try {
+    try 
+{
       await config.update("chatToolsEditorVisibility", "background", vscode.ConfigurationTarget.Global)
       const target = path.join(tempRoot, "background-review-create.ts")
       const result = await service.chatCreate(target, "export const review = true\n", "review")
@@ -417,17 +461,21 @@ suite("Chat edit_file", () => {
       assert.strictEqual(result.pending, false)
       assert.strictEqual(fs.existsSync(target), false)
       assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.fsPath === target), false)
-    } finally {
+    }
+ finally 
+{
       await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
     }
   })
 
-  test("create_file in review mode opens the file unsaved until accepted", async () => {
+  test("create_file in review mode opens the file unsaved until accepted", async () => 
+{
     const config = vscode.workspace.getConfiguration("twinny")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     const target = path.join(path.dirname(file), "c.ts")
-    try {
+    try 
+{
       const shown = await service.chatCreate(target, "export const c = 1", "review")
       assert.deepStrictEqual([shown.ok, shown.pending], [true, true])
       assert.ok(!fs.existsSync(target))
@@ -437,13 +485,17 @@ suite("Chat edit_file", () => {
       await service.accept()
       assert.strictEqual(document.getText(), "export const c = 1\n")
       assert.strictEqual(service.pendingFor(document), undefined)
-    } finally {
+    }
+ finally 
+{
       await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
     }
   })
 
-  for (const place of ["background", "terminal"] as const) {
-    test(`run_command runs in allow mode (${place}) and reports output and exit code`, async function () {
+  for (const place of ["background", "terminal"] as const) 
+{
+    test(`run_command runs in allow mode (${place}) and reports output and exit code`, async function () 
+{
       this.timeout(30000)
       const commands = terminalCommands(() => "allow", path.dirname(file), undefined, { place })
       const ok = await commands.run("printf 'TWINNY_TEST_OK\\n'")
@@ -468,7 +520,8 @@ suite("Chat edit_file", () => {
     })
   }
 
-  test("a background command streams its output, and stopping the reply ends it and what it started", async function () {
+  test("a background command streams its output, and stopping the reply ends it and what it started", async function () 
+{
     this.timeout(20000)
     const heard: string[] = []
     const commands = terminalCommands(() => "allow", path.dirname(file), undefined, {
@@ -487,7 +540,8 @@ suite("Chat edit_file", () => {
     assert.ok(!fs.existsSync(marker), "the child it started was ended with it")
   })
 
-  test("a command that leaves something running in the background ends, and takes it with it", async function () {
+  test("a command that leaves something running in the background ends, and takes it with it", async function () 
+{
     this.timeout(20000)
     const marker = path.join(path.dirname(file), "twinny-left-behind")
     const commands = terminalCommands(() => "allow", path.dirname(file))
@@ -500,7 +554,8 @@ suite("Chat edit_file", () => {
     assert.ok(!fs.existsSync(marker), "what it left running was ended")
   })
 
-  test("a chat that goes ends the commands it started, and only those", async function () {
+  test("a chat that goes ends the commands it started, and only those", async function () 
+{
     this.timeout(20000)
     const closing = new AbortController()
     const mine = terminalCommands(() => "allow", path.dirname(file), undefined, { lifetime: closing.signal })
@@ -514,7 +569,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual((await elsewhere).exitCode, 0, "another chat's command runs on")
   })
 
-  test("a command that ignores SIGTERM is still ended when its time runs out", async function () {
+  test("a command that ignores SIGTERM is still ended when its time runs out", async function () 
+{
     this.timeout(20000)
     const commands = terminalCommands(() => "allow", path.dirname(file), undefined, { timeoutMs: 800 })
     const started = Date.now()
@@ -524,7 +580,8 @@ suite("Chat edit_file", () => {
     assert.match(outcome.output, /ready/)
   })
 
-  test("output keeps whole characters however the bytes are split", async function () {
+  test("output keeps whole characters however the bytes are split", async function () 
+{
     this.timeout(20000)
     const commands = terminalCommands(() => "allow", path.dirname(file))
     const outcome = await commands.run("for i in $(seq 1 3000); do printf '€€€€€€€€€€'; done; echo")
@@ -533,7 +590,8 @@ suite("Chat edit_file", () => {
     assert.ok(!outcome.output.includes("\uFFFD"), "no replacement characters")
   })
 
-  test("a command's own stop ends it alone and says the user stopped it", async function () {
+  test("a command's own stop ends it alone and says the user stopped it", async function () 
+{
     this.timeout(20000)
     let stop: (() => void) | undefined
     const commands = terminalCommands(() => "allow", path.dirname(file), undefined, {
@@ -556,7 +614,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual((await next).stoppedByUser, undefined)
   })
 
-  test("auto-run is asked for each command, so switching it mid-reply holds for the next one", async () => {
+  test("auto-run is asked for each command, so switching it mid-reply holds for the next one", async () => 
+{
     let mode: "ask" | "allow" = "ask"
     const asked: string[] = []
     const always = new Set<string>()
@@ -579,7 +638,8 @@ suite("Chat edit_file", () => {
     assert.deepStrictEqual(asked, ["echo one", "echo four"])
   })
 
-  test("deleting asks only when git could not bring the file back", async function () {
+  test("deleting asks only when git could not bring the file back", async function () 
+{
     this.timeout(20000)
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-del-"))
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" })
@@ -604,7 +664,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual(asked.length, 0, "committed and unchanged: git has it, so no question")
     assert.ok(!fs.existsSync(path.join(repo, "clean.ts")))
 
-    for (const name of ["changed.ts", "new.ts", "local.json"]) {
+    for (const name of ["changed.ts", "new.ts", "local.json"]) 
+{
       const kept = await apply.remove(path.join(repo, name))
       assert.strictEqual(kept.ok, false, name)
       assert.ok(fs.existsSync(path.join(repo, name)), name)
@@ -619,7 +680,8 @@ suite("Chat edit_file", () => {
     ])
   })
 
-  test("the editor hint names the active file and selection, and only for a file the tools may read", async () => {
+  test("the editor hint names the active file and selection, and only for a file the tools may read", async () => 
+{
     const dir = path.dirname(file)
     fs.writeFileSync(path.join(dir, ".gitignore"), "secret.ts\n")
     fs.writeFileSync(path.join(dir, "secret.ts"), "const key = 1\n")
@@ -639,7 +701,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual(await openDocumentText(path.join(dir, "not-open.ts")), undefined)
   })
 
-  test("delete and move apply straight away, or wait for approval when reviewing", async () => {
+  test("delete and move apply straight away, or wait for approval when reviewing", async () => 
+{
     const dir = path.dirname(file)
     const asked: string[] = []
     const view = new WorkspaceView(dir)
@@ -662,7 +725,8 @@ suite("Chat edit_file", () => {
     assert.ok(!fs.existsSync(path.join(dir, "moved", "b.ts")))
   })
 
-  test("an applied edit comes back with the errors it brought into the file, and only those", async function () {
+  test("an applied edit comes back with the errors it brought into the file, and only those", async function () 
+{
     this.timeout(30000)
     const dir = path.dirname(file)
     const view = new WorkspaceView(dir)
@@ -704,10 +768,12 @@ suite("Chat edit_file", () => {
 
   })
 
-  test("the editor reports diagnostics, what is open and selected, and says when it cannot rename", async () => {
+  test("the editor reports diagnostics, what is open and selected, and says when it cannot rename", async () => 
+{
     const knowledge = editorKnowledge(new WorkspaceView(path.dirname(file)), "apply", async () => true)
     const collection = vscode.languages.createDiagnosticCollection("twinny-test")
-    try {
+    try 
+{
       const uri = vscode.Uri.file(file)
       collection.set(uri, [
         new vscode.Diagnostic(new vscode.Range(2, 2, 2, 8), "Type 'string' is not assignable to type 'number'.", vscode.DiagnosticSeverity.Error)
@@ -736,11 +802,14 @@ suite("Chat edit_file", () => {
       const rename = await knowledge.rename(file, 0, 6, "total")
       assert.ok(rename.ok, rename.message)
       assert.strictEqual(fs.readFileSync(file, "utf8"), "const total = 1\nfunction f() {\n  return total\n}\n")
-    } finally {
+    }
+ finally 
+{
       collection.dispose()
     }
   })
-  test("the background sink records each pipe on its own stream, in arrival order", async function () {
+  test("the background sink records each pipe on its own stream, in arrival order", async function () 
+{
     this.timeout(20000)
     const commands = terminalCommands(() => "allow", path.dirname(file))
     const outcome = await commands.run("printf 'on stdout\\n'; printf 'on stderr\\n' >&2")
@@ -758,13 +827,17 @@ suite("Chat edit_file", () => {
     assert.notStrictEqual(again.capture?.executionId, capture!.executionId, "a second run is a second execution, not the first read again")
 
     const merged = await terminalCommands(() => "allow", path.dirname(file), undefined, { place: "terminal" }).run("printf 'merged\\n'")
-    if (merged.capture?.captureMode === "terminal_merged") {
+    if (merged.capture?.captureMode === "terminal_merged") 
+{
       assert.deepStrictEqual(merged.capture.streams.map((stream) => stream.stream), ["terminal"], "a merged transcript stays one stream, named as one")
-    } else {
+    }
+ else 
+{
       assert.ok(merged.capture, "the transport that actually ran is the one reported")
     }
   })
-  test("a run that died on a signal is recorded as a signal death, not as an exit code it never reported", async function () {
+  test("a run that died on a signal is recorded as a signal death, not as an exit code it never reported", async function () 
+{
     this.timeout(20000)
     const commands = terminalCommands(() => "allow", path.dirname(file))
     const capture = (await commands.run("kill -9 $$")).capture
@@ -774,7 +847,8 @@ suite("Chat edit_file", () => {
     assert.strictEqual(capture!.signal, "SIGKILL", "the control event says what ended it")
     assert.strictEqual(capture!.terminationReason, "signal")
   })
-  test("bytes that arrive after the shell exits, inside the grace window, are still recorded in order", async function () {
+  test("bytes that arrive after the shell exits, inside the grace window, are still recorded in order", async function () 
+{
     this.timeout(20000)
     const commands = terminalCommands(() => "allow", path.dirname(file))
     const outcome = await commands.run("printf 'one\n'; ((sleep 0.3; printf 'two\n') &); exit 6")

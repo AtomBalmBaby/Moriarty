@@ -30,7 +30,8 @@ export const NATIVE_TOOL_GROUPS: Record<string, string[]> = {
 const RETIRED_NATIVE_TOOLS: Record<string, string> = { editfile: "editlines" }
 
 const normalize = (name: string) => name.trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/^tool:/, "").replace(/[_-]/g, "")
-const builtinName = (name: string) => {
+const builtinName = (name: string) => 
+{
   const [namespace, local] = name.split("/", 2)
   return local && ["twinny", "vscode", "workspace", "builtin"].includes(namespace) ? local : name
 }
@@ -39,8 +40,10 @@ export const resolveAgentToolSelection = <TNative extends NamedAgentTool, TMcp e
   requestedTools: (string | string[]) | undefined,
   nativeTools: TNative[],
   mcpTools: TMcp[]
-): AgentToolSelection<TNative, TMcp> => {
-  if (requestedTools === undefined) {
+): AgentToolSelection<TNative, TMcp> => 
+{
+  if (requestedTools === undefined) 
+{
     return { explicit: false, native: nativeTools, mcp: mcpTools, unmatched: [] }
   }
   const requested: string[] = Array.isArray(requestedTools) ? requestedTools : [requestedTools]
@@ -50,9 +53,11 @@ export const resolveAgentToolSelection = <TNative extends NamedAgentTool, TMcp e
   const selectedNative = new Set<TNative>()
   const selectedMcp = new Set<TMcp>()
   const unmatched: string[] = []
-  for (const rawName of requested) {
+  for (const rawName of requested) 
+{
     const name = normalize(rawName)
-    if (name === "*") {
+    if (name === "*") 
+{
       nativeTools.forEach(t => selectedNative.add(t))
       mcpTools.forEach(t => selectedMcp.add(t))
       continue
@@ -61,14 +66,19 @@ export const resolveAgentToolSelection = <TNative extends NamedAgentTool, TMcp e
     const key = normalize(builtin)
     const nativeMatch = nativeByName.get(RETIRED_NATIVE_TOOLS[key] ?? key)
     let matched = false
-    if (nativeMatch) {
+    if (nativeMatch) 
+{
       selectedNative.add(nativeMatch)
       matched = true
-    } else {
+    }
+ else 
+{
       const group = NATIVE_TOOL_GROUPS[name] ?? NATIVE_TOOL_GROUPS[normalize(builtin)] ?? []
-      for (const alias of group) {
+      for (const alias of group) 
+{
         const tool = nativeByName.get(normalize(alias))
-        if (tool) {
+        if (tool) 
+{
           selectedNative.add(tool)
           matched = true
         }
@@ -76,22 +86,30 @@ export const resolveAgentToolSelection = <TNative extends NamedAgentTool, TMcp e
     }
     const parts = name.split("/", 2)
     let mcpMatchFound = false
-    if (parts.length === 2) {
-      for (const tool of mcpTools) {
-        if (normalize(tool.server) === normalize(parts[0]) && (parts[1] === "*" || normalize(tool.tool) === normalize(parts[1]))) {
-          selectedMcp.add(tool)
-          mcpMatchFound = true
-        }
-      }
-    } else if (!matched) {
-      for (const tool of mcpTools) {
-        if (normalize(tool.tool) === name) {
+    if (parts.length === 2) 
+{
+      for (const tool of mcpTools) 
+{
+        if (normalize(tool.server) === normalize(parts[0]) && (parts[1] === "*" || normalize(tool.tool) === normalize(parts[1]))) 
+{
           selectedMcp.add(tool)
           mcpMatchFound = true
         }
       }
     }
-    if (matched || mcpMatchFound) {
+ else if (!matched) 
+{
+      for (const tool of mcpTools) 
+{
+        if (normalize(tool.tool) === name) 
+{
+          selectedMcp.add(tool)
+          mcpMatchFound = true
+        }
+      }
+    }
+    if (matched || mcpMatchFound) 
+{
       continue
     }
     unmatched.push(rawName)
@@ -106,7 +124,8 @@ export const agentToolSelectionDiagnostic = (
   unmatched: string[],
   available: string[],
   resolvedCount: number
-): string => {
+): string => 
+{
   const selected = requested ?? []
   const selection = selected.length
     ? `The profile explicitly restricts tools to: ${selected.join(", ")}.`
@@ -132,7 +151,8 @@ export const projectTaskRelevantTools = <TNative extends NamedAgentTool, TMcp ex
   mcp: TMcp[],
   taskContext: string,
   adaptiveEnabled: boolean
-): TaskToolProjection<TNative, TMcp> => {
+): TaskToolProjection<TNative, TMcp> => 
+{
   if (!adaptiveEnabled) return { native, mcp, excluded: [] }
   const documentationTask = DOCUMENTATION_TASK.test(taskContext)
   const eligible = mcp.filter((tool) => TASK_RELEVANT_MCP.test(tool.server + " " + tool.tool) || (documentationTask && /(?:context7|deepwiki|docs?)/i.test(tool.server + " " + tool.tool)))
@@ -140,10 +160,12 @@ export const projectTaskRelevantTools = <TNative extends NamedAgentTool, TMcp ex
   const seen = new Set<string>()
   const retained: TMcp[] = []
   const duplicates = new Set<TMcp>()
-  for (const tool of eligible) {
+  for (const tool of eligible) 
+{
     const key = (tool.server + "/" + tool.tool).toLowerCase()
     if (seen.has(key)) duplicates.add(tool)
-    else {
+    else 
+{
       seen.add(key)
       retained.push(tool)
     }

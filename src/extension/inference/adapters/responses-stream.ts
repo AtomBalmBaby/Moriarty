@@ -24,18 +24,22 @@ export interface ResponsesEvent {
 /** One parsed `data:` payload at a time. */
 export async function* responseEvents(
   body: ReadableStream<Uint8Array>
-): AsyncGenerator<ResponsesEvent> {
+): AsyncGenerator<ResponsesEvent> 
+{
   const reader = body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ""
-  try {
-    for (;;) {
+  try 
+{
+    for (;;) 
+{
       const { value, done } = await reader.read()
       if (done) break
       buffer += value
       // SSE permits CRLF; normalize before looking for blank-line separators.
       buffer = buffer.replace(/\r\n/g, "\n")
       let split: number
-      while ((split = buffer.indexOf("\n\n")) !== -1) {
+      while ((split = buffer.indexOf("\n\n")) !== -1) 
+{
         const block = buffer.slice(0, split)
         buffer = buffer.slice(split + 2)
         const data = block
@@ -44,15 +48,20 @@ export async function* responseEvents(
           .map((line) => line.slice(5).trim())
           .join("")
         if (!data || data === "[DONE]") continue
-        try {
+        try 
+{
           yield JSON.parse(data) as ResponsesEvent
-        } catch {
+        }
+ catch 
+{
           // Ignore a malformed event; a later terminal event still decides
           // whether the whole response succeeded.
         }
       }
     }
-  } finally {
+  }
+ finally 
+{
     await reader.cancel().catch(() => undefined)
   }
 }

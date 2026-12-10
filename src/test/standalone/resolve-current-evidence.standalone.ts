@@ -54,11 +54,15 @@ type Options = {
   read?: (canonical: string) => Promise<string | undefined>
 }
 
-const rowsOf = (file: string, sql: string, ...values: unknown[]): Record<string, unknown>[] => {
+const rowsOf = (file: string, sql: string, ...values: unknown[]): Record<string, unknown>[] => 
+{
   const database = new BetterSqlite(file, { fileMustExist: true })
-  try {
+  try 
+{
     return database.prepare(sql).all(...values) as Record<string, unknown>[]
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
@@ -75,28 +79,36 @@ const eventsFor = (project: Stage5, key: string, operation: string): Record<stri
 /** The write sink the dispatch acts through, on the scratch project itself. */
 const writes = (): EditSink & Partial<FileOpsSink> => ({
   mode: "apply",
-  async edit() { return { ok: false, message: "exact-text editing is not used by this stage" } },
-  async create(file, content) {
+  async edit() 
+{
+ return { ok: false, message: "exact-text editing is not used by this stage" } 
+},
+  async create(file, content) 
+{
     fs.writeFileSync(file, content)
     return { ok: true, message: "created", contentHash: await fingerprintContent(content), contentSource: "disk" }
   },
-  async editLines(file, request) {
+  async editLines(file, request) 
+{
     const text = fs.readFileSync(file, "utf8")
     const patched = patchedText(text, await planLineEdits(text, request))
     fs.writeFileSync(file, patched)
     return { ok: true, message: "applied", contentHash: await fingerprintContent(patched), contentSource: "disk" }
   },
-  async move(from, to) {
+  async move(from, to) 
+{
     fs.renameSync(from, to)
     return { ok: true, message: "moved", contentHash: await fingerprintContent(fs.readFileSync(to, "utf8")), contentSource: "disk" }
   },
-  async remove(file) {
+  async remove(file) 
+{
     fs.rmSync(file, { force: true })
     return { ok: true, message: "removed" }
   }
 })
 
-const withProject = async (prefix: string, run: (project: Stage5) => Promise<void>, options: Options = {}): Promise<void> => {
+const withProject = async (prefix: string, run: (project: Stage5) => Promise<void>, options: Options = {}): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -108,7 +120,8 @@ const withProject = async (prefix: string, run: (project: Stage5) => Promise<voi
   const roots = options.roots ?? [root]
   // With a reader the boundary answers through it; without one it reads the saved file itself, so a gone file is
   // still decided as invalid rather than as unreadable.
-  const readText = options.read === undefined ? undefined : async (canonical: string) => {
+  const readText = options.read === undefined ? undefined : async (canonical: string) => 
+{
     reads.count += 1
     return options.read?.(canonical)
   }
@@ -118,7 +131,8 @@ const withProject = async (prefix: string, run: (project: Stage5) => Promise<voi
   })
   const view = new WorkspaceView(root, [], undefined, options.blocked ?? [])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${roots[0]}`]), conversationId: name, writer: name }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     const access = await repository.evidenceAccess(scope)
@@ -128,14 +142,17 @@ const withProject = async (prefix: string, run: (project: Stage5) => Promise<voi
       repository, access, resolver, scope, open, reads,
       tools: withEvidenceTools(workspaceTools(root, [], { edits: writes(), git: false, instructions: false }), access, resolver)
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
 
 /** Records one result the way the chat hook records it, from what the tool actually produced. */
-const recordFor = async (project: Stage5, call: ToolCall, result: { output: string }, requestId: string): Promise<string> => {
+const recordFor = async (project: Stage5, call: ToolCall, result: { output: string }, requestId: string): Promise<string> => 
+{
   const observation = await project.repository.recordToolObservation(project.scope, {
     toolName: call.name,
     arguments: Object.fromEntries(Object.entries(call.args).map(([key, value]) => [key, String(value)])),
@@ -148,34 +165,40 @@ const recordFor = async (project: Stage5, call: ToolCall, result: { output: stri
   return observation.id
 }
 
-const recordResult = async (project: Stage5, call: ToolCall, requestId: string): Promise<string> => {
+const recordResult = async (project: Stage5, call: ToolCall, requestId: string): Promise<string> => 
+{
   const result = await project.tools.run(call)
   assert.ok(!result.failed, result.output)
   return recordFor(project, call, result, requestId)
 }
 
 /** Records an observation for the references a tool named, without running a tool that cannot read them. */
-const recordReference = async (project: Stage5, requestId: string, toolName: string, output: string, sources: ObservedSourceReference[]): Promise<string> => {
+const recordReference = async (project: Stage5, requestId: string, toolName: string, output: string, sources: ObservedSourceReference[]): Promise<string> => 
+{
   const observation = await project.repository.recordToolObservation(project.scope, { toolName, arguments: { path: sources[0]?.path ?? "" }, output, evidenceOutput: output, failed: false, requestId, sources })
   return observation.id
 }
 
 /** One lookup through the registered tool, with what it answered and how many reads it took. */
-const lookup = async (project: Stage5, request: ResolveCurrentRequest): Promise<Record<string, unknown>> => {
+const lookup = async (project: Stage5, request: ResolveCurrentRequest): Promise<Record<string, unknown>> => 
+{
   const before = project.reads.count
   const result = await project.tools.run({ name: "resolve_current_evidence", args: Object.fromEntries(Object.entries(request).map(([key, value]) => [key === "observationId" ? "observation_id" : key === "contentHash" ? "content_hash" : key === "startLine" ? "start_line" : key === "endLine" ? "end_line" : key, value])) })
   assert.ok(!result.failed, result.output)
   return { ...(JSON.parse(result.output) as Record<string, unknown>), summary: result.summary, calls: project.reads.count - before }
 }
 
-test("four reads of one old version then an edit resolve every old UUID to the same independently verified current source version", async () => {
-  await withProject("stage5-four-reads-", async (project) => {
+test("four reads of one old version then an edit resolve every old UUID to the same independently verified current source version", async () => 
+{
+  await withProject("stage5-four-reads-", async (project) => 
+{
     const before = "export const four = 1\n"
     const after = "export const four = 2\n"
     const file = "src/four.ts"
     fs.writeFileSync(path.join(project.root, file), before)
     const ids: string[] = []
-    for (let read = 0; read < 4; read += 1) {
+    for (let read = 0; read < 4; read += 1) 
+{
       ids.push(await recordResult(project, { name: "read_file", args: { path: file, start_line: 1, end_line: 1 } }, `four-read-${read}`))
     }
 
@@ -184,7 +207,8 @@ test("four reads of one old version then an edit resolve every old UUID to the s
     assert.ok(!edited.failed, edited.output)
     const editId = await recordFor(project, call, edited, "four-edit")
 
-    for (const id of ids) {
+    for (const id of ids) 
+{
       const answer = await lookup(project, { observationId: id })
       assert.equal(answer.state, "current", `${id} is stale for the current state but stays history`)
       assert.equal(answer.observation_id, editId, "every old UUID resolves to the same current source version")
@@ -196,8 +220,10 @@ test("four reads of one old version then an edit resolve every old UUID to the s
   })
 })
 
-test("a deleted source returns no replacement", async () => {
-  await withProject("stage5-deleted-", async (project) => {
+test("a deleted source returns no replacement", async () => 
+{
+  await withProject("stage5-deleted-", async (project) => 
+{
     const text = "export const gone = 1\n"
     const file = "src/gone.ts"
     fs.writeFileSync(path.join(project.root, file), text)
@@ -215,8 +241,10 @@ test("a deleted source returns no replacement", async () => {
   })
 })
 
-test("a renamed source resolves through its recorded link, not by hash guessing", async () => {
-  await withProject("stage5-renamed-", async (project) => {
+test("a renamed source resolves through its recorded link, not by hash guessing", async () => 
+{
+  await withProject("stage5-renamed-", async (project) => 
+{
     const from = "src/before.ts"
     const to = "src/after.ts"
     const text = "export const renamed = 1\n"
@@ -251,12 +279,15 @@ test("a renamed source resolves through its recorded link, not by hash guessing"
   })
 })
 
-test("two identical-content files with the same old hash are ambiguous without path identity", async () => {
-  await withProject("stage5-identical-", async (project) => {
+test("two identical-content files with the same old hash are ambiguous without path identity", async () => 
+{
+  await withProject("stage5-identical-", async (project) => 
+{
     const text = "export const shared = 1\n"
     const hash = await fingerprintContent(text)
     for (const file of ["src/one.ts", "src/two.ts"]) fs.writeFileSync(path.join(project.root, file), text)
-    for (const [index, file] of ["src/one.ts", "src/two.ts"].entries()) {
+    for (const [index, file] of ["src/one.ts", "src/two.ts"].entries()) 
+{
       await recordReference(project, `identical-${index}`, "read_file", `read ${file}`, [{ path: file, role: "read", observedVersion: "disk", contentHash: hash }])
     }
     const ambiguous = await lookup(project, { contentHash: hash })
@@ -269,8 +300,10 @@ test("two identical-content files with the same old hash are ambiguous without p
   })
 })
 
-test("an evicted or stale-index record answers history_unavailable/unknown, never a current claim", async () => {
-  await withProject("stage5-evicted-", async (project) => {
+test("an evicted or stale-index record answers history_unavailable/unknown, never a current claim", async () => 
+{
+  await withProject("stage5-evicted-", async (project) => 
+{
     // The project's own policy file is what evicts bytes. A smaller character budget on the repository only
     // shortens the presentation copy, so it could not make this claim.
     fs.mkdirSync(path.join(project.root, ".twinny"), { recursive: true })
@@ -301,7 +334,8 @@ test("an evicted or stale-index record answers history_unavailable/unknown, neve
   })
 })
 
-test("cross-project and unauthorized lookups are refused without naming candidates", async () => {
+test("cross-project and unauthorized lookups are refused without naming candidates", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage5-cross-project-"))
   const home = path.join(directory, "project")
   const other = path.join(directory, "other")
@@ -315,7 +349,8 @@ test("cross-project and unauthorized lookups are refused without naming candidat
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [home])
   const inside = { projectFingerprint: workspaceProjectFingerprint([`file://${home}`]), conversationId: "stage5inside", writer: "stage5inside" }
   const foreign = { projectFingerprint: workspaceProjectFingerprint([`file://${other}`]), conversationId: "stage5foreign", writer: "stage5foreign" }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(inside)
     await repository.getList(foreign)
@@ -332,14 +367,18 @@ test("cross-project and unauthorized lookups are refused without naming candidat
     const insideAnswer = JSON.parse((await withEvidenceTools(workspaceTools(home), await repository.evidenceAccess(inside), scoped).run({ name: "resolve_current_evidence", args: { observation_id: outsideId } })).output) as Record<string, unknown>
     assert.equal(insideAnswer.state, "permission_denied")
     assert.ok(!(String(insideAnswer.reason).includes("outside.ts")), `no restricted candidate is named: ${String(insideAnswer.reason)}`)
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("unsaved editor changes resolve against the buffer for a buffer observation and against disk once the buffer closes", async () => {
-  await withProject("stage5-buffer-", async (project) => {
+test("unsaved editor changes resolve against the buffer for a buffer observation and against disk once the buffer closes", async () => 
+{
+  await withProject("stage5-buffer-", async (project) => 
+{
     const file = "src/buffer.ts"
     const saved = "export const buffer = 1\n"
     const unsaved = `${saved}// only the open document has this\n`
@@ -364,10 +403,12 @@ test("unsaved editor changes resolve against the buffer for a buffer observation
   })
 })
 
-test("concurrent modification during a lookup returns race/stale, not a current hash", async () => {
+test("concurrent modification during a lookup returns race/stale, not a current hash", async () => 
+{
   const seen = { calls: 0 }
   const recorded = "export const raced = 1\n"
-  await withProject("stage5-race-", async (project) => {
+  await withProject("stage5-race-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src/raced.ts"), recorded)
     const id = await recordReference(project, "race-read", "read_file", "read src/raced.ts", [{ path: "src/raced.ts", role: "read", observedVersion: "disk", contentHash: await fingerprintContent(recorded) }])
     const answer = await lookup(project, { observationId: id })
@@ -377,15 +418,18 @@ test("concurrent modification during a lookup returns race/stale, not a current 
     assert.equal(recordedReads(project), 0, "nothing was stored for a version that was already gone")
     assert.ok((answer.calls as number) >= 2, "the lookup read the source, then read it again for the race")
   }, {
-    read: async () => {
+    read: async () => 
+{
       seen.calls += 1
       return `export const raced = ${seen.calls + 1}\n`
     }
   })
 })
 
-test("when no current observation exists, the resolver creates one authorized read and records the provenance link", async () => {
-  await withProject("stage5-provenance-", async (project) => {
+test("when no current observation exists, the resolver creates one authorized read and records the provenance link", async () => 
+{
+  await withProject("stage5-provenance-", async (project) => 
+{
     const file = "src/first.ts"
     fs.writeFileSync(path.join(project.root, file), "export const first = 1\n")
     const old = await recordResult(project, { name: "read_file", args: { path: file, start_line: 1, end_line: 1 } }, "provenance-read")
@@ -415,8 +459,10 @@ test("when no current observation exists, the resolver creates one authorized re
   })
 })
 
-test("the old hash never appears as newly authorized current, and the invalidation projection never contains the new hash while an explicit lookup does", async () => {
-  await withProject("stage5-notice-", async (project) => {
+test("the old hash never appears as newly authorized current, and the invalidation projection never contains the new hash while an explicit lookup does", async () => 
+{
+  await withProject("stage5-notice-", async (project) => 
+{
     const file = "src/notice.ts"
     const old = "export const notice = 1\n"
     fs.writeFileSync(path.join(project.root, file), old)
@@ -436,9 +482,11 @@ test("the old hash never appears as newly authorized current, and the invalidati
   })
 })
 
-test("a direct lookup returns the requested small current range in one response, avoiding a second tool call", async () => {
+test("a direct lookup returns the requested small current range in one response, avoiding a second tool call", async () => 
+{
   const text = "line one\nline two\nline three\nline four\n"
-  await withProject("stage5-range-", async (project) => {
+  await withProject("stage5-range-", async (project) => 
+{
     const file = "src/ranged.ts"
     fs.writeFileSync(path.join(project.root, file), text)
     const id = await recordReference(project, "range-read", "read_file", text, [{ path: file, role: "read", observedVersion: "disk", contentHash: await fingerprintContent(text) }])
@@ -450,8 +498,10 @@ test("a direct lookup returns the requested small current range in one response,
   }, { read: async () => text })
 })
 
-test("a lookup against an observation whose tool was run_command answers not_applicable with a suggested operation", async () => {
-  await withProject("stage5-command-", async (project) => {
+test("a lookup against an observation whose tool was run_command answers not_applicable with a suggested operation", async () => 
+{
+  await withProject("stage5-command-", async (project) => 
+{
     const id = await recordReference(project, "command-read", "run_command", "3 assertions passed", [])
     const answer = await lookup(project, { observationId: id })
     assert.equal(answer.state, "not_applicable")
@@ -460,8 +510,10 @@ test("a lookup against an observation whose tool was run_command answers not_app
   })
 })
 
-test("a hash that resolves to a team-blocked path is refused without naming candidates", async () => {
-  await withProject("stage5-blocked-", async (project) => {
+test("a hash that resolves to a team-blocked path is refused without naming candidates", async () => 
+{
+  await withProject("stage5-blocked-", async (project) => 
+{
     const text = "export const blocked = 1\n"
     fs.mkdirSync(path.join(project.root, "secret"), { recursive: true })
     fs.writeFileSync(path.join(project.root, "secret", "hidden.ts"), text)
@@ -472,8 +524,10 @@ test("a hash that resolves to a team-blocked path is refused without naming cand
   }, { blocked: ["**/secret/**"] })
 })
 
-test("a lookup for a file inside .git is refused before any content is read", async () => {
-  await withProject("stage5-git-", async (project) => {
+test("a lookup for a file inside .git is refused before any content is read", async () => 
+{
+  await withProject("stage5-git-", async (project) => 
+{
     const text = "[remote]\nsecret = yes\n"
     fs.mkdirSync(path.join(project.root, ".git"), { recursive: true })
     fs.writeFileSync(path.join(project.root, ".git", "config"), text)
@@ -485,9 +539,11 @@ test("a lookup for a file inside .git is refused before any content is read", as
   })
 })
 
-test("a stale index row whose file changed twice during the call answers race with nothing stored", async () => {
+test("a stale index row whose file changed twice during the call answers race with nothing stored", async () => 
+{
   const seen = { calls: 0 }
-  await withProject("stage5-twice-", async (project) => {
+  await withProject("stage5-twice-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src/twice.ts"), "export const twice = 1\n")
     const id = await recordReference(project, "twice-read", "read_file", "read src/twice.ts", [{ path: "src/twice.ts", role: "read", observedVersion: "disk", contentHash: await fingerprintContent("export const twice = 1\n") }])
     const answer = await lookup(project, { observationId: id })
@@ -497,18 +553,22 @@ test("a stale index row whose file changed twice during the call answers race wi
     assert.equal(recordedReads(project), 0, "nothing is stored for content the lookup could not hold still")
     assert.ok((answer.calls as number) >= 2, "the second read is the retry that proved the source had moved twice")
   }, {
-    read: async () => {
+    read: async () => 
+{
       seen.calls += 1
       return `export const twice = ${seen.calls + 1}\n`
     }
   })
 })
 
-test("a candidate list longer than the bound is returned as a bound, never as the whole set", async () => {
-  await withProject("stage5-bound-", async (project) => {
+test("a candidate list longer than the bound is returned as a bound, never as the whole set", async () => 
+{
+  await withProject("stage5-bound-", async (project) => 
+{
     const text = "export const many = 1\n"
     const hash = await fingerprintContent(text)
-    for (let index = 0; index < 12; index += 1) {
+    for (let index = 0; index < 12; index += 1) 
+{
       const file = `src/many${index}.ts`
       fs.writeFileSync(path.join(project.root, file), text)
       await recordReference(project, `many-${index}`, "read_file", `read ${file}`, [{ path: file, role: "read", observedVersion: "disk", contentHash: hash }])
@@ -520,7 +580,8 @@ test("a candidate list longer than the bound is returned as a bound, never as th
   })
 })
 
-test("an invocation-id alias pointing at another project is refused without naming candidates", async () => {
+test("an invocation-id alias pointing at another project is refused without naming candidates", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage5-alias-"))
   const home = path.join(directory, "project")
   const other = path.join(directory, "other")
@@ -532,7 +593,8 @@ test("an invocation-id alias pointing at another project is refused without nami
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [home])
   const inside = { projectFingerprint: workspaceProjectFingerprint([`file://${home}`]), conversationId: "stage5aliasinside", writer: "stage5aliasinside" }
   const foreign = { projectFingerprint: workspaceProjectFingerprint([`file://${other}`]), conversationId: "stage5aliasforeign", writer: "stage5aliasforeign" }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(inside)
     await repository.getList(foreign)
@@ -540,14 +602,18 @@ test("an invocation-id alias pointing at another project is refused without nami
     const answer = JSON.parse((await withEvidenceTools(workspaceTools(other), await repository.evidenceAccess(foreign), await repository.currentResolution(foreign)).run({ name: "resolve_current_evidence", args: { observation_id: "alias-request" } })).output) as Record<string, unknown>
     assert.equal(answer.state, "permission_denied", "an alias is a record identity, not a right to read another project's record")
     assert.ok(!(String(answer.reason).includes(home)), `the refusal names nothing it cannot read: ${String(answer.reason)}`)
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("the hook declines a lookup as evidence content, so it writes only its own access event and the one read it stored", async () => {
-  await withProject("stage5-decline-", async (project) => {
+test("the hook declines a lookup as evidence content, so it writes only its own access event and the one read it stored", async () => 
+{
+  await withProject("stage5-decline-", async (project) => 
+{
     const file = "src/declined.ts"
     fs.writeFileSync(path.join(project.root, file), "export const declined = 1\n")
     const read: ToolCall = { name: "read_file", args: { path: file, start_line: 1, end_line: 1 } }
@@ -572,8 +638,10 @@ test("the hook declines a lookup as evidence content, so it writes only its own 
   })
 })
 
-test("a path this project may read but never recorded answers not_found, while a path it is not permitted to see stays permission_denied", async () => {
-  await withProject("stage5-unrecorded-", async (project) => {
+test("a path this project may read but never recorded answers not_found, while a path it is not permitted to see stays permission_denied", async () => 
+{
+  await withProject("stage5-unrecorded-", async (project) => 
+{
     const known = "src/known.ts"
     fs.writeFileSync(path.join(project.root, known), "export const known = 1\n")
     fs.mkdirSync(path.join(project.root, "secret"), { recursive: true })
@@ -591,8 +659,10 @@ test("a path this project may read but never recorded answers not_found, while a
   }, { blocked: ["**/secret/**"] })
 })
 
-test("Stage 11: dispatch follows current state — reuse what is stored, acquire when the source changed, and judge an open buffer through the boundary", async () => {
-  await withProject("stage11-dispatch-", async (project) => {
+test("Stage 11: dispatch follows current state — reuse what is stored, acquire when the source changed, and judge an open buffer through the boundary", async () => 
+{
+  await withProject("stage11-dispatch-", async (project) => 
+{
     const file = "src/dispatch.ts"
     const text = "one\ntwo\nthree\n"
     fs.writeFileSync(path.join(project.root, file), text)
@@ -609,7 +679,7 @@ test("Stage 11: dispatch follows current state — reuse what is stored, acquire
     const absolute = path.join(project.root, file)
     const bufferText = `${text}buffer-only line\n`
     project.open.set(absolute, { text: bufferText, version: 4 })
-    const bufferRecord = await recordReference(project, "stage11-dispatch-buffer", "read_file", `1: one\n2: two\n3: three\n4: buffer-only line`, [{ path: file, role: "read", observedVersion: "buffer", contentHash: await fingerprintContent(bufferText) }])
+    const bufferRecord = await recordReference(project, "stage11-dispatch-buffer", "read_file", "1: one\n2: two\n3: three\n4: buffer-only line", [{ path: file, role: "read", observedVersion: "buffer", contentHash: await fingerprintContent(bufferText) }])
     assert.equal(await project.access.matchesCurrentSource(bufferRecord), true, "the buffer reference matches the open document")
     assert.equal((await project.access.planRetrieval({ observationIds: [bufferRecord], wantsCurrent: true })).action, "reuse", "the buffer itself answers it, so no fresh read is asked for")
     project.open.delete(absolute)
@@ -621,8 +691,10 @@ test("Stage 11: dispatch follows current state — reuse what is stored, acquire
   })
 })
 
-test("Stage 11 dispatch names each current-state case through the existing boundary, including a reported rename", async () => {
-  await withProject("stage11-cases-", async (project) => {
+test("Stage 11 dispatch names each current-state case through the existing boundary, including a reported rename", async () => 
+{
+  await withProject("stage11-cases-", async (project) => 
+{
     const file = "src/before.ts"
     const text = "one\ntwo\n"
     fs.writeFileSync(path.join(project.root, file), text)
@@ -653,8 +725,10 @@ test("Stage 11 dispatch names each current-state case through the existing bound
   })
 })
 
-test("a source the boundary cannot read is reported as unknown and never as current", async () => {
-  await withProject("stage11-unreadable-", async (project) => {
+test("a source the boundary cannot read is reported as unknown and never as current", async () => 
+{
+  await withProject("stage11-unreadable-", async (project) => 
+{
     const file = "src/unreadable.ts"
     fs.writeFileSync(path.join(project.root, file), "one\ntwo\n")
     const stored = await recordReference(project, "stage11-unreadable-read", "read_file", "1: one\n2: two\n", [{ path: file, role: "read", observedVersion: "disk", contentHash: await fingerprintContent("one\ntwo\n") }])

@@ -4,13 +4,16 @@ export interface CopilotSdkDeltaState {
 }
 
 /** Normalize SDK text deltas without rewriting words or relying on text heuristics. */
-export class CopilotSdkTextAggregator {
+export class CopilotSdkTextAggregator 
+{
   private readonly states = new Map<string, CopilotSdkDeltaState>()
 
-  public delta(messageId: string, deltaContent: string): string {
+  public delta(messageId: string, deltaContent: string): string 
+{
     if (!deltaContent) return ""
     const previous = this.states.get(messageId)
-    if (!previous) {
+    if (!previous) 
+{
       this.states.set(messageId, {
         messageId,
         text: ""
@@ -22,32 +25,38 @@ export class CopilotSdkTextAggregator {
     return deltaContent
   }
 
-  public has(messageId: string): boolean {
+  public has(messageId: string): boolean 
+{
     const state = this.states.get(messageId)
     return !!state && state.text.length > 0
   }
 
-  public reset(messageId?: string): void {
+  public reset(messageId?: string): void 
+{
     if (messageId) this.states.delete(messageId)
     else this.states.clear()
   }
 }
 
-export class CopilotSdkEventDeduper {
+export class CopilotSdkEventDeduper 
+{
   private readonly ids = new Set<string>()
 
-  public first(eventId: unknown): boolean {
+  public first(eventId: unknown): boolean 
+{
     if (typeof eventId !== "string" || !eventId) return true
     if (this.ids.has(eventId)) return false
     this.ids.add(eventId)
-    if (this.ids.size > 4096) {
+    if (this.ids.size > 4096) 
+{
       const oldest = this.ids.values().next().value as string | undefined
       if (oldest) this.ids.delete(oldest)
     }
     return true
   }
 
-  public reset(): void {
+  public reset(): void 
+{
     this.ids.clear()
   }
 }

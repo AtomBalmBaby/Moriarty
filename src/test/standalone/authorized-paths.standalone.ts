@@ -12,7 +12,8 @@ import { authorizedRootOf, normalizeAuthorizedRoots } from "../../extension/tool
 
 const HOME = path.resolve("/home/me")
 
-test("an entry is taken as it was written: ~ is home, and a relative, blank or whole-disk entry grants nothing", () => {
+test("an entry is taken as it was written: ~ is home, and a relative, blank or whole-disk entry grants nothing", () => 
+{
   assert.deepStrictEqual(normalizeAuthorizedRoots(["~/notes", "~"], HOME), [path.join(HOME, "notes"), HOME])
   assert.deepStrictEqual(normalizeAuthorizedRoots(["notes", "", "   "], HOME), [], "a relative entry is not a folder")
   assert.deepStrictEqual(normalizeAuthorizedRoots(["/", " / "], HOME), [], "authorizing the whole disk is not a folder grant")
@@ -22,7 +23,8 @@ test("an entry is taken as it was written: ~ is home, and a relative, blank or w
   assert.deepStrictEqual(normalizeAuthorizedRoots(["~/notes"], os.homedir()), [path.resolve(os.homedir(), "notes")])
 })
 
-test("the longest granted folder holding a path wins, and a folder that only shares its name does not hold it", () => {
+test("the longest granted folder holding a path wins, and a folder that only shares its name does not hold it", () => 
+{
   assert.strictEqual(authorizedRootOf("/srv/data/a.ts", ["/srv", "/srv/data"]), "/srv/data", "the longest grant")
   assert.strictEqual(authorizedRootOf("/srv/data", ["/srv/data"]), "/srv/data", "the granted folder itself is inside it")
   assert.strictEqual(authorizedRootOf("/srv/data2/a.ts", ["/srv/data"]), undefined, "a common prefix is not a folder")

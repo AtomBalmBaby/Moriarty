@@ -30,11 +30,15 @@ interface ScratchProject {
   scope: { projectFingerprint: string; conversationId: string; writer: string }
 }
 
-const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => {
+const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => 
+{
   const database = new BetterSqlite(file, { fileMustExist: true })
-  try {
+  try 
+{
     return action(database)
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
@@ -48,12 +52,14 @@ const rowsOf = (file: string, sql: string, ...values: unknown[]): Record<string,
 const observationsOf = (project: ScratchProject, toolName: string): number =>
   rowsOf(project.databasePath, "SELECT id FROM todo_tool_observations WHERE project_id = ? AND tool_name = ?", project.projectId, toolName).length
 
-const asJson = (result: ToolResult): Record<string, unknown> => {
+const asJson = (result: ToolResult): Record<string, unknown> => 
+{
   assert.ok(result.output.startsWith("{"), `the result was plain text, not an envelope: ${result.output}`)
   return JSON.parse(result.output) as Record<string, unknown>
 }
 
-const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => {
+const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -62,7 +68,8 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
   const conversation = prefix.replace(/[^a-z]/g, "")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], {}, { hostKey: "stage3-host" })
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: conversation, writer: conversation }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     const access = await repository.evidenceAccess(scope)
@@ -70,14 +77,18 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
       directory, root, databasePath, projectId: projectOf(databasePath), repository, access, scope,
       tools: workspaceTools(root, [], { evidence: { access }, readFileMaxLines: 5000, readFileAllowFullFile: true })
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
 
-test("query_evidence answers the beginning, line 687 and the last non-empty line of a stored large result without rerunning the tool", async () => {
-  await withProject("stage3-retrieval-", async (project) => {
+test("query_evidence answers the beginning, line 687 and the last non-empty line of a stored large result without rerunning the tool", async () => 
+{
+  await withProject("stage3-retrieval-", async (project) => 
+{
     const lines: string[] = []
     for (let index = 1; index <= 1374; index += 1) lines.push(index === 687 ? "| MIDDLE_MARKER | row 687 |" : index === 1374 ? "| END_MARKER | row 1374 |" : `row ${index}`)
     const target = path.join(project.root, "src", "plan.md")
@@ -121,8 +132,10 @@ test("query_evidence answers the beginning, line 687 and the last non-empty line
   })
 })
 
-test("a complete short result stays plain text; an envelope appears only when integrity or retrieval semantics require it", async () => {
-  await withProject("stage3-sparse-", async (project) => {
+test("a complete short result stays plain text; an envelope appears only when integrity or retrieval semantics require it", async () => 
+{
+  await withProject("stage3-sparse-", async (project) => 
+{
     const lines = Array.from({ length: 40 }, (_, index) => `row ${index + 1} ${"x".repeat(120)}`)
     fs.writeFileSync(path.join(project.root, "src", "rows.txt"), `${lines.join("\n")}\n`)
     const read = { name: "read_file", args: { path: "src/rows.txt" } }
@@ -154,8 +167,10 @@ test("a complete short result stays plain text; an envelope appears only when in
   })
 })
 
-test("a partial delivery for a successful tool reports both delivered coverage and retained coverage without claiming the tail is recoverable when it is not", async () => {
-  await withProject("stage3-coverage-", async (project) => {
+test("a partial delivery for a successful tool reports both delivered coverage and retained coverage without claiming the tail is recoverable when it is not", async () => 
+{
+  await withProject("stage3-coverage-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const access = await project.repository.evidenceAccess(project.scope)
     const capped = workspaceTools(project.root, [], { evidence: { access } })
@@ -176,8 +191,10 @@ test("a partial delivery for a successful tool reports both delivered coverage a
   })
 })
 
-test("an evicted observation, a wrong-typed argument and a command whose output was never captured are each answered in their own words", async () => {
-  await withProject("stage3-negatives-", async (project) => {
+test("an evicted observation, a wrong-typed argument and a command whose output was never captured are each answered in their own words", async () => 
+{
+  await withProject("stage3-negatives-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const access = await project.repository.evidenceAccess(project.scope)
     const capped = workspaceTools(project.root, [], { evidence: { access } })
@@ -205,7 +222,8 @@ test("an evicted observation, a wrong-typed argument and a command whose output 
   })
 })
 
-test("a lookup that reaches outside this project and this caller's roots names no restricted candidate", async () => {
+test("a lookup that reaches outside this project and this caller's roots names no restricted candidate", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage3-scope-"))
   const inside = path.join(directory, "inside")
   const outside = path.join(directory, "outside")
@@ -215,7 +233,8 @@ test("a lookup that reaches outside this project and this caller's roots names n
   const reader = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [inside], {}, { hostKey: "stage3-host" })
   const writerScope = { projectFingerprint: workspaceProjectFingerprint([`file://${inside}`]), conversationId: "stage3-writer", writer: "stage3-writer" }
   const readerScope = { projectFingerprint: workspaceProjectFingerprint([`file://${inside}`]), conversationId: "stage3-reader", writer: "stage3-reader" }
-  try {
+  try 
+{
     await writer.initialize()
     await writer.getList(writerScope)
     await reader.initialize()
@@ -236,15 +255,19 @@ test("a lookup that reaches outside this project and this caller's roots names n
     const foreign = asJson(await readerTools.run({ name: "query_evidence", args: { observation_id: "77777777-7777-4777-8777-777777777777" } }))
     assert.equal(foreign.access, "missing", "an id this project holds no record for is not advertised")
     assert.ok(!JSON.stringify(foreign).includes(projectOf(databasePath)), "the refusal does not say which project it belongs to")
-  } finally {
+  }
+ finally 
+{
     writer.close()
     reader.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("the tool is only advertised when it is registered, and an unregistered call is refused rather than invented", async () => {
-  await withProject("stage3-registration-", async (project) => {
+test("the tool is only advertised when it is registered, and an unregistered call is refused rather than invented", async () => 
+{
+  await withProject("stage3-registration-", async (project) => 
+{
     const plain = workspaceTools(project.root)
     assert.ok(!plain.tools.some((tool) => tool.name === "query_evidence"), "without the access service there is no tool to recommend")
     const unknown = await plain.run({ name: "query_evidence", args: { observation_id: "88888888-8888-4888-8888-888888888888" } })

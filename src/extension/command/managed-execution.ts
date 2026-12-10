@@ -23,18 +23,22 @@ import { ExecutionRegistry } from "./execution-registry"
 import { managedSessionCaptureDir,ManagedSessionManager } from "./session-manager"
 import type { TransportCompletion } from "./transport-protocol"
 
-export class ManagedCommandPolicyRejection extends Error {
-  constructor(public readonly outcome: import("./command-policy").PolicyOutcome) {
+export class ManagedCommandPolicyRejection extends Error 
+{
+  constructor(public readonly outcome: import("./command-policy").PolicyOutcome) 
+{
     super(outcome.reason ?? "The managed command policy rejected this invocation.")
     this.name = "ManagedCommandPolicyRejection"
   }
 }
 
-export class ManagedSessionBusyError extends Error {
+export class ManagedSessionBusyError extends Error 
+{
   constructor(
     readonly sessionId: SessionId,
     readonly executionId: ExecutionId
-  ) {
+  ) 
+{
     super(`Session ${sessionId} already has active execution ${executionId}`)
     this.name = "ManagedSessionBusyError"
   }
@@ -45,7 +49,8 @@ export interface ManagedExecutionOptions {
   sessions?: ManagedSessionManager
 }
 
-export class ManagedExecutionEngine implements ExecutionEngine {
+export class ManagedExecutionEngine implements ExecutionEngine 
+{
   readonly registry = new ExecutionRegistry
   readonly sessions: ManagedSessionManager
   private readonly config: ManagedCommandConfig
@@ -59,28 +64,36 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     request: ExecutionWaitRequest | null
   }>()
 
-  constructor(options: ManagedExecutionOptions) {
+  constructor(options: ManagedExecutionOptions) 
+{
     this.config = options.config
     this.sessions = options.sessions ?? new ManagedSessionManager({ config: options.config })
     this.sessions.setEngineCancelCoordinator(sessionId => this.cancelSession(sessionId))
   }
 
-  async start(request: ExecutionRequest): Promise<EngineExecutionRecord | ClaimTicketDelivery> {
-    if (!request.sessionId && (!request.cwd || !request.cwd.trim())) {
+  async start(request: ExecutionRequest): Promise<EngineExecutionRecord | ClaimTicketDelivery> 
+{
+    if (!request.sessionId && (!request.cwd || !request.cwd.trim())) 
+{
       throw new Error("A working directory is required when starting a new session. Provide a non-empty cwd.")
     }
     const requestedCwd = request.cwd ? path.resolve(request.cwd) : undefined
-    if (requestedCwd) {
+    if (requestedCwd) 
+{
       let stat: fs.Stats
-      try {
+      try 
+{
         stat = fs.statSync(requestedCwd)
-      } catch {
+      }
+ catch 
+{
         throw new Error(`Requested working directory does not exist: ${requestedCwd}`)
       }
       if (!stat.isDirectory()) throw new Error(`Requested working directory is not a directory: ${requestedCwd}`)
       const realCwd = fs.realpathSync(requestedCwd)
       const authorizedRoots = [...new Set([...request.scope.workspaceRoots, ...request.authorization.workspaceRoots])]
-      const authorized = authorizedRoots.some((root) => {
+      const authorized = authorizedRoots.some((root) => 
+{
         const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root)
         const relative = path.relative(realRoot, realCwd)
         return relative === "" || (!path.isAbsolute(relative) && !relative.startsWith(`..${path.sep}`) && relative !== "..")
@@ -100,13 +113,15 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         session.scope.conversationId !== request.scope.conversationId ||
         session.scope.ownerId !== request.scope.ownerId ||
         session.scope.securityContextId !== request.scope.securityContextId ||
-        !session.scope.workspaceRoots.every(root => request.scope.workspaceRoots.includes(root))) {
+        !session.scope.workspaceRoots.every(root => request.scope.workspaceRoots.includes(root))) 
+{
       throw new Error("Execution scope does not match selected session")
     }
     const activeProjectExecutions = this.registryRecords().filter(record =>
       record.scope.projectId === request.scope.projectId &&
       !this.isTerminal(record.state)).length
-    if (activeProjectExecutions >= this.config.maxConcurrentExecutionsPerProject) {
+    if (activeProjectExecutions >= this.config.maxConcurrentExecutionsPerProject) 
+{
       throw new Error("Project concurrent execution limit reached")
     }
     const executionId = `execution-${cryptoId()}` as ExecutionId
@@ -126,7 +141,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       capturedBytes: { stdout: 0, stderr: 0, terminal: 0 }
     }
     const sessionBefore = await this.sessions.get(session.sessionId)
-    if (sessionBefore?.activeExecutionId) {
+    if (sessionBefore?.activeExecutionId) 
+{
       throw new ManagedSessionBusyError(session.sessionId, sessionBefore.activeExecutionId)
     }
     this.registry.accept(record)
@@ -141,7 +157,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     const stderrFile = path.join(captureDir, `${executionId}.stderr`)
     const timeoutMs = request.executionTimeoutMs ?? this.config.executionTimeoutMs
     const transport = this.sessions.transport(session.sessionId)
-    if (!transport) {
+    if (!transport) 
+{
       const failed = this.registry.update(executionId, {
         state: "failed_to_start",
         finishedAt: acceptedAt.toISOString(),
@@ -156,10 +173,12 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     // stop on the running step raises. A command that was never dispatched does not run: it is
     // recorded as cancelled, with no exit code.
     let dispatched = false
-    const cancelFromSignal = () => {
+    const cancelFromSignal = () => 
+{
       const current = this.registry.get(executionId)
       if (!current || this.isTerminal(current.state)) return
-      if (!dispatched) {
+      if (!dispatched) 
+{
         this.settleBeforeDispatch(executionId, session.sessionId)
         return
       }
@@ -184,7 +203,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       stderrFile,
       timeoutMs,
       maxBytes: this.config.maxOutputCaptureBytesPerExecution,
-      onOutput: (stream, bytes) => {
+      onOutput: (stream, bytes) => 
+{
         const offset = stream === "stdout"
           ? this.registry.get(executionId)?.capturedBytes.stdout ?? 0
           : this.registry.get(executionId)?.capturedBytes.stderr ?? 0
@@ -210,9 +230,11 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       }
     })
 
-    void completionPromise.then(completion => {
+    void completionPromise.then(completion => 
+{
       this.settleExecution(executionId, session.sessionId, transport, completion)
-    }).catch(() => {
+    }).catch(() => 
+{
       this.settleExecution(executionId, session.sessionId, transport, {
         terminationReason: "lost",
         cwd,
@@ -225,14 +247,18 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       })
     })
     const allowanceMs = this.config.synchronousWait.allowanceMs
-    if (this.config.synchronousWait.enforce) {
+    if (this.config.synchronousWait.enforce) 
+{
       await this.waitUntil(executionId, allowanceMs)
-    } else {
+    }
+ else 
+{
       const waitMs = request.toolCallWaitMs ?? this.config.toolCallWaitMs
       if (waitMs > 0) await this.waitUntil(executionId, waitMs)
     }
     const currentRecord = this.registry.get(executionId)!
-    if (!this.isTerminal(currentRecord.state)) {
+    if (!this.isTerminal(currentRecord.state)) 
+{
       return this.claimTicketIfStillRunning(executionId, session.sessionId, request.command, cwd, startedAt)
     }
     return currentRecord
@@ -243,7 +269,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     sessionId: SessionId,
     transport: import("./child-process-transport").ChildProcessTransport,
     completion: TransportCompletion
-  ): void {
+  ): void 
+{
     if (this.settledExecutions.has(executionId)) return
     this.settledExecutions.add(executionId)
     const recordBefore = this.registry.get(executionId)
@@ -272,7 +299,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       }
     })
     const currentSession = this.sessions.get(sessionId)
-    void currentSession.then(current => {
+    void currentSession.then(current => 
+{
       if (!current ||
           current.activeExecutionId !== executionId ||
           current.state === "closed" ||
@@ -280,11 +308,16 @@ export class ManagedExecutionEngine implements ExecutionEngine {
           current.state === "resetting" ||
           current.state === "closing" ||
           this.sessions.transport(sessionId) !== transport) return
-      if (state === "lost" || state === "failed_to_start" || completion.reuseEstablished === false) {
+      if (state === "lost" || state === "failed_to_start" || completion.reuseEstablished === false) 
+{
         void this.sessions.close(sessionId, "host_shutdown")
-      } else if (current?.temporary) {
+      }
+ else if (current?.temporary) 
+{
         void this.sessions.close(sessionId, "host_shutdown")
-      } else {
+      }
+ else 
+{
         this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle", cwd: completion.cwd })
       }
     })
@@ -298,7 +331,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   }
 
   /** A command cancelled before it was dispatched never ran, so it is recorded as cancelled with no capture. */
-  private settleBeforeDispatch(executionId: ExecutionId, sessionId: SessionId): EngineExecutionRecord {
+  private settleBeforeDispatch(executionId: ExecutionId, sessionId: SessionId): EngineExecutionRecord 
+{
     const cancelled = this.registry.update(executionId, {
       state: "cancelled",
       finishedAt: new Date().toISOString(),
@@ -317,7 +351,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     command: string,
     cwd: string,
     startedAt: string
-  ): ClaimTicketDelivery {
+  ): ClaimTicketDelivery 
+{
     return {
       executionId,
       sessionId,
@@ -330,10 +365,13 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     }
   }
 
-  private shellCommandForRequest(request: ExecutionRequest): string {
+  private shellCommandForRequest(request: ExecutionRequest): string 
+{
     const parts: string[] = []
-    for (const [name, value] of Object.entries(request.env ?? {})) {
-      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    for (const [name, value] of Object.entries(request.env ?? {})) 
+{
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) 
+{
         parts.push(`export ${name}=${shellQuote(value)}`)
       }
     }
@@ -345,23 +383,28 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     sessionId: SessionId
     cwd: string
     scope: ManagedCommandScope
-  }> {
-    if (request.sessionId) {
+  }> 
+{
+    if (request.sessionId) 
+{
       const record = await this.sessions.get(request.sessionId)
       if (!record) throw new Error(`Unknown session ${request.sessionId}`)
       if (record.scope.projectId !== request.scope.projectId ||
           record.scope.conversationId !== request.scope.conversationId ||
           record.scope.ownerId !== request.scope.ownerId ||
-          record.scope.securityContextId !== request.scope.securityContextId) {
+          record.scope.securityContextId !== request.scope.securityContextId) 
+{
         throw new Error("Selected session is outside execution scope")
       }
       if (record.state === "closed" || record.state === "failed" ||
-          record.state === "closing" || record.state === "resetting") {
+          record.state === "closing" || record.state === "resetting") 
+{
         throw new Error(`Session ${request.sessionId} is unavailable`)
       }
       return record
     }
-    if (!request.temporary) {
+    if (!request.temporary) 
+{
       const matching = await this.sessions.list(request.scope)
       const idle = matching.find(record =>
         record.state === "idle" &&
@@ -370,14 +413,16 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         record.scope.conversationId === request.scope.conversationId &&
         record.scope.ownerId === request.scope.ownerId &&
         record.scope.securityContextId === request.scope.securityContextId)
-      if (idle) {
+      if (idle) 
+{
         return idle
       }
       const occupied = matching.find(record =>
         record.state === "running" &&
         record.temporary !== true &&
         record.activeExecutionId)
-      if (occupied) {
+      if (occupied) 
+{
         return this.sessions.create({
           scope: request.scope,
           cwd: request.cwd,
@@ -397,7 +442,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     return record
   }
 
-  async status(executionId: ExecutionId): Promise<EngineExecutionRecord> {
+  async status(executionId: ExecutionId): Promise<EngineExecutionRecord> 
+{
     const record = this.registry.get(executionId)
     if (!record) throw new Error(`Unknown execution ${executionId}`)
     return record
@@ -407,32 +453,38 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     executionId: ExecutionId,
     cursor?: { stdout?: number; stderr?: number; terminal?: number },
     limit?: number
-  ): Promise<EngineOutputPage> {
+  ): Promise<EngineOutputPage> 
+{
     await new Promise(resolve => setImmediate(resolve))
     return this.registry.read(executionId, cursor, limit)
   }
 
-  async wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult> {
+  async wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult> 
+{
     const terminal = request.executionIds.every(id => this.isTerminal(this.registry.get(id)?.state))
     if (terminal) return this.waitSatisfied(request)
-    if (request.condition === "one") {
+    if (request.condition === "one") 
+{
       const ready = request.executionIds.find(id => this.isTerminal(this.registry.get(id)?.state))
       if (ready) return this.waitSatisfied(request)
     }
-    if (request.condition === "any") {
+    if (request.condition === "any") 
+{
       const ready = request.executionIds.some(id => this.isTerminal(this.registry.get(id)?.state))
       if (ready) return this.waitSatisfied(request)
     }
     const backoffDelayMs = this.recordPollAndComputeBackoff(request.executionIds)
     const timeoutMs = request.hostWaitTimeoutMs ?? this.config.hostWaitTimeoutMs
     const effectiveTimeoutMs = Math.max(timeoutMs, backoffDelayMs)
-    return new Promise(resolve => {
+    return new Promise(resolve => 
+{
       const waiter = {
         ids: new Set(request.executionIds),
         condition: request.condition,
         resolve,
         request,
-        timeout: setTimeout(() => {
+        timeout: setTimeout(() => 
+{
           this.waiters.delete(waiter)
           resolve({
             condition: request.condition,
@@ -445,13 +497,16 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     })
   }
 
-  private recordPollAndComputeBackoff(executionIds: readonly ExecutionId[]): number {
+  private recordPollAndComputeBackoff(executionIds: readonly ExecutionId[]): number 
+{
     if (!this.config.pollingBackoff.enforced) return 0
     const now = Date.now()
     let maxRemainingDelayMs = 0
-    for (const id of executionIds) {
+    for (const id of executionIds) 
+{
       let state = this.pollingBackoff.get(id)
-      if (!state) {
+      if (!state) 
+{
         state = { executionId: id, nextAllowedAtMs: 0, pollCount: 0 }
         this.pollingBackoff.set(id, state)
       }
@@ -459,7 +514,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         this.config.pollingBackoff.maxMs,
         this.config.pollingBackoff.initialMs * Math.pow(this.config.pollingBackoff.multiplier, state.pollCount)
       )
-      if (state.pollCount > 0 && now < state.nextAllowedAtMs) {
+      if (state.pollCount > 0 && now < state.nextAllowedAtMs) 
+{
         const remaining = state.nextAllowedAtMs - now
         maxRemainingDelayMs = Math.max(maxRemainingDelayMs, remaining)
       }
@@ -469,7 +525,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     return maxRemainingDelayMs
   }
 
-  private waitSatisfied(request: ExecutionWaitRequest): ExecutionWaitResult {
+  private waitSatisfied(request: ExecutionWaitRequest): ExecutionWaitResult 
+{
     return {
       condition: request.condition,
       state: "satisfied",
@@ -477,28 +534,36 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     }
   }
 
-  private async waitUntil(executionId: ExecutionId, timeoutMs: number): Promise<void> {
+  private async waitUntil(executionId: ExecutionId, timeoutMs: number): Promise<void> 
+{
     const record = this.registry.get(executionId)
     if (!record || this.isTerminal(record.state)) return
     // Engine's own synchronous wait must not record polling backoff — it is not a poll.
-    await new Promise<void>(outerResolve => {
+    await new Promise<void>(outerResolve => 
+{
       const waiter = {
         ids: new Set([executionId]),
         condition: "one" as const,
         resolve: (_result: ExecutionWaitResult) => outerResolve(),
         request: null,
-        timeout: setTimeout(() => { this.waiters.delete(waiter); outerResolve() }, timeoutMs)
+        timeout: setTimeout(() => 
+{
+ this.waiters.delete(waiter); outerResolve() 
+}, timeoutMs)
       }
       this.waiters.add(waiter)
     })
   }
 
-  private isTerminal(state: ExecutionState | undefined): boolean {
+  private isTerminal(state: ExecutionState | undefined): boolean 
+{
     return !!state && ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(state)
   }
 
-  private resolveWaiters(): void {
-    for (const waiter of [...this.waiters]) {
+  private resolveWaiters(): void 
+{
+    for (const waiter of [...this.waiters]) 
+{
       const terminalCount = waiter.ids.size
       const terminal = [...waiter.ids].filter(id => this.isTerminal(this.registry.get(id)?.state)).length
       const satisfied =
@@ -515,7 +580,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     }
   }
 
-  async cancel(executionId: ExecutionId): Promise<EngineExecutionRecord> {
+  async cancel(executionId: ExecutionId): Promise<EngineExecutionRecord> 
+{
     const record = this.registry.get(executionId)
     if (!record) throw new Error(`Unknown execution ${executionId}`)
     if (this.isTerminal(record.state)) return record
@@ -535,13 +601,15 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     return this.registry.get(executionId)!
   }
 
-  async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
+  async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> 
+{
     const transport = this.sessions.transport(sessionId)
     const records = [...this.registryRecords()].filter(record =>
       record.sessionId === sessionId && !this.isTerminal(record.state))
     const affectedIds = new Set(records.map(record => record.executionId))
     const completion = await transport?.cancelActive("cancel")
-    for (const record of records) {
+    for (const record of records) 
+{
       if (completion) this.settleExecution(record.executionId, sessionId, transport!, completion)
       else this.settleExecution(record.executionId, sessionId, transport!, {
         terminationReason: "cancel",
@@ -559,22 +627,26 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         this.sessions.transport(sessionId) === transport &&
         !!current.activeExecutionId &&
         affectedIds.has(current.activeExecutionId) &&
-        (current.state === "running" || current.state === "idle")) {
+        (current.state === "running" || current.state === "idle")) 
+{
       this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
     }
     return records.map(record => this.registry.get(record.executionId)!)
   }
 
-  subscribe(listener: (event: ExecutionLifecycleEvent) => void): () => void {
+  subscribe(listener: (event: ExecutionLifecycleEvent) => void): () => void 
+{
     return this.registry.subscribe(listener)
   }
 
-  private registryRecords(): readonly EngineExecutionRecord[] {
+  private registryRecords(): readonly EngineExecutionRecord[] 
+{
     const all = (this.registry as unknown as { records: Map<ExecutionId, EngineExecutionRecord> }).records
     return [...all.values()]
   }
 
-  registryRecordsForBatch(batchId: import("../../common/managed-command-contract").BatchId): readonly EngineExecutionRecord[] {
+  registryRecordsForBatch(batchId: import("../../common/managed-command-contract").BatchId): readonly EngineExecutionRecord[] 
+{
     return this.registryRecords().filter(record => record.batchId === batchId)
   }
 
@@ -583,7 +655,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     sessionId: SessionId,
     scope: ManagedCommandScope,
     chunk: OutputChunk
-  ): void {
+  ): void 
+{
     const event: ExecutionLifecycleEvent = {
       executionId,
       sessionId,
@@ -596,7 +669,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     this.registry.emit(event)
   }
 
-  private emitLifecycle(record: EngineExecutionRecord, type: ExecutionLifecycleEvent["type"]): void {
+  private emitLifecycle(record: EngineExecutionRecord, type: ExecutionLifecycleEvent["type"]): void 
+{
     const event: ExecutionLifecycleEvent = {
       executionId: record.executionId,
       sessionId: record.sessionId,
@@ -613,7 +687,8 @@ export class ManagedExecutionEngine implements ExecutionEngine {
 
   private readonly chunkSequences = new Map<string, number>()
 
-  private nextChunkSequence(executionId: ExecutionId, stream: "stdout" | "stderr"): number {
+  private nextChunkSequence(executionId: ExecutionId, stream: "stdout" | "stderr"): number 
+{
     const key = `${executionId}:${stream}`
     const next = (this.chunkSequences.get(key) ?? 0) + 1
     this.chunkSequences.set(key, next)
@@ -621,10 +696,12 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   }
 }
 
-function cryptoId(): string {
+function cryptoId(): string 
+{
   return `${process.pid.toString(36)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 
-function shellQuote(value: string): string {
+function shellQuote(value: string): string 
+{
   return `'${value.replace(/'/g, "'\"'\"'")}'`
 }

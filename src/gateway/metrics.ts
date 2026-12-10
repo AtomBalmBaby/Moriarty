@@ -15,40 +15,49 @@ const labelKey = (labels: Labels): string =>
     .map((name) => `${name}="${String(labels[name]).replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/\n/g, "\\n")}"`)
     .join(",")
 
-class Counter {
+class Counter 
+{
   private readonly _values = new Map<string, number>()
   constructor(
     public readonly name: string,
     public readonly help: string
-  ) {}
-  public inc(labels: Labels = {}, by = 1): void {
+  ) 
+{}
+  public inc(labels: Labels = {}, by = 1): void 
+{
     const key = labelKey(labels)
     this._values.set(key, (this._values.get(key) ?? 0) + by)
   }
-  public render(): string {
+  public render(): string 
+{
     const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} counter`]
     for (const [key, value] of [...this._values.entries()].sort()) lines.push(`${this.name}${key ? `{${key}}` : ""} ${value}`)
     return lines.join("\n")
   }
 }
 
-class Gauge {
+class Gauge 
+{
   private readonly _values = new Map<string, number>()
   constructor(
     public readonly name: string,
     public readonly help: string
-  ) {}
-  public set(labels: Labels, value: number): void {
+  ) 
+{}
+  public set(labels: Labels, value: number): void 
+{
     this._values.set(labelKey(labels), value)
   }
-  public render(): string {
+  public render(): string 
+{
     const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} gauge`]
     for (const [key, value] of [...this._values.entries()].sort()) lines.push(`${this.name}${key ? `{${key}}` : ""} ${value}`)
     return lines.join("\n")
   }
 }
 
-class Histogram {
+class Histogram 
+{
   private readonly _buckets = new Map<string, number[]>()
   private readonly _sums = new Map<string, number>()
   private readonly _counts = new Map<string, number>()
@@ -56,8 +65,10 @@ class Histogram {
     public readonly name: string,
     public readonly help: string,
     private readonly _bounds: number[]
-  ) {}
-  public observe(labels: Labels, value: number): void {
+  ) 
+{}
+  public observe(labels: Labels, value: number): void 
+{
     const key = labelKey(labels)
     const buckets = this._buckets.get(key) ?? new Array<number>(this._bounds.length).fill(0)
     for (let i = 0; i < this._bounds.length; i++) if (value <= this._bounds[i]) buckets[i]++
@@ -65,9 +76,11 @@ class Histogram {
     this._sums.set(key, (this._sums.get(key) ?? 0) + value)
     this._counts.set(key, (this._counts.get(key) ?? 0) + 1)
   }
-  public render(): string {
+  public render(): string 
+{
     const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} histogram`]
-    for (const [key, buckets] of [...this._buckets.entries()].sort()) {
+    for (const [key, buckets] of [...this._buckets.entries()].sort()) 
+{
       const sep = key ? `${key},` : ""
       for (let i = 0; i < this._bounds.length; i++) lines.push(`${this.name}_bucket{${sep}le="${this._bounds[i]}"} ${buckets[i]}`)
       lines.push(`${this.name}_bucket{${sep}le="+Inf"} ${this._counts.get(key) ?? 0}`)
@@ -78,7 +91,8 @@ class Histogram {
   }
 }
 
-export class GatewayMetrics {
+export class GatewayMetrics 
+{
   private readonly _requests = new Counter("twinny_requests_total", "Inference requests finished, by route, alias and outcome.")
   private readonly _latency = new Histogram("twinny_request_duration_seconds", "Time from request start to end, by route.", LATENCY_BUCKETS_S)
   private readonly _tokens = new Counter("twinny_tokens_total", "Tokens the backends reported, by alias and direction.")
@@ -93,7 +107,8 @@ export class GatewayMetrics {
   private readonly _plugins = new Counter("twinny_plugin_events_total", "Events plugins reported, by type.")
   private readonly _startedAt = Date.now()
 
-  public request(record: Omit<UsageRecord, "ts">): void {
+  public request(record: Omit<UsageRecord, "ts">): void 
+{
     const route = record.route
     const alias = record.alias ?? ""
     this._requests.inc({ route, alias, outcome: record.outcome })
@@ -103,33 +118,40 @@ export class GatewayMetrics {
     if (record.completionTokens) this._tokens.inc({ alias, direction: "completion" }, record.completionTokens)
   }
 
-  public active(count: number): void {
+  public active(count: number): void 
+{
     this._active.set({}, count)
   }
 
-  public queued(count: number): void {
+  public queued(count: number): void 
+{
     this._queued.set({}, count)
   }
 
-  public backend(provider: string, ok: boolean, seconds: number): void {
+  public backend(provider: string, ok: boolean, seconds: number): void 
+{
     this._backendUp.set({ provider }, ok ? 1 : 0)
     this._backendLatency.set({ provider }, seconds)
   }
 
-  public authRejected(): void {
+  public authRejected(): void 
+{
     this._auth.inc()
   }
 
-  public plan(keys: number, seats: number): void {
+  public plan(keys: number, seats: number): void 
+{
     this._keys.set({}, keys)
     this._seats.set({}, seats)
   }
 
-  public pluginEvent(type: string): void {
+  public pluginEvent(type: string): void 
+{
     this._plugins.inc({ type })
   }
 
-  public render(version: string): string {
+  public render(version: string): string 
+{
     return [
       `# HELP twinny_info The gateway's version.\n# TYPE twinny_info gauge\ntwinny_info{version="${version}"} 1`,
       `# HELP twinny_uptime_seconds Seconds since the gateway started.\n# TYPE twinny_uptime_seconds gauge\ntwinny_uptime_seconds ${Math.round((Date.now() - this._startedAt) / 1000)}`,

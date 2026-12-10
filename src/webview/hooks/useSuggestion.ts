@@ -12,13 +12,15 @@ import { bridge } from "../messaging"
 
 import { useFilePaths } from "./useFilePaths"
 
-export const useSuggestion = () => {
+export const useSuggestion = () => 
+{
   const { filePaths } = useFilePaths()
 
   const getFilePaths = useCallback(() => filePaths, [filePaths])
 
   const suggestionItems = useCallback(
-    async ({ query }: { query: string }) => {
+    async ({ query }: { query: string }) => 
+{
       const filePaths = getFilePaths()
       const fileItems = createFileItems(filePaths)
       const allItems = [...topLevelItems, ...fileItems]
@@ -45,11 +47,15 @@ export const useSuggestion = () => {
     [getFilePaths]
   )
 
-  const searchSymbols = async (query: string): Promise<ContextItem[]> => {
-    try {
+  const searchSymbols = async (query: string): Promise<ContextItem[]> => 
+{
+    try 
+{
       const items = await bridge.request(EVENT_NAME.twinnySymbolSearch, { query })
       return Array.isArray(items) ? items : []
-    } catch {
+    }
+ catch 
+{
       return []
     }
   }
@@ -65,7 +71,8 @@ export const useSuggestion = () => {
   const groupItemsByCategory = (
     items: ContextItem[]
   ): Record<string, ContextItem[]> =>
-    items.reduce((acc, item) => {
+    items.reduce((acc, item) => 
+{
       acc[item.category] = [...(acc[item.category] || []), item]
       return acc
     }, {} as Record<string, ContextItem[]>)
@@ -84,7 +91,8 @@ export const useSuggestion = () => {
   ): ContextItem[] =>
     orderedCategories.flatMap((category) => groupedItems[category] || [])
 
-  const render = useCallback(() => {
+  const render = useCallback(() => 
+{
     let reactRenderer: ReactRenderer<
       MentionListRef,
       MentionListProps & RefAttributes<MentionListRef>
@@ -92,7 +100,8 @@ export const useSuggestion = () => {
     let popup: TippyInstance[]
 
     return {
-      onStart: (props: SuggestionProps<MentionNodeAttrs>) => {
+      onStart: (props: SuggestionProps<MentionNodeAttrs>) => 
+{
         reactRenderer = new ReactRenderer(MentionList, {
           props,
           editor: props.editor
@@ -111,18 +120,22 @@ export const useSuggestion = () => {
         })
       },
 
-      onUpdate(props: SuggestionProps<MentionNodeAttrs>) {
+      onUpdate(props: SuggestionProps<MentionNodeAttrs>) 
+{
         reactRenderer.updateProps(props)
 
-        if (popup) {
+        if (popup) 
+{
           popup[0].setProps({
             getReferenceClientRect: props.clientRect as () => DOMRect
           })
         }
       },
 
-      onKeyDown(props: SuggestionKeyDownProps) {
-        if (props.event.key === "Escape") {
+      onKeyDown(props: SuggestionKeyDownProps) 
+{
+        if (props.event.key === "Escape") 
+{
           popup[0].hide()
           return true
         }
@@ -132,8 +145,10 @@ export const useSuggestion = () => {
         return reactRenderer.ref.onKeyDown(props)
       },
 
-      onExit() {
-        if (popup) {
+      onExit() 
+{
+        if (popup) 
+{
           popup[0].destroy()
           reactRenderer.destroy()
         }

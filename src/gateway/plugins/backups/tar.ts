@@ -17,16 +17,19 @@ const BLOCK = 512
 const octal = (value: number, length: number): string =>
   `${value.toString(8).padStart(length - 1, "0")}\0`
 
-const write = (block: Buffer, offset: number, length: number, text: string) => {
+const write = (block: Buffer, offset: number, length: number, text: string) => 
+{
   block.write(text, offset, length, "utf8")
 }
 
 /** Splits a name into ustar name/prefix, or throws when it cannot fit. */
-const splitName = (name: string): { name: string; prefix: string } => {
+const splitName = (name: string): { name: string; prefix: string } => 
+{
   const bytes = Buffer.byteLength(name, "utf8")
   if (bytes <= 100) return { name, prefix: "" }
   const parts = name.split("/")
-  for (let i = parts.length - 1; i > 0; i--) {
+  for (let i = parts.length - 1; i > 0; i--) 
+{
     const tail = parts.slice(i).join("/")
     const head = parts.slice(0, i).join("/")
     if (Buffer.byteLength(tail) <= 100 && Buffer.byteLength(head) <= 155)
@@ -35,7 +38,8 @@ const splitName = (name: string): { name: string; prefix: string } => {
   throw new Error(`"${name}" is too long for a tar entry.`)
 }
 
-const header = (entry: TarEntry): Buffer => {
+const header = (entry: TarEntry): Buffer => 
+{
   const block = Buffer.alloc(BLOCK)
   const { name, prefix } = splitName(entry.name)
   write(block, 0, 100, name)
@@ -56,9 +60,11 @@ const header = (entry: TarEntry): Buffer => {
 }
 
 /** The archive as one buffer: headers, data padded to blocks, two zero blocks. */
-export const packTar = (entries: TarEntry[]): Buffer => {
+export const packTar = (entries: TarEntry[]): Buffer => 
+{
   const parts: Buffer[] = []
-  for (const entry of entries) {
+  for (const entry of entries) 
+{
     parts.push(header(entry), entry.data)
     const pad = (BLOCK - (entry.data.length % BLOCK)) % BLOCK
     if (pad) parts.push(Buffer.alloc(pad))
@@ -67,22 +73,26 @@ export const packTar = (entries: TarEntry[]): Buffer => {
   return Buffer.concat(parts)
 }
 
-const text = (block: Buffer, offset: number, length: number): string => {
+const text = (block: Buffer, offset: number, length: number): string => 
+{
   const raw = block.subarray(offset, offset + length)
   const end = raw.indexOf(0)
   return raw.subarray(0, end === -1 ? raw.length : end).toString("utf8")
 }
 
-const number = (block: Buffer, offset: number, length: number): number => {
+const number = (block: Buffer, offset: number, length: number): number => 
+{
   const value = text(block, offset, length).trim()
   return value ? parseInt(value, 8) : 0
 }
 
 /** Reads a tar made here or by `tar`; entries that are not plain files are skipped. */
-export const unpackTar = (archive: Buffer): TarEntry[] => {
+export const unpackTar = (archive: Buffer): TarEntry[] => 
+{
   const entries: TarEntry[] = []
   let at = 0
-  while (at + BLOCK <= archive.length) {
+  while (at + BLOCK <= archive.length) 
+{
     const block = archive.subarray(at, at + BLOCK)
     at += BLOCK
     if (block.every((byte) => byte === 0)) break
@@ -92,7 +102,8 @@ export const unpackTar = (archive: Buffer): TarEntry[] => {
     const name = `${prefix ? `${prefix}/` : ""}${text(block, 0, 100)}`
     const data = archive.subarray(at, at + size)
     at += size + ((BLOCK - (size % BLOCK)) % BLOCK)
-    if (type === "0" || type === "") {
+    if (type === "0" || type === "") 
+{
       entries.push({
         name,
         data: Buffer.from(data),

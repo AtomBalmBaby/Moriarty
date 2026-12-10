@@ -5,22 +5,29 @@ export interface ToolActivityDescription {
   execution: string
 }
 
-const parseArgs = (args?: Record<string, string>): Record<string, unknown> => {
+const parseArgs = (args?: Record<string, string>): Record<string, unknown> => 
+{
   if (!args) return {}
   const raw = args.arguments ?? args.raw
-  if (raw) {
-    try {
+  if (raw) 
+{
+    try 
+{
       const parsed = JSON.parse(raw)
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
-    } catch {
+    }
+ catch 
+{
       return args
     }
   }
   return args
 }
 
-const text = (args: Record<string, unknown>, names: readonly string[]): string | undefined => {
-  for (const name of names) {
+const text = (args: Record<string, unknown>, names: readonly string[]): string | undefined => 
+{
+  for (const name of names) 
+{
     const value = args[name]
     if (typeof value === "string" && value.trim()) return value.trim()
   }
@@ -171,11 +178,13 @@ export const toolActivityDescription = (
   name: string,
   args?: Record<string, string>,
   phase: "preparation" | "execution" = "execution"
-): string => {
+): string => 
+{
   const parsed = parseArgs(args)
   const described = catalogue[name]?.(parsed)
   if (described) return described[phase]
-  if (name.includes("__")) {
+  if (name.includes("__")) 
+{
     return phase === "preparation"
       ? `Preparing ${name.replace(/__/g, " ")}`
       : `Running ${name.replace(/__/g, " ")}`

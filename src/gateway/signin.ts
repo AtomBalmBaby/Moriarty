@@ -78,7 +78,8 @@ interface Record_ {
   keyName?: string
 }
 
-const clean = (value: unknown, pattern: RegExp): string | undefined => {
+const clean = (value: unknown, pattern: RegExp): string | undefined => 
+{
   if (typeof value !== "string") return undefined
   const text = value.trim()
   return pattern.test(text) ? text : undefined
@@ -89,34 +90,41 @@ export const isUserCode = (value: unknown): value is string =>
 
 export const normalizeUserCode = (value: string): string => value.trim().toUpperCase()
 
-const newUserCode = (): string => {
+const newUserCode = (): string => 
+{
   const pick = () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]
   const half = () => pick() + pick() + pick() + pick()
   return `${half()}-${half()}`
 }
 
-export class SignInRequests {
+export class SignInRequests 
+{
   private readonly _records = new Map<string, Record_>()
 
-  constructor(private readonly _now: () => number = Date.now) {}
+  constructor(private readonly _now: () => number = Date.now) 
+{}
 
-  public get size(): number {
+  public get size(): number 
+{
     this.prune()
     return this._records.size
   }
 
   /** Starts a request, or throws with a reason the client can show. */
-  public start(input: SignInRequestInput): SignInStarted {
+  public start(input: SignInRequestInput): SignInStarted 
+{
     this.prune()
     const now = this._now()
     const pending = [...this._records.values()].filter((r) => r.state === "pending")
-    if (pending.filter((r) => r.address === input.address).length >= MAX_PENDING_PER_ADDRESS) {
+    if (pending.filter((r) => r.address === input.address).length >= MAX_PENDING_PER_ADDRESS) 
+{
       throw new Error(
         `Too many sign-in requests are waiting from this address (${MAX_PENDING_PER_ADDRESS}). ` +
           "Ask the admin to approve or deny them, or wait for them to expire."
       )
     }
-    if (pending.length >= MAX_PENDING_SIGNINS) {
+    if (pending.length >= MAX_PENDING_SIGNINS) 
+{
       // Make room by dropping the oldest pending request rather than refusing everyone.
       const oldest = pending.sort((a, b) => a.createdAt - b.createdAt)[0]
       this._records.delete(oldest.deviceCode)
@@ -147,7 +155,8 @@ export class SignInRequests {
   }
 
   /** Pending requests, oldest first, for the admin. */
-  public pending(): PendingSignIn[] {
+  public pending(): PendingSignIn[] 
+{
     this.prune()
     return [...this._records.values()]
       .filter((r) => r.state === "pending")
@@ -165,7 +174,8 @@ export class SignInRequests {
    * Approves a code. `mint` makes the key (and may refuse: no seat, bad
    * name); nothing changes here unless it succeeds. Returns the key name.
    */
-  public approve(userCode: string, mint: () => { key: string; name: string }): string {
+  public approve(userCode: string, mint: () => { key: string; name: string }): string 
+{
     const record = this.pendingByUserCode(userCode)
     const made = mint()
     record.state = "approved"
@@ -176,19 +186,22 @@ export class SignInRequests {
     return made.name
   }
 
-  public deny(userCode: string): void {
+  public deny(userCode: string): void 
+{
     const record = this.pendingByUserCode(userCode)
     record.state = "denied"
   }
 
   /** The client's poll. An approved key is returned once and then forgotten here. */
-  public poll(deviceCode: unknown): SignInPoll {
+  public poll(deviceCode: unknown): SignInPoll 
+{
     this.prune()
     if (typeof deviceCode !== "string" || !DEVICE_CODE_PATTERN.test(deviceCode)) return { status: "expired" }
     const record = this._records.get(deviceCode)
     if (!record) return { status: "expired" }
     const now = this._now()
-    if (record.state === "pending") {
+    if (record.state === "pending") 
+{
       if (now - record.lastPollAt < SIGNIN_POLL_INTERVAL_S * 1000) return { status: "slow-down" }
       record.lastPollAt = now
       return { status: "pending" }
@@ -198,23 +211,28 @@ export class SignInRequests {
     return { status: "approved", key: record.key as string, name: record.keyName as string }
   }
 
-  private prune() {
+  private prune() 
+{
     const now = this._now()
-    for (const [code, record] of this._records) {
+    for (const [code, record] of this._records) 
+{
       if (record.expiresAt <= now) this._records.delete(code)
     }
   }
 
-  private byUserCode(userCode: string): Record_ | undefined {
+  private byUserCode(userCode: string): Record_ | undefined 
+{
     for (const record of this._records.values()) if (record.userCode === userCode) return record
     return undefined
   }
 
-  private pendingByUserCode(userCode: string): Record_ {
+  private pendingByUserCode(userCode: string): Record_ 
+{
     this.prune()
     if (!isUserCode(userCode)) throw new Error("That is not a sign-in code. Codes look like WXYZ-2345.")
     const record = this.byUserCode(normalizeUserCode(userCode))
-    if (!record || record.state !== "pending") {
+    if (!record || record.state !== "pending") 
+{
       throw new Error("No sign-in request is waiting with that code. It may have expired (10 minutes) or already been handled.")
     }
     return record

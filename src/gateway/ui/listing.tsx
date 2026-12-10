@@ -16,21 +16,30 @@ export interface Sort<K extends string> {
  * set are there after a reload. Storage may be unavailable (private windows,
  * cleared site data): the page then simply forgets.
  */
-export const useStoredState = <T,>(key: string, initial: T, valid?: (value: unknown) => value is T): [T, (next: T | ((current: T) => T)) => void] => {
-  const [value, setValue] = useState<T>(() => {
-    try {
+export const useStoredState = <T,>(key: string, initial: T, valid?: (value: unknown) => value is T): [T, (next: T | ((current: T) => T)) => void] => 
+{
+  const [value, setValue] = useState<T>(() => 
+{
+    try 
+{
       const raw = localStorage.getItem(key)
       if (raw === null) return initial
       const parsed: unknown = JSON.parse(raw)
       return valid ? (valid(parsed) ? parsed : initial) : (parsed as T)
-    } catch {
+    }
+ catch 
+{
       return initial
     }
   })
-  useEffect(() => {
-    try {
+  useEffect(() => 
+{
+    try 
+{
       localStorage.setItem(key, JSON.stringify(value))
-    } catch {
+    }
+ catch 
+{
       /* forgotten on reload; nothing else to do */
     }
   }, [key, value])
@@ -48,7 +57,8 @@ export const AGE_OPTIONS: Array<{ value: Age; label: string }> = [
   { value: "stale", label: "quiet for 30 days" }
 ]
 
-export const withinAge = (iso: string, age: Age, now: number = Date.now()): boolean => {
+export const withinAge = (iso: string, age: Age, now: number = Date.now()): boolean => 
+{
   if (!age) return true
   const days = (now - Date.parse(iso)) / 86_400_000
   if (!Number.isFinite(days)) return age === "stale"
@@ -56,9 +66,11 @@ export const withinAge = (iso: string, age: Age, now: number = Date.now()): bool
 }
 
 /** Sorts a copy of `rows` by `pick`, strings case-insensitively, `undefined` last. */
-export const sortRows = <T,>(rows: T[], dir: "asc" | "desc", pick: (row: T) => string | number | undefined): T[] => {
+export const sortRows = <T,>(rows: T[], dir: "asc" | "desc", pick: (row: T) => string | number | undefined): T[] => 
+{
   const sign = dir === "asc" ? 1 : -1
-  return [...rows].sort((a, b) => {
+  return [...rows].sort((a, b) => 
+{
     const x = pick(a)
     const y = pick(b)
     if (x === undefined && y === undefined) return 0
@@ -85,7 +97,8 @@ interface SortHeaderProps<K extends string> {
 }
 
 /** A column header that sorts the table. */
-export const SortHeader = <K extends string>({ column, sort, onSort, children, title, className }: SortHeaderProps<K>) => {
+export const SortHeader = <K extends string>({ column, sort, onSort, children, title, className }: SortHeaderProps<K>) => 
+{
   const on = sort.key === column
   return (
     <th className={`sortable ${on ? "on" : ""} ${className ?? ""}`} aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} title={title}>

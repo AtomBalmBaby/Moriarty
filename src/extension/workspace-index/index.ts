@@ -101,26 +101,34 @@ const DEFAULT_EXCLUDES = [
   "**/*.pem", "**/*.key", "**/*credentials*", "**/*secret*"
 ]
 
-const globRegex = (glob: string): RegExp => {
+const globRegex = (glob: string): RegExp => 
+{
   let source = "^"
-  for (let index = 0; index < glob.length; index += 1) {
+  for (let index = 0; index < glob.length; index += 1) 
+{
     const character = glob[index]
-    if (character === "*" && glob[index + 1] === "*") {
-      if (glob[index + 2] === "/") {
+    if (character === "*" && glob[index + 1] === "*") 
+{
+      if (glob[index + 2] === "/") 
+{
         source += "(?:.*/)?"
         index += 2
-      } else {
+      }
+ else 
+{
         source += ".*"
         index += 1
       }
-    } else if (character === "*") source += "[^/]*"
+    }
+ else if (character === "*") source += "[^/]*"
     else if (character === "?") source += "[^/]"
     else source += character.replace(/[.+^${}()|[\]\\]/g, "\\$&")
   }
   return new RegExp(`${source}$`, "i")
 }
 const matches = (value: string, filter: string | undefined): boolean => !filter || minimatch(value, filter, { dot: true, nocase: true })
-const pathFilterMatches = (value: string, filter: string | undefined): boolean => {
+const pathFilterMatches = (value: string, filter: string | undefined): boolean => 
+{
   const wanted = filter?.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "") ?? ""
   if (!wanted) return true
   if (/[*?[\]{}]/.test(wanted)) return minimatch(value, wanted, { dot: true, nocase: true, matchBase: !wanted.includes("/") })
@@ -129,17 +137,22 @@ const pathFilterMatches = (value: string, filter: string | undefined): boolean =
   return lowerValue === lowerWanted || lowerValue.startsWith(`${lowerWanted}/`)
 }
 const NON_SOURCE_PATH = /(^|\/)(tests?|__tests__|docs?)\/|\.(test|spec)\.|\.md$/i
-const contentRank = (query: string, relativePath: string, text: string, offset: number): { offset: number; rank: number } => {
+const contentRank = (query: string, relativePath: string, text: string, offset: number): { offset: number; rank: number } => 
+{
   let rank = 0
   let position = offset
-  if (/^[A-Za-z_$][\w$]*$/.test(query)) {
+  if (/^[A-Za-z_$][\w$]*$/.test(query)) 
+{
     const name = query.replace(/\$/g, "\\$")
     const definition = new RegExp(`\\b(?:function|class|interface|type|enum|const|let|var|def|fn)\\s+${name}\\b|\\b${name}\\s*[:=]\\s*(?:async\\s+)?(?:function\\b|\\(|\\[)`).exec(text)
     const registration = definition ? null : new RegExp(`\\bname\\s*:\\s*["'\`]${name}["'\`]`).exec(text)
-    if (definition) {
+    if (definition) 
+{
       position = definition.index
       rank = 2
-    } else if (registration) {
+    }
+ else if (registration) 
+{
       position = registration.index
       rank = 1
     }
@@ -153,9 +166,11 @@ interface GitIgnoreRule {
   directory: boolean
 }
 
-const isGitIgnored = (relativePath: string, rules: GitIgnoreRule[]): boolean => {
+const isGitIgnored = (relativePath: string, rules: GitIgnoreRule[]): boolean => 
+{
   let ignored = false
-  for (const rule of rules) {
+  for (const rule of rules) 
+{
     const relativeToRule = path.posix.relative(rule.basePath, relativePath)
     if (relativeToRule.startsWith("../") || relativeToRule === "..") continue
     const pattern = rule.pattern.replace(/^\//, "")
@@ -169,19 +184,22 @@ const isGitIgnored = (relativePath: string, rules: GitIgnoreRule[]): boolean => 
   return ignored
 }
 
-const vscodeExcludePatterns = (): string[] => {
+const vscodeExcludePatterns = (): string[] => 
+{
   const files = vscode.workspace.getConfiguration("files").get<Record<string, boolean>>("exclude", {})
   const search = vscode.workspace.getConfiguration("search").get<Record<string, boolean>>("exclude", {})
   return [...Object.entries(files), ...Object.entries(search)].filter(([, enabled]) => enabled).map(([pattern]) => pattern)
 }
 
-const lineColumn = (text: string, offset: number) => {
+const lineColumn = (text: string, offset: number) => 
+{
   const preceding = text.slice(0, offset)
   const newline = preceding.lastIndexOf("\n")
   return { line: preceding.split("\n").length, column: offset - newline }
 }
 
-export class WorkspaceIntelligenceIndex implements vscode.Disposable {
+export class WorkspaceIntelligenceIndex implements vscode.Disposable 
+{
   private database?: Database
     private readonly file: SqliteFile
   private initializing?: Promise<void>
@@ -229,44 +247,54 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     syncRequests: 0, syncCoalesced: 0, syncScanPasses: 0
   }
 
-  constructor(location: SqliteLocation) {
+  constructor(location: SqliteLocation) 
+{
     this.file = new SqliteFile(location)
     this.listeners.push(
-      vscode.workspace.onDidSaveTextDocument((document) => {
+      vscode.workspace.onDidSaveTextDocument((document) => 
+{
         this.dirtyUris.delete(document.uri.toString())
         this.handleFileChange(document.uri, "text-document-save")
       }),
-      vscode.workspace.onDidChangeTextDocument((event) => {
+      vscode.workspace.onDidChangeTextDocument((event) => 
+{
         if (this.isEligibleUri(event.document.uri)) this.dirtyUris.add(event.document.uri.toString())
       }),
-      vscode.workspace.onDidCloseTextDocument((document) => {
+      vscode.workspace.onDidCloseTextDocument((document) => 
+{
         this.dirtyUris.delete(document.uri.toString())
         if (this.automaticSyncEnabled()) this.scheduleUris([document.uri], "text-document-close")
       }),
-      vscode.workspace.onDidRenameFiles((event) => {
-        for (const file of event.files) {
+      vscode.workspace.onDidRenameFiles((event) => 
+{
+        for (const file of event.files) 
+{
           if (!this.isEligibleUri(file.oldUri) && !this.isEligibleUri(file.newUri)) continue
           this.reportSourceEvent({ path: toPosixPath(file.newUri.fsPath || file.newUri.path), reason: "rename", origin: "recorded_operation", from: toPosixPath(file.oldUri.fsPath || file.oldUri.path) })
         }
       }),
-      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      vscode.workspace.onDidChangeWorkspaceFolders(() => 
+{
         this.resetFileWatchers()
         if (this.automaticSyncEnabled()) void this.synchronize(false, true, "workspace-folders")
       }),
-      vscode.workspace.onDidChangeConfiguration((event) => {
+      vscode.workspace.onDidChangeConfiguration((event) => 
+{
         const watcherConfigurationChanged = event.affectsConfiguration("twinny.indexing.enabled") ||
           event.affectsConfiguration("twinny.indexing.auto") || event.affectsConfiguration("twinny.indexing.include")
         if (watcherConfigurationChanged) this.resetFileWatchers()
         const config = vscode.workspace.getConfiguration("twinny")
         const enabled = config.get<boolean>("indexing.enabled", true)
         const automatic = config.get<boolean>("indexing.auto", true)
-        if (!enabled || !automatic) {
+        if (!enabled || !automatic) 
+{
           this.cancelQueuedWork(!enabled ? "disabled" : "paused")
           return
         }
         if (watcherConfigurationChanged || event.affectsConfiguration("twinny.contentHash.algorithm") ||
           event.affectsConfiguration("twinny.indexing.exclude") || event.affectsConfiguration("twinny.indexing.maxFileSize") ||
-          event.affectsConfiguration("files.exclude") || event.affectsConfiguration("search.exclude")) {
+          event.affectsConfiguration("files.exclude") || event.affectsConfiguration("search.exclude")) 
+{
           void this.synchronize(false, true, "configuration")
         }
       })
@@ -274,22 +302,26 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.resetFileWatchers()
   }
 
-  get snapshot(): WorkspaceIndexState {
+  get snapshot(): WorkspaceIndexState 
+{
     return { ...this.state }
   }
 
   /** Registers a listener for source events. The index reports what it saw; the dependency index decides nothing. */
-  observeSourceEvents(listener: (event: SourceEvent) => void): void {
+  observeSourceEvents(listener: (event: SourceEvent) => void): void 
+{
     this.sourceEventListeners.add(listener)
   }
 
   /** Reports one event to every listener the host registered. A reported event claims no state. */
-  private reportSourceEvent(event: SourceEvent): void {
+  private reportSourceEvent(event: SourceEvent): void 
+{
     for (const listener of this.sourceEventListeners) listener(event)
   }
 
   /** Fingerprint candidates for hash-first source resolution. */
-  async candidatesFor(fingerprint: string): Promise<string[]> {
+  async candidatesFor(fingerprint: string): Promise<string[]> 
+{
     if (this.disposed) return []
     await this.initialize()
     if (!this.database || !this.projectAvailable()) return []
@@ -311,17 +343,22 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
           `SELECT uri FROM documents WHERE ${workspacePredicate} AND fingerprint=? AND skip_reason IS NULL AND error IS NULL`,
           [...values, fingerprint]
         )
-    return found.flatMap((row) => {
-      try {
+    return found.flatMap((row) => 
+{
+      try 
+{
         return [vscode.Uri.parse(row.uri).fsPath]
-      } catch {
+      }
+ catch 
+{
         return []
       }
     })
   }
 
   /** Whether the index covers and is current for every eligible file. */
-  async coverage(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string; eligibleRecords?: number; excludedRecords?: number; unknownPaths?: string[] }> {
+  async coverage(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string; eligibleRecords?: number; excludedRecords?: number; unknownPaths?: string[] }> 
+{
     void shown
     if (this.disposed) return { complete: false, fresh: false, reason: "The workspace index has been disposed." }
     await this.initialize()
@@ -346,29 +383,40 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       values
     )
     const unknownPaths = new Set<string>()
-    for (const uri of [...this.dirtyUris, ...this.pendingUris.keys(), ...this.pendingDeletes]) {
-      try {
+    for (const uri of [...this.dirtyUris, ...this.pendingUris.keys(), ...this.pendingDeletes]) 
+{
+      try 
+{
         const parsed = vscode.Uri.parse(uri)
         const folderUri = vscode.workspace.getWorkspaceFolder(parsed)?.uri.toString()
         if (folderUri && activeWorkspaceUris.includes(folderUri)) unknownPaths.add(parsed.fsPath)
-      } catch {
+      }
+ catch 
+{
         // An invalid affected URI is not usable coverage and is omitted rather than guessed.
       }
     }
-    for (const row of failedRows) {
-      try {
+    for (const row of failedRows) 
+{
+      try 
+{
         unknownPaths.add(vscode.Uri.parse(row.uri).fsPath)
-      } catch {
+      }
+ catch 
+{
         // A malformed historical URI cannot contribute to usable coverage.
       }
     }
     let unexamined = unknownPaths.size
     let reason: string | undefined
-    if (this.scanning && !this.snapshot.discoveryComplete) {
+    if (this.scanning && !this.snapshot.discoveryComplete) 
+{
       const snapshot = this.snapshot
       unexamined = Math.max(unexamined, Math.max(0, snapshot.filesDiscovered - snapshot.filesIndexed - snapshot.filesSkipped - snapshot.filesFailed))
       reason = "The full project scan is still discovering eligible project records."
-    } else if (unknownPaths.size) {
+    }
+ else if (unknownPaths.size) 
+{
       reason = `${unknownPaths.size} affected project record${unknownPaths.size === 1 ? "" : "s"} need live or targeted fingerprint reconciliation.`
     }
     const complete = unexamined === 0
@@ -385,12 +433,15 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     return result
   }
 
-  async start(): Promise<void> {
-    if (!vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) {
+  async start(): Promise<void> 
+{
+    if (!vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) 
+{
       this.update({ status: "disabled" })
       return
     }
-    if (!this.projectAvailable()) {
+    if (!this.projectAvailable()) 
+{
       this.update({ status: "not-initialized" })
       return
     }
@@ -399,14 +450,17 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     else this.update({ status: this.state.lastSynchronized ? "paused" : "not-initialized" })
   }
 
-  async pause(): Promise<void> {
+  async pause(): Promise<void> 
+{
     this.paused = true
     this.cancelQueuedWork("paused")
   }
 
-  async resume(): Promise<void> {
+  async resume(): Promise<void> 
+{
     this.paused = false
-    if (this.synchronizing) {
+    if (this.synchronizing) 
+{
       this.repeatAfterCurrent = true
       this.update({ status: "indexing" })
       return
@@ -414,15 +468,18 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     void this.synchronize(false, false, "resume")
   }
 
-  async rebuild(): Promise<void> {
-    if (this.disposed || !vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) {
+  async rebuild(): Promise<void> 
+{
+    if (this.disposed || !vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) 
+{
       this.update({ status: "disabled" })
       return
     }
     await this.synchronize(true, false, "explicit-rebuild")
   }
 
-  async clearAndRebuild(): Promise<void> {
+  async clearAndRebuild(): Promise<void> 
+{
     await this.rebuild()
   }
 
@@ -433,8 +490,10 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
    * its end-of-scan sweep keeps them. Watcher events for the same files keep
    * working and become no-ops through the fingerprint fast path.
    */
-  async refresh(changes: readonly IndexChange[]): Promise<IndexRefreshOutcome> {
-    try {
+  async refresh(changes: readonly IndexChange[]): Promise<IndexRefreshOutcome> 
+{
+    try 
+{
       if (this.disposed) return { status: "failed", reason: "the workspace index has been disposed" }
       const config = vscode.workspace.getConfiguration("twinny")
       if (!config.get<boolean>("indexing.enabled", true)) return { status: "skipped", reason: "indexing is disabled" }
@@ -444,39 +503,48 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       const controller = new AbortController()
       const results: Array<{ path: string; status: "synced" | "skipped" | "failed"; reason?: string }> = []
       const seen = new Set<string>()
-      const drop = async (identity: string): Promise<void> => {
-        await this.withWrite(async () => {
-          transaction(this.database!, () => {
+      const drop = async (identity: string): Promise<void> => 
+{
+        await this.withWrite(async () => 
+{
+          transaction(this.database!, () => 
+{
             this.removeDocument(identity)
           })
         })
       }
-      for (const change of changes) {
+      for (const change of changes) 
+{
         if (seen.has(change.path)) continue
         seen.add(change.path)
         this.reportSourceEvent({ path: toPosixPath(change.path), reason: change.kind === "delete" ? "source_deleted" : "source_modified", origin: "native_edit" })
         const uri = vscode.Uri.file(change.path)
-        if (!this.folderFor(uri)) {
+        if (!this.folderFor(uri)) 
+{
           results.push({ path: change.path, status: "skipped", reason: "outside the indexed workspace folders" })
           continue
         }
         const identity = uri.toString()
-        if (change.kind === "delete") {
+        if (change.kind === "delete") 
+{
           await drop(identity)
           results.push({ path: change.path, status: "synced" })
           continue
         }
-        if (!this.isEligibleUri(uri)) {
+        if (!this.isEligibleUri(uri)) 
+{
           await drop(identity)
           results.push({ path: change.path, status: "skipped", reason: "excluded from the index" })
           continue
         }
         const status = await this.indexFile(uri, algorithm, controller.signal, this.activeScanId)
-        if (status === "indexed" || status === "skipped") {
+        if (status === "indexed" || status === "skipped") 
+{
           results.push({ path: change.path, status: "synced" })
           continue
         }
-        if (status === "cancelled") {
+        if (status === "cancelled") 
+{
           results.push({ path: change.path, status: "failed", reason: "the refresh was cancelled" })
           continue
         }
@@ -489,14 +557,18 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       if (failed.length) return { status: "failed", reason: failed.map((entry) => `${entry.path}: ${entry.reason ?? "could not be indexed"}`).join("; ") }
       if (results.some((entry) => entry.status === "synced")) return { status: "synced" }
       return { status: "skipped", reason: results[0]?.reason ?? "nothing was refreshed" }
-    } catch (error) {
+    }
+ catch (error) 
+{
       return { status: "failed", reason: error instanceof Error ? error.message : String(error) }
     }
   }
 
-  private synchronize(clear = false, repeatAfterCurrent = false, source = "unknown", eventPath = "none"): Promise<void> {
+  private synchronize(clear = false, repeatAfterCurrent = false, source = "unknown", eventPath = "none"): Promise<void> 
+{
     if (this.disposed) return Promise.resolve()
-    if (!this.projectAvailable()) {
+    if (!this.projectAvailable()) 
+{
       this.update({ status: "not-initialized" })
       return Promise.resolve()
     }
@@ -505,14 +577,18 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.syncRequests += 1
     this.syncRequestSources.add(source)
     this.update({ syncRequests: this.syncRequests, syncCoalesced: this.syncCoalesced, syncScanPasses: this.syncScanPasses })
-    if (this.synchronizing) {
+    if (this.synchronizing) 
+{
       this.syncCoalesced += 1
       this.update({ syncRequests: this.syncRequests, syncCoalesced: this.syncCoalesced, syncScanPasses: this.syncScanPasses })
       this.operationSyncSources.add(source)
       this.workspaceIndexDebug(`[WorkspaceIndex] operation=${this.activeOperationId ?? "unknown"} coalesced request clear=${clear} followup=${repeatAfterCurrent} source=${source} event_path=${eventPath}`)
-      if (clear) {
+      if (clear) 
+{
         this.clearAfterCurrent = true
-      } else if (repeatAfterCurrent && this.scanning) {
+      }
+ else if (repeatAfterCurrent && this.scanning) 
+{
         this.repeatAfterCurrent = true
       }
       return this.synchronizing
@@ -523,14 +599,16 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.activeOperationId = operationId
     this.operationSyncSources = new Set([source])
     this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} start clear=${clear} source=${source} active_operations=1 inference_requests=0`)
-    const operation = (async () => {
+    const operation = (async () => 
+{
       let clearNext = clear
       let pass = 0
       let clearTaken = clear
       let followupTaken = false
       let followupPassCount = 0
       let anotherPass = false
-      do {
+      do 
+{
         pass += 1
         operationPassCount = pass
         this.repeatAfterCurrent = false
@@ -544,34 +622,45 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
         const clearThisPass = clearNext
         const scan = this.scan(clearThisPass, controller.signal, operationId, scanId)
         this.scanning = scan
-        try {
+        try 
+{
           await scan
           this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} scan=${scanId} terminal=${controller.signal.aborted ? "cancelled" : this.state.status} duration_ms=${Date.now() - operationStartedAt}`)
-        } finally {
+        }
+ finally 
+{
           if (this.scanning === scan) this.scanning = undefined
           if (this.scanController === controller) this.scanController = undefined
         }
         const clearRequested = this.clearAfterCurrent
         const followupRequested = this.repeatAfterCurrent
-        if (clearRequested && !clearTaken) {
+        if (clearRequested && !clearTaken) 
+{
           clearTaken = true
           clearNext = true
           anotherPass = true
-        } else if (followupRequested && !followupTaken) {
+        }
+ else if (followupRequested && !followupTaken) 
+{
           followupTaken = true
           followupPassCount += 1
           clearNext = false
           anotherPass = true
-        } else if (followupRequested && followupPassCount < 1) {
+        }
+ else if (followupRequested && followupPassCount < 1) 
+{
           followupPassCount += 1
           clearNext = false
           anotherPass = true
-        } else {
+        }
+ else 
+{
           clearNext = false
           anotherPass = false
         }
       } while (!this.disposed && !this.paused && this.automaticSyncEnabled() && anotherPass)
-    })().finally(() => {
+    })().finally(() => 
+{
       if (this.synchronizing === operation) this.synchronizing = undefined
       if (this.activeOperationId === operationId) this.activeOperationId = undefined
       this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} terminal=${this.disposed ? "disposed" : this.state.status} duration_ms=${Date.now() - operationStartedAt} requests=${this.syncRequests - operationRequestStart} coalesced=${this.syncCoalesced - operationCoalescedStart} scan_passes=${operationPassCount} sources=${[...this.operationSyncSources].join(",")} active_operations=0 inference_requests=0`)
@@ -580,7 +669,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     return operation
   }
 
-  private cancelQueuedWork(status: "disabled" | "paused"): void {
+  private cancelQueuedWork(status: "disabled" | "paused"): void 
+{
     this.scanController?.abort()
     this.updateController?.abort()
     this.deletionController?.abort()
@@ -596,18 +686,22 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.workspaceIndexDebug(`Workspace indexing ${status}; queued file work cancelled`)
   }
 
-  private automaticSyncEnabled(): boolean {
+  private automaticSyncEnabled(): boolean 
+{
     const config = vscode.workspace.getConfiguration("twinny")
     return !this.disposed && !this.paused && config.get<boolean>("indexing.enabled", true) && config.get<boolean>("indexing.auto", true)
   }
 
-  private workspaceIndexDebug(message: string): void {
-    if (vscode.workspace.getConfiguration("twinny").get<boolean>("debug.workspaceindex", false)) {
+  private workspaceIndexDebug(message: string): void 
+{
+    if (vscode.workspace.getConfiguration("twinny").get<boolean>("debug.workspaceindex", false)) 
+{
       logger.debug(message)
     }
   }
 
-  private resetFileWatchers(): void {
+  private resetFileWatchers(): void 
+{
     for (const subscription of this.watcherListeners) subscription.dispose()
     this.watcherListeners.length = 0
     for (const watcher of this.fileWatchers) watcher.dispose()
@@ -615,8 +709,10 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     const config = vscode.workspace.getConfiguration("twinny")
     if (this.disposed || !config.get<boolean>("indexing.enabled", true) || !config.get<boolean>("indexing.auto", true)) return
     const patterns = new Set([...config.get<string[]>("indexing.include", ["**/*"]), "**/.gitignore"])
-    for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      for (const pattern of patterns) {
+    for (const folder of vscode.workspace.workspaceFolders ?? []) 
+{
+      for (const pattern of patterns) 
+{
         const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, pattern))
         this.fileWatchers.push(watcher)
         this.watcherListeners.push(
@@ -628,39 +724,48 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     }
   }
 
-  private handleFileChange(uri: vscode.Uri, source = "file-watcher"): void {
+  private handleFileChange(uri: vscode.Uri, source = "file-watcher"): void 
+{
     if (!this.automaticSyncEnabled()) return
-    if (uri.scheme !== "file" || !this.isEligibleUri(uri)) {
+    if (uri.scheme !== "file" || !this.isEligibleUri(uri)) 
+{
       this.workspaceIndexDebug(`[WorkspaceIndex] ignored non-file or excluded URI path=${uri.fsPath || uri.path} scheme=${uri.scheme}`)
       return
     }
-    if (this.isInternalStorageArtifact(uri)) {
+    if (this.isInternalStorageArtifact(uri)) 
+{
       this.workspaceIndexDebug(`[WorkspaceIndex] ignored internal storage file event path=${uri.fsPath || uri.path} type=change`)
       return
     }
-    if (uri.path.endsWith("/.gitignore")) {
+    if (uri.path.endsWith("/.gitignore")) 
+{
       void this.synchronize(false, true, "gitignore-change")
       return
     }
     this.reportSourceEvent({ path: toPosixPath(uri.fsPath || uri.path), reason: "source_modified", origin: "file_watcher" })
-    void vscode.workspace.fs.stat(uri).then((stat) => {
+    void vscode.workspace.fs.stat(uri).then((stat) => 
+{
       if (!this.automaticSyncEnabled()) return
       if (this.isInternalStorageArtifact(uri)) return
-      if (stat.type & vscode.FileType.Directory) {
+      if (stat.type & vscode.FileType.Directory) 
+{
         this.workspaceIndexDebug(`[WorkspaceIndex] ignored directory file event path=${uri.fsPath || uri.path} type=directory`)
         return
       }
       else this.scheduleUris([uri], source)
-    }, (error) => {
+    }, (error) => 
+{
       const message = error instanceof Error ? error.message : String(error)
       if (/FileNotFound|ENOENT|EntryNotFound/i.test(message)) this.workspaceIndexDebug(`Workspace file changed then disappeared; no baseline required: ${uri.toString()}`)
       else this.reportError(`Could not stat changed workspace file ${uri.toString()}`, error)
     })
   }
 
-  private handleFileDelete(uri: vscode.Uri): void {
+  private handleFileDelete(uri: vscode.Uri): void 
+{
     if (!this.automaticSyncEnabled()) return
-    if (this.isInternalStorageArtifact(uri)) {
+    if (this.isInternalStorageArtifact(uri)) 
+{
       this.workspaceIndexDebug(`[WorkspaceIndex] ignored internal storage file event path=${uri.fsPath || uri.path} type=delete`)
       return
     }
@@ -669,10 +774,12 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     else void this.deleteUris([uri.toString()]).catch((error) => this.reportError("Workspace index deletion failed", error))
   }
 
-  private scheduleUris(uris: readonly vscode.Uri[], source = "file-watcher"): void {
+  private scheduleUris(uris: readonly vscode.Uri[], source = "file-watcher"): void 
+{
     if (!this.automaticSyncEnabled()) return
     let added = 0
-    for (const uri of uris) {
+    for (const uri of uris) 
+{
       if (!this.isEligibleUri(uri)) continue
       const key = uri.toString()
       if (this.pendingUris.has(key)) continue
@@ -684,23 +791,28 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.update({ queueDepth: this.pendingUris.size, filesPending: this.pendingUris.size })
     if (this.pendingUris.size === added || this.pendingUris.size % 100 === 0) this.workspaceIndexDebug(`Workspace index change queue: ${this.pendingUris.size} unique files`)
     if (this.updateTimer) clearTimeout(this.updateTimer)
-    this.updateTimer = setTimeout(() => {
+    this.updateTimer = setTimeout(() => 
+{
       this.updateTimer = undefined
       void this.flushPendingUris()
     }, 250)
   }
 
-  private async flushPendingUris(): Promise<void> {
+  private async flushPendingUris(): Promise<void> 
+{
     if (this.updateWorker || !this.automaticSyncEnabled() || !this.pendingUris.size) return
-    const worker = (async () => {
+    const worker = (async () => 
+{
       await this.synchronizing?.catch(() => undefined)
       await this.initialize()
       const controller = new AbortController()
       this.updateController = controller
       const startedAt = Date.now()
       let processed = 0
-      try {
-        while (this.pendingUris.size && this.automaticSyncEnabled() && !controller.signal.aborted) {
+      try 
+{
+        while (this.pendingUris.size && this.automaticSyncEnabled() && !controller.signal.aborted) 
+{
           const first = this.pendingUris.entries().next().value as [string, vscode.Uri] | undefined
           if (!first) break
           const [key, uri] = first
@@ -711,9 +823,11 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
           processed += 1
           this.update({ activeWorkers: 0, queueDepth: this.pendingUris.size, filesPending: this.pendingUris.size })
         }
-        if (processed && !controller.signal.aborted) {
+        if (processed && !controller.signal.aborted) 
+{
           const synchronizedAt = new Date().toISOString()
-          await this.withWrite(async () => {
+          await this.withWrite(async () => 
+{
             await run(this.database!, "INSERT OR REPLACE INTO index_meta(key,value) VALUES('last_synchronized',?)", [synchronizedAt])
             await run(this.database!, "PRAGMA wal_checkpoint(PASSIVE)")
           })
@@ -722,36 +836,47 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
           this.update({ status: "ready", discoveryComplete: true, lastSynchronized: synchronizedAt, lastIndexDurationMs: duration, storageBytes: await this.measureDatabaseSize() })
           this.workspaceIndexDebug(`Workspace incremental sync completed: ${processed} coalesced file updates in ${duration}ms`)
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (!controller.signal.aborted) this.reportError("Workspace incremental synchronization failed", error)
-      } finally {
+      }
+ finally 
+{
         if (this.updateController === controller) this.updateController = undefined
         this.update({ activeWorkers: 0, activeSourceBytes: 0, queueDepth: this.pendingUris.size, filesPending: this.pendingUris.size })
       }
     })()
     this.updateWorker = worker
-    try {
+    try 
+{
       await worker
-    } finally {
+    }
+ finally 
+{
       if (this.updateWorker === worker) this.updateWorker = undefined
       if (this.pendingUris.size && this.automaticSyncEnabled()) void this.flushPendingUris()
     }
   }
 
-  private async deleteUris(uris: string[]): Promise<void> {
+  private async deleteUris(uris: string[]): Promise<void> 
+{
     for (const uri of uris) this.pendingDeletes.add(uri)
     if (!this.pendingDeletes.size) return
     this.update({ queueDepth: this.pendingUris.size + this.pendingDeletes.size, filesPending: this.pendingUris.size + this.pendingDeletes.size })
     if (this.deletionTimer) clearTimeout(this.deletionTimer)
-    this.deletionTimer = setTimeout(() => {
+    this.deletionTimer = setTimeout(() => 
+{
       this.deletionTimer = undefined
       void this.flushPendingDeletes().catch((error) => this.reportError("Workspace index deletion failed", error))
     }, 250)
   }
 
-  private async flushPendingDeletes(): Promise<void> {
+  private async flushPendingDeletes(): Promise<void> 
+{
     if (this.deletionWorker || !this.pendingDeletes.size || !this.automaticSyncEnabled()) return
-    const worker = (async () => {
+    const worker = (async () => 
+{
       await this.synchronizing?.catch(() => undefined)
       await this.updateWorker?.catch(() => undefined)
       if (!this.automaticSyncEnabled() || !this.pendingDeletes.size) return
@@ -759,13 +884,18 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       const controller = new AbortController()
       this.deletionController = controller
       let removed = 0
-      try {
-        while (this.pendingDeletes.size && this.automaticSyncEnabled() && !controller.signal.aborted) {
+      try 
+{
+        while (this.pendingDeletes.size && this.automaticSyncEnabled() && !controller.signal.aborted) 
+{
           const batch = [...this.pendingDeletes].slice(0, 64)
           let batchRemoved = 0
-          await this.withWrite(async () => {
-            transaction(this.database!, () => {
-              for (const uri of batch) {
+          await this.withWrite(async () => 
+{
+            transaction(this.database!, () => 
+{
+              for (const uri of batch) 
+{
                 this.throwIfSignalAborted(controller.signal)
                 if (this.removeDocument(uri)) batchRemoved += 1
               }
@@ -774,30 +904,38 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
           for (const uri of batch) this.pendingDeletes.delete(uri)
           removed += batchRemoved
         }
-        if (removed && !controller.signal.aborted) {
+        if (removed && !controller.signal.aborted) 
+{
           const synchronizedAt = new Date().toISOString()
-          await this.withWrite(async () => {
+          await this.withWrite(async () => 
+{
             await run(this.database!, "INSERT OR REPLACE INTO index_meta(key,value) VALUES('last_synchronized',?)", [synchronizedAt])
             await run(this.database!, "PRAGMA wal_checkpoint(PASSIVE)")
           })
           await this.refreshCounts()
           this.update({ status: "ready", lastSynchronized: synchronizedAt, storageBytes: await this.measureDatabaseSize() })
         }
-      } finally {
+      }
+ finally 
+{
         if (this.deletionController === controller) this.deletionController = undefined
       }
     })()
     this.deletionWorker = worker
-    try {
+    try 
+{
       await worker
-    } finally {
+    }
+ finally 
+{
       if (this.deletionWorker === worker) this.deletionWorker = undefined
       this.update({ queueDepth: this.pendingUris.size + this.pendingDeletes.size, filesPending: this.pendingUris.size + this.pendingDeletes.size })
       if (this.pendingDeletes.size && this.automaticSyncEnabled()) void this.flushPendingDeletes().catch((error) => this.reportError("Workspace index deletion failed", error))
     }
   }
 
-  async search(request: WorkspaceSearchRequest, scope?: string, signal?: AbortSignal): Promise<{ results: WorkspaceSearchHit[]; total: number }> {
+  async search(request: WorkspaceSearchRequest, scope?: string, signal?: AbortSignal): Promise<{ results: WorkspaceSearchHit[]; total: number }> 
+{
     if (this.disposed) throw new Error("Workspace index has been disposed.")
     if (!vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) throw new Error("Workspace indexing is disabled in Twinny settings.")
     if (!this.projectAvailable()) return { results: [], total: 0 }
@@ -811,7 +949,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     const config = vscode.workspace.getConfiguration("twinny")
     const include = config.get<string[]>("indexing.include", ["**/*"])
     const exclude = [...DEFAULT_EXCLUDES, ...config.get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()]
-    const documents = all.filter((doc) => {
+    const documents = all.filter((doc) => 
+{
       const uri = vscode.Uri.parse(doc.uri)
       const folder = this.folderFor(uri)
       const localPath = folder ? path.posix.relative(folder.uri.path, uri.path) : doc.relative_path
@@ -826,26 +965,32 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     const limit = Math.max(1, Math.min(100, Math.floor(request.limit ?? 20)))
     const hits: WorkspaceSearchHit[] = []
     let total = 0
-    const add = (hit: WorkspaceSearchHit) => {
+    const add = (hit: WorkspaceSearchHit) => 
+{
       total += 1
       if (total > offset && total <= offset + limit) hits.push(hit)
     }
     const pathMatches = (doc: DocRow) => query.includes("*") || query.includes("?")
       ? globRegex(query).test(doc.relative_path)
       : doc.relative_path.toLowerCase().includes(query.toLowerCase()) || doc.filename.toLowerCase().includes(query.toLowerCase())
-    if (mode === "path" || mode === "auto") {
+    if (mode === "path" || mode === "auto") 
+{
       for (const doc of documents) if (pathMatches(doc)) add({ uri: doc.uri, path: doc.relative_path, category: "path", preview: doc.relative_path, source: "index" })
     }
-    if (mode === "symbol" || mode === "auto") {
+    if (mode === "symbol" || mode === "auto") 
+{
       const searchedLive = new Set<string>()
       const cached = await rows<SymbolRow>(database, "SELECT d.uri AS uri,s.name,s.kind,s.line,s.column_no,s.end_line,s.end_column,s.container,d.relative_path AS path FROM symbols s JOIN documents d ON d.uri=s.document_uri WHERE d.skip_reason IS NULL AND d.error IS NULL AND d.symbols_fingerprint=d.fingerprint AND instr(lower(s.name),lower(?))>0", [query])
-      for (const symbol of cached) {
+      for (const symbol of cached) 
+{
         if (!documentsByUri.has(symbol.uri) || this.dirtyUris.has(symbol.uri)) continue
         add({ uri: symbol.uri, path: symbol.path, line: symbol.line + 1, column: symbol.column_no + 1, category: "symbol", symbol: symbol.name, kind: symbol.kind, preview: `${symbol.kind} ${symbol.name}${symbol.container ? ` (${symbol.container})` : ""}`, source: "index" })
       }
-      if (mode === "symbol") {
+      if (mode === "symbol") 
+{
         const candidates = await rows<{ uri: string; fingerprint: string }>(database, "SELECT uri,fingerprint FROM documents WHERE skip_reason IS NULL AND error IS NULL AND instr(lower(text),lower(?))>0 AND (symbols_fingerprint IS NULL OR symbols_fingerprint<>fingerprint)", [query])
-        for (const candidate of candidates) {
+        for (const candidate of candidates) 
+{
           this.throwIfSignalAborted(signal)
           const doc = documentsByUri.get(candidate.uri)
           if (!doc) continue
@@ -854,7 +999,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
           const symbols = await this.collectSymbols(vscode.Uri.parse(candidate.uri), signal)
           const source = openDocument?.isDirty || this.dirtyUris.has(candidate.uri) ? "live" : "index"
           if (source === "live") searchedLive.add(candidate.uri)
-          for (const symbol of symbols) {
+          for (const symbol of symbols) 
+{
             if (!symbol.name.toLowerCase().includes(query.toLowerCase())) continue
             add({ uri: candidate.uri, path: doc.relative_path, line: symbol.range.start.line + 1, column: symbol.range.start.character + 1, category: "symbol", symbol: symbol.name, kind: symbol.kind, preview: `${symbol.kind} ${symbol.name}${symbol.container ? ` (${symbol.container})` : ""}`, source })
           }
@@ -863,19 +1009,22 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
           if (elapsed >= 1000) this.workspaceIndexDebug(`Workspace symbol lookup took ${elapsed}ms for ${doc.relative_path}`)
         }
       }
-      for (const document of vscode.workspace.textDocuments) {
+      for (const document of vscode.workspace.textDocuments) 
+{
         const uri = document.uri.toString()
         const indexed = documentsByUri.get(uri)
         if (!indexed || !document.isDirty || !this.dirtyUris.has(uri) || mode !== "symbol" || searchedLive.has(uri)) continue
         if (!document.getText().toLowerCase().includes(query.toLowerCase())) continue
-        for (const symbol of await this.collectSymbols(document.uri, signal)) {
+        for (const symbol of await this.collectSymbols(document.uri, signal)) 
+{
           if (!symbol.name.toLowerCase().includes(query.toLowerCase())) continue
           add({ uri, path: indexed.relative_path, line: symbol.range.start.line + 1, column: symbol.range.start.character + 1, category: "symbol", symbol: symbol.name, kind: symbol.kind, preview: `${symbol.kind} ${symbol.name}${symbol.container ? ` (${symbol.container})` : ""}`, source: "live" })
         }
       }
     }
     const contentHits: Array<{ rank: number; hit: WorkspaceSearchHit }> = []
-    if (mode === "literal" || mode === "regex" || mode === "auto") {
+    if (mode === "literal" || mode === "regex" || mode === "auto") 
+{
       let regex: RegExp | undefined
       if (mode === "regex") regex = new RegExp(query, "g")
       const firstTerm = query.split(/\s+/).find(Boolean) ?? query
@@ -888,7 +1037,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
             : "SELECT uri,text FROM documents WHERE skip_reason IS NULL AND error IS NULL AND instr(lower(text),lower(?))>0"
       const terms = query.split(/\s+/).filter(Boolean).map((term) => `"${term.replace(/"/g, "\"\"")}"`).join(" AND ")
       const values: SqlValue[] = mode === "literal" ? [query] : mode === "regex" ? [] : this.state.fts5 ? [firstTerm, terms] : [firstTerm]
-      const visitContent = (row: { uri: string; text: string }) => {
+      const visitContent = (row: { uri: string; text: string }) => 
+{
         if (signal?.aborted || this.dirtyUris.has(row.uri)) return
         const doc = documentsByUri.get(row.uri)
         if (!doc) return
@@ -904,14 +1054,18 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
         const preview = row.text.slice(lineStart, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 240)
         contentHits.push({ rank: ranked.rank, hit: { uri: row.uri, path: doc.relative_path, line: position.line, column: position.column, category: "content", preview, source: "index" } })
       }
-      try {
+      try 
+{
         await eachRow<{ uri: string; text: string }>(database, sql, values, visitContent)
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (mode !== "auto" || !this.state.fts5) throw error
         this.workspaceIndexDebug(`Workspace FTS query fell back to literal matching: ${error instanceof Error ? error.message : String(error)}`)
         await eachRow<{ uri: string; text: string }>(database, "SELECT uri,text FROM documents WHERE skip_reason IS NULL AND error IS NULL AND instr(lower(text),lower(?))>0", [firstTerm], visitContent)
       }
-      for (const document of vscode.workspace.textDocuments) {
+      for (const document of vscode.workspace.textDocuments) 
+{
         const uri = document.uri.toString()
         const indexed = documentsByUri.get(uri)
         if (!indexed || !document.isDirty || !this.dirtyUris.has(uri)) continue
@@ -936,7 +1090,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     return { results: hits, total }
   }
 
-  async openHit(hit: WorkspaceSearchHit): Promise<void> {
+  async openHit(hit: WorkspaceSearchHit): Promise<void> 
+{
     if (!hit.uri) throw new Error("This workspace search result has no source URI")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.parse(hit.uri))
     const editor = await vscode.window.showTextDocument(document)
@@ -948,7 +1103,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter)
   }
 
-  dispose(): void {
+  dispose(): void 
+{
     if (this.disposed) return
     this.disposed = true
     this.scanController?.abort()
@@ -964,16 +1120,19 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.resetFileWatchers()
     this.emitter.dispose()
     void Promise.allSettled([this.synchronizing, this.updateWorker, this.deletionWorker, this.writer, this.initializing].filter((value): value is Promise<void> => !!value))
-      .then(() => {
+      .then(() => 
+{
         this.database = undefined
         this.file.close()
       })
       .catch((error) => logger.error(`Workspace index database close failed: ${error instanceof Error ? error.message : String(error)}`))
   }
 
-  private async initialize(): Promise<void> {
+  private async initialize(): Promise<void> 
+{
     if (this.database) return
-    if (!this.initializing) this.initializing = this.open().catch((error) => {
+    if (!this.initializing) this.initializing = this.open().catch((error) => 
+{
       this.initializing = undefined
       this.file.close()
       this.reportError("Workspace index initialization failed", error)
@@ -983,13 +1142,15 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     if (!this.database) throw new Error("Workspace index database did not finish initializing.")
   }
 
-  private reportError(context: string, error: unknown): void {
+  private reportError(context: string, error: unknown): void 
+{
     const message = error instanceof Error ? error.message : String(error)
     logger.error(`${context}: ${message}`)
     this.update({ status: "error", error: message })
   }
 
-  private async open(): Promise<void> {
+  private async open(): Promise<void> 
+{
     // The home is the project identity, resolved once per process like the database path.
     this.projectHome = currentProjectTodoStorage().home
     const database = await this.file.read((connection) => connection)
@@ -1018,9 +1179,11 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.update({ status: lastSynchronized && previousConfiguration === indexingConfiguration ? "ready" : "not-initialized", lastSynchronized, filesIndexed: stats?.indexed ?? 0, symbolsIndexed: stats?.symbols ?? 0, filesSkipped: stats?.skipped ?? 0, filesFailed: stats?.failed ?? 0, storageBytes })
   }
 
-  private async migrateFingerprints(database: Database, algorithm: ContentHashAlgorithm): Promise<void> {
+  private async migrateFingerprints(database: Database, algorithm: ContentHashAlgorithm): Promise<void> 
+{
     let lastUri = ""
-    while (!this.disposed) {
+    while (!this.disposed) 
+{
       const doc = await get<{ uri: string; text: string }>(database, "SELECT uri,text FROM documents WHERE uri>? ORDER BY uri LIMIT 1", [lastUri])
       if (!doc) break
       const digest = await fingerprintContent(doc.text, algorithm)
@@ -1035,22 +1198,27 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     include: string[],
     exclude: string[],
     signal: AbortSignal
-  ): AsyncGenerator<{ uri: vscode.Uri; ignored: boolean; skipReason?: string }> {
+  ): AsyncGenerator<{ uri: vscode.Uri; ignored: boolean; skipReason?: string }> 
+{
     const directories = [folder.uri]
-    while (directories.length && !this.isCancelled(signal)) {
+    while (directories.length && !this.isCancelled(signal)) 
+{
       const directory = directories.pop()!
       const entries = await vscode.workspace.fs.readDirectory(directory)
       this.throwIfCancelled(signal)
-      for (const [name, type] of entries) {
+      for (const [name, type] of entries) 
+{
         const uri = vscode.Uri.joinPath(directory, name)
         const relative = path.posix.relative(folder.uri.path, uri.path)
-        if ((type & vscode.FileType.Directory) && !(type & vscode.FileType.SymbolicLink)) {
+        if ((type & vscode.FileType.Directory) && !(type & vscode.FileType.SymbolicLink)) 
+{
           const directoryPath = `${relative}/`
           if (!exclude.some((pattern) => matches(relative, pattern) || matches(directoryPath, pattern))) directories.push(uri)
           continue
         }
         if (!include.some((pattern) => matches(relative, pattern)) || exclude.some((pattern) => matches(relative, pattern))) continue
-        if (type & vscode.FileType.SymbolicLink) {
+        if (type & vscode.FileType.SymbolicLink) 
+{
           yield { uri, ignored: false, skipReason: "symbolic link not traversed" }
           continue
         }
@@ -1061,14 +1229,19 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     this.throwIfCancelled(signal)
   }
 
-  private async scan(_clear: boolean, signal: AbortSignal, operationId: string, scanId: string): Promise<void> {
+  private async scan(_clear: boolean, signal: AbortSignal, operationId: string, scanId: string): Promise<void> 
+{
     const startedAt = Date.now()
-    try {
+    try 
+{
       await this.initialize()
       this.throwIfCancelled(signal)
-      if (_clear) {
-        await this.withWrite(async () => {
-          transaction(this.database!, () => {
+      if (_clear) 
+{
+        await this.withWrite(async () => 
+{
+          transaction(this.database!, () => 
+{
             if (this.state.fts5) run(this.database!, "DELETE FROM documents_fts")
             run(this.database!, "DELETE FROM symbols")
             run(this.database!, "DELETE FROM documents")
@@ -1085,15 +1258,18 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       const folders = vscode.workspace.workspaceFolders ?? []
       const excludeGlob = `{${exclude.join(",")}}`
       const pendingRules = new Map<string, GitIgnoreRule[]>()
-      for (const folder of folders) {
+      for (const folder of folders) 
+{
         this.throwIfCancelled(signal)
         const ignoreUris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, "**/.gitignore"), new vscode.RelativePattern(folder, excludeGlob))
         const rules: GitIgnoreRule[] = []
-        for (const ignoreUri of ignoreUris) {
+        for (const ignoreUri of ignoreUris) 
+{
           this.throwIfCancelled(signal)
           const text = new TextDecoder("utf-8").decode(await vscode.workspace.fs.readFile(ignoreUri))
           const basePath = path.posix.relative(folder.uri.path, path.posix.dirname(ignoreUri.path))
-          for (const rawLine of text.split(/\r?\n/)) {
+          for (const rawLine of text.split(/\r?\n/)) 
+{
             const line = rawLine.trim()
             if (!line || line.startsWith("#")) continue
             const negate = line.startsWith("!")
@@ -1111,49 +1287,65 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       let lastProgressUpdate = 0
       this.update({ status: "indexing", filesIndexed: 0, filesPending: 0, queueDepth: 0 })
       this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} scan=${scanId} discovered workspace_folders=${folders.length}`)
-      const work = (async function* (index: WorkspaceIntelligenceIndex): AsyncGenerator<{ uri: vscode.Uri; folder: vscode.WorkspaceFolder; ignored: boolean; skipReason?: string }> {
-        for (const folder of folders) {
+      const work = (async function* (index: WorkspaceIntelligenceIndex): AsyncGenerator<{ uri: vscode.Uri; folder: vscode.WorkspaceFolder; ignored: boolean; skipReason?: string }> 
+{
+        for (const folder of folders) 
+{
           for await (const item of index.discoverFiles(folder, include, exclude, signal)) yield { ...item, folder }
         }
       })(this)
-      const workers = Array.from({ length: 2 }, async () => {
-        while (!this.isCancelled(signal)) {
+      const workers = Array.from({ length: 2 }, async () => 
+{
+        while (!this.isCancelled(signal)) 
+{
           const next = await work.next()
           if (next.done) return
           const { uri, folder, ignored: isIgnored, skipReason } = next.value
           discovered += 1
-          if (discovered - lastProgressUpdate >= 16) {
+          if (discovered - lastProgressUpdate >= 16) 
+{
             lastProgressUpdate = discovered
             this.update({ filesDiscovered: discovered })
           }
           this.update({ activeWorkers: this.state.activeWorkers + 1 })
-          try {
-            if (isIgnored || skipReason) {
+          try 
+{
+            if (isIgnored || skipReason) 
+{
               const displayPath = this.canonicalDisplayPath(uri)
               const stat = await vscode.workspace.fs.stat(uri).then((stat) => stat, () => undefined)
               this.throwIfCancelled(signal)
               await this.storeSkipped(uri, folder.uri.toString(), displayPath, stat?.size ?? 0, skipReason ?? "ignored by .gitignore", signal, scanId)
-            } else if (await this.indexFile(uri, currentAlgorithm, signal, scanId) === "indexed") indexed += 1
-          } finally {
+            }
+ else if (await this.indexFile(uri, currentAlgorithm, signal, scanId) === "indexed") indexed += 1
+          }
+ finally 
+{
             completed += 1
             this.update({ activeWorkers: Math.max(0, this.state.activeWorkers - 1), filesDiscovered: discovered, filesIndexed: indexed, currentIndexDurationMs: Date.now() - startedAt })
           }
         }
       })
-      try {
+      try 
+{
         await Promise.all(workers)
-      } catch (error) {
+      }
+ catch (error) 
+{
         this.scanController?.abort()
         await Promise.allSettled(workers)
         throw error
       }
-      if (this.isCancelled(signal)) {
+      if (this.isCancelled(signal)) 
+{
         this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} scan=${scanId} cancelled completed_files=${completed} queued_work=stopped`)
         return
       }
       const activeWorkspaceUris = [...(vscode.workspace.workspaceFolders ?? [])].map((folder) => folder.uri.toString())
-      await this.withWrite(async () => {
-        transaction(this.database!, () => {
+      await this.withWrite(async () => 
+{
+        transaction(this.database!, () => 
+{
           const stalePredicate = activeWorkspaceUris.length
             ? `(workspace_uri NOT IN (${activeWorkspaceUris.map(() => "?").join(",")}) OR (workspace_uri IN (${activeWorkspaceUris.map(() => "?").join(",")}) AND (scan_id IS NULL OR scan_id<>?)))`
             : "1=1"
@@ -1163,7 +1355,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
         })
       })
       const synchronizedAt = new Date().toISOString()
-      await this.withWrite(async () => {
+      await this.withWrite(async () => 
+{
         await run(this.database!, "INSERT OR REPLACE INTO index_meta(key,value) VALUES('hash_algorithm',?)", [currentAlgorithm])
         await run(this.database!, "INSERT OR REPLACE INTO index_meta(key,value) VALUES('last_synchronized',?)", [synchronizedAt])
         await run(this.database!, "INSERT OR REPLACE INTO index_meta(key,value) VALUES('indexing_configuration',?)", [JSON.stringify({
@@ -1177,29 +1370,37 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       const duration = Date.now() - startedAt
       this.update({ status: this.paused ? "paused" : "ready", filesPending: 0, queueDepth: 0, activeWorkers: 0, activeSourceBytes: 0, currentIndexDurationMs: undefined, lastIndexDurationMs: duration, storageBytes: await this.measureDatabaseSize(), lastSynchronized: synchronizedAt, discoveryComplete: true, filesDiscovered: discovered })
       this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} scan=${scanId} completed indexed=${indexed} discovered=${discovered} duration_ms=${duration} database_bytes=${this.state.storageBytes} peak_source_bytes=${this.state.peakSourceBytes} inference_requests=0`)
-    } catch (error) {
-      if (this.isCancelled(signal)) {
+    }
+ catch (error) 
+{
+      if (this.isCancelled(signal)) 
+{
         this.workspaceIndexDebug(`[WorkspaceIndex] operation=${operationId} scan=${scanId} cancelled before completion`)
         return
       }
       const message = error instanceof Error ? error.message : String(error)
       logger.error(`[WorkspaceIndex] operation=${operationId} scan=${scanId} failed: ${message}`)
       this.update({ status: "error", error: message, activeWorkers: 0, activeSourceBytes: 0, currentIndexDurationMs: undefined })
-    } finally {
+    }
+ finally 
+{
       this.activeScanId = undefined
     }
   }
 
-  private async indexFile(uri: vscode.Uri, algorithm: ContentHashAlgorithm, signal: AbortSignal, scanId?: string): Promise<IndexFileStatus> {
+  private async indexFile(uri: vscode.Uri, algorithm: ContentHashAlgorithm, signal: AbortSignal, scanId?: string): Promise<IndexFileStatus> 
+{
     const folder = this.folderFor(uri)
     if (!folder || this.isCancelled(signal)) return "cancelled"
     const identity = uri.toString()
     const displayPath = this.canonicalDisplayPath(uri)
-    try {
+    try 
+{
       const stat = await vscode.workspace.fs.stat(uri)
       this.throwIfCancelled(signal)
       const maxBytes = vscode.workspace.getConfiguration("twinny").get<number>("indexing.maxFileSize", 1048576)
-      if (stat.size > maxBytes) {
+      if (stat.size > maxBytes) 
+{
         await this.storeSkipped(uri, folder.uri.toString(), displayPath, stat.size, "file exceeds configured size limit", signal, scanId)
         return "skipped"
       }
@@ -1209,36 +1410,45 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       this.throwIfCancelled(signal)
       this.activeSourceBytes += bytes.byteLength
       this.update({ activeSourceBytes: this.activeSourceBytes, peakSourceBytes: Math.max(this.state.peakSourceBytes, this.activeSourceBytes) })
-      try {
+      try 
+{
         let text: string
-        try {
+        try 
+{
           text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-        } catch {
+        }
+ catch 
+{
           await this.storeSkipped(uri, folder.uri.toString(), displayPath, stat.size, "file is not valid UTF-8 text", signal, scanId)
           return "skipped"
         }
-        if (text.includes("\0")) {
+        if (text.includes("\0")) 
+{
           await this.storeSkipped(uri, folder.uri.toString(), displayPath, stat.size, "binary content", signal, scanId)
           return "skipped"
         }
         const fingerprint = await fingerprintContent(text, algorithm)
         this.throwIfCancelled(signal)
         const previous = await get<{ fingerprint: string; size: number; mtime_ms: number | null }>(this.database!, "SELECT fingerprint,size,mtime_ms FROM documents WHERE uri=?", [identity])
-        if (previous?.fingerprint === fingerprint && previous.size === stat.size && previous.mtime_ms === stat.mtime) {
+        if (previous?.fingerprint === fingerprint && previous.size === stat.size && previous.mtime_ms === stat.mtime) 
+{
           if (scanId) await run(this.database!, "UPDATE documents SET scan_id=? WHERE uri=?", [scanId, identity])
           if (!openDocument?.isDirty) this.dirtyUris.delete(identity)
           return "indexed"
         }
         const indexedAt = new Date().toISOString()
-        await this.withWrite(async () => {
+        await this.withWrite(async () => 
+{
           this.throwIfCancelled(signal)
-          transaction(this.database!, () => {
+          transaction(this.database!, () => 
+{
             // A slower scan must not overwrite a fresher refresh: the newer row wins.
             const row = get<{ mtime_ms: number | null }>(this.database!, "SELECT mtime_ms FROM documents WHERE uri=?", [identity])
             if (row && row.mtime_ms !== null && row.mtime_ms > stat.mtime) return
             run(this.database!, "INSERT OR REPLACE INTO documents(uri,workspace_uri,relative_path,filename,language_id,fingerprint,hash_algorithm,size,mtime_ms,text,indexed_at,skip_reason,error,symbols_fingerprint,scan_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?)", [identity, folder.uri.toString(), displayPath, path.posix.basename(uri.path), openDocument?.languageId || path.extname(uri.path).slice(1), fingerprint, algorithm, stat.size, stat.mtime, text, indexedAt, null, scanId ?? null])
             run(this.database!, "DELETE FROM symbols WHERE document_uri=?", [identity])
-            if (this.state.fts5) {
+            if (this.state.fts5) 
+{
               run(this.database!, "DELETE FROM documents_fts WHERE uri=?", [identity])
               run(this.database!, "INSERT INTO documents_fts(uri,relative_path,text) VALUES(?,?,?)", [identity, displayPath, text])
             }
@@ -1246,11 +1456,15 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
         })
         if (!openDocument?.isDirty) this.dirtyUris.delete(identity)
         return "indexed"
-      } finally {
+      }
+ finally 
+{
         this.activeSourceBytes = Math.max(0, this.activeSourceBytes - bytes.byteLength)
         this.update({ activeSourceBytes: this.activeSourceBytes })
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (this.isCancelled(signal)) return "cancelled"
       const message = error instanceof Error ? error.message : String(error)
       await this.recordFailure(uri, folder.uri.toString(), displayPath, message, scanId)
@@ -1259,21 +1473,28 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     }
   }
 
-  private async collectSymbols(uri: vscode.Uri, signal?: AbortSignal): Promise<Array<{ name: string; kind: string; range: vscode.Range; container?: string }>> {
+  private async collectSymbols(uri: vscode.Uri, signal?: AbortSignal): Promise<Array<{ name: string; kind: string; range: vscode.Range; container?: string }>> 
+{
     this.throwIfSignalAborted(signal)
     this.symbolProviderCalls += 1
     this.update({ symbolProviderCalls: this.symbolProviderCalls })
     const startedAt = Date.now()
-    try {
+    try 
+{
       const symbols = await vscode.commands.executeCommand<(vscode.DocumentSymbol | vscode.SymbolInformation)[] | undefined>("vscode.executeDocumentSymbolProvider", uri)
       this.throwIfSignalAborted(signal)
       if (!symbols) return []
       const result: Array<{ name: string; kind: string; range: vscode.Range; container?: string }> = []
-      const walk = (items: (vscode.DocumentSymbol | vscode.SymbolInformation)[], container?: string) => {
-        for (const symbol of items) {
-          if ("location" in symbol) {
+      const walk = (items: (vscode.DocumentSymbol | vscode.SymbolInformation)[], container?: string) => 
+{
+        for (const symbol of items) 
+{
+          if ("location" in symbol) 
+{
             result.push({ name: symbol.name, kind: vscode.SymbolKind[symbol.kind], range: symbol.location.range, container: symbol.containerName })
-          } else {
+          }
+ else 
+{
             result.push({ name: symbol.name, kind: vscode.SymbolKind[symbol.kind], range: symbol.range, container })
             walk(symbol.children, symbol.name)
           }
@@ -1283,19 +1504,24 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       const elapsed = Date.now() - startedAt
       if (elapsed >= 1000) this.workspaceIndexDebug(`Workspace symbol provider took ${elapsed}ms for ${uri.toString()}`)
       return result
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (signal?.aborted || this.disposed) throw error
       logger.warn(`Language-service symbols unavailable for ${uri.toString()}: ${error instanceof Error ? error.message : String(error)}`)
       return []
     }
   }
 
-  private async cacheSymbols(uri: string, fingerprint: string, symbols: Array<{ name: string; kind: string; range: vscode.Range; container?: string }>): Promise<void> {
+  private async cacheSymbols(uri: string, fingerprint: string, symbols: Array<{ name: string; kind: string; range: vscode.Range; container?: string }>): Promise<void> 
+{
     if (this.dirtyUris.has(uri) || this.disposed) return
-    await this.withWrite(async () => {
+    await this.withWrite(async () => 
+{
       const current = await get<{ fingerprint: string }>(this.database!, "SELECT fingerprint FROM documents WHERE uri=?", [uri])
       if (current?.fingerprint !== fingerprint || this.dirtyUris.has(uri)) return
-      transaction(this.database!, () => {
+      transaction(this.database!, () => 
+{
         run(this.database!, "DELETE FROM symbols WHERE document_uri=?", [uri])
         this.storeSymbols(uri, symbols)
         run(this.database!, "UPDATE documents SET symbols_fingerprint=? WHERE uri=? AND fingerprint=?", [fingerprint, uri, fingerprint])
@@ -1304,19 +1530,24 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     await this.refreshCounts()
   }
 
-  private storeSymbols(uri: string, symbols: Array<{ name: string; kind: string; range: vscode.Range; container?: string }>): void {
-    for (const symbol of symbols) {
+  private storeSymbols(uri: string, symbols: Array<{ name: string; kind: string; range: vscode.Range; container?: string }>): void 
+{
+    for (const symbol of symbols) 
+{
       run(this.database!, "INSERT OR IGNORE INTO symbols(document_uri,name,kind,line,column_no,end_line,end_column,container) VALUES(?,?,?,?,?,?,?,?)", [uri, symbol.name, symbol.kind, symbol.range.start.line, symbol.range.start.character, symbol.range.end.line, symbol.range.end.character, symbol.container ?? null])
     }
   }
 
-  private async storeSkipped(uri: vscode.Uri, workspaceUri: string, relative: string, size: number, reason: string, signal?: AbortSignal, scanId?: string): Promise<void> {
+  private async storeSkipped(uri: vscode.Uri, workspaceUri: string, relative: string, size: number, reason: string, signal?: AbortSignal, scanId?: string): Promise<void> 
+{
     const identity = uri.toString()
     if (signal && this.isCancelled(signal)) return
     this.dirtyUris.delete(identity)
-    await this.withWrite(async () => {
+    await this.withWrite(async () => 
+{
       if (signal && this.isCancelled(signal)) return
-      transaction(this.database!, () => {
+      transaction(this.database!, () => 
+{
         run(this.database!, "DELETE FROM symbols WHERE document_uri=?", [identity])
         if (this.state.fts5) run(this.database!, "DELETE FROM documents_fts WHERE uri=?", [identity])
         run(this.database!, "INSERT OR REPLACE INTO documents(uri,workspace_uri,relative_path,filename,language_id,fingerprint,hash_algorithm,size,mtime_ms,text,indexed_at,skip_reason,error,symbols_fingerprint,scan_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?)", [identity, workspaceUri, relative, path.posix.basename(uri.path), path.extname(uri.path).slice(1), "", "", size, null, "", new Date().toISOString(), reason, scanId ?? null])
@@ -1325,14 +1556,17 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     if (!signal || !this.isCancelled(signal)) this.update({ filesSkipped: this.state.filesSkipped + 1 })
   }
 
-  private async recordFailure(uri: vscode.Uri, workspaceUri: string, relative: string, message: string, scanId?: string): Promise<void> {
-    await this.withWrite(async () => {
+  private async recordFailure(uri: vscode.Uri, workspaceUri: string, relative: string, message: string, scanId?: string): Promise<void> 
+{
+    await this.withWrite(async () => 
+{
       await run(this.database!, "INSERT OR REPLACE INTO documents(uri,workspace_uri,relative_path,filename,language_id,fingerprint,hash_algorithm,size,mtime_ms,text,indexed_at,skip_reason,error,symbols_fingerprint,scan_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)", [uri.toString(), workspaceUri, relative, path.posix.basename(uri.path), path.extname(uri.path).slice(1), "", "", 0, null, "", new Date().toISOString(), null, message, scanId ?? null])
     })
     await this.refreshCounts()
   }
 
-  private removeDocument(uri: string): boolean {
+  private removeDocument(uri: string): boolean 
+{
     const prefix = uri.endsWith("/") ? uri : `${uri}/`
     const matchesTree = "uri=? OR substr(uri,1,length(?))=?"
     const values = [uri, prefix, prefix]
@@ -1345,7 +1579,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     return true
   }
 
-  private isEligibleUri(uri: vscode.Uri): boolean {
+  private isEligibleUri(uri: vscode.Uri): boolean 
+{
     const folder = this.folderFor(uri)
     if (!folder) return false
     const localPath = path.posix.relative(folder.uri.path, uri.path)
@@ -1358,14 +1593,17 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
       !isGitIgnored(localPath, this.ignoredRules.get(folder.uri.toString()) ?? [])
   }
 
-  private isInternalStorageArtifact(uri: vscode.Uri): boolean {
+  private isInternalStorageArtifact(uri: vscode.Uri): boolean 
+{
     const fsPath = path.resolve(uri.fsPath)
     const databasePath = this.file.filePath ? path.resolve(this.file.filePath) : ""
-    if (databasePath) {
+    if (databasePath) 
+{
       if (fsPath === databasePath || fsPath.startsWith(databasePath + "-") ||
         fsPath === `${databasePath}-journal` || fsPath.endsWith(".tmp") || fsPath.endsWith(".bak")) return true
       const storageDirectory = path.dirname(databasePath)
-      if (path.dirname(fsPath) === storageDirectory) {
+      if (path.dirname(fsPath) === storageDirectory) 
+{
         const basename = path.basename(fsPath)
         if (/^(?:project\.sqlite|[^/]+\.sqlite)(?:-(?:wal|shm|journal)|\.tmp|\.bak)?$/i.test(basename)) return true
       }
@@ -1374,12 +1612,14 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     return /\/\.twinny\/project\.sqlite(?:-(?:wal|shm|journal)|\.tmp|\.bak)?$/i.test(normalized)
   }
 
-  private folderFor(uri: vscode.Uri): vscode.WorkspaceFolder | undefined {
+  private folderFor(uri: vscode.Uri): vscode.WorkspaceFolder | undefined 
+{
     return vscode.workspace.getWorkspaceFolder(uri)
   }
 
   /** A window whose first workspace folder is not a local folder has no project database, so the index stays quiet. */
-  private projectAvailable(): boolean {
+  private projectAvailable(): boolean 
+{
     return vscode.workspace.workspaceFolders?.[0]?.uri.scheme === "file"
   }
 
@@ -1388,23 +1628,28 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
    * every other root, so a hit from any root is a path read_file and the edit tools can take
    * without guessing. A window with no local folder has no home, so its paths stay absolute.
    */
-  private canonicalDisplayPath(uri: vscode.Uri): string {
+  private canonicalDisplayPath(uri: vscode.Uri): string 
+{
     const target = toPosixPath(uri.path)
     if (!this.projectHome) return target
     const relative = path.posix.relative(this.projectHome, target)
     return relative && !relative.startsWith("..") ? relative : target
   }
 
-  private async refreshCounts(): Promise<void> {
+  private async refreshCounts(): Promise<void> 
+{
     const stats = await get<{ indexed: number; symbols: number; skipped: number; failed: number }>(this.database!, "SELECT SUM(skip_reason IS NULL AND error IS NULL) AS indexed, (SELECT COUNT(*) FROM symbols) AS symbols, SUM(skip_reason IS NOT NULL) AS skipped, SUM(error IS NOT NULL) AS failed FROM documents")
     this.update({ filesIndexed: stats?.indexed ?? 0, symbolsIndexed: stats?.symbols ?? 0, filesSkipped: stats?.skipped ?? 0, filesFailed: stats?.failed ?? 0, storageBytes: await this.measureDatabaseSize() })
   }
 
-  private async measureDatabaseSize(): Promise<number> {
+  private async measureDatabaseSize(): Promise<number> 
+{
     let total = 0
-    for (const suffix of ["", "-wal", "-shm"]) {
+    for (const suffix of ["", "-wal", "-shm"]) 
+{
       const file = `${this.file.filePath}${suffix}`
-      const stat = await fs.stat(file).catch((error: NodeJS.ErrnoException) => {
+      const stat = await fs.stat(file).catch((error: NodeJS.ErrnoException) => 
+{
         if (error.code === "ENOENT") return undefined
         throw error
       })
@@ -1413,25 +1658,30 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable {
     return total
   }
 
-  private withWrite<T>(operation: () => Promise<T>): Promise<T> {
+  private withWrite<T>(operation: () => Promise<T>): Promise<T> 
+{
     const result = this.writer.then(operation)
     this.writer = result.then(() => undefined, () => undefined)
     return result
   }
 
-  private throwIfCancelled(signal: AbortSignal): void {
+  private throwIfCancelled(signal: AbortSignal): void 
+{
     if (this.isCancelled(signal)) throw new Error("Workspace indexing cancelled")
   }
 
-  private throwIfSignalAborted(signal?: AbortSignal): void {
+  private throwIfSignalAborted(signal?: AbortSignal): void 
+{
     if (signal?.aborted || this.disposed) throw new Error("Workspace search cancelled")
   }
 
-  private isCancelled(signal: AbortSignal): boolean {
+  private isCancelled(signal: AbortSignal): boolean 
+{
     return signal.aborted || this.disposed
   }
 
-  private update(patch: Partial<WorkspaceIndexState>): void {
+  private update(patch: Partial<WorkspaceIndexState>): void 
+{
     if (this.disposed || Object.entries(patch).every(([key, value]) => Object.is(this.state[key as keyof WorkspaceIndexState], value))) return
     this.state = { ...this.state, ...patch }
     this.emitter.fire(this.snapshot)

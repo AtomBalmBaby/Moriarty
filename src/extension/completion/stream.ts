@@ -63,23 +63,33 @@ const isCloserOnly = (line: string) =>
  * literals and after a `//` comment marker. Approximate, but good enough to
  * tell "the model is still inside something it opened" from "it has closed".
  */
-export const bracketDelta = (line: string): number => {
+export const bracketDelta = (line: string): number => 
+{
   let delta = 0
   let quote = ""
-  for (let i = 0; i < line.length; i++) {
+  for (let i = 0; i < line.length; i++) 
+{
     const char = line[i]
-    if (quote) {
+    if (quote) 
+{
       if (char === "\\") i++
       else if (char === quote) quote = ""
       continue
     }
-    if (QUOTES.includes(char)) {
+    if (QUOTES.includes(char)) 
+{
       quote = char
-    } else if (char === "/" && line[i + 1] === "/") {
+    }
+ else if (char === "/" && line[i + 1] === "/") 
+{
       break
-    } else if (OPENING_BRACKETS.includes(char)) {
+    }
+ else if (OPENING_BRACKETS.includes(char)) 
+{
       delta++
-    } else if (CLOSING_BRACKETS.includes(char)) {
+    }
+ else if (CLOSING_BRACKETS.includes(char)) 
+{
       delta--
     }
   }
@@ -97,7 +107,8 @@ export const bracketDelta = (line: string): number => {
  *  - closes a bracket that was opened before the cursor line, or
  *  - hits the configured line limit.
  */
-export class CompletionStream {
+export class CompletionStream 
+{
   private text = ""
   private judgedUpTo = 0
   private depth: number
@@ -116,7 +127,8 @@ export class CompletionStream {
   private readonly blockIndent: number
   private readonly cursorLineHasContent: boolean
 
-  constructor(private readonly options: CompletionStreamOptions) {
+  constructor(private readonly options: CompletionStreamOptions) 
+{
     const before = options.textBeforeCursor
     this.cursorLineHasContent = before.trim().length > 0
     this.baseIndent = leadingWhitespace(before)
@@ -128,23 +140,27 @@ export class CompletionStream {
     this.depth = Math.max(0, bracketDelta(before))
   }
 
-  get value(): string {
+  get value(): string 
+{
     return this.text
   }
 
-  get done(): boolean {
+  get done(): boolean 
+{
     return this.finished
   }
 
   /** Feed a chunk from the stream; returns whether the completion is finished. */
-  push(chunk: string): StreamDecision {
+  push(chunk: string): StreamDecision 
+{
     if (this.finished) return { done: true, text: this.text }
     this.text += chunk
 
     if (this.cutAtStopWord()) return this.stop(this.text, "stop word")
 
     // The opening fence can only be judged once its line is complete.
-    if (this.options.unwrapFences && !this.fenceChecked) {
+    if (this.options.unwrapFences && !this.fenceChecked) 
+{
       const newline = this.text.indexOf("\n")
       if (newline === -1) return { done: false, text: this.text }
       this.dropOpeningFence(newline)
@@ -153,17 +169,21 @@ export class CompletionStream {
     if (
       this.text.length > FIM_MAX_EMPTY_COMPLETION_CHARS &&
       this.text.trim().length === 0
-    ) {
+    ) 
+{
       return this.stop("", "only whitespace")
     }
 
-    if (this.options.unwrapFences && !this.fenceLeadChecked) {
+    if (this.options.unwrapFences && !this.fenceLeadChecked) 
+{
       if (this.text.trim().length === 0) return { done: false, text: this.text }
       this.dropFenceLead()
     }
 
-    if (this.options.wordFragment && !this.fragmentChecked) {
-      if (this.text.length < this.options.wordFragment.length) {
+    if (this.options.wordFragment && !this.fragmentChecked) 
+{
+      if (this.text.length < this.options.wordFragment.length) 
+{
         return { done: false, text: this.text }
       }
       const decision = this.dropWordFragment()
@@ -171,7 +191,8 @@ export class CompletionStream {
     }
 
     let newline = this.text.indexOf("\n", this.judgedUpTo)
-    while (newline !== -1) {
+    while (newline !== -1) 
+{
       const decision = this.judgeLine(this.judgedUpTo, newline)
       if (decision) return decision
       this.judgedUpTo = newline + 1
@@ -182,25 +203,30 @@ export class CompletionStream {
   }
 
   /** The stream ended on its own; judge the trailing partial line. */
-  finish(): string {
+  finish(): string 
+{
     if (this.finished) return this.text
     const cut = this.cutAtStopWord()
-    if (this.options.unwrapFences && !this.fenceChecked) {
+    if (this.options.unwrapFences && !this.fenceChecked) 
+{
       this.dropOpeningFence(this.text.length)
     }
     if (this.options.unwrapFences && !this.fenceLeadChecked) this.dropFenceLead()
-    if (this.options.wordFragment && !this.fragmentChecked) {
+    if (this.options.wordFragment && !this.fragmentChecked) 
+{
       const decision = this.dropWordFragment()
       if (decision) return decision.text
     }
-    if (this.judgedUpTo < this.text.length) {
+    if (this.judgedUpTo < this.text.length) 
+{
       const decision = this.judgeLine(this.judgedUpTo, this.text.length)
       if (decision) return decision.text
     }
     return this.stop(this.text, cut ? "stop word" : "model stopped").text
   }
 
-  private stop(text: string, reason: StopReason): StreamDecision {
+  private stop(text: string, reason: StopReason): StreamDecision 
+{
     this.finished = true
     this.stoppedBy = reason
     this.text = text
@@ -208,9 +234,11 @@ export class CompletionStream {
   }
 
   /** Drop the first line, ending at `end`, when it is a markdown fence. */
-  private dropOpeningFence(end: number) {
+  private dropOpeningFence(end: number) 
+{
     this.fenceChecked = true
-    if (OPENING_FENCE.test(this.text.slice(0, end))) {
+    if (OPENING_FENCE.test(this.text.slice(0, end))) 
+{
       this.text = this.text.slice(Math.min(end + 1, this.text.length))
     }
   }
@@ -220,7 +248,8 @@ export class CompletionStream {
    * continues the cursor line, and then repeats that line's indentation:
    * `con` is completed with `\nsole.log()`. Drop the false start.
    */
-  private dropFenceLead() {
+  private dropFenceLead() 
+{
     this.fenceLeadChecked = true
     // The cursor line as the prompt showed it, without the unfinished word.
     const fragment = this.options.wordFragment ?? ""
@@ -231,13 +260,15 @@ export class CompletionStream {
     if (before.length === 0) return
     const lead = this.text.match(/^(\r?\n)+/)
     if (lead) this.text = this.text.slice(lead[0].length)
-    if (before.trim().length === 0 && this.text.startsWith(before)) {
+    if (before.trim().length === 0 && this.text.startsWith(before)) 
+{
       this.text = this.text.slice(before.length)
     }
   }
 
   /** Strip the word fragment the completion must start with, or end with nothing. */
-  private dropWordFragment(): StreamDecision | undefined {
+  private dropWordFragment(): StreamDecision | undefined 
+{
     this.fragmentChecked = true
     const fragment = this.options.wordFragment ?? ""
     if (!this.text.startsWith(fragment)) return this.stop("", "ignored word")
@@ -245,9 +276,11 @@ export class CompletionStream {
     return undefined
   }
 
-  private cutAtStopWord(): boolean {
+  private cutAtStopWord(): boolean 
+{
     let cut = -1
-    for (const word of this.options.stopWords) {
+    for (const word of this.options.stopWords) 
+{
       const index = this.text.indexOf(word)
       if (index !== -1 && (cut === -1 || index < cut)) cut = index
     }
@@ -261,30 +294,36 @@ export class CompletionStream {
    * the completion should end, either after this line (`end`) or before it
    * (`start`, dropping the preceding newline).
    */
-  private judgeLine(start: number, end: number): StreamDecision | undefined {
+  private judgeLine(start: number, end: number): StreamDecision | undefined 
+{
     const line = this.text.slice(start, end)
     const isFirstLine = start === 0
     const blank = line.trim().length === 0
     const before = this.text.slice(0, Math.max(0, start - 1))
 
-    if (this.options.unwrapFences && isClosingFence(line)) {
+    if (this.options.unwrapFences && isClosingFence(line)) 
+{
       return this.stop(before, "closing fence")
     }
 
     // With code after the cursor on this line, a completion that starts on
     // the next line would tear the line apart: the model has misread the hole.
-    if (isFirstLine && blank && this.options.textAfterCursor.trim()) {
+    if (isFirstLine && blank && this.options.textAfterCursor.trim()) 
+{
       return this.stop("", "misread hole")
     }
 
-    if (!this.options.multiline) {
-      if (this.seenContent || !blank) {
+    if (!this.options.multiline) 
+{
+      if (this.seenContent || !blank) 
+{
         return this.stop(this.text.slice(0, end), "single line")
       }
       return undefined
     }
 
-    if (!isFirstLine && blank && this.seenContent && this.depth <= 0) {
+    if (!isFirstLine && blank && this.seenContent && this.depth <= 0) 
+{
       return this.stop(before, "blank line after block")
     }
 
@@ -294,13 +333,16 @@ export class CompletionStream {
       this.depth <= 0 &&
       this.options.suffixFirstLine.length > 1 &&
       line.trim() === this.options.suffixFirstLine
-    ) {
+    ) 
+{
       return this.stop(before, "reached suffix")
     }
 
-    if (!isFirstLine && !blank) {
+    if (!isFirstLine && !blank) 
+{
       const indent = leadingWhitespace(line)
-      if (indent < this.blockIndent) {
+      if (indent < this.blockIndent) 
+{
         const closesCursorLine =
           this.cursorLineHasContent &&
           indent === this.baseIndent &&
@@ -308,7 +350,8 @@ export class CompletionStream {
         const duplicatesSuffix =
           this.options.suffixFirstLine.length > 0 &&
           line.trim() === this.options.suffixFirstLine
-        if (closesCursorLine && !duplicatesSuffix) {
+        if (closesCursorLine && !duplicatesSuffix) 
+{
           return this.stop(this.text.slice(0, end), "closed block")
         }
         return this.stop(before, "dedent")
@@ -318,7 +361,8 @@ export class CompletionStream {
     this.depth += bracketDelta(line)
     if (!blank) this.seenContent = true
 
-    if (!isFirstLine && this.depth < 0) {
+    if (!isFirstLine && this.depth < 0) 
+{
       const duplicatesSuffix =
         this.options.suffixFirstLine.length > 0 &&
         this.options.suffixFirstLine.startsWith(line.trim().charAt(0))
@@ -329,7 +373,8 @@ export class CompletionStream {
     }
 
     this.lineCount++
-    if (this.lineCount >= this.options.maxLines) {
+    if (this.lineCount >= this.options.maxLines) 
+{
       return this.stop(this.text.slice(0, end), "max lines")
     }
 

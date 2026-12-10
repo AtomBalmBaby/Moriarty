@@ -7,11 +7,13 @@ import { eachRow, exec, get, rows, run, transaction } from "../../extension/work
 type Traced = { database: BetterSqlite.Database; prepared: string[]; close: () => void }
 
 /** A real in-memory database whose `prepare` calls are counted, so statement reuse is observable. */
-const openDatabase = (): Traced => {
+const openDatabase = (): Traced => 
+{
   const database = new BetterSqlite(":memory:")
   const prepared: string[] = []
   const realPrepare = database.prepare.bind(database)
-  database.prepare = ((sql: string) => {
+  database.prepare = ((sql: string) => 
+{
     prepared.push(sql)
     return realPrepare(sql)
   }) as typeof database.prepare
@@ -22,13 +24,16 @@ const openDatabase = (): Traced => {
 const countRows = (database: BetterSqlite.Database): number =>
   (get<{ n: number }>(database, "SELECT count(*) AS n FROM documents") ?? { n: -1 }).n
 
-const insertRow = (database: BetterSqlite.Database, uri: string, text: string): void => {
+const insertRow = (database: BetterSqlite.Database, uri: string, text: string): void => 
+{
   run(database, "INSERT INTO documents (uri, text) VALUES (?, ?)", [uri, text])
 }
 
-test("run, get, rows and exec return plain values and reuse prepared statements", () => {
+test("run, get, rows and exec return plain values and reuse prepared statements", () => 
+{
   const opened = openDatabase()
-  try {
+  try 
+{
     const create = "CREATE TABLE IF NOT EXISTS counted (uri TEXT PRIMARY KEY, text TEXT NOT NULL)"
     const insert = "INSERT INTO counted (uri, text) VALUES (?, ?)"
     const selectOne = "SELECT uri, text FROM counted WHERE uri = ?"
@@ -58,18 +63,23 @@ test("run, get, rows and exec return plain values and reuse prepared statements"
     assert.ok(opened.prepared.length > 200)
     run(opened.database, insert, ["c.ts", "three"])
     assert.ok(opened.prepared.length > 200)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("transaction commits its writes and rolls back everything when the closure throws", () => {
+test("transaction commits its writes and rolls back everything when the closure throws", () => 
+{
   const opened = openDatabase()
-  try {
+  try 
+{
     transaction(opened.database, () => insertRow(opened.database, "a.ts", "kept"))
     assert.equal(countRows(opened.database), 1)
 
-    assert.throws(() => transaction(opened.database, () => {
+    assert.throws(() => transaction(opened.database, () => 
+{
       insertRow(opened.database, "b.ts", "rolled back")
       throw new Error("the closure failed")
     }), /the closure failed/)
@@ -78,16 +88,22 @@ test("transaction commits its writes and rolls back everything when the closure 
 
     transaction(opened.database, () => insertRow(opened.database, "c.ts", "after the rollback"))
     assert.equal(countRows(opened.database), 2)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("transaction rejects a closure that returns a promise and leaves nothing written", async () => {
+test("transaction rejects a closure that returns a promise and leaves nothing written", async () => 
+{
   const opened = openDatabase()
-  try {
-    await assert.rejects(async () => {
-      transaction(opened.database, () => {
+  try 
+{
+    await assert.rejects(async () => 
+{
+      transaction(opened.database, () => 
+{
         insertRow(opened.database, "a.ts", "not written")
         return Promise.resolve("the closure is asynchronous")
       })
@@ -95,21 +111,26 @@ test("transaction rejects a closure that returns a promise and leaves nothing wr
     assert.equal(countRows(opened.database), 0)
     transaction(opened.database, () => insertRow(opened.database, "b.ts", "written"))
     assert.equal(countRows(opened.database), 1)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("eachRow visits every row once, in uri order, across page boundaries (page size 2 over 5 rows), with the caller's bound parameters", async () => {
+test("eachRow visits every row once, in uri order, across page boundaries (page size 2 over 5 rows), with the caller's bound parameters", async () => 
+{
   const opened = openDatabase()
-  try {
+  try 
+{
     for (const uri of ["c.ts", "a.ts", "e.ts", "b.ts", "d.ts"]) insertRow(opened.database, uri, "token")
     const visited: string[] = []
     const visitedCount = await eachRow<{ uri: string; text: string }>(
       opened.database,
       "SELECT uri, text FROM documents WHERE text = ?",
       ["token"],
-      (row) => {
+      (row) => 
+{
         assert.equal(row.text, "token")
         visited.push(row.uri)
       },
@@ -117,35 +138,47 @@ test("eachRow visits every row once, in uri order, across page boundaries (page 
     )
     assert.equal(visitedCount, 5)
     assert.deepEqual(visited, ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"])
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("eachRow yields to the event loop between pages", async () => {
+test("eachRow yields to the event loop between pages", async () => 
+{
   const opened = openDatabase()
-  try {
+  try 
+{
     for (const uri of ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"]) insertRow(opened.database, uri, "token")
     const order: string[] = []
     setImmediate(() => order.push("yielded"))
-    await eachRow(opened.database, "SELECT uri FROM documents", [], (row) => {
+    await eachRow(opened.database, "SELECT uri FROM documents", [], (row) => 
+{
       order.push(row.uri)
     }, 2)
     assert.deepEqual(order, ["a.ts", "b.ts", "yielded", "c.ts", "d.ts", "e.ts"])
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("eachRow propagates an error thrown by the visitor and by an invalid query", async () => {
+test("eachRow propagates an error thrown by the visitor and by an invalid query", async () => 
+{
   const opened = openDatabase()
-  try {
+  try 
+{
     insertRow(opened.database, "a.ts", "token")
-    await assert.rejects(eachRow(opened.database, "SELECT uri FROM documents", [], () => {
+    await assert.rejects(eachRow(opened.database, "SELECT uri FROM documents", [], () => 
+{
       throw new Error("the visitor failed")
     }), /the visitor failed/)
     await assert.rejects(eachRow(opened.database, "SELECT uri FROM nowhere", [], () => undefined), /nowhere/)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })

@@ -24,13 +24,15 @@ export const gatewayTokenFor = (providerId: string): string | undefined =>
  * A remote provider as a request should see it: the token typed in a form
  * wins, otherwise the stored one. Anything else passes through untouched.
  */
-export const withGatewayToken = <T extends TwinnyProvider | undefined>(provider: T): T => {
+export const withGatewayToken = <T extends TwinnyProvider | undefined>(provider: T): T => 
+{
   if (!provider) return provider
   if (provider.apiKey) registerProviderCredential(provider.apiKey)
   if (!isRemoteProvider(provider.provider)) return provider
   if (provider.apiKey) return provider
   const token = gatewayTokenFor(provider.id)
-  if (token) {
+  if (token) 
+{
     registerProviderCredential(token)
     return { ...provider, apiKey: token }
   }
@@ -38,18 +40,22 @@ export const withGatewayToken = <T extends TwinnyProvider | undefined>(provider:
   return provider
 }
 
-export class RemoteCredentials implements Disposable {
+export class RemoteCredentials implements Disposable 
+{
   private readonly _listener: Disposable
 
-  constructor(private readonly _context: ExtensionContext) {
-    this._listener = _context.secrets.onDidChange((event) => {
+  constructor(private readonly _context: ExtensionContext) 
+{
+    this._listener = _context.secrets.onDidChange((event) => 
+{
       if (!event.key.startsWith(SECRET_PREFIX)) return
       void this._refresh(event.key.slice(SECRET_PREFIX.length))
     })
   }
 
   /** Fills the cache for every remote provider in the list. */
-  public async load(providers: TwinnyProvider[]): Promise<void> {
+  public async load(providers: TwinnyProvider[]): Promise<void> 
+{
     await Promise.all(
       providers
         .filter((provider) => isRemoteProvider(provider.provider))
@@ -57,32 +63,39 @@ export class RemoteCredentials implements Disposable {
     )
   }
 
-  public has(providerId: string): boolean {
+  public has(providerId: string): boolean 
+{
     return cache.has(providerId)
   }
 
-  public get(providerId: string): string | undefined {
+  public get(providerId: string): string | undefined 
+{
     return cache.get(providerId)
   }
 
-  public async set(providerId: string, token: string): Promise<void> {
+  public async set(providerId: string, token: string): Promise<void> 
+{
     registerProviderCredential(token)
     await this._context.secrets.store(`${SECRET_PREFIX}${providerId}`, token)
     cache.set(providerId, token)
   }
 
-  public async delete(providerId: string): Promise<void> {
+  public async delete(providerId: string): Promise<void> 
+{
     cache.delete(providerId)
     await this._context.secrets.delete(`${SECRET_PREFIX}${providerId}`)
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._listener.dispose()
   }
 
-  private async _refresh(providerId: string) {
+  private async _refresh(providerId: string) 
+{
     const token = await this._context.secrets.get(`${SECRET_PREFIX}${providerId}`)
-    if (token) {
+    if (token) 
+{
       registerProviderCredential(token)
       cache.set(providerId, token)
     }

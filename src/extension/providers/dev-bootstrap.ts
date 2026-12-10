@@ -17,14 +17,16 @@ export const TWINNY_DEV_PROVIDERS_FILE = "TWINNY_DEV_PROVIDERS_FILE"
 export const TWINNY_DEV_PROVIDERS_OVERRIDE = "TWINNY_DEV_PROVIDERS_OVERRIDE"
 export const TWINNY_LIVE = "TWINNY_LIVE"
 
-export const isDevelopmentHost = (context?: { extensionMode?: number } | null) => {
+export const isDevelopmentHost = (context?: { extensionMode?: number } | null) => 
+{
   const mode = context?.extensionMode
   return mode === 1 || mode === 2
 }
 
 export const isDevProviderOverrideEnabled = (
   env: NodeJS.ProcessEnv = process.env
-): boolean => {
+): boolean => 
+{
   const raw = env[TWINNY_DEV_PROVIDERS_OVERRIDE]
   return raw === "1" || raw === "true" || env[TWINNY_LIVE] === "1"
 }
@@ -32,12 +34,14 @@ export const isDevProviderOverrideEnabled = (
 export const shouldApplyDevelopmentProviders = (
   context?: { extensionMode?: number } | null,
   env: NodeJS.ProcessEnv = process.env
-): boolean => {
+): boolean => 
+{
   if (!isDevelopmentHost(context)) return false
   return !!(env[TWINNY_DEV_PROVIDERS_FILE] || "").trim()
 }
 
-export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => {
+export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => 
+{
   const parsed = JSON.parse(data)
   const entries = Array.isArray(parsed)
     ? parsed
@@ -45,7 +49,8 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => {
       ? Object.values(parsed as Record<string, unknown>)
       : []
 
-  if (!entries.length) {
+  if (!entries.length) 
+{
     throw new Error(
       "The development provider config is empty. Use the exported Twinny provider format (object keyed by id or an array of providers)."
     )
@@ -53,15 +58,18 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => {
 
   const providers: TwinnyProvider[] = []
   const problems: string[] = []
-  for (const entry of entries) {
-    if (!isProviderLike(entry)) {
+  for (const entry of entries) 
+{
+    if (!isProviderLike(entry)) 
+{
       problems.push("an entry that is not a provider")
       continue
     }
 
     const normalized = normalizeProvider(entry as TwinnyProvider)
     const { valid, errors } = validateProvider(normalized)
-    if (!valid) {
+    if (!valid) 
+{
       problems.push(
         `${normalized.label || "unnamed provider"}: ${Object.values(errors).join(", ")}`
       )
@@ -71,7 +79,8 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => {
     providers.push(normalized)
   }
 
-  if (!providers.length) {
+  if (!providers.length) 
+{
     const message = problems.length
       ? problems[0]
       : "No valid providers were found in the file."
@@ -81,25 +90,31 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => {
   return providers
 }
 
-export const readDevelopmentProviders = (filePath: string): TwinnyProvider[] => {
+export const readDevelopmentProviders = (filePath: string): TwinnyProvider[] => 
+{
   const resolved = resolve(filePath)
-  if (!existsSync(resolved)) {
+  if (!existsSync(resolved)) 
+{
     throw new Error(
       `${TWINNY_DEV_PROVIDERS_FILE} points to a missing file: ${resolved}`
     )
   }
 
-  try {
+  try 
+{
     const data = readFileSync(resolved, "utf8")
     return parseDevelopmentProviders(data)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(
       `Could not read ${TWINNY_DEV_PROVIDERS_FILE} at ${resolved}: ${messageOf(error)}`
     )
   }
 }
 
-const endpointUrl = (provider: TwinnyProvider) => {
+const endpointUrl = (provider: TwinnyProvider) => 
+{
   const hostname = provider.apiHostname || "localhost"
   const port = provider.apiPort ?? 80
   const protocol = provider.apiProtocol || "http"
@@ -111,9 +126,11 @@ const endpointUrl = (provider: TwinnyProvider) => {
 export const isProviderReachable = async (
   provider: TwinnyProvider,
   timeoutMs = 5000
-): Promise<void> => {
+): Promise<void> => 
+{
   if (isChatGPTPlanProvider(provider.provider)) return
-  try {
+  try 
+{
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     const response = await fetch(endpointUrl(provider), {
@@ -121,10 +138,13 @@ export const isProviderReachable = async (
       signal: controller.signal
     })
     clearTimeout(timer)
-    if (!response.ok && response.status >= 500) {
+    if (!response.ok && response.status >= 500) 
+{
       throw new Error(`HTTP ${response.status}`)
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(
       `The configured provider "${provider.label || provider.modelName || "unnamed"}" at ${endpointUrl(provider)} could not be reached: ${messageOf(error)}`
     )
@@ -135,15 +155,18 @@ export const applyDevelopmentProviders = async (
   context: { extensionMode?: number } | null | undefined,
   store: ProviderStore,
   env: NodeJS.ProcessEnv = process.env
-): Promise<boolean> => {
+): Promise<boolean> => 
+{
   if (!shouldApplyDevelopmentProviders(context, env)) return false
 
   const file = (env[TWINNY_DEV_PROVIDERS_FILE] || "").trim()
   if (!file) return false
 
   const providers = readDevelopmentProviders(file)
-  if (env.TWINNY_TEST_DETERMINISTIC !== "1") {
-    for (const provider of providers) {
+  if (env.TWINNY_TEST_DETERMINISTIC !== "1") 
+{
+    for (const provider of providers) 
+{
       await isProviderReachable(provider)
     }
   }
@@ -153,11 +176,13 @@ export const applyDevelopmentProviders = async (
   await store.saveProviders(all)
 
   const override = isDevProviderOverrideEnabled(env)
-  for (const type of ["chat", "intent", "fim", "embedding"] as const) {
+  for (const type of ["chat", "intent", "fim", "embedding"] as const) 
+{
     const provider = providers.find((item) => item.type === type)
     if (!provider) continue
     const active = store.getActive(type)
-    if (override || !active) {
+    if (override || !active) 
+{
       await store.setActive(type, provider)
     }
   }

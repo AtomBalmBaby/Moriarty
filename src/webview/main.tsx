@@ -25,14 +25,16 @@ interface MainProps {
   fullScreen?: boolean
 }
 
-export const Main = ({ fullScreen }: MainProps) => {
+export const Main = ({ fullScreen }: MainProps) => 
+{
   const [tab, setTab] = useState<string | undefined>(WEBUI_TABS.chat)
   const { locale, renderKey } = useLocale()
 
   useServerEvent(EVENT_NAME.twinnySetTab, setTab)
   useServerEvent(PROVIDER_EVENT_NAME.focusProviderTab, setTab)
 
-  if (!tab) {
+  if (!tab) 
+{
     return null
   }
 

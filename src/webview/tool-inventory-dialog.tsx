@@ -15,19 +15,23 @@ export interface ToolInventoryDialogProps {
   onConfirm: (selected: ToolInfo[]) => void;
 }
 
-export const ToolInventoryDialog: React.FC<ToolInventoryDialogProps> = ({ inventory, onClose, onConfirm }) => {
+export const ToolInventoryDialog: React.FC<ToolInventoryDialogProps> = ({ inventory, onClose, onConfirm }) => 
+{
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
-  const filtered = useMemo(() => {
+  const filtered = useMemo(() => 
+{
     const lower = search.toLowerCase();
     return inventory.filter(t => t.name.toLowerCase().includes(lower) || (t.description && t.description.toLowerCase().includes(lower)));
   }, [search, inventory]);
 
-  const groups = useMemo(() => {
+  const groups = useMemo(() => 
+{
     const map = new Map<string, ToolInfo[]>();
-    filtered.forEach(t => {
+    filtered.forEach(t => 
+{
       const key = t.server;
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(t);
@@ -35,45 +39,54 @@ export const ToolInventoryDialog: React.FC<ToolInventoryDialogProps> = ({ invent
     return map;
   }, [filtered]);
 
-  const toggleGroup = (server: string) => {
-    setExpandedGroups(prev => {
+  const toggleGroup = (server: string) => 
+{
+    setExpandedGroups(prev => 
+{
       const newSet = new Set(prev);
       if (newSet.has(server)) newSet.delete(server); else newSet.add(server);
       return newSet;
     });
   };
 
-  const toggleTool = (t: ToolInfo) => {
+  const toggleTool = (t: ToolInfo) => 
+{
     const key = `${t.server}/${t.tool}`;
-    setSelected(prev => {
+    setSelected(prev => 
+{
       const newSet = new Set(prev);
       if (newSet.has(key)) newSet.delete(key); else newSet.add(key);
       return newSet;
     });
   };
 
-  const isGroupSelected = (server: string) => {
+  const isGroupSelected = (server: string) => 
+{
     const groupTools = groups.get(server) || [];
     if (groupTools.length === 0) return false;
     return groupTools.every(t => selected.has(`${t.server}/${t.tool}`));
   };
 
-  const isGroupIndeterminate = (server: string) => {
+  const isGroupIndeterminate = (server: string) => 
+{
     const groupTools = groups.get(server) || [];
     const selectedCount = groupTools.filter(t => selected.has(`${t.server}/${t.tool}`)).length;
     return selectedCount > 0 && selectedCount < groupTools.length;
   };
 
-  const selectAll = () => {
+  const selectAll = () => 
+{
     const allKeys = inventory.map(t => `${t.server}/${t.tool}`);
     setSelected(new Set(allKeys));
   };
 
-  const selectNone = () => {
+  const selectNone = () => 
+{
     setSelected(new Set());
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = () => 
+{
     const selectedTools = inventory.filter(t => selected.has(`${t.server}/${t.tool}`));
     onConfirm(selectedTools);
     onClose();
@@ -100,13 +113,16 @@ export const ToolInventoryDialog: React.FC<ToolInventoryDialogProps> = ({ invent
                 type="checkbox"
                 className={styles.groupCheckbox}
                 checked={isGroupSelected(server)}
-                ref={el => {
+                ref={el => 
+{
                   if (el) el.indeterminate = isGroupIndeterminate(server);
                 }}
-                onChange={() => {
+                onChange={() => 
+{
                   const allSelected = isGroupSelected(server);
                   const newSet = new Set(selected);
-                  tools.forEach(t => {
+                  tools.forEach(t => 
+{
                     const key = `${t.server}/${t.tool}`;
                     if (allSelected) newSet.delete(key); else newSet.add(key);
                   });
@@ -115,7 +131,8 @@ export const ToolInventoryDialog: React.FC<ToolInventoryDialogProps> = ({ invent
               />
               <span>{server}</span>
             </div>
-            {expandedGroups.has(server) && tools.map(t => {
+            {expandedGroups.has(server) && tools.map(t => 
+{
               const key = `${t.server}/${t.tool}`;
               return (
                 <div key={key} className={styles.toolItem} title={t.description ?? ""}>

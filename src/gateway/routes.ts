@@ -49,22 +49,28 @@ const probe = async (
   provider: string,
   client: InferenceClient,
   timeoutMs: number
-): Promise<RemoteBackendStatus> => {
+): Promise<RemoteBackendStatus> => 
+{
   const started = Date.now()
   const controller = new AbortController()
   const timer = setTimeout(
     () => controller.abort(new InferenceError("timeout", "The backend did not answer in time.")),
     timeoutMs
   )
-  try {
+  try 
+{
     await client.models({ signal: controller.signal })
     return { provider, ok: true, ms: Date.now() - started }
-  } catch (error) {
+  }
+ catch (error) 
+{
     const failure = toInferenceError(error)
     const kind =
       failure.kind === "cancelled" && controller.signal.aborted ? "timeout" : failure.kind
     return { provider, ok: false, kind, ms: Date.now() - started }
-  } finally {
+  }
+ finally 
+{
     clearTimeout(timer)
   }
 }
@@ -78,7 +84,8 @@ const probe = async (
 export const shieldsBackend = (
   provider: TwinnyProvider,
   policy: GatewayPolicy | undefined
-): boolean => {
+): boolean => 
+{
   const mode = policy?.secretShield ?? "offMachine"
   if (provider.provider === TEAM_PROVIDER_KIND) return mode !== "off"
   return shouldShield(provider, mode)
@@ -91,7 +98,8 @@ export const buildRouteTable = (
   config: GatewayConfig,
   secrets: GatewaySecrets,
   registry: ProviderRegistry
-): RouteTable => {
+): RouteTable => 
+{
   const targets = new Map<string, RemoteRouteTarget>()
   const advertised: InferenceModel[] = []
   const problems: string[] = []
@@ -100,9 +108,11 @@ export const buildRouteTable = (
   /** One client per configured provider, for health checks. */
   const backendClients = new Map<string, InferenceClient>()
 
-  for (const model of config.models) {
+  for (const model of config.models) 
+{
     aliases.set(model.alias.toLowerCase(), model.alias)
-    for (const capability of model.capabilities) {
+    for (const capability of model.capabilities) 
+{
       const provider = providerForRoute(
         config,
         model,
@@ -110,16 +120,20 @@ export const buildRouteTable = (
         secrets.providerKeys[model.provider]
       )
       let client: InferenceClient
-      try {
+      try 
+{
         client = registry.resolve(provider)
         if (shieldsBackend(provider, config.policy)) client = shieldClient(client, provider)
-      } catch (error) {
+      }
+ catch (error) 
+{
         problems.push(
           `models "${model.alias}": ${messageOf(error)}`
         )
         continue
       }
-      if (!client.capabilities().includes(capability)) {
+      if (!client.capabilities().includes(capability)) 
+{
         problems.push(
           `models "${model.alias}": provider "${model.provider}" (${provider.provider}) cannot serve ${capability}.`
         )
@@ -146,12 +160,14 @@ export const buildRouteTable = (
     policy: () => (config.policy ? { ...config.policy } : undefined),
     size: targets.size,
     providerOf: (alias) => providerOfAlias.get(alias.toLowerCase()),
-    checkBackends: (timeoutMs = DEFAULT_CHECK_TIMEOUT_MS) => {
+    checkBackends: (timeoutMs = DEFAULT_CHECK_TIMEOUT_MS) => 
+{
       if (inflight) return inflight
       inflight = Promise.all(
         [...backendClients].map(([provider, client]) => probe(provider, client, timeoutMs))
       )
-        .then((backends) => {
+        .then((backends) => 
+{
           const okByProvider = new Map(backends.map((b) => [b.provider, b.ok]))
           return {
             backends,
@@ -162,18 +178,21 @@ export const buildRouteTable = (
             }))
           }
         })
-        .finally(() => {
+        .finally(() => 
+{
           inflight = undefined
         })
       return inflight
     },
     models: () =>
       advertised.map((model) => ({ ...model, capabilities: [...model.capabilities] })),
-    route: (alias, capability) => {
+    route: (alias, capability) => 
+{
       const target = targets.get(key(alias, capability))
       if (target) return target
       const known = aliases.get(alias.toLowerCase())
-      if (!known) {
+      if (!known) 
+{
         throw new InferenceError(
           "model-unavailable",
           `The gateway does not serve a model called "${alias.slice(0, 128)}".`

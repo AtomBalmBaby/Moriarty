@@ -11,36 +11,48 @@ export type EditOperationRecoveryInspection = {
   state: "pre" | "post" | "diverged" | "missing" | "inconsistent"
 }
 
-export class EditOperationRecoveryHost {
+export class EditOperationRecoveryHost 
+{
   constructor(
     private readonly repository: TodoRepository,
     private readonly root: string
-  ) {}
+  ) 
+{}
 
-  async list(scope: TodoListRequest): Promise<UnresolvedEditOperation[]> {
+  async list(scope: TodoListRequest): Promise<UnresolvedEditOperation[]> 
+{
     return this.repository.listUnresolvedEditOperations(scope)
   }
 
-  async inspect(operation: UnresolvedEditOperation): Promise<EditOperationRecoveryInspection> {
+  async inspect(operation: UnresolvedEditOperation): Promise<EditOperationRecoveryInspection> 
+{
     const absolute = vscode.Uri.joinPath(vscode.Uri.file(this.root), operation.target)
     let diskText: string | undefined
     let editorText: string | undefined
-    try {
+    try 
+{
       diskText = new TextDecoder("utf-8", { fatal: true }).decode(await vscode.workspace.fs.readFile(absolute))
-    } catch {
+    }
+ catch 
+{
       diskText = undefined
     }
-    try {
+    try 
+{
       editorText = (await vscode.workspace.openTextDocument(absolute)).getText()
-    } catch {
+    }
+ catch 
+{
       editorText = undefined
     }
     const diskHash = diskText === undefined ? undefined : editDigest(diskText)
     const editorHash = editorText === undefined ? undefined : editDigest(editorText)
-    if (diskText === undefined) {
+    if (diskText === undefined) 
+{
       return { operation, diskHash, editorHash, state: editorText === undefined ? "missing" : "inconsistent" }
     }
-    if (editorText !== undefined && editorText.replace(/\r\n/g, "\n") !== diskText.replace(/\r\n/g, "\n")) {
+    if (editorText !== undefined && editorText.replace(/\r\n/g, "\n") !== diskText.replace(/\r\n/g, "\n")) 
+{
       return { operation, diskHash, editorHash, state: "inconsistent" }
     }
     if (diskHash === operation.postDigest) return { operation, diskHash, editorHash, state: "post" }
@@ -48,12 +60,15 @@ export class EditOperationRecoveryHost {
     return { operation, diskHash, editorHash, state: "diverged" }
   }
 
-  async reconcile(scope: TodoListRequest, operation: UnresolvedEditOperation): Promise<{ ok: boolean; message: string }> {
-    if (operation.ownerLiveness === "live") {
+  async reconcile(scope: TodoListRequest, operation: UnresolvedEditOperation): Promise<{ ok: boolean; message: string }> 
+{
+    if (operation.ownerLiveness === "live") 
+{
       return { ok: false, message: `Operation ${operation.id} is owned by a live heartbeat; it was not taken over.` }
     }
     const inspected = await this.inspect(operation)
-    if (inspected.state === "post") {
+    if (inspected.state === "post") 
+{
       const settled = await this.repository.settleProjectEditOperation(
         scope,
         operation.id,
@@ -63,7 +78,8 @@ export class EditOperationRecoveryHost {
       )
       return { ok: settled, message: settled ? `Operation ${operation.id} finalized as reconciled_applied.` : `Operation ${operation.id} was changed concurrently and was not reconciled twice.` }
     }
-    if (inspected.state === "pre" && operation.ownerLiveness === "abandoned") {
+    if (inspected.state === "pre" && operation.ownerLiveness === "abandoned") 
+{
       const settled = await this.repository.settleProjectEditOperation(
         scope,
         operation.id,
@@ -82,8 +98,10 @@ export class EditOperationRecoveryHost {
     return { ok: settled, message: settled ? detail : `Operation ${operation.id} was changed concurrently; reread the recovery list.` }
   }
 
-  async supersede(scope: TodoListRequest, operation: UnresolvedEditOperation, reason: string): Promise<{ ok: boolean; message: string }> {
-    if (operation.ownerLiveness === "live") {
+  async supersede(scope: TodoListRequest, operation: UnresolvedEditOperation, reason: string): Promise<{ ok: boolean; message: string }> 
+{
+    if (operation.ownerLiveness === "live") 
+{
       return { ok: false, message: `Operation ${operation.id} has a live owner and cannot be superseded.` }
     }
     const inspected = await this.inspect(operation)
@@ -105,13 +123,16 @@ export class EditOperationRecoveryHost {
       : `Operation ${operation.id} could not be superseded because it changed or is now live.` }
   }
 
-  async show(scope: TodoListRequest): Promise<void> {
+  async show(scope: TodoListRequest): Promise<void> 
+{
     const operations = await this.list(scope)
-    if (!operations.length) {
+    if (!operations.length) 
+{
       await vscode.window.showInformationMessage("Twinny: no unresolved edit operations are recorded.")
       return
     }
-    const picked = await vscode.window.showQuickPick(operations.map((operation) => {
+    const picked = await vscode.window.showQuickPick(operations.map((operation) => 
+{
       const liveness = operation.ownerLiveness === "live"
         ? "live"
         : operation.ownerLiveness === "abandoned"
@@ -130,12 +151,14 @@ export class EditOperationRecoveryHost {
       { label: "$(close) Explicitly supersede/abandon", detail: "Requires user confirmation and a reason; never claims an unproved mutation.", action: "supersede" }
     ], { title: `Recover ${picked.operation.id}`, placeHolder: "Choose a recovery action" })
     if (!action) return
-    if (action.action === "reconcile") {
+    if (action.action === "reconcile") 
+{
       const result = await this.reconcile(scope, picked.operation)
       await vscode.window.showInformationMessage(result.message)
       return
     }
-    if (picked.operation.ownerLiveness === "live") {
+    if (picked.operation.ownerLiveness === "live") 
+{
       await vscode.window.showWarningMessage(`Operation ${picked.operation.id} has a live owner and was not superseded.`)
       return
     }

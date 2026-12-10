@@ -177,13 +177,15 @@ export const planContext = (
   maxResultChars = 100_000,
   outputTokens = 0,
   charsPerToken = DEFAULT_CHARS_PER_TOKEN
-): ContextPlan => {
+): ContextPlan => 
+{
   const margin = Math.floor(window * ESTIMATION_MARGIN_SHARE)
   const configured = Number.isFinite(outputTokens) && outputTokens > 0 ? Math.floor(outputTokens) : 0
   const wanted = configured > 0 ? configured : DEFAULT_REPLY_RESERVE_TOKENS
   const room = window - margin - MINIMUM_PROMPT_TOKENS
   const ceiling = Number.isFinite(maxResultChars) ? Math.max(2000, Math.min(200_000, Math.round(maxResultChars))) : 100_000
-  if (room < 0) {
+  if (room < 0) 
+{
     // The margin and the smallest usable prompt already fill the window: refuse to plan rather than report a negative budget.
     return {
       window,
@@ -224,26 +226,31 @@ export const planContext = (
  * Characters to tokens, learning the ratio from what the server counts:
  * each request that reports its prompt tokens corrects the next estimate.
  */
-export class TokenEstimator {
+export class TokenEstimator 
+{
   private _charsPerToken = DEFAULT_CHARS_PER_TOKEN
 
-  public tokens(chars: number): number {
+  public tokens(chars: number): number 
+{
     return Math.ceil(chars / this._charsPerToken)
   }
 
   /** A request of `chars` characters was counted as `promptTokens` by the server. */
-  public observe(chars: number, promptTokens: number | undefined) {
+  public observe(chars: number, promptTokens: number | undefined) 
+{
     if (!promptTokens || chars < 200) return
     this._charsPerToken = clamp(chars / promptTokens, 2, 6)
   }
 
-  public get charsPerToken() {
+  public get charsPerToken() 
+{
     return this._charsPerToken
   }
 }
 
 /** `text` up to `max` characters, ending on a whole line where one is near. */
-export const cutToLine = (text: string, max: number): string => {
+export const cutToLine = (text: string, max: number): string => 
+{
   if (text.length <= max) return text
   const newline = text.lastIndexOf("\n", max)
   return text.slice(0, newline > max / 2 ? newline : max)
@@ -274,9 +281,11 @@ export const fitFileResult = (
   output: string,
   maxChars: number,
   integrity: ToolResultIntegrity
-): { output: string; integrity: ToolResultIntegrity } => {
+): { output: string; integrity: ToolResultIntegrity } => 
+{
   const clean = stripResultIntegrity(output)
-  if (clean.length <= maxChars) {
+  if (clean.length <= maxChars) 
+{
     const next = {
       ...integrity,
       status: integrity.status === "partial" ? "partial" as const : integrity.status === "omitted" ? "omitted" as const : "complete" as const,
@@ -288,7 +297,8 @@ export const fitFileResult = (
       integrity: next
     }
   }
-  if (integrity.source?.kind !== "file" || !integrity.selected) {
+  if (integrity.source?.kind !== "file" || !integrity.selected) 
+{
     const omitted = clean.length - maxChars
     const kept = fitResult(clean, maxChars)
     const next = {
@@ -307,7 +317,8 @@ export const fitFileResult = (
 
   const lines = clean.split("\n")
   const bodyStart = lines.findIndex((line) => /^\d+: /.test(line))
-  if (bodyStart === -1) {
+  if (bodyStart === -1) 
+{
     const kept = cutToLine(clean, maxChars)
     const next = {
       ...integrity,
@@ -332,12 +343,14 @@ export const fitFileResult = (
   const bodyBudget = Math.max(1, maxChars - 800)
   let oversizedLine: number | undefined
 
-  for (let i = 0; i < body.length; i++) {
+  for (let i = 0; i < body.length; i++) 
+{
     const line = body[i]
     const match = /^(\d+): /.exec(line)
     if (!match) break
     const candidate = keptBody.length ? 2 : 1
-    if (length + candidate + line.length > bodyBudget) {
+    if (length + candidate + line.length > bodyBudget) 
+{
       if (line.length > 10_000) oversizedLine = Number(match[1])
       break
     }
@@ -388,7 +401,8 @@ export const fitFileResult = (
 }
 
 /** What stands in for a result trimmed out of the conversation: its first line, so the model knows what it was. */
-export const trimmedResult = (output: string, facts?: GuidanceFacts): string => {
+export const trimmedResult = (output: string, facts?: GuidanceFacts): string => 
+{
   const first = output.split("\n")[0].slice(0, 160)
   return `${first}\n[The rest was trimmed to save context. ${facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)}]`
 }
@@ -441,17 +455,20 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
 })
 
 /** Holds live usage for the conversation that is running. Another conversation reads as no usage. */
-export class ContextUsageStore {
+export class ContextUsageStore 
+{
   private conversationId = ""
   private usage: ContextUsage | undefined
 
-  public record(conversationId: string | undefined, usage: ContextUsage): void {
+  public record(conversationId: string | undefined, usage: ContextUsage): void 
+{
     const key = conversationId ?? ""
     if (key !== this.conversationId) this.conversationId = key
     this.usage = usage
   }
 
-  public read(conversationId: string | undefined): ContextUsage | undefined {
+  public read(conversationId: string | undefined): ContextUsage | undefined 
+{
     return (conversationId ?? "") === this.conversationId ? this.usage : undefined
   }
 }

@@ -120,16 +120,21 @@ interface Manifest extends RepoIndexState {
 const sha1 = (data: Buffer | string): string => createHash("sha1").update(data as Uint8Array | string).digest("hex")
 
 /** Windows of lines with overlap, cut at the nearest blank line so functions are not split mid-way where it can be helped. */
-export const chunkLines = (content: string): Array<{ startLine: number; endLine: number; text: string }> => {
+export const chunkLines = (content: string): Array<{ startLine: number; endLine: number; text: string }> => 
+{
   const lines = content.split("\n")
   const out: Array<{ startLine: number; endLine: number; text: string }> = []
   let start = 0
-  while (start < lines.length) {
+  while (start < lines.length) 
+{
     let end = Math.min(lines.length, start + CHUNK_LINES)
-    if (end < lines.length) {
+    if (end < lines.length) 
+{
       // Pull the cut back to a blank line within the last quarter of the window.
-      for (let i = end; i > start + Math.floor(CHUNK_LINES * 0.75); i--) {
-        if (lines[i - 1].trim() === "") {
+      for (let i = end; i > start + Math.floor(CHUNK_LINES * 0.75); i--) 
+{
+        if (lines[i - 1].trim() === "") 
+{
           end = i
           break
         }
@@ -151,11 +156,13 @@ const words = (text: string): Set<string> =>
       .filter((w) => w.length > 2)
   )
 
-const cosine = (a: Float32Array, b: Float32Array, offsetB: number, dims: number): number => {
+const cosine = (a: Float32Array, b: Float32Array, offsetB: number, dims: number): number => 
+{
   let dot = 0
   let na = 0
   let nb = 0
-  for (let i = 0; i < dims; i++) {
+  for (let i = 0; i < dims; i++) 
+{
     const x = a[i]
     const y = b[offsetB + i]
     dot += x * y
@@ -167,7 +174,8 @@ const cosine = (a: Float32Array, b: Float32Array, offsetB: number, dims: number)
 
 /** Runs git with no prompts and no credential helpers; the token, if any, rides in a header that is never logged. */
 const git = (args: string[], cwd: string, token?: string): Promise<string> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const auth = token ? (token.includes(":") ? token : `x-access-token:${token}`) : undefined
     const full = [
       "-c",
@@ -181,11 +189,13 @@ const git = (args: string[], cwd: string, token?: string): Promise<string> =>
     const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS)
     child.stdout.on("data", (d: Buffer) => (out += d.toString()))
     child.stderr.on("data", (d: Buffer) => (err += d.toString()))
-    child.on("error", (error) => {
+    child.on("error", (error) => 
+{
       clearTimeout(timer)
       reject(new Error(`git could not run: ${error.message}`))
     })
-    child.on("close", (code) => {
+    child.on("close", (code) => 
+{
       clearTimeout(timer)
       if (code === 0) resolve(out)
       else reject(new Error(`git ${args[0]} failed: ${err.trim().split("\n").slice(-2).join(" ").replace(/Basic [A-Za-z0-9+/=]+/g, "Basic …") || `exit ${code}`}`))
@@ -198,7 +208,8 @@ interface LoadedIndex {
   manifest: Manifest
 }
 
-export class ContextPlugin implements PluginInstance {
+export class ContextPlugin implements PluginInstance 
+{
   private _settings: ContextSettings
   private readonly _file: string
   private readonly _indexes = new Map<string, LoadedIndex>()
@@ -210,17 +221,22 @@ export class ContextPlugin implements PluginInstance {
   constructor(
     private readonly _context: PluginContext,
     private readonly _tickMs = 60_000
-  ) {
+  ) 
+{
     this._file = path.join(_context.dataDir, "settings.json")
     this._settings = this.read()
     for (const repo of this._settings.repos) this.load(repo.id)
   }
 
-  private read(): ContextSettings {
+  private read(): ContextSettings 
+{
     let parsed: unknown
-    try {
+    try 
+{
       parsed = JSON.parse(fs.readFileSync(this._file, "utf8"))
-    } catch (error) {
+    }
+ catch (error) 
+{
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return { intervalMinutes: DEFAULT_INTERVAL_MINUTES, repos: [] }
       throw error
     }
@@ -246,35 +262,43 @@ export class ContextPlugin implements PluginInstance {
     }
   }
 
-  private save(): void {
+  private save(): void 
+{
     writePrivateJson(this._file, this._settings)
   }
 
-  public start(): void {
-    if (this._tickMs > 0) {
+  public start(): void 
+{
+    if (this._tickMs > 0) 
+{
       this._timer = setInterval(() => void this.tick(), this._tickMs)
       this._timer.unref()
     }
   }
 
-  public async stop(): Promise<void> {
+  public async stop(): Promise<void> 
+{
     if (this._timer) clearInterval(this._timer)
     this._stopped.abort()
     await this._syncing?.catch(() => undefined)
   }
 
-  public get alias(): string | undefined {
+  public get alias(): string | undefined 
+{
     const aliases = this._context.inference?.embeddingAliases() ?? []
     return this._settings.alias && aliases.includes(this._settings.alias) ? this._settings.alias : aliases[0]
   }
 
-  private repoDir(id: string): string {
+  private repoDir(id: string): string 
+{
     return path.join(this._context.dataDir, "repos", id)
   }
 
-  private load(id: string): LoadedIndex | undefined {
+  private load(id: string): LoadedIndex | undefined 
+{
     const dir = path.join(this.repoDir(id), "index")
-    try {
+    try 
+{
       const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Manifest
       const chunks = JSON.parse(fs.readFileSync(path.join(dir, "chunks.json"), "utf8")) as ChunkRecord[]
       const raw = fs.readFileSync(path.join(dir, "vectors.bin"))
@@ -282,12 +306,15 @@ export class ContextPlugin implements PluginInstance {
       const loaded = { manifest, chunks, vectors }
       this._indexes.set(id, loaded)
       return loaded
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }
 
-  private store(id: string, index: LoadedIndex): void {
+  private store(id: string, index: LoadedIndex): void 
+{
     const dir = path.join(this.repoDir(id), "index")
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(index.manifest), { mode: 0o600 })
@@ -297,10 +324,12 @@ export class ContextPlugin implements PluginInstance {
   }
 
   /** A scheduled pass: one repository whose interval has passed, only while developers are idle. */
-  public async tick(): Promise<void> {
+  public async tick(): Promise<void> 
+{
     if (this._syncing || !this._context.inference || this._context.inference.active() > 0) return
     const now = this._context.now()
-    const due = this._settings.repos.find((repo) => {
+    const due = this._settings.repos.find((repo) => 
+{
       const state = this._state.get(repo.id)
       if (state?.syncing) return false
       const last = state?.lastSyncAt ? Date.parse(state.lastSyncAt) : 0
@@ -310,33 +339,41 @@ export class ContextPlugin implements PluginInstance {
   }
 
   /** Clones or updates the checkout, then embeds what changed. Serialised; a second call waits for the first. */
-  public sync(repo: ContextRepo): Promise<void> {
+  public sync(repo: ContextRepo): Promise<void> 
+{
     if (this._syncing) return this._syncing.then(() => this.sync(repo))
-    this._syncing = this.syncNow(repo).finally(() => {
+    this._syncing = this.syncNow(repo).finally(() => 
+{
       this._syncing = undefined
     })
     return this._syncing
   }
 
-  private async syncNow(repo: ContextRepo): Promise<void> {
+  private async syncNow(repo: ContextRepo): Promise<void> 
+{
     const state = this._state.get(repo.id) ?? { syncing: false }
     state.syncing = true
     this._state.set(repo.id, state)
     const startedAt = new Date(this._context.now()).toISOString()
-    const progress = (phase: SyncProgress["phase"], done = 0, total = 0) => {
+    const progress = (phase: SyncProgress["phase"], done = 0, total = 0) => 
+{
       state.progress = { phase, done, total, startedAt }
     }
-    try {
+    try 
+{
       const inference = this._context.inference
       const alias = this.alias
       if (!inference || !alias) throw new PluginError("No embeddings alias is served; add one under Providers & models.", 503)
       const checkout = path.join(this.repoDir(repo.id), "checkout")
       const branchArgs = repo.branch ? ["--branch", repo.branch] : []
-      if (!fs.existsSync(path.join(checkout, ".git"))) {
+      if (!fs.existsSync(path.join(checkout, ".git"))) 
+{
         progress("cloning")
         fs.mkdirSync(path.dirname(checkout), { recursive: true, mode: 0o700 })
         await git(["clone", "--depth", "1", "--single-branch", ...branchArgs, repo.url, checkout], path.dirname(checkout), repo.token)
-      } else {
+      }
+ else 
+{
         progress("fetching")
         await git(["fetch", "--depth", "1", "origin", ...(repo.branch ? [repo.branch] : [])], checkout, repo.token)
         await git(["reset", "--hard", "FETCH_HEAD"], checkout)
@@ -348,8 +385,10 @@ export class ContextPlugin implements PluginInstance {
       const oldHashes = sameAlias ? previous?.manifest.fileHashes ?? {} : {}
       const oldChunksByFile = new Map<string, ChunkRecord[]>()
       const oldVectorByChunk = new Map<ChunkRecord, number>()
-      if (previous && sameAlias) {
-        previous.chunks.forEach((chunk, i) => {
+      if (previous && sameAlias) 
+{
+        previous.chunks.forEach((chunk, i) => 
+{
           const list = oldChunksByFile.get(chunk.path) ?? []
           list.push(chunk)
           oldChunksByFile.set(chunk.path, list)
@@ -359,16 +398,21 @@ export class ContextPlugin implements PluginInstance {
       // Walk the checkout.
       progress("scanning")
       const files: Array<{ path: string; hash: string; content?: string }> = []
-      const walk = (dir: string) => {
+      const walk = (dir: string) => 
+{
         if (files.length >= MAX_FILES) return
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) 
+{
           if (entry.name === ".git") continue
           const absolute = path.join(dir, entry.name)
           const relative = path.relative(checkout, absolute).split(path.sep).join("/")
-          if (entry.isDirectory()) {
+          if (entry.isDirectory()) 
+{
             if (!isIndexablePath(`${relative}/x.ts`)) continue
             walk(absolute)
-          } else if (entry.isFile() && isIndexablePath(relative)) {
+          }
+ else if (entry.isFile() && isIndexablePath(relative)) 
+{
             const stat = fs.statSync(absolute)
             if (stat.size > MAX_FILE_BYTES || stat.size === 0) continue
             const buffer = fs.readFileSync(absolute)
@@ -383,15 +427,19 @@ export class ContextPlugin implements PluginInstance {
       const chunks: ChunkRecord[] = []
       const reuse: Array<number | undefined> = []
       const toEmbed: number[] = []
-      for (const file of files) {
-        if (oldHashes[file.path] === file.hash) {
-          for (const chunk of oldChunksByFile.get(file.path) ?? []) {
+      for (const file of files) 
+{
+        if (oldHashes[file.path] === file.hash) 
+{
+          for (const chunk of oldChunksByFile.get(file.path) ?? []) 
+{
             chunks.push(chunk)
             reuse.push(oldVectorByChunk.get(chunk))
           }
           continue
         }
-        for (const piece of chunkLines(file.content ?? "")) {
+        for (const piece of chunkLines(file.content ?? "")) 
+{
           if (chunks.length >= MAX_CHUNKS) break
           chunks.push({ path: file.path, startLine: piece.startLine, endLine: piece.endLine, text: piece.text, fileHash: file.hash })
           reuse.push(undefined)
@@ -401,12 +449,14 @@ export class ContextPlugin implements PluginInstance {
       let dims = previous?.manifest.dims ?? 0
       const fresh = new Map<number, number[]>()
       progress("embedding", 0, toEmbed.length)
-      for (let i = 0; i < toEmbed.length; i += EMBED_BATCH) {
+      for (let i = 0; i < toEmbed.length; i += EMBED_BATCH) 
+{
         if (this._stopped.signal.aborted) throw new Error("The plugin stopped.")
         progress("embedding", i, toEmbed.length)
         const batch = toEmbed.slice(i, i + EMBED_BATCH)
         const vectors = await inference.embed(alias, batch.map((index) => `${chunks[index].path}\n${chunks[index].text}`), this._stopped.signal, repoWorkspace(repo.name))
-        batch.forEach((index, j) => {
+        batch.forEach((index, j) => 
+{
           const vector = vectors[j] ?? []
           if (!dims) dims = vector.length
           fresh.set(index, vector)
@@ -415,7 +465,8 @@ export class ContextPlugin implements PluginInstance {
       if (!dims) dims = 1
       progress("saving", toEmbed.length, toEmbed.length)
       const vectors = new Float32Array(chunks.length * dims)
-      chunks.forEach((_, index) => {
+      chunks.forEach((_, index) => 
+{
         const vector = fresh.get(index)
         if (vector) vectors.set(vector.slice(0, dims), index * dims)
         else if (previous && reuse[index] !== undefined) vectors.set(previous.vectors.subarray((reuse[index] as number) * dims, (reuse[index] as number) * dims + dims), index * dims)
@@ -433,17 +484,22 @@ export class ContextPlugin implements PluginInstance {
       state.lastSyncAt = manifest.updatedAt
       delete state.error
       this._context.log.info({ event: "plugin.context-indexed", reason: repo.name, message: `${files.length} files, ${chunks.length} chunks, ${toEmbed.length} embedded` })
-    } catch (error) {
+    }
+ catch (error) 
+{
       state.error = messageOf(error)
       state.lastSyncAt = new Date(this._context.now()).toISOString()
       this._context.log.warn({ event: "plugin.context-failed", reason: repo.name, message: state.error })
-    } finally {
+    }
+ finally 
+{
       state.syncing = false
       delete state.progress
     }
   }
 
-  public async search(query: string, k = MAX_HITS, repoIds?: string[]): Promise<ContextHit[]> {
+  public async search(query: string, k = MAX_HITS, repoIds?: string[]): Promise<ContextHit[]> 
+{
     const inference = this._context.inference
     const alias = this.alias
     if (!inference || !alias) throw new PluginError("No embeddings alias is served, so nothing can be searched.", 503)
@@ -453,21 +509,25 @@ export class ContextPlugin implements PluginInstance {
     const queryVector = Float32Array.from(vector ?? [])
     const queryWords = words(trimmed)
     const scored: ContextHit[] = []
-    for (const repo of this._settings.repos) {
+    for (const repo of this._settings.repos) 
+{
       if (repoIds?.length && !repoIds.includes(repo.id) && !repoIds.includes(repo.name)) continue
       const index = this._indexes.get(repo.id)
       if (!index || index.manifest.alias !== alias || index.manifest.dims !== queryVector.length) continue
       const { dims } = index.manifest
       const top: ContextHit[] = []
-      index.chunks.forEach((chunk, i) => {
+      index.chunks.forEach((chunk, i) => 
+{
         let score = cosine(queryVector, index.vectors, i * dims, dims)
-        if (queryWords.size) {
+        if (queryWords.size) 
+{
           const present = words(`${chunk.path} ${chunk.text}`)
           let hits = 0
           for (const word of queryWords) if (present.has(word)) hits++
           score += 0.15 * (hits / queryWords.size)
         }
-        if (top.length < k * 3 || score > top[top.length - 1].score) {
+        if (top.length < k * 3 || score > top[top.length - 1].score) 
+{
           top.push({ repo: repo.name, path: chunk.path, startLine: chunk.startLine, endLine: chunk.endLine, text: chunk.text, score })
           top.sort((a, b) => b.score - a.score)
           if (top.length > k * 3) top.pop()
@@ -478,7 +538,8 @@ export class ContextPlugin implements PluginInstance {
     scored.sort((a, b) => b.score - a.score)
     const out: ContextHit[] = []
     let budget = SEARCH_BUDGET_CHARS
-    for (const hit of scored) {
+    for (const hit of scored) 
+{
       if (out.length >= k) break
       if (out.some((seen) => seen.repo === hit.repo && seen.path === hit.path && Math.abs(seen.startLine - hit.startLine) < CHUNK_LINES / 2)) continue
       if (hit.text.length > budget) continue
@@ -488,8 +549,10 @@ export class ContextPlugin implements PluginInstance {
     return out
   }
 
-  private views(): ContextRepoView[] {
-    return this._settings.repos.map((repo) => {
+  private views(): ContextRepoView[] 
+{
+    return this._settings.repos.map((repo) => 
+{
       const { token, ...rest } = repo
       const state = this._state.get(repo.id)
       const index = this._indexes.get(repo.id)?.manifest
@@ -505,7 +568,8 @@ export class ContextPlugin implements PluginInstance {
     })
   }
 
-  private overview() {
+  private overview() 
+{
     return {
       repos: this.views(),
       alias: this.alias,
@@ -516,8 +580,10 @@ export class ContextPlugin implements PluginInstance {
     }
   }
 
-  public async handlePublic(request: PublicPluginRequest): Promise<PluginResponse> {
-    if (request.path === "search" && request.method === "POST") {
+  public async handlePublic(request: PublicPluginRequest): Promise<PluginResponse> 
+{
+    if (request.path === "search" && request.method === "POST") 
+{
       if (!request.principal) return { status: 401, body: { error: { message: "Search needs a gateway key." } } }
       const body = await request.body()
       const k = typeof body.k === "number" && body.k > 0 ? Math.min(body.k, MAX_HITS * 2) : MAX_HITS
@@ -528,18 +594,22 @@ export class ContextPlugin implements PluginInstance {
     return notFound()
   }
 
-  public async handle(request: PluginRequest): Promise<PluginResponse> {
+  public async handle(request: PluginRequest): Promise<PluginResponse> 
+{
     const { method, path: route } = request
     if (route === "" && method === "GET") return json(this.overview())
-    if (route === "settings" && method === "PUT") {
+    if (route === "settings" && method === "PUT") 
+{
       const body = await request.body()
-      if (body.alias !== undefined) {
+      if (body.alias !== undefined) 
+{
         const alias = typeof body.alias === "string" ? body.alias.trim() : ""
         if (alias && !(this._context.inference?.embeddingAliases() ?? []).includes(alias)) throw new PluginError(`No embeddings model is served as "${alias}".`, 400)
         if (alias) this._settings.alias = alias
         else delete this._settings.alias
       }
-      if (body.intervalMinutes !== undefined) {
+      if (body.intervalMinutes !== undefined) 
+{
         const n = Number(body.intervalMinutes)
         if (!Number.isInteger(n) || n < 5 || n > 1440) throw new PluginError("The interval is 5 to 1440 minutes.", 400)
         this._settings.intervalMinutes = n
@@ -547,11 +617,13 @@ export class ContextPlugin implements PluginInstance {
       this.save()
       return json(this.overview())
     }
-    if (route === "search" && method === "POST") {
+    if (route === "search" && method === "POST") 
+{
       const body = await request.body()
       return json({ hits: await this.search(typeof body.query === "string" ? body.query : "", typeof body.k === "number" ? body.k : MAX_HITS) })
     }
-    if (route === "repos" && method === "POST") {
+    if (route === "repos" && method === "POST") 
+{
       const body = await request.body()
       const url = typeof body.url === "string" ? body.url.trim() : ""
       if (!/^(https?:\/\/|git@|ssh:\/\/|file:\/\/|\/)/.test(url)) throw new PluginError("Give a clone URL (https://…, git@…, ssh://… or a path on this server).", 400)
@@ -567,7 +639,8 @@ export class ContextPlugin implements PluginInstance {
       this.save()
       this._context.log.info({ event: "plugin.context-repo-added", key: request.principal, reason: name })
       // The clone and the embedding can take minutes: the page watches the progress unless asked to wait.
-      if (body.wait === true) {
+      if (body.wait === true) 
+{
         await this.sync(repo)
         const view = this.views().find((entry) => entry.id === id)
         return json({ repo: view }, view?.error ? 502 : 201)
@@ -579,13 +652,15 @@ export class ContextPlugin implements PluginInstance {
     if (!match) return notFound()
     const repo = this._settings.repos.find((entry) => entry.id === match[1])
     if (!repo) return notFound("No such repository.")
-    if (match[2] === "sync" && method === "POST") {
+    if (match[2] === "sync" && method === "POST") 
+{
       const body = await request.body()
       if (body.wait === true) await this.sync(repo)
       else void this.sync(repo)
       return json({ repo: this.views().find((entry) => entry.id === repo.id) }, body.wait === true ? 200 : 202)
     }
-    if (!match[2] && method === "DELETE") {
+    if (!match[2] && method === "DELETE") 
+{
       this._settings.repos = this._settings.repos.filter((entry) => entry.id !== repo.id)
       this.save()
       this._indexes.delete(repo.id)

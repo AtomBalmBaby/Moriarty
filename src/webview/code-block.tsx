@@ -44,11 +44,13 @@ const SHELL_FENCES = new Set([
  * fenced block that contains inline html or entities arrives as an array of
  * nodes. String(array) would join them with commas, so flatten by hand.
  */
-const toText = (node: ReactNode): string => {
+const toText = (node: ReactNode): string => 
+{
   if (node === null || node === undefined || typeof node === "boolean") return ""
   if (typeof node === "string" || typeof node === "number") return String(node)
   if (Array.isArray(node)) return node.map(toText).join("")
-  if (isValidElement<{ children?: ReactNode }>(node)) {
+  if (isValidElement<{ children?: ReactNode }>(node)) 
+{
     return toText(node.props.children)
   }
   return Children.toArray(node).map(toText).join("")
@@ -80,7 +82,8 @@ const Action = ({ icon, label, title, onClick, active }: ActionProps) => (
   </button>
 )
 
-export const CodeBlock = (props: CodeBlockProps) => {
+export const CodeBlock = (props: CodeBlockProps) => 
+{
   const { t } = useTranslation()
   const { children, language, className, role } = props
   const theme = useCodeTheme()
@@ -95,10 +98,14 @@ export const CodeBlock = (props: CodeBlockProps) => {
   const isShell = !!lang && SHELL_FENCES.has(lang.toLowerCase())
   const isAssistant = role === ASSISTANT
 
-  const handleCopy = async () => {
-    try {
+  const handleCopy = async () => 
+{
+    try 
+{
       await navigator.clipboard.writeText(code)
-    } catch {
+    }
+ catch 
+{
       return
     }
     setCopied(true)

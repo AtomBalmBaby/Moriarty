@@ -58,13 +58,15 @@ const referenceFor = (result: { references: ProjectionReference[] }, id: string)
 /** A configuration reader that gives back what the test put into it, so an invalid value stays invalid. */
 const readerOf = (values: Record<string, unknown>) => <T,>(key: string, fallback: T): T => values[key] === undefined ? fallback : values[key] as T
 
-const workspace = (files: Record<string, string>) => {
+const workspace = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage8-"))
   for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content)
   return root
 }
 
-const recordedWorkspace = async (files: Record<string, string>, conversationId: string) => {
+const recordedWorkspace = async (files: Record<string, string>, conversationId: string) => 
+{
   const root = workspace(files)
   const projectHome = resolveProjectTodoStorage([{ scheme: "file", fsPath: root }])
   const databasePath = await prepareProjectTodoStorage(projectHome)
@@ -76,7 +78,8 @@ const recordedWorkspace = async (files: Record<string, string>, conversationId: 
   return { root, database, repository, scope }
 }
 
-const rowCounts = async (database: SqliteFile) => {
+const rowCounts = async (database: SqliteFile) => 
+{
   const tables = [
     "todo_tool_observations", "todo_tool_evidence", "evidence_outcomes", "evidence_blobs", "evidence_chunks",
     "evidence_io_events", "evidence_lines", "evidence_dependencies", "evidence_favourites",
@@ -88,7 +91,8 @@ const rowCounts = async (database: SqliteFile) => {
   ))
 }
 
-test("the same segments, settings and token estimates produce the same projection, and the caller's rows are not modified", () => {
+test("the same segments, settings and token estimates produce the same projection, and the caller's rows are not modified", () => 
+{
   const input = [
     given("u", "user_instruction", 3_300),
     given("s", "evidence_projection", 6_600, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true, observedHash: "xxh64:aaaaaaaaaaaaaaaa" }),
@@ -101,7 +105,8 @@ test("the same segments, settings and token estimates produce the same projectio
   assert.deepStrictEqual(input, snapshot, "the projection copies what it was given; the caller's rows are untouched")
 })
 
-test("crossing the configured threshold prunes the oldest non-favourite stale bodies before valid ones", () => {
+test("crossing the configured threshold prunes the oldest non-favourite stale bodies before valid ones", () => 
+{
   const result = project([
     given("u", "user_instruction", 3_300),
     given("s1", "evidence_projection", 4_950, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true }),
@@ -117,7 +122,8 @@ test("crossing the configured threshold prunes the oldest non-favourite stale bo
   assert.strictEqual(result.removedValid, 0, "nothing valid was pruned")
 })
 
-test("a favourite is kept until the capacity requires its body, then compacted to a reference", () => {
+test("a favourite is kept until the capacity requires its body, then compacted to a reference", () => 
+{
   const plenty = project([
     given("u", "user_instruction", 3_300),
     given("s", "evidence_projection", 4_950, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true }),
@@ -136,11 +142,14 @@ test("a favourite is kept until the capacity requires its body, then compacted t
   assert.strictEqual(decisionOf(required, "u"), "kept", "the protected content was not pruned instead")
 })
 
-test("protected user instructions, system policy and task state survive every tier, including a tight budget with a stale favourite", async () => {
+test("protected user instructions, system policy and task state survive every tier, including a tight budget with a stale favourite", async () => 
+{
   const { root, database, repository, scope } = await recordedWorkspace({ "a.ts": "MARKER\n" }, "stage8-protected")
-  try {
+  try 
+{
     const intent = await repository.protectedIntent(scope)
-    for (const [index, kind] of (["user_instruction", "system_policy", "task_state"] as SegmentKind[]).entries()) {
+    for (const [index, kind] of (["user_instruction", "system_policy", "task_state"] as SegmentKind[]).entries()) 
+{
       const recorded = await intent.record({ kind, ageOrder: index + 1, approxTokens: 1_400 })
       assert.strictEqual(recorded.state, "recorded", `the ${kind} segment was recorded through Stage 6`)
     }
@@ -154,19 +163,23 @@ test("protected user instructions, system policy and task state survive every ti
       ageOrder: entry.segment.ageOrder, validity: "stale"
     })).concat(staleFavourite)
     const result = project(segments, settings({ thresholdPercent: 40 }), optionsFor(10_000))
-    for (const segment of result.segments) {
+    for (const segment of result.segments) 
+{
       if (!segment.protected) continue
       assert.strictEqual(segment.decision, "kept", `a ${segment.kind} segment is never pruned, even when its class says stale`)
     }
     assert.ok(result.references.some((reference) => reference.segmentId === "f"), "the projection gives up the stale favourite, not the protected intent")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     database.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("the projection stops at the hysteresis target, so it is not needed again on the next step", () => {
+test("the projection stops at the hysteresis target, so it is not needed again on the next step", () => 
+{
   const options = optionsFor(10_000)
   const first = project([
     given("u", "user_instruction", 3_300),
@@ -180,7 +193,8 @@ test("the projection stops at the hysteresis target, so it is not needed again o
   assert.ok(second.utilizationAfter < settings().thresholdPercent, `the next step reads ${second.utilizationAfter}% against the threshold`)
 })
 
-test("diagnostics report oldest stale removed, valid removed, favourites compacted, token estimates, the threshold reason and each retrieval reference", () => {
+test("diagnostics report oldest stale removed, valid removed, favourites compacted, token estimates, the threshold reason and each retrieval reference", () => 
+{
   const result = project([
     given("u", "user_instruction", 3_300),
     given("s", "evidence_projection", 4_950, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true, observedHash: "xxh64:bbbbbbbbbbbbbbbb", toolName: "read_file" }),
@@ -196,7 +210,8 @@ test("diagnostics report oldest stale removed, valid removed, favourites compact
   assert.strictEqual((stale as { retrieve?: { tool: string } }).retrieve?.tool, "query_evidence", "and only a call the retrieval service can answer")
 })
 
-test("tool call/result pairing stays intact after compaction, including a multi-call reply", () => {
+test("tool call/result pairing stays intact after compaction, including a multi-call reply", () => 
+{
   const result = project([
     given("u", "user_instruction", 6_600),
     given("r1", "evidence_projection", 4_950, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true, callId: "call-1" }),
@@ -204,7 +219,8 @@ test("tool call/result pairing stays intact after compaction, including a multi-
     given("r3", "evidence_projection", 8_580, { ageOrder: 4, validity: "current", observationId: OTHER, retrievable: true, callId: "call-3" })
   ], settings(), optionsFor(10_000))
   assert.ok(result.removedStale + result.removedValid >= 2, `this reply is over the threshold and prunes: ${result.reason}`)
-  for (const segment of result.segments) {
+  for (const segment of result.segments) 
+{
     if (segment.callId === undefined) continue
     assert.notStrictEqual(segment.decision, "removed", `the result for call ${segment.callId} is replaced inside its message, never dropped`)
     if (segment.decision !== "kept") assert.ok(referenceFor(result, segment.id) !== undefined, "and a body still stands in that message")
@@ -212,9 +228,11 @@ test("tool call/result pairing stays intact after compaction, including a multi-
   assert.strictEqual(result.pairsPreserved, true, "every call keeps the result it produced")
 })
 
-test("a projection never changes the evidence database", async () => {
+test("a projection never changes the evidence database", async () => 
+{
   const { root, database, repository, scope } = await recordedWorkspace({ "a.ts": "MARKER\nline two\n" }, "stage8-readonly")
-  try {
+  try 
+{
     const call = { name: "read_file", args: { path: "a.ts" } }
     const result = await workspaceTools(root).run(call, { diagnostic: { requestId: "stage8-readonly-request" } })
     const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage8-readonly-invocation" })
@@ -230,14 +248,17 @@ test("a projection never changes the evidence database", async () => {
       given("e", "evidence_projection", 6_600, { ageOrder: 2, validity: "stale", observationId: observation.id, retrievable: true })
     ], settings(), optionsFor(10_000))
     assert.deepStrictEqual(await rowCounts(database), before, "the projection wrote nothing, including to the projection tables")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     database.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("non-prunable context exceeding capacity fails transparently rather than dropping user text", () => {
+test("non-prunable context exceeding capacity fails transparently rather than dropping user text", () => 
+{
   const result = project([
     given("u", "user_instruction", 24_000),
     given("p", "system_policy", 3_300)
@@ -247,7 +268,8 @@ test("non-prunable context exceeding capacity fails transparently rather than dr
   assert.strictEqual(result.removedStale + result.removedValid + result.compactedFavourites, 0)
 })
 
-test("no negative budget or starvation is possible: a zero-margin case and a tiny window each report the reason", () => {
+test("no negative budget or starvation is possible: a zero-margin case and a tiny window each report the reason", () => 
+{
   const tiny = project([given("u", "user_instruction", 6_600)], settings(), optionsFor(400))
   assert.ok(tiny.threshold >= 0 && tiny.targetTokens >= 0, `threshold ${tiny.threshold}, target ${tiny.targetTokens}`)
   assert.ok(tiny.problems.length > 0, tiny.reason)
@@ -259,7 +281,8 @@ test("no negative budget or starvation is possible: a zero-margin case and a tin
   assert.ok(noMargin.tokensAfter <= noMargin.tokensBefore, "and the projection never invents room it does not have")
 })
 
-test("a stale favourite is compacted as history and never made current", () => {
+test("a stale favourite is compacted as history and never made current", () => 
+{
   const result = project([
     given("u", "user_instruction", 16_500),
     given("f", "evidence_projection", 4_950, { ageOrder: 2, favourite: true, validity: "stale", observationId: UUID, retrievable: true })
@@ -268,7 +291,8 @@ test("a stale favourite is compacted as history and never made current", () => {
   assert.strictEqual(result.compactedFavourites, 1, "it is compacted only because the capacity requires it")
 })
 
-test("a dependency that exists only as history does not make a record current", () => {
+test("a dependency that exists only as history does not make a record current", () => 
+{
   const result = project([
     given("u", "user_instruction", 3_300),
     given("h", "evidence_projection", 6_600, { ageOrder: 2, validity: "historical", observationId: UUID, retrievable: true }),
@@ -278,7 +302,8 @@ test("a dependency that exists only as history does not make a record current", 
   assert.strictEqual(result.removedStale, 0, "nothing was called stale that the boundary did not class as stale")
 })
 
-test("an evicted blob advertises no retrieval", () => {
+test("an evicted blob advertises no retrieval", () => 
+{
   const result = project([
     given("u", "user_instruction", 11_751),
     given("e", "evidence_projection", 8_580, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: false })
@@ -289,7 +314,8 @@ test("an evicted blob advertises no retrieval", () => {
   assert.strictEqual(result.duplicateExecutionPrevented, true, "and no reference asks for the tool to run again")
 })
 
-test("the threshold at its minimum with a large tool-definition cost still prunes to its target", () => {
+test("the threshold at its minimum with a large tool-definition cost still prunes to its target", () => 
+{
   const result = project([
     given("u", "user_instruction", 1_650),
     given("s", "evidence_projection", 8_580, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true })
@@ -299,7 +325,8 @@ test("the threshold at its minimum with a large tool-definition cost still prune
   assert.ok(result.tokensAfter <= result.targetTokens, `${result.tokensAfter} against ${result.targetTokens}`)
 })
 
-test("utilization exactly on the threshold counts as crossing it", () => {
+test("utilization exactly on the threshold counts as crossing it", () => 
+{
   const result = project([
     given("u", "user_instruction", 11_751),
     given("s", "evidence_projection", 6_600, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true })
@@ -309,7 +336,8 @@ test("utilization exactly on the threshold counts as crossing it", () => {
   assert.ok(result.tokensAfter <= result.targetTokens, `${result.tokensAfter} against the hysteresis target ${result.targetTokens}`)
 })
 
-test("a reference carries only the hash as this record observed it, never a replacement", () => {
+test("a reference carries only the hash as this record observed it, never a replacement", () => 
+{
   const result = project([
     given("u", "user_instruction", 11_751),
     given("s", "evidence_projection", 6_600, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true, observedHash: "xxh64:cccccccccccccccc" })
@@ -322,19 +350,22 @@ test("a reference carries only the hash as this record observed it, never a repl
   assert.strictEqual((envelope.retrieve as { tool: string }).tool, "query_evidence", "and the only call it names is the read-only retrieval tool")
 })
 
-test("a projection never prunes a user request that a later decision superseded", () => {
+test("a projection never prunes a user request that a later decision superseded", () => 
+{
   const result = project([
     given("u1", "user_instruction", 6_600, { ageOrder: 1, validity: "superseded" }),
     given("u2", "user_instruction", 6_600, { ageOrder: 2 }),
     given("s", "evidence_projection", 8_580, { ageOrder: 3, validity: "stale", observationId: UUID, retrievable: true })
   ], settings(), optionsFor(10_000))
-  for (const segment of result.segments.filter((entry) => entry.kind === "user_instruction")) {
+  for (const segment of result.segments.filter((entry) => entry.kind === "user_instruction")) 
+{
     assert.strictEqual(segment.decision, "kept", `the original request ${segment.id} stays, superseded or not (Rule 0)`)
   }
   assert.ok(result.removedStale >= 1 || result.tokensAfter <= result.targetTokens, result.reason)
 })
 
-test("the settings reader reports an unusable value instead of quietly substituting the default", () => {
+test("the settings reader reports an unusable value instead of quietly substituting the default", () => 
+{
     const outOfRange = readProjectorSettings(readerOf({ [PROJECTOR_SETTING_KEYS.thresholdPercent]: 120 }))
   assert.ok(outOfRange.problems.some((problem) => problem.includes("outside")), outOfRange.problems.join("; "))
   assert.strictEqual(outOfRange.settings.thresholdPercent, 120, "the value as it was given, not a replaced one")
@@ -356,7 +387,8 @@ test("the settings reader reports an unusable value instead of quietly substitut
   assert.ok(off.tokensAfter > 0, "disabled projection preserves a non-empty request; hard-budget fit remains the loop's responsibility")
 })
 
-test("Stage 9 inline settings change the threshold used by the next projection request", () => {
+test("Stage 9 inline settings change the threshold used by the next projection request", () => 
+{
   const values = { chatContextAutoPruning: true, chatContextMaxUtilization: 40, chatContextPruneStrategy: "two-tier" }
   const read = readProjectorSettings(readerOf(values)).settings
   const segment = given("evidence", "evidence_projection", 120_000, { validity: "stale", ageOrder: 1, observationId: UUID, retrievable: true })
@@ -364,7 +396,8 @@ test("Stage 9 inline settings change the threshold used by the next projection r
   assert.equal(projected.threshold, Math.floor(planContext(100_000).limit * 0.4))
   assert.equal(projected.removedStale, 1, "the next request applies the changed minimum threshold")
 })
-test("the stale-first setting remains available while protecting user instructions", () => {
+test("the stale-first setting remains available while protecting user instructions", () => 
+{
   const selected = readProjectorSettings(readerOf({ chatContextAutoPruning: true, chatContextMaxUtilization: 40, chatContextPruneStrategy: "stale-first" })).settings
   const user = given("user", "user_instruction", 100, { ageOrder: 1 })
   const stale = given("stale", "evidence_projection", 20_000, { ageOrder: 2, validity: "stale" })
@@ -373,7 +406,8 @@ test("the stale-first setting remains available while protecting user instructio
   assert.equal(result.removedStale, 1)
 })
 
-test("Stage 11: a segment standing for several contributors is compacted to one derived reference, not the contributor list", () => {
+test("Stage 11: a segment standing for several contributors is compacted to one derived reference, not the contributor list", () => 
+{
   const DERIVED = "33333333-3333-4333-8333-333333333333"
   const segment = given("s3", "evidence_projection", 40_000, {
     observationId: UUID,
@@ -410,7 +444,8 @@ test("Stage 11: a segment standing for several contributors is compacted to one 
   assert.ok(compact !== undefined && compact.retrieve === undefined, "nothing the store cannot answer is advertised as retrievable")
 })
 
-test("the compact consolidated reference is decided the same way on every pass, and a request with room carries the record again", () => {
+test("the compact consolidated reference is decided the same way on every pass, and a request with room carries the record again", () => 
+{
   const DERIVED = "33333333-3333-4333-8333-333333333333"
   const segment = given("s3", "evidence_projection", 60_000, {
     observationId: UUID,

@@ -90,7 +90,8 @@ const CustomKeyMap = Extension.create({
   name: "messageKeyMap",
   // Ahead of StarterKit's HardBreak, which also binds Shift-Enter and Mod-Enter.
   priority: 1000,
-  addKeyboardShortcuts() {
+  addKeyboardShortcuts() 
+{
     return {
       "Mod-Enter": ({ editor }) => insertLineBreak(editor),
       "Shift-Enter": ({ editor }) => insertLineBreak(editor)
@@ -111,26 +112,33 @@ const ThinkingSection = React.memo(
     isCollapsed: initialCollapsed,
     onToggle,
     markdownComponents
-  }: ThinkingSectionProps) => {
+  }: ThinkingSectionProps) => 
+{
     const { t } = useTranslation()
     const [isCollapsed, setIsCollapsed] = React.useState(initialCollapsed)
     const prevThinkingRef = useRef(thinking)
     const isStreamingRef = useRef(false)
     const reasoningScroll = useReasoningScroll(thinking, !isCollapsed)
 
-    useEffect(() => {
+    useEffect(() => 
+{
       // If thinking content changed and is longer, we're streaming
-      if (thinking.length > prevThinkingRef.current.length) {
+      if (thinking.length > prevThinkingRef.current.length) 
+{
         isStreamingRef.current = true
         setIsCollapsed(false) // Auto-expand during streaming
-      } else {
+      }
+ else 
+{
         isStreamingRef.current = false
       }
       prevThinkingRef.current = thinking
     }, [thinking])
 
-    const handleToggle = useCallback(() => {
-      if (!isStreamingRef.current) {
+    const handleToggle = useCallback(() => 
+{
+      if (!isStreamingRef.current) 
+{
         setIsCollapsed((prev) => !prev)
         onToggle()
       }
@@ -198,11 +206,13 @@ const ReplyFooter = ({
   onStopTask?: () => void
   /** The reply's copy and regenerate, at the line's end. */
   actions?: React.ReactNode
-}) => {
+}) => 
+{
   const { t } = useTranslation()
   const parts: { text: string; title?: string }[] = []
   if (meta.durationMs !== undefined) parts.push({ text: formatDuration(meta.durationMs) })
-  if (meta.completionTokens && meta.durationMs) {
+  if (meta.completionTokens && meta.durationMs) 
+{
     const perSecond = meta.completionTokens / (meta.durationMs / 1000)
     parts.push({
       text: t("reply-tokens-per-second", { count: meta.completionTokens, rate: perSecond.toFixed(1) }),
@@ -267,7 +277,8 @@ const ReplyFooter = ({
 }
 
 /** How many credentials the secret shield kept out of the request, and which kinds. */
-const WithheldBadge = ({ withheld }: { withheld: NonNullable<ReplyMeta["withheld"]> }) => {
+const WithheldBadge = ({ withheld }: { withheld: NonNullable<ReplyMeta["withheld"]> }) => 
+{
   const { t } = useTranslation()
   const count = withheld.reduce((sum, { count }) => sum + count, 0)
   const kinds = withheld.map(({ label, count }) => (count > 1 ? `${label} ×${count}` : label)).join(", ")
@@ -280,7 +291,8 @@ const WithheldBadge = ({ withheld }: { withheld: NonNullable<ReplyMeta["withheld
 }
 
 /** A reply shown without passing its check: the label says why, and the body is tinted to match. */
-const UnverifiedBanner = ({ unverified }: { unverified: NonNullable<ReplyMeta["unverified"]> }) => {
+const UnverifiedBanner = ({ unverified }: { unverified: NonNullable<ReplyMeta["unverified"]> }) => 
+{
   const { t } = useTranslation()
   const text = unverified.detail
     ? `${t(unverified.reason === "stopped" ? "reply-unverified-stopped" : "reply-unverified-delivery")}\n${unverified.detail}`
@@ -304,7 +316,8 @@ const UnverifiedBanner = ({ unverified }: { unverified: NonNullable<ReplyMeta["u
 }
 
 /** The project's instruction files agent mode followed; opens the first. */
-const InstructionsBadge = ({ files }: { files: string[] }) => {
+const InstructionsBadge = ({ files }: { files: string[] }) => 
+{
   const { t } = useTranslation()
   return (
     <button
@@ -326,13 +339,15 @@ const COLLAPSE_HEIGHT = 240
  * A long question pushes its answer off screen. It shows its first lines and
  * a toggle; the whole of it is still what was sent.
  */
-const Collapsible = ({ children }: { children: React.ReactNode }) => {
+const Collapsible = ({ children }: { children: React.ReactNode }) => 
+{
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement>(null)
   const [tall, setTall] = React.useState(false)
   const [open, setOpen] = React.useState(false)
 
-  useLayoutEffect(() => {
+  useLayoutEffect(() => 
+{
     const el = ref.current
     if (el) setTall(el.scrollHeight > COLLAPSE_HEIGHT + 60)
   }, [children])
@@ -379,7 +394,8 @@ const TaskBox = ({
   onToggle: () => void
   actions: React.ReactNode
   children: React.ReactNode
-}) => {
+}) => 
+{
   const { t } = useTranslation()
   const bodyId = React.useId()
   const sectionRef = React.useRef<HTMLElement>(null)
@@ -429,7 +445,8 @@ export const Message: React.FC<MessageProps> = ({
   taskTitle,
   taskReplied,
   taskConversationId
-}) => {
+}) => 
+{
   const { t } = useTranslation()
   const [isThinkingCollapsed, setIsThinkingCollapsed] = React.useState(false)
   const [editing, setEditing] = React.useState<boolean>(false)
@@ -440,12 +457,15 @@ export const Message: React.FC<MessageProps> = ({
   const messageRef = useRef<HTMLDivElement>(null)
   const prevHeightRef = useRef<number>(0)
   const { Toast, showToast } = useToast()
-  const handleThinkingToggle = useCallback(() => {
+  const handleThinkingToggle = useCallback(() => 
+{
     setIsThinkingCollapsed((prev) => !prev)
   }, [])
-  useEffect(() => {
+  useEffect(() => 
+{
     const currentHeight = messageRef.current?.offsetHeight
-    if (currentHeight && currentHeight !== prevHeightRef.current) {
+    if (currentHeight && currentHeight !== prevHeightRef.current) 
+{
       prevHeightRef.current = currentHeight
       onHeightChange?.()
     }
@@ -454,15 +474,18 @@ export const Message: React.FC<MessageProps> = ({
   const handleToggleEditing = useCallback(() => setEditing((prev) => !prev), [])
   const handleDelete = useCallback(() => onDelete?.(index), [onDelete, index])
 
-  const extractMentionsFromHtml = (content: string): MentionType[] => {
+  const extractMentionsFromHtml = (content: string): MentionType[] => 
+{
     const parser = new DOMParser()
     const doc = parser.parseFromString(content, "text/html")
     const mentions: MentionType[] = []
 
-    doc.querySelectorAll(".mention").forEach((mention) => {
+    doc.querySelectorAll(".mention").forEach((mention) => 
+{
       const path = mention.getAttribute("data-id")
       const label = mention.getAttribute("data-label")
-      if (path && label) {
+      if (path && label) 
+{
         mentions.push({
           name: label,
           path: path
@@ -473,7 +496,8 @@ export const Message: React.FC<MessageProps> = ({
     return mentions
   }
 
-  const handleRegenerate = useCallback(() => {
+  const handleRegenerate = useCallback(() => 
+{
     if (!messages?.length) return
     const lastMessage = messages[index - 1]
     // Markdown keeps no mention paths in its text, so they are stored on the message.
@@ -484,23 +508,28 @@ export const Message: React.FC<MessageProps> = ({
     onRegenerate?.(index, mentions)
   }, [onRegenerate, index])
 
-  const handleToggleCancel = useCallback(() => {
+  const handleToggleCancel = useCallback(() => 
+{
     setEditing(false)
     editorRef.current?.commands.setContent(message?.content as string)
   }, [message?.content])
 
-  const handleToggleSave = useCallback(() => {
+  const handleToggleSave = useCallback(() => 
+{
     const editorContent = editorRef.current?.getHTML()
-    if (!editorContent) {
+    if (!editorContent) 
+{
       return setEditing(false)
     }
     const parser = new DOMParser()
     const doc = parser.parseFromString(editorContent, "text/html")
     const mentions = Array.from(doc.querySelectorAll(".mention")).map(
-      (mention) => {
+      (mention) => 
+{
         const filePath = mention.getAttribute("data-id")
         const label = mention.getAttribute("data-label")
-        if (filePath && label) {
+        if (filePath && label) 
+{
           mention.outerHTML = `<span class="mention" data-type="mention" data-id="${filePath}" data-label="${label}">@${label}</span>`
         }
         return { name: label, path: filePath }
@@ -518,7 +547,8 @@ export const Message: React.FC<MessageProps> = ({
       message?.contentFormat === "markdown" && markdown !== undefined
         ? markdown
         : doc.body.innerHTML
-    if (message?.content === finalContent) {
+    if (message?.content === finalContent) 
+{
       return setEditing(false)
     }
 
@@ -531,7 +561,8 @@ export const Message: React.FC<MessageProps> = ({
     setEditing(false)
   }, [message?.content, message?.contentFormat, onEdit, index, message?.images])
 
-  const handleOpenFile = useCallback((filePath: string) => {
+  const handleOpenFile = useCallback((filePath: string) => 
+{
     emit(EVENT_NAME.twinnyOpenFile, filePath)
   }, [])
 
@@ -562,7 +593,8 @@ export const Message: React.FC<MessageProps> = ({
             class: "mention"
           },
           suggestion: memoizedSuggestion,
-          renderText({ node }) {
+          renderText({ node }) 
+{
             return `@${node.attrs.label}`
           }
         }),
@@ -578,15 +610,19 @@ export const Message: React.FC<MessageProps> = ({
           class: styles.editor
         },
         handleDOMEvents: {
-          paste: (view, event) => {
+          paste: (view, event) => 
+{
             const items = Array.from(event.clipboardData?.items || [])
             const imageItem = items.find(item => item.type.startsWith("image/"))
 
-            if (imageItem) {
+            if (imageItem) 
+{
               const file = imageItem.getAsFile()
-              if (file) {
+              if (file) 
+{
                 const reader = new FileReader()
-                reader.onload = (e) => {
+                reader.onload = (e) => 
+{
                   const base64 = e.target?.result as string
                   const imageData = base64.includes("data:") ? base64 : `data:${file.type};base64,${base64.split(",")[1]}`
                   view.dispatch(
@@ -605,8 +641,10 @@ export const Message: React.FC<MessageProps> = ({
           }
         }
       },
-      onFocus: () => {
-        if (editorRef.current) {
+      onFocus: () => 
+{
+        if (editorRef.current) 
+{
           editorRef.current.commands.focus("end")
         }
       }
@@ -614,13 +652,16 @@ export const Message: React.FC<MessageProps> = ({
     [memoizedSuggestion]
   )
 
-  useEffect(() => {
-    if (editorRef.current) {
+  useEffect(() => 
+{
+    if (editorRef.current) 
+{
       const mentionExtension =
         editorRef.current.extensionManager.extensions.find(
           (extension) => extension.name === "mention"
         )
-      if (mentionExtension) {
+      if (mentionExtension) 
+{
         mentionExtension.options.suggestion = memoizedSuggestion
         editorRef.current.commands.focus()
       }
@@ -628,7 +669,8 @@ export const Message: React.FC<MessageProps> = ({
   }, [memoizedSuggestion])
 
   const renderContent = useCallback(
-    (htmlContent: string) => {
+    (htmlContent: string) => 
+{
       const sanitizedHtml = DOMPurify.sanitize(htmlContent, {
         ALLOWED_TAGS: ["span", "p", "br", "code", "pre", "blockquote"],
         ALLOWED_ATTR: ["class", "data-id", "data-label", "data-type"],
@@ -640,12 +682,15 @@ export const Message: React.FC<MessageProps> = ({
         <div
           className={styles.messageContent}
           dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-          onClick={(e) => {
+          onClick={(e) => 
+{
             const target = e.target as HTMLElement
             const mention = target.closest(".mention")
-            if (mention) {
+            if (mention) 
+{
               const filePath = mention.getAttribute("data-id")
-              if (filePath) {
+              if (filePath) 
+{
                 handleOpenFile(filePath)
               }
             }
@@ -656,7 +701,8 @@ export const Message: React.FC<MessageProps> = ({
     [handleOpenFile]
   )
 
-  const renderImageGallery = useCallback(() => {
+  const renderImageGallery = useCallback(() => 
+{
     const images = message?.images || [] as ImageAttachment[]
     if (!images.length) return null;
 
@@ -689,8 +735,10 @@ export const Message: React.FC<MessageProps> = ({
     ({
       children,
       ...props
-    }: { children: React.ReactNode } & React.HTMLProps<HTMLPreElement>) => {
-      if (React.isValidElement(children)) {
+    }: { children: React.ReactNode } & React.HTMLProps<HTMLPreElement>) => 
+{
+      if (React.isValidElement(children)) 
+{
         return (
           <CodeBlock role={message?.role} {...children.props} />
         )
@@ -707,11 +755,13 @@ export const Message: React.FC<MessageProps> = ({
       p: ({
         children,
         ...props
-      }: React.HTMLAttributes<HTMLParagraphElement>) => {
+      }: React.HTMLAttributes<HTMLParagraphElement>) => 
+{
         if (
           typeof children === "string" &&
           (children.includes("class=\"mention\"") || children.includes("<img"))
-        ) {
+        ) 
+{
           return renderContent(children)
         }
         return <p {...props}>{children}</p>
@@ -796,7 +846,8 @@ export const Message: React.FC<MessageProps> = ({
     </div>
   )
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (editor) editorRef.current = editor
     editorRef.current?.commands.focus()
   }, [editor])
@@ -908,7 +959,8 @@ export const Message: React.FC<MessageProps> = ({
     </>
   )
 
-  const directActionRow = (target: EventTarget | null, current: HTMLElement) => {
+  const directActionRow = (target: EventTarget | null, current: HTMLElement) => 
+{
     const element = target instanceof Element ? target : null
     return element?.closest<HTMLElement>("[data-action-row]") === current
   }
@@ -918,15 +970,18 @@ export const Message: React.FC<MessageProps> = ({
       ref={messageRef}
       className={`${rowClass}${rowHovered ? ` ${styles.rowHovered}` : ""}${rowFocused ? ` ${styles.rowFocused}` : ""}`}
       data-action-row="message"
-      onPointerEnter={(event) => {
+      onPointerEnter={(event) => 
+{
         if (directActionRow(event.target, event.currentTarget)) setRowHovered(true)
       }}
       onPointerLeave={() => setRowHovered(false)}
-      onFocusCapture={(event) => {
+      onFocusCapture={(event) => 
+{
         const target = event.target instanceof HTMLElement ? event.target : null
         if (target?.matches(":focus-visible") && directActionRow(event.target, event.currentTarget)) setRowFocused(true)
       }}
-      onBlurCapture={(event) => {
+      onBlurCapture={(event) => 
+{
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRowFocused(false)
       }}
     >

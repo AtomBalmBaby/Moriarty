@@ -51,11 +51,13 @@ export type LicenseProblem =
   | "bad-claims"
   | "untrusted-key"
 
-export class LicenseError extends Error {
+export class LicenseError extends Error 
+{
   constructor(
     public readonly code: LicenseProblem,
     message: string
-  ) {
+  ) 
+{
     super(message)
     this.name = "LicenseError"
   }
@@ -70,34 +72,42 @@ const isInstant = (value: unknown): value is string =>
 
 export const base64url = {
   encode: (bytes: Buffer): string => bytes.toString("base64url"),
-  decode: (text: string): Buffer => {
+  decode: (text: string): Buffer => 
+{
     if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new LicenseError("malformed", "The licence token contains characters that do not belong in one.")
     return Buffer.from(text, "base64url")
   }
 }
 
 /** Checks a decoded claims object field by field. Throws `bad-claims` with a reason. */
-export const parseLicenseClaims = (input: unknown): LicenseClaims => {
+export const parseLicenseClaims = (input: unknown): LicenseClaims => 
+{
   if (!isRecord(input)) throw new LicenseError("bad-claims", "The licence claims are not an object.")
   const allowed = ["v", "id", "org", "seats", "issuedAt", "expiresAt", "email", "features"]
-  for (const key of Object.keys(input)) {
+  for (const key of Object.keys(input)) 
+{
     if (!allowed.includes(key)) throw new LicenseError("bad-claims", `The licence has an unknown field "${key}".`)
   }
-  if (input.v !== LICENSE_CLAIMS_VERSION) {
+  if (input.v !== LICENSE_CLAIMS_VERSION) 
+{
     throw new LicenseError("bad-claims", `The licence is version ${String(input.v)}; this gateway understands version ${LICENSE_CLAIMS_VERSION}.`)
   }
-  if (typeof input.id !== "string" || !LICENSE_ID_PATTERN.test(input.id)) {
+  if (typeof input.id !== "string" || !LICENSE_ID_PATTERN.test(input.id)) 
+{
     throw new LicenseError("bad-claims", "The licence has no valid id.")
   }
-  if (typeof input.org !== "string" || !ORG_PATTERN.test(input.org.trim()) || input.org.trim() !== input.org) {
+  if (typeof input.org !== "string" || !ORG_PATTERN.test(input.org.trim()) || input.org.trim() !== input.org) 
+{
     throw new LicenseError("bad-claims", "The licence has no valid organisation name.")
   }
-  if (typeof input.seats !== "number" || !Number.isInteger(input.seats) || input.seats < 1 || input.seats > MAX_SEATS) {
+  if (typeof input.seats !== "number" || !Number.isInteger(input.seats) || input.seats < 1 || input.seats > MAX_SEATS) 
+{
     throw new LicenseError("bad-claims", `The licence seat count must be a whole number between 1 and ${MAX_SEATS}.`)
   }
   if (!isInstant(input.issuedAt)) throw new LicenseError("bad-claims", "The licence has no valid issue date.")
   if (!isInstant(input.expiresAt)) throw new LicenseError("bad-claims", "The licence has no valid expiry date.")
-  if (Date.parse(input.expiresAt) <= Date.parse(input.issuedAt)) {
+  if (Date.parse(input.expiresAt) <= Date.parse(input.issuedAt)) 
+{
     throw new LicenseError("bad-claims", "The licence expires before it was issued.")
   }
   const claims: LicenseClaims = {
@@ -108,14 +118,18 @@ export const parseLicenseClaims = (input: unknown): LicenseClaims => {
     issuedAt: input.issuedAt,
     expiresAt: input.expiresAt
   }
-  if (input.email !== undefined) {
-    if (typeof input.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) || input.email.length > 254) {
+  if (input.email !== undefined) 
+{
+    if (typeof input.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) || input.email.length > 254) 
+{
       throw new LicenseError("bad-claims", "The licence contact email is not valid.")
     }
     claims.email = input.email
   }
-  if (input.features !== undefined) {
-    if (!Array.isArray(input.features) || input.features.some((f) => typeof f !== "string")) {
+  if (input.features !== undefined) 
+{
+    if (!Array.isArray(input.features) || input.features.some((f) => typeof f !== "string")) 
+{
       throw new LicenseError("bad-claims", "The licence feature list is not a list of names.")
     }
     // Unknown features are kept out rather than refused, so an older
@@ -135,25 +149,31 @@ export interface DecodedLicense {
 }
 
 /** Splits and decodes a token without checking the signature. */
-export const decodeLicenseToken = (token: string): DecodedLicense => {
+export const decodeLicenseToken = (token: string): DecodedLicense => 
+{
   const parts = token.trim().split(".")
-  if (parts.length !== 3 || parts[0] !== LICENSE_TOKEN_PREFIX) {
+  if (parts.length !== 3 || parts[0] !== LICENSE_TOKEN_PREFIX) 
+{
     throw new LicenseError("malformed", `A licence token looks like ${LICENSE_TOKEN_PREFIX}.<claims>.<signature>.`)
   }
   const payload = base64url.decode(parts[1])
   const signature = base64url.decode(parts[2])
   if (signature.length !== 64) throw new LicenseError("malformed", "The licence signature has the wrong length.")
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(payload.toString("utf8"))
-  } catch {
+  }
+ catch 
+{
     throw new LicenseError("malformed", "The licence claims are not JSON.")
   }
   return { claims: parseLicenseClaims(parsed), payload, signature }
 }
 
 /** Accepts a PEM (SPKI), a raw 32-byte key in base64, or an already-built key. */
-export const toPublicKey = (key: string | KeyObject): KeyObject => {
+export const toPublicKey = (key: string | KeyObject): KeyObject => 
+{
   if (typeof key !== "string") return key
   const text = key.trim()
   if (text.startsWith("-----BEGIN")) return createPublicKey(text)
@@ -176,12 +196,15 @@ export interface VerifiedLicense {
  * Expiry is not judged here; the caller decides what an expired licence
  * means (see `entitlements.ts`).
  */
-export const verifyLicenseToken = (token: string, trustedKeys: ReadonlyArray<string | KeyObject>): VerifiedLicense => {
+export const verifyLicenseToken = (token: string, trustedKeys: ReadonlyArray<string | KeyObject>): VerifiedLicense => 
+{
   if (!trustedKeys.length) throw new LicenseError("untrusted-key", "This gateway trusts no licence signing key.")
   const decoded = decodeLicenseToken(token)
-  for (const trusted of trustedKeys) {
+  for (const trusted of trustedKeys) 
+{
     const key = toPublicKey(trusted)
-    if (verifySignature(null, decoded.payload, key, decoded.signature)) {
+    if (verifySignature(null, decoded.payload, key, decoded.signature)) 
+{
       return { claims: decoded.claims, token: token.trim() }
     }
   }

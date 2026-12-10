@@ -8,7 +8,8 @@ import path from "path"
 const repositoryRoot = path.resolve(__dirname, "../../..")
 const harness = path.join(repositoryRoot, "scripts/test-harness.mjs")
 
-test("test harness lists standalone and VS Code inventories", () => {
+test("test harness lists standalone and VS Code inventories", () => 
+{
   const result = spawnSync(process.execPath, [harness, "--list"], {
     cwd: repositoryRoot,
     encoding: "utf8"
@@ -19,10 +20,12 @@ test("test harness lists standalone and VS Code inventories", () => {
   assert.ok(inventory.integration.files >= 1)
 })
 
-test("VS Code runner rejects missing and invalid provider fixtures", () => {
+test("VS Code runner rejects missing and invalid provider fixtures", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-harness-provider-"))
   const runner = path.join(repositoryRoot, "out/test/runTest.js")
-  try {
+  try 
+{
     const missing = spawnSync(process.execPath, [runner], {
       cwd: repositoryRoot,
       encoding: "utf8",
@@ -53,18 +56,22 @@ test("VS Code runner rejects missing and invalid provider fixtures", () => {
     })
     assert.strictEqual(bad.status, 1)
     assert.match(`${bad.stdout}\n${bad.stderr}`, /Invalid development provider fixture/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("shared debug lock rejects concurrent acquisition across worktrees", async () => {
+test("shared debug lock rejects concurrent acquisition across worktrees", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-lock-"))
   const lockFile = path.join(root, "moriarty_debug.pid")
   const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
   const first = fs.mkdtempSync(path.join(root, "first-worktree-"))
   const second = fs.mkdtempSync(path.join(root, "second-worktree-"))
-  try {
+  try 
+{
     const probe = `
       import { MoriartyDebugLock } from "file://${lockModule}"
       const result = new MoriartyDebugLock({
@@ -81,8 +88,10 @@ test("shared debug lock rejects concurrent acquisition across worktrees", async 
       process.stdout.write(JSON.stringify(result))
       setInterval(() => {}, 1000)
     `, first, lockFile], { stdio: ["ignore", "pipe", "pipe"] })
-    await new Promise<void>((resolve, reject) => {
-      holder.stdout.once("data", (chunk) => {
+    await new Promise<void>((resolve, reject) => 
+{
+      holder.stdout.once("data", (chunk) => 
+{
         if (JSON.parse(chunk.toString()).ok) resolve()
         else reject(new Error(chunk.toString()))
       })
@@ -97,16 +106,20 @@ test("shared debug lock rejects concurrent acquisition across worktrees", async 
     assert.match(blocked.message, /PID \d+/)
     holder.kill("SIGTERM")
     await new Promise<void>((resolve) => holder.once("close", () => resolve()))
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("shared debug lock recovers stale and reused-PID locks", () => {
+test("shared debug lock recovers stale and reused-PID locks", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-stale-"))
   const lockFile = path.join(root, "moriarty_debug.pid")
   const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
-  try {
+  try 
+{
     fs.writeFileSync(lockFile, JSON.stringify({
       pid: 999999,
       processIdentity: "linux:definitely-stale",
@@ -131,16 +144,20 @@ test("shared debug lock recovers stale and reused-PID locks", () => {
     }))
     const reused = spawnSync(process.execPath, ["--input-type=module", "-e", staleProbe, root, lockFile], { encoding: "utf8" })
     assert.equal(JSON.parse(reused.stdout).ok, true)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("shared debug lock releases normally and only releases its owner", () => {
+test("shared debug lock releases normally and only releases its owner", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-owner-"))
   const lockFile = path.join(root, "moriarty_debug.pid")
   const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
-  try {
+  try 
+{
     const probe = `
       import fs from "node:fs"
       import { MoriartyDebugLock } from "file://${lockModule}"
@@ -169,16 +186,20 @@ test("shared debug lock releases normally and only releases its owner", () => {
     `
     spawnSync(process.execPath, ["--input-type=module", "-e", foreignRelease, root, lockFile])
     assert.equal(fs.existsSync(lockFile), true)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("shared debug lock recovers after abnormal child termination", async () => {
+test("shared debug lock recovers after abnormal child termination", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-pid-abnormal-"))
   const lockFile = path.join(root, "moriarty_debug.pid")
   const lockModule = path.join(repositoryRoot, "scripts/moriarty-debug-lock.mjs")
-  try {
+  try 
+{
     const child = spawn(process.execPath, ["--input-type=module", "-e", `
       import { MoriartyDebugLock } from "file://${lockModule}"
       const lock = new MoriartyDebugLock({ repositoryRoot: process.argv[1], operation: "abnormal operation", lockPath: process.argv[2] })
@@ -186,8 +207,10 @@ test("shared debug lock recovers after abnormal child termination", async () => 
       process.stdout.write(result.ok ? "ready\\n" : "blocked\\n")
       setInterval(() => {}, 1000)
     `, root, lockFile], { stdio: ["ignore", "pipe", "pipe"] })
-    await new Promise<void>((resolve, reject) => {
-      child.stdout.once("data", (chunk) => {
+    await new Promise<void>((resolve, reject) => 
+{
+      child.stdout.once("data", (chunk) => 
+{
         if (chunk.toString().includes("ready")) resolve()
         else reject(new Error(chunk.toString()))
       })
@@ -203,26 +226,33 @@ test("shared debug lock recovers after abnormal child termination", async () => 
     `
     const recovered = spawnSync(process.execPath, ["--input-type=module", "-e", probe, root, lockFile], { encoding: "utf8" })
     assert.equal(JSON.parse(recovered.stdout).ok, true)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("test harness rejects overlapping scratch and report roots", () => {
+test("test harness rejects overlapping scratch and report roots", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-overlap-"))
-  try {
+  try 
+{
     const result = spawnSync(process.execPath, [harness, "--mode=standalone", `--scratch-root=${root}`, `--report-root=${root}`], {
       cwd: repositoryRoot,
       encoding: "utf8"
     })
     assert.strictEqual(result.status, 2)
     assert.match(result.stderr, /Scratch root .* and report root .* overlap/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("test harness status returns latest and specific absolute run paths without starting tests", () => {
+test("test harness status returns latest and specific absolute run paths without starting tests", () => 
+{
   const env = { ...process.env }
   delete env.TWINNY_TEST_SCRATCH_ROOT
   delete env.TWINNY_TEST_REPORT_ROOT
@@ -253,9 +283,11 @@ test("test harness status returns latest and specific absolute run paths without
 
 
 
-test("test artifact freshness detects changed TypeScript and orphan compiled tests", () => {
+test("test artifact freshness detects changed TypeScript and orphan compiled tests", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-test-artifacts-"))
-  try {
+  try 
+{
     const sourceDir = path.join(root, "src/test/standalone")
     const outputDir = path.join(root, "out/test/standalone")
     fs.mkdirSync(sourceDir, { recursive: true })
@@ -299,7 +331,9 @@ test("test artifact freshness detects changed TypeScript and orphan compiled tes
       JSON.parse(result.stdout).orphans,
       ["out/test/standalone/orphan.standalone.js"]
     )
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

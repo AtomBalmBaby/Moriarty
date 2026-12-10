@@ -13,8 +13,10 @@ import { createAccessPreflight } from "../../extension/tools/access-preflight"
 import { WorkspaceView } from "../../extension/tools/view"
 import { workspaceTools } from "../../extension/tools/workspace"
 
-suite("Git remotes", () => {
-  test("parses the URL forms git accepts", () => {
+suite("Git remotes", () => 
+{
+  test("parses the URL forms git accepts", () => 
+{
     const expected = { owner: "twinnydotdev", repo: "twinny" }
     for (const url of [
       "https://github.com/twinnydotdev/twinny.git",
@@ -23,20 +25,24 @@ suite("Git remotes", () => {
       "git@github.com:twinnydotdev/twinny.git",
       "ssh://git@github.com/twinnydotdev/twinny.git",
       "https://user@github.com/twinnydotdev/twinny.git\n"
-    ]) {
+    ]) 
+{
       assert.deepStrictEqual(parseGitHubRemote(url), expected, url)
     }
   })
 
-  test("ignores remotes that are not on GitHub", () => {
+  test("ignores remotes that are not on GitHub", () => 
+{
     assert.strictEqual(parseGitHubRemote("git@gitlab.com:a/b.git"), undefined)
     assert.strictEqual(parseGitHubRemote("https://example.com/github.com/x"), undefined)
     assert.strictEqual(parseGitHubRemote(""), undefined)
   })
 })
 
-suite("Git dispatch in the extension host", () => {
-  const scratchRepository = (prefix: string): string => {
+suite("Git dispatch in the extension host", () => 
+{
+  const scratchRepository = (prefix: string): string => 
+{
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
     git("init", "-q")
@@ -50,7 +56,8 @@ suite("Git dispatch in the extension host", () => {
 
   const jsonOf = (output: string): Record<string, unknown> => JSON.parse(output) as Record<string, unknown>
 
-  test("one tool name, and a real repository read asks for no approval", async () => {
+  test("one tool name, and a real repository read asks for no approval", async () => 
+{
     const root = scratchRepository("twinny-git-harness-read-")
     const view = new WorkspaceView(root, [], undefined, [], [], () => [])
     const store = new AccessStore(undefined, "harness")
@@ -61,7 +68,10 @@ suite("Git dispatch in the extension host", () => {
       gitOptions: {
         configSource: createGitConfigSource(root),
         conversationId: "git-harness-read",
-        policy: { restrictions: {}, approve: async (request) => { asked.push(request.kind); return false } }
+        policy: { restrictions: {}, approve: async (request) => 
+{
+ asked.push(request.kind); return false 
+} }
       }
     })
     assert.strictEqual(tools.tools.filter((tool) => tool.name === "git").length, 1, "no second git entry in the inventory")
@@ -83,7 +93,8 @@ suite("Git dispatch in the extension host", () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  test("a host fact lets the same call stage by name, and the commit is still asked for on its own", async () => {
+  test("a host fact lets the same call stage by name, and the commit is still asked for on its own", async () => 
+{
     const root = scratchRepository("twinny-git-harness-fact-")
     const view = new WorkspaceView(root, [], undefined, [], [], () => [])
     const store = new AccessStore(undefined, "harness")
@@ -108,7 +119,10 @@ suite("Git dispatch in the extension host", () => {
         ownership,
         conversationId: conversation,
         hostKey: "harness",
-        policy: { restrictions: {}, approve: async (request) => { asked.push(request.kind); return false } }
+        policy: { restrictions: {}, approve: async (request) => 
+{
+ asked.push(request.kind); return false 
+} }
       }
     })
     const indexBefore = fs.readFileSync(path.join(root, ".git", "index"))

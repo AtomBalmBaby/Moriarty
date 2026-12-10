@@ -15,19 +15,23 @@ const MAX_CAPTURE_CHARS = 200_000
  * integration (a plain `sh`, or the setting turned off); `@terminal` and
  * "fix the last error" then say so instead of guessing.
  */
-export class TerminalHistory implements Disposable {
+export class TerminalHistory implements Disposable 
+{
   private readonly _runs = new Map<Terminal, TerminalRun[]>()
   private readonly _active = new Map<TerminalShellExecution, { output: string }>()
   private readonly _disposables: Disposable[] = []
 
-  constructor() {
+  constructor() 
+{
     this._disposables.push(
-      window.onDidStartTerminalShellExecution((event) => {
+      window.onDidStartTerminalShellExecution((event) => 
+{
         const capture = { output: "" }
         this._active.set(event.execution, capture)
         void this.capture(event.execution, capture)
       }),
-      window.onDidEndTerminalShellExecution((event) => {
+      window.onDidEndTerminalShellExecution((event) => 
+{
         const capture = this._active.get(event.execution)
         this._active.delete(event.execution)
         const run: TerminalRun = {
@@ -48,12 +52,14 @@ export class TerminalHistory implements Disposable {
   }
 
   /** Whether any terminal has reported a command so far. */
-  public get hasRuns(): boolean {
+  public get hasRuns(): boolean 
+{
     return this._runs.size > 0
   }
 
   /** The most recent finished command: in the active terminal if it has one. */
-  public last(): TerminalRun | undefined {
+  public last(): TerminalRun | undefined 
+{
     const active = window.activeTerminal
     const fromActive = active && this._runs.get(active)?.at(-1)
     if (fromActive) return fromActive
@@ -61,18 +67,21 @@ export class TerminalHistory implements Disposable {
   }
 
   /** The most recent command that failed, if any is remembered. */
-  public lastFailed(): TerminalRun | undefined {
+  public lastFailed(): TerminalRun | undefined 
+{
     const active = window.activeTerminal
     const fromActive = active && this._runs.get(active)?.filter(runFailed).at(-1)
     if (fromActive) return fromActive
     return this.all().filter(runFailed).at(-1)
   }
 
-  public dispose() {
+  public dispose() 
+{
     Disposable.from(...this._disposables).dispose()
   }
 
-  private all(): TerminalRun[] {
+  private all(): TerminalRun[] 
+{
     return [...this._runs.values()]
       .flat()
       .sort((a, b) => a.finishedAt - b.finishedAt)
@@ -81,15 +90,21 @@ export class TerminalHistory implements Disposable {
   private async capture(
     execution: TerminalShellExecution,
     capture: { output: string }
-  ) {
-    try {
-      for await (const chunk of execution.read()) {
+  ) 
+{
+    try 
+{
+      for await (const chunk of execution.read()) 
+{
         capture.output += chunk
-        if (capture.output.length > MAX_CAPTURE_CHARS) {
+        if (capture.output.length > MAX_CAPTURE_CHARS) 
+{
           capture.output = capture.output.slice(-MAX_CAPTURE_CHARS)
         }
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Terminal capture failed: ${error}`)
     }
   }

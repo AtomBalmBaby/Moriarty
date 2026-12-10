@@ -24,19 +24,25 @@ import { GatewayServer } from "../../gateway/server"
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-oidc-test-"))
 
 const request = (target: string, method: string, token?: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown>; text: string; headers: http.IncomingHttpHeaders }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const url = new URL(target)
     const req = http.request(
       { host: url.hostname, port: url.port, path: url.pathname + url.search, method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json", Host: "gateway.test:8765" } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
-        res.on("end", () => {
+        res.on("end", () => 
+{
           let parsed: Record<string, unknown> = {}
-          try {
+          try 
+{
             parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-          } catch {
+          }
+ catch 
+{
             // HTML.
           }
           resolve({ status: res.statusCode ?? 0, body: parsed, text, headers: res.headers })
@@ -48,27 +54,32 @@ const request = (target: string, method: string, token?: string, body?: unknown)
   })
 
 /** A provider: discovery, JWKS, a token endpoint that signs whatever the test asks for. */
-const fakeProvider = async () => {
+const fakeProvider = async () => 
+{
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
   const jwk = { ...(publicKey.export({ format: "jwk" }) as Record<string, unknown>), kid: "k1", alg: "RS256", use: "sig" }
   const state = { nextClaims: {} as Record<string, unknown>, tokenRequests: [] as URLSearchParams[], issuer: "" }
-  const sign = (claims: Record<string, unknown>): string => {
+  const sign = (claims: Record<string, unknown>): string => 
+{
     const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "k1" })).toString("base64url")
     const payload = Buffer.from(JSON.stringify(claims)).toString("base64url")
     const signer = createSign("RSA-SHA256")
     signer.update(`${header}.${payload}`)
     return `${header}.${payload}.${signer.sign(privateKey).toString("base64url")}`
   }
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => 
+{
     const url = new URL(req.url ?? "/", "http://idp")
-    const json = (status: number, body: unknown) => {
+    const json = (status: number, body: unknown) => 
+{
       res.writeHead(status, { "Content-Type": "application/json" })
       res.end(JSON.stringify(body))
     }
     if (url.pathname === "/.well-known/openid-configuration")
       return json(200, { issuer: state.issuer, authorization_endpoint: `${state.issuer}/authorize`, token_endpoint: `${state.issuer}/token`, jwks_uri: `${state.issuer}/jwks` })
     if (url.pathname === "/jwks") return json(200, { keys: [jwk] })
-    if (url.pathname === "/token" && req.method === "POST") {
+    if (url.pathname === "/token" && req.method === "POST") 
+{
       let text = ""
       for await (const chunk of req) text += chunk
       const form = new URLSearchParams(text)
@@ -85,7 +96,8 @@ const fakeProvider = async () => {
   return { url, state, close: () => server.close() }
 }
 
-suite("OIDC plugin", function () {
+suite("OIDC plugin", function () 
+{
   this.timeout(30_000)
   let server: GatewayServer
   let plugins: PluginHost
@@ -95,7 +107,8 @@ suite("OIDC plugin", function () {
   let invites: InviteStore
   const api = "/twinny/v1/admin/plugins/oidc/api"
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const dir = path.join(scratch, "server")
     const config = parseGatewayConfig(
       {
@@ -124,13 +137,15 @@ suite("OIDC plugin", function () {
     idp = await fakeProvider()
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await plugins.stop()
     await server.stop()
     idp.close()
   })
 
-  test("public routes exist only while the plugin is on; settings hold the secret and discovery is checked", async () => {
+  test("public routes exist only while the plugin is on; settings hold the secret and discovery is checked", async () => 
+{
     const off = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
     assert.strictEqual(off.status, 409)
     assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/oidc/enable`, "POST", admin)).status, 200)
@@ -149,7 +164,8 @@ suite("OIDC plugin", function () {
     assert.strictEqual((await request(`${url}${api}/check`, "POST", admin)).status, 200)
   })
 
-  test("start redirects with PKCE and a nonce; the callback verifies the id_token and mints a key through an invite", async () => {
+  test("start redirects with PKCE and a nonce; the callback verifies the id_token and mints a key through an invite", async () => 
+{
     const started = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
     assert.strictEqual(started.status, 302)
     const location = new URL(String(started.headers.location))
@@ -189,8 +205,10 @@ suite("OIDC plugin", function () {
     assert.deepStrictEqual(signIns[0], { ...signIns[0], name: "alice@example.com", ok: true, admin: false })
   })
 
-  test("an admin email gets an admin key; a wrong domain, a stale state, a bad code and an unverified address are refused", async () => {
-    const go = async (claims: Record<string, unknown>, code = "good-code", useState?: string) => {
+  test("an admin email gets an admin key; a wrong domain, a stale state, a bad code and an unverified address are refused", async () => 
+{
+    const go = async (claims: Record<string, unknown>, code = "good-code", useState?: string) => 
+{
       const started = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
       const location = new URL(String(started.headers.location))
       idp.state.nextClaims = { ...claims, nonce: location.searchParams.get("nonce") }

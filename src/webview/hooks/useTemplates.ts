@@ -1,7 +1,8 @@
 import { EVENT_NAME, WORKSPACE_STORAGE_KEY } from "../../common/constants"
 import { emit, useServerState } from "../messaging"
 
-export const useTemplates = () => {
+export const useTemplates = () => 
+{
   const { data: templates } = useServerState(EVENT_NAME.twinnyListTemplates)
 
   const saveTemplates = (selected: string[]) =>

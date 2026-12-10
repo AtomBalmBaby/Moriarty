@@ -27,7 +27,8 @@ const SAVE_DEBOUNCE_MS = 1500
  * loaded once), the indexer and the search over them. Also keeps the index
  * current as files are saved and deleted, when that setting is on.
  */
-export class WorkspaceIndex implements vscode.Disposable {
+export class WorkspaceIndex implements vscode.Disposable 
+{
   public readonly db: EmbeddingDatabase
   public readonly embedder: Embedder
   public readonly reranker: Reranker
@@ -45,7 +46,8 @@ export class WorkspaceIndex implements vscode.Disposable {
   private constructor(
     private readonly _context: vscode.ExtensionContext,
     dbPath: string
-  ) {
+  ) 
+{
     this.db = new EmbeddingDatabase(dbPath)
     this.embedder = new Embedder(() =>
       resolveProviderEndpoint(
@@ -61,11 +63,14 @@ export class WorkspaceIndex implements vscode.Disposable {
       vscode.workspace.onDidSaveTextDocument((document) =>
         this.scheduleSave(document.uri)
       ),
-      vscode.workspace.onDidDeleteFiles((event) => {
+      vscode.workspace.onDidDeleteFiles((event) => 
+{
         for (const uri of event.files) void this.forget(uri)
       }),
-      vscode.workspace.onDidRenameFiles((event) => {
-        for (const { oldUri, newUri } of event.files) {
+      vscode.workspace.onDidRenameFiles((event) => 
+{
+        for (const { oldUri, newUri } of event.files) 
+{
           void this.forget(oldUri)
           this.scheduleSave(newUri)
         }
@@ -81,16 +86,20 @@ export class WorkspaceIndex implements vscode.Disposable {
    */
   public static async open(
     context: vscode.ExtensionContext
-  ): Promise<WorkspaceIndex | undefined> {
+  ): Promise<WorkspaceIndex | undefined> 
+{
     const workspaceName = sanitizeWorkspaceName(vscode.workspace.name)
     if (!workspaceName) return undefined
-    try {
+    try 
+{
       const dbDir = path.join(os.homedir(), ".twinny/embeddings")
       if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })
       const index = new WorkspaceIndex(context, path.join(dbDir, workspaceName))
       await index.db.connect()
       return index
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(
         `Embedding database unavailable: ${
           messageOf(error)
@@ -101,38 +110,45 @@ export class WorkspaceIndex implements vscode.Disposable {
   }
 
   /** Set by the service while a full run is going, so saves wait. */
-  public set running(value: boolean) {
+  public set running(value: boolean) 
+{
     this._running = value
   }
 
-  private get updatesOnSave(): boolean {
+  private get updatesOnSave(): boolean 
+{
     return vscode.workspace
       .getConfiguration("twinny")
       .get<boolean>("embeddingUpdateOnSave", true)
   }
 
-  private scheduleSave(uri: vscode.Uri) {
+  private scheduleSave(uri: vscode.Uri) 
+{
     if (uri.scheme !== "file" || !this.updatesOnSave || !this.db.hasIndex) return
     const file = uri.fsPath
     clearTimeout(this._pendingSaves.get(file))
     this._pendingSaves.set(
       file,
-      setTimeout(() => {
+      setTimeout(() => 
+{
         this._pendingSaves.delete(file)
         if (this._running) return
-        void this.indexer.updateFile(file).then((changed) => {
+        void this.indexer.updateFile(file).then((changed) => 
+{
           if (changed) this._changed.fire()
         })
       }, SAVE_DEBOUNCE_MS)
     )
   }
 
-  private async forget(uri: vscode.Uri) {
+  private async forget(uri: vscode.Uri) 
+{
     if (uri.scheme !== "file" || this._running) return
     if (await this.indexer.removeFile(uri.fsPath)) this._changed.fire()
   }
 
-  public dispose() {
+  public dispose() 
+{
     this.reranker.dispose()
     for (const timer of this._pendingSaves.values()) clearTimeout(timer)
     this._pendingSaves.clear()

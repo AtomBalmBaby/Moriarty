@@ -12,12 +12,15 @@ import styles from "../styles/providers.module.css"
 const LABELS = { chat: "Chat", intent: "Intent", fim: "Autocomplete", embedding: "Embeddings" }
 
 /** The same lines the extension enforces, worded for the person agreeing to them. */
-export const policyLines = (policy: TeamPolicy): string[] => {
+export const policyLines = (policy: TeamPolicy): string[] => 
+{
   const lines: string[] = []
-  if (policy.teamOnly) {
+  if (policy.teamOnly) 
+{
     lines.push("You can use only the team gateway: no other providers can be added or made active.")
   }
-  if (policy.lockDefaults) {
+  if (policy.lockDefaults) 
+{
     lines.push("The team's default models stay active for chat, autocomplete and embeddings.")
   }
   const recording = describeRecording(policy.recording)
@@ -37,7 +40,8 @@ interface ConnectTeamProps {
   open?: TeamOpen
 }
 
-export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamProps) => {
+export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamProps) => 
+{
   const [url, setUrl] = useState(open?.url ?? connected?.url ?? "")
   const [token, setToken] = useState("")
   const [preview, setPreview] = useState<TeamPreview | null>(open?.invite?.preview ?? null)
@@ -51,7 +55,8 @@ export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamPro
   const [heldKeyUrl, setHeldKeyUrl] = useState(open?.invite?.preview.url ?? "")
   useEffect(() => () => emit(PROVIDER_EVENT_NAME.cancelTeam), [])
   // A second link opened while this view is up replaces what it shows.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!open) return
     setUrl(open.url)
     setPreview(open.invite?.preview ?? null)
@@ -65,15 +70,19 @@ export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamPro
 
   // While a sign-in is waiting on the admin, ask the extension (which
   // holds the device code) at the gateway's interval until it resolves.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!signIn) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const tick = async () => {
-      try {
+    const tick = async () => 
+{
+      try 
+{
         const status = await bridge.request(PROVIDER_EVENT_NAME.pollTeamSignIn, { id: signIn.id })
         if (stopped) return
-        switch (status.status) {
+        switch (status.status) 
+{
           case "pending":
             timer = setTimeout(() => void tick(), signIn.intervalMs)
             return
@@ -91,54 +100,71 @@ export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamPro
             setSignIn(null)
             return
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (stopped) return
         setError(messageOf(error))
         setSignIn(null)
       }
     }
     void tick()
-    return () => {
+    return () => 
+{
       stopped = true
       clearTimeout(timer)
     }
   }, [signIn])
 
-  const requestKey = async () => {
+  const requestKey = async () => 
+{
     if (busy || !url.trim()) return
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       setSignIn(await bridge.request(PROVIDER_EVENT_NAME.startTeamSignIn, { url }))
-    } catch (error) {
+    }
+ catch (error) 
+{
       setError(messageOf(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
 
-  const check = async (event?: FormEvent) => {
+  const check = async (event?: FormEvent) => 
+{
     event?.preventDefault()
     if (busy) return
     setBusy(true)
     setError("")
     setReplace(false)
-    try {
+    try 
+{
       const checked = await bridge.request(PROVIDER_EVENT_NAME.previewTeam, { url, token })
       setPreview(checked)
       setHeldKeyUrl(checked.url)
-    } catch (error) {
+    }
+ catch (error) 
+{
       setPreview(null)
       setError(messageOf(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
-  const connect = async () => {
+  const connect = async () => 
+{
     if (!preview || busy) return
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       // One click: applied, told about it by VS Code, and straight to the
       // chat when there is one. Nothing more to confirm here.
       const applied = await bridge.request(PROVIDER_EVENT_NAME.applyTeam, {
@@ -149,9 +175,13 @@ export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamPro
       if (onDone && applied.connected.includes("chat")) onDone()
       else onClose()
       return
-    } catch (error) {
+    }
+ catch (error) 
+{
       setError(messageOf(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -192,7 +222,8 @@ export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamPro
           <p className={styles.teamHint}>Waiting for approval…</p>
           <VSCodeButton
             appearance="secondary"
-            onClick={() => {
+            onClick={() => 
+{
               emit(PROVIDER_EVENT_NAME.cancelTeam)
               setSignIn(null)
             }}
@@ -334,7 +365,8 @@ export const ConnectTeam = ({ onClose, onDone, connected, open }: ConnectTeamPro
                 <VSCodeButton
                   appearance="secondary"
                   disabled={busy}
-                  onClick={() => {
+                  onClick={() => 
+{
                     emit(PROVIDER_EVENT_NAME.cancelTeam)
                     setPreview(null)
                     setError("")

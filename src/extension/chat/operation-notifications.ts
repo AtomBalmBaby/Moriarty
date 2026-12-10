@@ -60,7 +60,8 @@ export const notifyApprovalRequired = (
   approvalRequestId: string,
   projectId: string,
   conversationId: string
-): void => {
+): void => 
+{
   notifier.notify(`${operationId}:approval:${approvalRequestId}`, "approval-required", projectId, conversationId, "Operation requires user approval")
 }
 export const notifyOperationTerminal = (
@@ -70,7 +71,8 @@ export const notifyOperationTerminal = (
   projectId: string,
   conversationId: string,
   options: { paused?: boolean; stepLimit?: boolean; reason?: string } = {}
-): void => {
+): void => 
+{
   const event: OperationNotificationEvent = options.paused
     ? "paused"
     : options.stepLimit
@@ -93,7 +95,8 @@ export const notifyOperationTerminal = (
 }
 
 
-export class OperationNotifier {
+export class OperationNotifier 
+{
   private readonly delivered = new Set<string>()
 
   constructor(
@@ -101,9 +104,11 @@ export class OperationNotifier {
     private readonly logger: Pick<Logger, "error">,
     private readonly execute: (executable: string, args: string[], payload: string) => Promise<void> = spawnNotification,
     private readonly executeDesktop: (title: string, message: string) => Promise<void> = spawnDesktopNotification
-  ) {}
+  ) 
+{}
 
-  notify(occurrenceId: string, event: OperationNotificationEvent, projectId: string, conversationId: string, status: string): void {
+  notify(occurrenceId: string, event: OperationNotificationEvent, projectId: string, conversationId: string, status: string): void 
+{
     const settings = this.config()
     const key = `${occurrenceId}:${event}`
     if (this.delivered.has(key)) return
@@ -113,17 +118,24 @@ export class OperationNotifier {
     if (!external && !desktop) return
     this.delivered.add(key)
     const payload = JSON.stringify(buildOperationNotification(event, projectId, conversationId, status))
-    if (external) {
-      void Promise.resolve().then(() => this.execute(settings.executable, settings.args, payload)).catch((error: unknown) => {
+    if (external) 
+{
+      void Promise.resolve().then(() => this.execute(settings.executable, settings.args, payload)).catch((error: unknown) => 
+{
         this.logger.error(`[Operation notification] ${error instanceof Error ? error.message : String(error)}`)
       })
     }
-    if (desktop) {
+    if (desktop) 
+{
       const title = `Moriarty — ${projectName(projectId)}`
-      if (settings.remoteHost) {
+      if (settings.remoteHost) 
+{
         this.logger.error("[Operation notification] Local desktop notifications are unavailable from a remote extension host")
-      } else {
-        void Promise.resolve().then(() => this.executeDesktop(title, status)).catch((error: unknown) => {
+      }
+ else 
+{
+        void Promise.resolve().then(() => this.executeDesktop(title, status)).catch((error: unknown) => 
+{
           this.logger.error(`[Desktop notification] ${error instanceof Error ? error.message : String(error)}`)
         })
       }
@@ -133,16 +145,19 @@ export class OperationNotifier {
 
 const projectName = (identity: string): string => identity.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || identity || "Workspace"
 
-export const spawnDesktopNotification = (title: string, message: string): Promise<void> => {
+export const spawnDesktopNotification = (title: string, message: string): Promise<void> => 
+{
   if (process.platform !== "linux") return Promise.reject(new Error(`Desktop notifications are unsupported on ${process.platform}`))
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => 
+{
     const child = spawn("notify-send", [title, message], { stdio: "ignore", shell: false, windowsHide: true })
     child.once("error", reject)
     child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`notify-send exited with code ${code}`)))
   })
 }
 
-const spawnNotification = (executable: string, args: string[], payload: string): Promise<void> => new Promise((resolve, reject) => {
+const spawnNotification = (executable: string, args: string[], payload: string): Promise<void> => new Promise((resolve, reject) => 
+{
   const child: ChildProcess = spawn(executable, args, { stdio: ["pipe", "ignore", "ignore"], shell: false, windowsHide: true })
   child.once("error", reject)
   child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`notification process exited with code ${code}`)))

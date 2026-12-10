@@ -49,18 +49,23 @@ const usesTools = (request: FimRequest | ChatRequest): boolean =>
         (message) => (message.role as string) === "tool" || !!(message as { tool_calls?: unknown[] }).tool_calls?.length
       )
 
-export class TeamPoolProvider implements InferenceProvider {
+export class TeamPoolProvider implements InferenceProvider 
+{
   public readonly id = TEAM_PROVIDER_KIND
 
-  constructor(private readonly _peers: PeerRegistry) {}
+  constructor(private readonly _peers: PeerRegistry) 
+{}
 
-  public capabilities(): InferenceCapability[] {
+  public capabilities(): InferenceCapability[] 
+{
     return ["fim", "chat", "embeddings"]
   }
 
   /** The union of what connected peers offer; nobody online reads as a backend that is down. */
-  public async models(): Promise<InferenceModel[]> {
-    if (!this._peers.online()) {
+  public async models(): Promise<InferenceModel[]> 
+{
+    if (!this._peers.online()) 
+{
       throw new InferenceError(
         "provider-unavailable",
         "No teammate is sharing a computer right now."
@@ -74,29 +79,36 @@ export class TeamPoolProvider implements InferenceProvider {
   public fim(
     request: FimRequest,
     options?: InferenceOptions
-  ): AsyncIterable<FimChunk> {
+  ): AsyncIterable<FimChunk> 
+{
     return this.relay("fim", request, options) as AsyncIterable<FimChunk>
   }
 
   public chat(
     request: ChatRequest,
     options?: InferenceOptions
-  ): AsyncIterable<ChatChunk> {
+  ): AsyncIterable<ChatChunk> 
+{
     return this.relay("chat", request, options) as AsyncIterable<ChatChunk>
   }
 
   public async embeddings(
     request: EmbeddingRequest,
     options?: InferenceOptions
-  ): Promise<EmbeddingResponse> {
+  ): Promise<EmbeddingResponse> 
+{
     const tried: string[] = []
     let chosen = this.choose(request.model, tried, false)
-    for (;;) {
+    for (;;) 
+{
       tried.push(chosen.id)
       options?.onBackend?.(chosen.label)
-      try {
+      try 
+{
         return await this._peers.embed(chosen.id, request, options?.signal)
-      } catch (error) {
+      }
+ catch (error) 
+{
         const replacement = this.replacement(
           error,
           request.model,
@@ -112,12 +124,14 @@ export class TeamPoolProvider implements InferenceProvider {
 
   /* ------------------------------------------------------------------------ */
 
-  private choose(model: string, exclude: string[], needsTools: boolean) {
+  private choose(model: string, exclude: string[], needsTools: boolean) 
+{
     const { peer, offered, busy } = this._peers.pick(model, exclude, needsTools)
     if (peer) return peer
     // Someone shares the model, on a Twinny from before tool calls. Said
     // by name, so the requester's tool loop carries on in text instead.
-    if (needsTools && !offered && this._peers.pick(model, exclude).offered) {
+    if (needsTools && !offered && this._peers.pick(model, exclude).offered) 
+{
       throw new InferenceError(
         "inference-failure",
         `The teammates sharing ${model} run a Twinny from before tool calls, so it cannot take tools yet. They need to update.`
@@ -137,7 +151,8 @@ export class TeamPoolProvider implements InferenceProvider {
     tried: string[],
     needsTools: boolean,
     options?: InferenceOptions
-  ) {
+  ) 
+{
     if (
       !(error instanceof PeerLostError) ||
       tried.length !== 1 ||
@@ -156,29 +171,36 @@ export class TeamPoolProvider implements InferenceProvider {
     capability: "fim" | "chat",
     request: FimRequest | ChatRequest,
     options?: InferenceOptions
-  ): AsyncIterable<FimChunk | ChatChunk> {
+  ): AsyncIterable<FimChunk | ChatChunk> 
+{
     const pool = this
     return {
-      [Symbol.asyncIterator]: async function* () {
+      [Symbol.asyncIterator]: async function* () 
+{
         const tried: string[] = []
         const needsTools = usesTools(request)
         let chosen = pool.choose(request.model, tried, needsTools)
-        for (;;) {
+        for (;;) 
+{
           tried.push(chosen.id)
           options?.onBackend?.(chosen.label)
           let yielded = 0
-          try {
+          try 
+{
             for await (const chunk of pool._peers.stream(
               chosen.id,
               capability,
               request,
               options?.signal
-            )) {
+            )) 
+{
               yielded++
               yield chunk
             }
             return
-          } catch (error) {
+          }
+ catch (error) 
+{
             const replacement =
               yielded === 0
                 ? pool.replacement(error, request.model, tried, needsTools, options)

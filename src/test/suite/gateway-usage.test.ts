@@ -23,14 +23,17 @@ const record = (offsetMs: number, extra: Partial<UsageRecord> = {}): UsageRecord
   ...extra
 })
 
-const write = (records: UsageRecord[]): string => {
+const write = (records: UsageRecord[]): string => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-usage-test-"))
   fs.writeFileSync(path.join(dir, "2026-09-15.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n")
   return dir
 }
 
-suite("gateway usage summary", () => {
-  test("embedding calls in a row are one run, counted as one request", () => {
+suite("gateway usage summary", () => 
+{
+  test("embedding calls in a row are one run, counted as one request", () => 
+{
     const dir = write([
       record(0, { route: "chat", alias: "coder", inputs: undefined, ms: 500 }),
       ...Array.from({ length: 30 }, (_, i) => record(1_000 + i * 1_000)),
@@ -54,7 +57,8 @@ suite("gateway usage summary", () => {
     assert.strictEqual(summary.byKey.alice.ms, 500 + 31 * 100)
   })
 
-  test("a run fails once any of its calls does, and counts once", () => {
+  test("a run fails once any of its calls does, and counts once", () => 
+{
     const dir = write([
       record(0),
       record(1_000, { outcome: "error", kind: "rate-limited", status: 429 }),
@@ -68,7 +72,8 @@ suite("gateway usage summary", () => {
     assert.strictEqual(summary.total.indexing.calls, 4)
   })
 
-  test("runs served by teammates' computers are grouped per computer", () => {
+  test("runs served by teammates' computers are grouped per computer", () => 
+{
     const dir = write([
       record(0, { peer: "bob@box" }),
       record(1_000, { peer: "carol@box" }),
@@ -82,8 +87,10 @@ suite("gateway usage summary", () => {
   })
 })
 
-suite("Usage costs", () => {
-  test("tokens are priced per alias when prices are given, and the currency rides on the summary", () => {
+suite("Usage costs", () => 
+{
+  test("tokens are priced per alias when prices are given, and the currency rides on the summary", () => 
+{
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-usage-cost-"))
     const ts = new Date().toISOString()
     const lines: UsageRecord[] = [

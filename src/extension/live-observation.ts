@@ -63,11 +63,14 @@ export const UI_LAB_RECORDING_FORMAT_VERSION = 1
 export const UI_LAB_RECORDING_MAX_BYTES = 25 * 1024 * 1024
 export const UI_LAB_RECORDING_MAX_EVENTS = 2000
 
-export class UiLabRecordingValidationError extends Error {}
+export class UiLabRecordingValidationError extends Error 
+{}
 
-export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPackage => {
+export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPackage => 
+{
   const json = JSON.stringify(value)
-  if (!json || Buffer.byteLength(json, "utf8") > UI_LAB_RECORDING_MAX_BYTES) {
+  if (!json || Buffer.byteLength(json, "utf8") > UI_LAB_RECORDING_MAX_BYTES) 
+{
     throw new UiLabRecordingValidationError("Recording is too large.")
   }
   if (!value || typeof value !== "object") throw new UiLabRecordingValidationError("Recording must be a JSON object.")
@@ -82,7 +85,8 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
 
   const events: UiLabReplayEvent[] = []
   const sequences = new Set<number>()
-  for (const item of pkg.events) {
+  for (const item of pkg.events) 
+{
     if (!item || typeof item !== "object") throw new UiLabRecordingValidationError("Recording contains an invalid event.")
     const event = item as Record<string, unknown>
     if (
@@ -96,7 +100,8 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
       !["recorded", "reconstructed"].includes(String(event.fidelity)) ||
       !["recorded", "unavailable"].includes(String(event.timingFidelity)) ||
       !["event", "delta", "checkpoint"].includes(String(event.recordingKind))
-    ) {
+    ) 
+{
       throw new UiLabRecordingValidationError("Recording contains an invalid event structure.")
     }
     if (sequences.has(event.sequence)) throw new UiLabRecordingValidationError("Recording contains duplicate event sequences.")
@@ -134,7 +139,8 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
     typeof metadata.exportedAt !== "number" ||
     !["recorded", "mixed", "unavailable"].includes(String(metadata.timingFidelity)) ||
     !["recorded", "reconstructed"].includes(String(metadata.rawPayloadFidelity))
-  ) {
+  ) 
+{
     throw new UiLabRecordingValidationError("Recording metadata is incomplete.")
   }
 
@@ -150,13 +156,15 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
     typeof counts.deltas !== "number" ||
     typeof counts.checkpoints !== "number" ||
     !counts.byType || typeof counts.byType !== "object"
-  ) {
+  ) 
+{
     throw new UiLabRecordingValidationError("Recording summary metadata is incomplete.")
   }
   if (
     (counts.events as number) !== events.length ||
     (retention.retainedEventCount as number) !== events.length
-  ) {
+  ) 
+{
     throw new UiLabRecordingValidationError("Recording event counts are incomplete or inconsistent.")
   }
 
@@ -181,12 +189,15 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
 export const isUiLabObservableType = (type: ServerEventName): boolean =>
   OBSERVABLE_TYPES.has(type)
 
-export const redactLiveObservationPayload = (value: unknown): unknown => {
+export const redactLiveObservationPayload = (value: unknown): unknown => 
+{
   if (typeof value === "string") return redactSecrets(value)
   if (Array.isArray(value)) return value.map(redactLiveObservationPayload)
-  if (value && typeof value === "object") {
+  if (value && typeof value === "object") 
+{
     const result: Record<string, unknown> = {}
-    for (const [key, child] of Object.entries(value)) {
+    for (const [key, child] of Object.entries(value)) 
+{
       result[key] = CREDENTIAL_FIELD.test(key)
         ? "[credential withheld]"
         : redactLiveObservationPayload(child)
@@ -196,7 +207,8 @@ export const redactLiveObservationPayload = (value: unknown): unknown => {
   return value
 }
 
-export class LiveObservationHub {
+export class LiveObservationHub 
+{
   private readonly _observers = new Set<ExtensionBridge>()
   private readonly _journal: LiveObservationEntry[] = []
   private readonly _unfilteredJournal: LiveObservationEntry[] = []
@@ -219,7 +231,8 @@ export class LiveObservationHub {
   public constructor(
     private readonly _limit = DEFAULT_OBSERVATION_FILTER_CONFIG.journalLimit,
     filterConfig?: Partial<ObservationFilterConfig>
-  ) {
+  ) 
+{
     this._filterConfig = {
       ...DEFAULT_OBSERVATION_FILTER_CONFIG,
       journalLimit: _limit,
@@ -227,23 +240,27 @@ export class LiveObservationHub {
     }
   }
 
-  public setFilterConfig(config: Partial<ObservationFilterConfig>): void {
+  public setFilterConfig(config: Partial<ObservationFilterConfig>): void 
+{
     this._filterConfig = { ...this._filterConfig, ...config }
   }
 
-  public configureReplayStorage(context: ExtensionContext): void {
+  public configureReplayStorage(context: ExtensionContext): void 
+{
     this._context = context
     if (this._fixtureLoaded) return
     this._fixtureLoaded = true
     this._replayStore = new UiLabReplayStore(context)
     const stored = this._replayStore.load()
-    if (stored.length) {
+    if (stored.length) 
+{
       this._replayEvents.push(...stored)
       this._sequence = Math.max(this._sequence, ...stored.map((event) => event.sequence))
     }
   }
 
-  public replayFixture(): UiLabReplayFixture {
+  public replayFixture(): UiLabReplayFixture 
+{
     return {
       id: "live-capture",
       title: "Live capture",
@@ -255,7 +272,8 @@ export class LiveObservationHub {
     }
   }
 
-  public replayFixtureSummaries(): Array<Omit<UiLabReplayFixture, "events">> {
+  public replayFixtureSummaries(): Array<Omit<UiLabReplayFixture, "events">> 
+{
     const fixture = this.replayFixture()
     const summary: Omit<UiLabReplayFixture, "events"> = {
       id: fixture.id,
@@ -276,12 +294,14 @@ export class LiveObservationHub {
     return [summary, ...imported]
   }
 
-  public replayFixtureById(id: string): UiLabReplayFixture | undefined {
+  public replayFixtureById(id: string): UiLabReplayFixture | undefined 
+{
     if (id === "live-capture") return this.replayFixture()
     return this._importedFixtures.get(id)
   }
 
-  public exportRecording(): UiLabRecordingPackage {
+  public exportRecording(): UiLabRecordingPackage 
+{
     const events = this._replayEvents.map((event) => ({
       ...event,
       data: redactLiveObservationPayload(event.data),
@@ -319,8 +339,10 @@ export class LiveObservationHub {
     }
   }
 
-  public importRecordingPackage(value: unknown): UiLabImportRecordingResult {
-    try {
+  public importRecordingPackage(value: unknown): UiLabImportRecordingResult 
+{
+    try 
+{
       const pkg = validateUiLabRecordingPackage(value)
       const id = `imported-${Date.now().toString(36)}-${pkg.metadata.id.slice(0, 12)}`
       const fixture: UiLabReplayFixture = {
@@ -334,7 +356,9 @@ export class LiveObservationHub {
       }
       this._importedFixtures.set(id, fixture)
       return { imported: true, title: fixture.title, fixtureId: id, fixture }
-    } catch (error) {
+    }
+ catch (error) 
+{
       return {
         imported: false,
         error: error instanceof UiLabRecordingValidationError
@@ -344,10 +368,12 @@ export class LiveObservationHub {
     }
   }
 
-  private persistReplay(): void {
+  private persistReplay(): void 
+{
     if (!this._context || !this._replayStore) return
     if (this._replayPersistTimer) clearTimeout(this._replayPersistTimer)
-    this._replayPersistTimer = setTimeout(() => {
+    this._replayPersistTimer = setTimeout(() => 
+{
       this._replayPersistTimer = undefined
       const pending = this._pendingReplayEvents.splice(0)
       if (pending.length) this._replayStore?.appendBatch(pending)
@@ -355,14 +381,16 @@ export class LiveObservationHub {
     }, 500)
   }
 
-  private recordReplayEvent(type: ServerEventName, data: unknown, recordedAt: number): void {
+  private recordReplayEvent(type: ServerEventName, data: unknown, recordedAt: number): void 
+{
     this._capturedReplayEventCount++
     const operationId = this.operationIdOf(data)
     const logicalKey = this.logicalKey(type, data, operationId)
     const previousFull = this._lastFullReplayData.get(logicalKey)
     if (previousFull && JSON.stringify(previousFull) === JSON.stringify(data)) return
 
-    const previous = [...this._replayEvents].reverse().find((event) => {
+    const previous = [...this._replayEvents].reverse().find((event) => 
+{
       const eventOperationId = this.operationIdOf(event.data)
       return this.logicalKey(event.type, event.data, eventOperationId) === logicalKey
     })
@@ -374,8 +402,10 @@ export class LiveObservationHub {
     let textChange: UiLabReplayEvent["textChange"]
     let patch: UiLabReplayEvent["patch"]
 
-    if (previous && previousFull && previousFull !== data) {
-      for (const field of ["text", "content"]) {
+    if (previous && previousFull && previousFull !== data) 
+{
+      for (const field of ["text", "content"]) 
+{
         const change = this.textChange(previousFull, data, field)
         if (!change) continue
         const before = (previousFull as Record<string, unknown>)[field] as string
@@ -388,20 +418,24 @@ export class LiveObservationHub {
           typeof before === "string" &&
           typeof after === "string" &&
           !after.startsWith(before)
-        if (replacement) {
+        if (replacement) 
+{
           replayData = data
           recordingKind = "delta"
           replacement = true
         }
       }
-      if (!textChange && previousFull && typeof previousFull === "object" && data && typeof data === "object") {
+      if (!textChange && previousFull && typeof previousFull === "object" && data && typeof data === "object") 
+{
         const before = previousFull as Record<string, unknown>
         const after = data as Record<string, unknown>
         const changed: Record<string, unknown> = {}
-        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) 
+{
           if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed[key] = after[key]
         }
-        if (Object.keys(changed).length) {
+        if (Object.keys(changed).length) 
+{
           patch = changed
           replayData = changed
           recordingKind = "delta"
@@ -410,7 +444,8 @@ export class LiveObservationHub {
       }
     }
 
-    if (sequence % this._checkpointEvery === 0) {
+    if (sequence % this._checkpointEvery === 0) 
+{
       replayData = data
       recordingKind = "checkpoint"
       baseSequence = undefined
@@ -435,7 +470,8 @@ export class LiveObservationHub {
       ...(patch === undefined ? {} : { patch }),
       ...(baseSequence === undefined ? {} : { baseSequence })
     })
-    if (this._replayEvents.length > this._replayLimit) {
+    if (this._replayEvents.length > this._replayLimit) 
+{
       this._replayEvents.shift()
       this._droppedReplayEventCount++
     }
@@ -444,28 +480,34 @@ export class LiveObservationHub {
     this.persistReplay()
   }
 
-  public subscribe(bridge: ExtensionBridge): () => void {
+  public subscribe(bridge: ExtensionBridge): () => void 
+{
     this._observers.add(bridge)
-    for (const entry of this._journal) {
+    for (const entry of this._journal) 
+{
       bridge.emitObserved(entry.type, entry.data as never)
     }
-    return () => {
+    return () => 
+{
       this._observers.delete(bridge)
     }
   }
 
-  private operationIdOf(data: unknown): string | undefined {
+  private operationIdOf(data: unknown): string | undefined 
+{
     if (!data || typeof data !== "object") return undefined
     const value = data as Record<string, unknown>
     if (typeof value.operationId === "string") return value.operationId
-    if (value.progress && typeof value.progress === "object") {
+    if (value.progress && typeof value.progress === "object") 
+{
       const progress = value.progress as Record<string, unknown>
       if (typeof progress.operationId === "string") return progress.operationId
     }
     return undefined
   }
 
-  private isPriority(type: ServerEventName): boolean {
+  private isPriority(type: ServerEventName): boolean 
+{
     return ![
       "twinny-on-reasoning",
       "twinny-inference-progress"
@@ -476,27 +518,33 @@ export class LiveObservationHub {
     type: ServerEventName,
     operationId: string | undefined,
     data: unknown
-  ): unknown {
+  ): unknown 
+{
     const round =
       data && typeof data === "object"
         ? (data as Record<string, unknown>).round
         : undefined
     const key = `${type}:${operationId ?? "-"}:${typeof round === "string" ? round : "-"}`
     const previous = this._completePayloadByKey.get(key)
-    if (!previous || !data || typeof data !== "object" || typeof previous !== "object") {
+    if (!previous || !data || typeof data !== "object" || typeof previous !== "object") 
+{
       this._completePayloadByKey.set(key, data)
       return data
     }
     const previousValue = previous as Record<string, unknown>
     const nextValue = data as Record<string, unknown>
     const complete = { ...nextValue }
-    for (const field of ["text", "content"]) {
+    for (const field of ["text", "content"]) 
+{
       const previousText = previousValue[field]
       const nextText = nextValue[field]
       if (typeof previousText !== "string" || typeof nextText !== "string") continue
-      if (nextText.startsWith(previousText)) {
+      if (nextText.startsWith(previousText)) 
+{
         complete[field] = nextText
-      } else if (type === "twinny-on-reasoning") {
+      }
+ else if (type === "twinny-on-reasoning") 
+{
         complete[field] = `${previousText}${nextText}`
       }
     }
@@ -504,16 +552,19 @@ export class LiveObservationHub {
     return complete
   }
 
-  private evictJournal(): void {
+  private evictJournal(): void 
+{
     const limit = this._filterConfig.journalLimit
-    while (this._journal.length > limit) {
+    while (this._journal.length > limit) 
+{
       const lowIndex = this._journal.findIndex((entry) => !this.isPriority(entry.type))
       if (lowIndex >= 0) this._journal.splice(lowIndex, 1)
       else this._journal.shift()
     }
   }
 
-  public unfilteredSnapshot(): LiveObservationEntry[] {
+  public unfilteredSnapshot(): LiveObservationEntry[] 
+{
     return this._unfilteredJournal.map((entry) => ({ ...entry, data: entry.data }))
   }
 
@@ -524,21 +575,26 @@ export class LiveObservationHub {
     kind: "exact" | "cumulative" | "replacement" | "meaningful",
     previous: unknown,
     next: unknown
-  ): void {
+  ): void 
+{
     let textChange: UiLabObservationUpdate["textChange"]
-    for (const field of ["text", "content"]) {
+    for (const field of ["text", "content"]) 
+{
       const change = this.textChange(previous, next, field)
-      if (change) {
+      if (change) 
+{
         textChange = change
         break
       }
     }
     let patch: Record<string, unknown> | undefined
-    if (!textChange && previous && next && typeof previous === "object" && typeof next === "object") {
+    if (!textChange && previous && next && typeof previous === "object" && typeof next === "object") 
+{
       const before = previous as Record<string, unknown>
       const after = next as Record<string, unknown>
       const changed: Record<string, unknown> = {}
-      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) 
+{
         if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed[key] = after[key]
       }
       if (Object.keys(changed).length) patch = changed
@@ -556,15 +612,20 @@ export class LiveObservationHub {
     entry.retainedPayloadBytes = Buffer.byteLength(JSON.stringify(entry.data) ?? "null", "utf8")
   }
 
-  public metrics(): UiLabObservationMetrics {
+  public metrics(): UiLabObservationMetrics 
+{
     const bytes = (entries: Array<{ data: unknown }>) =>
       entries.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry.data) ?? "null", "utf8"), 0)
     let estimatedHeapBytes: number | undefined
-    try {
-      if (typeof process !== "undefined" && process.memoryUsage) {
+    try 
+{
+      if (typeof process !== "undefined" && process.memoryUsage) 
+{
         estimatedHeapBytes = process.memoryUsage().heapUsed
       }
-    } catch {
+    }
+ catch 
+{
       estimatedHeapBytes = undefined
     }
     return {
@@ -578,7 +639,8 @@ export class LiveObservationHub {
     }
   }
 
-  private textChange(previous: unknown, next: unknown, field: string): UiLabObservationUpdate["textChange"] | undefined {
+  private textChange(previous: unknown, next: unknown, field: string): UiLabObservationUpdate["textChange"] | undefined 
+{
     if (!previous || !next || typeof previous !== "object" || typeof next !== "object") return undefined
     const before = (previous as Record<string, unknown>)[field]
     const after = (next as Record<string, unknown>)[field]
@@ -587,25 +649,30 @@ export class LiveObservationHub {
     while (start < before.length && start < after.length && before[start] === after[start]) start++
     let beforeEnd = before.length
     let afterEnd = after.length
-    while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) {
+    while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) 
+{
       beforeEnd--
       afterEnd--
     }
     return { field, start, end: beforeEnd, inserted: after.slice(start, afterEnd) }
   }
 
-  private streamIdOf(type: string, data: unknown, operationId: string | undefined): string | undefined {
+  private streamIdOf(type: string, data: unknown, operationId: string | undefined): string | undefined 
+{
     if (operationId) return `${type}:${operationId}`
-    if (data && typeof data === "object") {
+    if (data && typeof data === "object") 
+{
       const value = data as Record<string, unknown>
-      for (const field of ["requestId", "round", "id"]) {
+      for (const field of ["requestId", "round", "id"]) 
+{
         if (typeof value[field] === "string") return `${type}:${value[field]}`
       }
     }
     return `${type}:default`
   }
 
-  private lifecycleOf(type: ServerEventName): UiLabReplayEvent["lifecycle"] | undefined {
+  private lifecycleOf(type: ServerEventName): UiLabReplayEvent["lifecycle"] | undefined 
+{
     if (type === "twinny-on-loading") return "start"
     if (type === "twinny-stop-generation") return "end"
     if (type === "twinny-add-message" || type === "twinny-on-completion") return "boundary"
@@ -613,20 +680,24 @@ export class LiveObservationHub {
     return "update"
   }
 
-  private logicalKey(type: string, data: unknown, operationId: string | undefined): string {
+  private logicalKey(type: string, data: unknown, operationId: string | undefined): string 
+{
     if (!data || typeof data !== "object") return `${type}:${operationId ?? "-"}`
     const value = data as Record<string, unknown>
     const round = typeof value.round === "string" ? value.round : undefined
     if (type === "twinny-on-reasoning" && round) return `${type}:${operationId ?? "-"}:${round}`
-    if (type === "twinny-on-completion") {
+    if (type === "twinny-on-completion") 
+{
       const messageId = typeof value.id === "string" ? value.id : undefined
       return `${type}:${operationId ?? "-"}:${messageId ?? "completion"}`
     }
-    if (type === "twinny-inference-progress") {
+    if (type === "twinny-inference-progress") 
+{
       const requestId = typeof value.requestId === "string" ? value.requestId : undefined
       return `${type}:${operationId ?? "-"}:${requestId ?? "progress"}`
     }
-    if (type === "twinny-tool-steps" && Array.isArray(data)) {
+    if (type === "twinny-tool-steps" && Array.isArray(data)) 
+{
       const ids = data
         .map((step) => step && typeof step === "object" && typeof (step as Record<string, unknown>).id === "string"
           ? (step as Record<string, unknown>).id
@@ -635,7 +706,8 @@ export class LiveObservationHub {
         .sort()
       return `${type}:${operationId ?? "-"}:${ids.join(",") || "steps"}`
     }
-    if (type === "twinny-reply-steps" && Array.isArray(data)) {
+    if (type === "twinny-reply-steps" && Array.isArray(data)) 
+{
       const ids = data
         .map((step) => step && typeof step === "object" && typeof (step as Record<string, unknown>).id === "string"
           ? (step as Record<string, unknown>).id
@@ -647,7 +719,8 @@ export class LiveObservationHub {
     return `${type}:${operationId ?? "-"}`
   }
 
-  public publish<K extends ServerEventName>(type: K, data?: ServerPayloadOf<K>): void {
+  public publish<K extends ServerEventName>(type: K, data?: ServerPayloadOf<K>): void 
+{
     if (!isUiLabObservableType(type)) return
     const presentationData = redactLiveObservationPayload(data)
     const recordedAt = Date.now()
@@ -672,7 +745,8 @@ export class LiveObservationHub {
         payloadBytes: Buffer.byteLength(JSON.stringify(presentationData) ?? "null", "utf8")
       }]
     })
-    if (this._unfilteredJournal.length > this._filterConfig.unfilteredLimit) {
+    if (this._unfilteredJournal.length > this._filterConfig.unfilteredLimit) 
+{
       this._unfilteredJournal.shift()
     }
     this.recordReplayEvent(type, presentationData, recordedAt)
@@ -685,9 +759,11 @@ export class LiveObservationHub {
     const existing = existingIndex >= 0 ? this._journal[existingIndex] : undefined
     const elapsed = existing ? recordedAt - existing.lastObservedAt : Infinity
 
-    if (existing && elapsed <= this._filterConfig.exactDuplicateWindowMs) {
+    if (existing && elapsed <= this._filterConfig.exactDuplicateWindowMs) 
+{
       const existingJson = JSON.stringify(existing.data)
-      if (existingJson === completeJson) {
+      if (existingJson === completeJson) 
+{
         existing.count++
         existing.lastObservedAt = recordedAt
         existing.observedAt = recordedAt
@@ -709,13 +785,15 @@ export class LiveObservationHub {
       existing &&
       elapsed <= this._filterConfig.cumulativeWindowMs &&
       cumulativeType
-    ) {
+    ) 
+{
       existing.count++
       existing.lastObservedAt = recordedAt
       existing.observedAt = recordedAt
       existing.sequence = unfilteredSequence
       const textChange = ["text", "content"].map((field) => this.textChange(existing.data, completePayload, field)).find((change) => !!change)
-      const replacement = !!textChange && (() => {
+      const replacement = !!textChange && (() => 
+{
         const before = existing.data as Record<string, unknown>
         const after = completePayload as Record<string, unknown>
         const beforeText = before[textChange!.field]
@@ -737,7 +815,8 @@ export class LiveObservationHub {
       return
     }
 
-    if (existing && elapsed <= this._filterConfig.cumulativeWindowMs && !this.isPriority(type)) {
+    if (existing && elapsed <= this._filterConfig.cumulativeWindowMs && !this.isPriority(type)) 
+{
       existing.count++
       existing.lastObservedAt = recordedAt
       existing.observedAt = recordedAt
@@ -772,17 +851,21 @@ export class LiveObservationHub {
     this.notifyObservers(type, presentationData)
   }
 
-  private notifyObservers(type: ServerEventName, data: unknown): void {
-    for (const observer of this._observers) {
+  private notifyObservers(type: ServerEventName, data: unknown): void 
+{
+    for (const observer of this._observers) 
+{
       observer.emitObserved(type, data as never)
     }
   }
 
-  public snapshot(): LiveObservationEntry[] {
+  public snapshot(): LiveObservationEntry[] 
+{
     return this._journal.map((entry) => ({ ...entry }))
   }
 
-  public clear(): void {
+  public clear(): void 
+{
     this._journal.length = 0
     this._unfilteredJournal.length = 0
     this._completePayloadByKey.clear()

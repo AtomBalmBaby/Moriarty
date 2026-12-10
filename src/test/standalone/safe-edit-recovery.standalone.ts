@@ -15,34 +15,41 @@ import {
 } from "../../extension/chat/safe-edit-recovery"
 import { workspaceTools } from "../../extension/tools/workspace"
 
-class MemoryAdapter implements CheckpointAdapter {
+class MemoryAdapter implements CheckpointAdapter 
+{
   readonly files = new Map<string, string>()
   stored: CheckpointFile[] = []
   userModified = false
 
-  async read(path: string): Promise<string | null | undefined> {
+  async read(path: string): Promise<string | null | undefined> 
+{
     if (this.userModified && path === "panel.tsx") return "concurrent user edit"
     return this.files.get(path) ?? null
   }
 
-  async restore(files: CheckpointFile[]): Promise<boolean> {
-    for (const file of files) {
+  async restore(files: CheckpointFile[]): Promise<boolean> 
+{
+    for (const file of files) 
+{
       if (file.before === null) this.files.delete(file.path)
       else this.files.set(file.path, file.before)
     }
     return true
   }
 
-  async persist(files: CheckpointFile[]): Promise<void> {
+  async persist(files: CheckpointFile[]): Promise<void> 
+{
     this.stored = files
   }
 
-  async clear(): Promise<void> {
+  async clear(): Promise<void> 
+{
     this.stored = []
   }
 }
 
-test("multi-file edit checkpoints restore exact source after a catastrophic regression", async () => {
+test("multi-file edit checkpoints restore exact source after a catastrophic regression", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("panel.tsx", "valid TSX\n")
   adapter.files.set("panel.css", "valid CSS\n")
@@ -58,7 +65,8 @@ test("multi-file edit checkpoints restore exact source after a catastrophic regr
   assert.deepEqual(adapter.stored, [])
 })
 
-test("rollback refuses to overwrite a concurrent user edit", async () => {
+test("rollback refuses to overwrite a concurrent user edit", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("panel.tsx", "valid\n")
   const checkpoints = new SafeEditCheckpoints(adapter)
@@ -72,14 +80,16 @@ test("rollback refuses to overwrite a concurrent user edit", async () => {
   assert.equal(adapter.files.get("panel.tsx"), "agent edit\n")
 })
 
-test("unknown checkpoints keep refusing an unreadable mutation snapshot", async () => {
+test("unknown checkpoints keep refusing an unreadable mutation snapshot", async () => 
+{
   const adapter = new MemoryAdapter()
   const checkpoints = new SafeEditCheckpoints(adapter)
   adapter.read = async () => undefined
   await assert.rejects(checkpoints.capture(["unreadable"]), /Cannot safely checkpoint/)
 })
 
-test("checkpoint storage exhaustion reclaims oldest and permits the edit", async () => {
+test("checkpoint storage exhaustion reclaims oldest and permits the edit", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("a.ts", "aaaaaaaa")
   adapter.files.set("b.ts", "bbbbbbbb")
@@ -94,7 +104,8 @@ test("checkpoint storage exhaustion reclaims oldest and permits the edit", async
   assert.equal(checkpoints.checkpointAvailable("c.ts"), true)
 })
 
-test("oversized and disabled checkpoints are unavailable without refusing edits", async () => {
+test("oversized and disabled checkpoints are unavailable without refusing edits", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("large.ts", "x".repeat(2048))
   const limited = new SafeEditCheckpoints(adapter, { maxFileBytes: 1024 })
@@ -110,7 +121,8 @@ test("oversized and disabled checkpoints are unavailable without refusing edits"
   assert.match(disabled.unavailableReason("large.ts") ?? "", /disabled/)
 })
 
-test("repeated commits reclaim old checkpoints and Keep/Keep All release releases captured paths", async () => {
+test("repeated commits reclaim old checkpoints and Keep/Keep All release releases captured paths", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("a.ts", "a0")
   adapter.files.set("b.ts", "b0")
@@ -127,7 +139,8 @@ test("repeated commits reclaim old checkpoints and Keep/Keep All release release
   assert.equal(checkpoints.checkpointAvailable("b.ts"), false)
 })
 
-test("newly created files are removed by a safe rollback", async () => {
+test("newly created files are removed by a safe rollback", async () => 
+{
   const adapter = new MemoryAdapter()
   const checkpoints = new SafeEditCheckpoints(adapter)
   await checkpoints.capture(["created.ts"])
@@ -137,7 +150,8 @@ test("newly created files are removed by a safe rollback", async () => {
   assert.equal(adapter.files.has("created.ts"), false)
 })
 
-test("diagnostic escalation catches a large spike but ignores harmless transient errors", () => {
+test("diagnostic escalation catches a large spike but ignores harmless transient errors", () => 
+{
   const monitor = new DiagnosticRegressionMonitor(20, 40)
   assert.equal(monitor.record("panel.tsx", 1), false)
   assert.equal(monitor.record("panel.tsx", 2), false)
@@ -147,36 +161,53 @@ test("diagnostic escalation catches a large spike but ignores harmless transient
 
 const temporaryWorkspace = () => fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safe-edit-"))
 
-const diskCheckpoints = () => {
+const diskCheckpoints = () => 
+{
   const stored = new Map<string, CheckpointFile[]>()
   const adapter: CheckpointAdapter = {
-    async read(file) {
+    async read(file) 
+{
       return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null
     },
-    async restore(files) {
-      for (const file of files) {
+    async restore(files) 
+{
+      for (const file of files) 
+{
         if (file.before === null) fs.rmSync(file.path, { force: true })
         else fs.writeFileSync(file.path, file.before)
       }
       return true
     },
-    async persist(files) { stored.set("active", files) },
-    async clear() { stored.clear() }
+    async persist(files) 
+{
+ stored.set("active", files) 
+},
+    async clear() 
+{
+ stored.clear() 
+}
   }
   return new SafeEditCheckpoints(adapter)
 }
 
-test("diagnostic observer waits for delayed events from the expected document version", async () => {
+test("diagnostic observer waits for delayed events from the expected document version", async () => 
+{
   let version = 1
   let errors: string[] = []
   const listeners = new Set<() => void>()
   const observer = createDiagnosticObserver({
     currentVersion: () => version,
     errors: () => errors,
-    onChange: (listener) => { listeners.add(listener); return { dispose: () => listeners.delete(listener) } }
+    onChange: (listener) => 
+{
+ listeners.add(listener); return { dispose: () => listeners.delete(listener) } 
+}
   }, 5, 100)
   const pending = observer.wait(2, true)
-  setTimeout(() => { version = 2; errors = ["new error"]; listeners.forEach((listener) => listener()) }, 10)
+  setTimeout(() => 
+{
+ version = 2; errors = ["new error"]; listeners.forEach((listener) => listener()) 
+}, 10)
   const result = await pending
   observer.dispose()
   assert.ok(!("status" in result))
@@ -184,13 +215,17 @@ test("diagnostic observer waits for delayed events from the expected document ve
   assert.deepEqual(result.errors, ["new error"])
 })
 
-test("diagnostic observer distinguishes stale events, version changes, and timeouts", async () => {
+test("diagnostic observer distinguishes stale events, version changes, and timeouts", async () => 
+{
   let version = 1
   const listeners = new Set<() => void>()
   const source = {
     currentVersion: () => version,
     errors: () => ["old error"],
-    onChange: (listener: () => void) => { listeners.add(listener); return { dispose: () => listeners.delete(listener) } }
+    onChange: (listener: () => void) => 
+{
+ listeners.add(listener); return { dispose: () => listeners.delete(listener) } 
+}
   }
   const staleObserver = createDiagnosticObserver(source, 5, 40)
   const stalePending = staleObserver.wait(2, true)
@@ -205,7 +240,10 @@ test("diagnostic observer distinguishes stale events, version changes, and timeo
   const changedPending = changedObserver.wait(2, true)
   version = 2
   listeners.forEach((listener) => listener())
-  setTimeout(() => { version = 3 }, 2)
+  setTimeout(() => 
+{
+ version = 3 
+}, 2)
   const changed = await changedPending
   changedObserver.dispose()
   assert.ok("status" in changed)
@@ -219,7 +257,8 @@ test("diagnostic observer distinguishes stale events, version changes, and timeo
   if ("status" in timeout) assert.equal(timeout.status, "timeout")
 })
 
-test("restored 4-diagnostic checkpoint settles by content hash despite 0 restored diagnostics", async () => {
+test("restored 4-diagnostic checkpoint settles by content hash despite 0 restored diagnostics", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("panel.tsx", "safe source\n")
   const checkpoints = new SafeEditCheckpoints(adapter)
@@ -231,8 +270,14 @@ test("restored 4-diagnostic checkpoint settles by content hash despite 0 restore
     file: "panel.tsx", introducedErrors: 20, diagnosticsObserved: true, diagnosticCheckAvailable: true,
     rollbackRequested: true,
     baseline: ["baseline error 1", "baseline error 2", "baseline error 3", "baseline error 4"], checkpoints,
-    blockMutations: () => { blocked = true },
-    clearMutations: () => { blocked = false },
+    blockMutations: () => 
+{
+ blocked = true 
+},
+    clearMutations: () => 
+{
+ blocked = false 
+},
     observeRestoredDiagnostics: async () => ({ errors: [], version: 3 })
   })
   assert.equal(adapter.files.get("panel.tsx"), "safe source\n")
@@ -245,7 +290,8 @@ test("restored 4-diagnostic checkpoint settles by content hash despite 0 restore
   assert.match(result?.reason ?? "", /4 expected, 0 observed/)
 })
 
-test("diagnostic verification reports baseline mismatch and remaining diagnostics explicitly", () => {
+test("diagnostic verification reports baseline mismatch and remaining diagnostics explicitly", () => 
+{
   assert.equal(verifyDiagnosticBaseline(["baseline"], { errors: ["baseline"], version: 4 }).verified, true)
   assert.equal(verifyDiagnosticBaseline(["baseline"], { errors: [], version: 4 }).status, "baseline-mismatch")
   const remaining = verifyDiagnosticBaseline([], { errors: ["unexpected"], version: 4 })
@@ -253,7 +299,8 @@ test("diagnostic verification reports baseline mismatch and remaining diagnostic
   assert.match(remaining.evidence, /unexpected/)
 })
 
-test("diagnostics alone do not trigger checkpoint rollback", async () => {
+test("diagnostics alone do not trigger checkpoint rollback", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("panel.tsx", "safe source\n")
   const checkpoints = new SafeEditCheckpoints(adapter)
@@ -273,7 +320,8 @@ test("diagnostics alone do not trigger checkpoint rollback", async () => {
   assert.equal(adapter.files.get("panel.tsx"), "agent source\n")
 })
 
-test("ordinary successive edit diagnostics reset when the intermediate regression is fixed", () => {
+test("ordinary successive edit diagnostics reset when the intermediate regression is fixed", () => 
+{
   const monitor = new DiagnosticRegressionMonitor(20, 40)
   assert.equal(monitor.record("panel.tsx", 2), false)
   assert.equal(monitor.record("panel.tsx", 1), false)
@@ -286,7 +334,8 @@ test("ordinary successive edit diagnostics reset when the intermediate regressio
   assert.equal(monitor.record("panel.tsx", 8), true)
 })
 
-test("edit_file dispatch still refuses clipped replacements while read_file returns complete long lines", async () => {
+test("edit_file dispatch still refuses clipped replacements while read_file returns complete long lines", async () => 
+{
   const root = temporaryWorkspace()
   const file = path.join(root, "panel.tsx")
   const longLine = "const untouched = " + "x".repeat(300)
@@ -295,11 +344,18 @@ test("edit_file dispatch still refuses clipped replacements while read_file retu
   let planned = ""
   const sink = {
     mode: "apply" as const,
-    async edit(_file: string, replacement: { text: string }) { edits++; planned = replacement.text; return { ok: true, message: "applied" } },
-    async create() { return { ok: true, message: "created" } }
+    async edit(_file: string, replacement: { text: string }) 
+{
+ edits++; planned = replacement.text; return { ok: true, message: "applied" } 
+},
+    async create() 
+{
+ return { ok: true, message: "created" } 
+}
   }
   const tools = workspaceTools(root, [], { legacyEditFile: true, edits: sink, git: false, instructions: false })
-  try {
+  try 
+{
     const read = await tools.run({ name: "read_file", args: { path: "panel.tsx" } })
     assert.ok(read.output.includes("2: " + longLine))
     assert.ok(!read.output.includes("…"))
@@ -315,12 +371,15 @@ test("edit_file dispatch still refuses clipped replacements while read_file retu
     assert.equal(accepted.failed, undefined)
     assert.equal(edits, 1)
     assert.match(planned, /const updated =/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("real edit_file dispatch keeps small and spike diagnostics as post-edit observations", async () => {
+test("real edit_file dispatch keeps small and spike diagnostics as post-edit observations", async () => 
+{
   const root = temporaryWorkspace()
   const file = path.join(root, "panel.tsx")
   const initial = "const value = 0\n"
@@ -329,7 +388,8 @@ test("real edit_file dispatch keeps small and spike diagnostics as post-edit obs
   const errors = [2, 1, 0, 20]
   const sink = {
     mode: "apply" as const,
-    async edit(target: string, replacement: { original: string; text: string }) {
+    async edit(target: string, replacement: { original: string; text: string }) 
+{
       await checkpoints.capture([target])
       const before = fs.readFileSync(target, "utf8")
       fs.writeFileSync(target, before.replace(replacement.original, replacement.text))
@@ -338,11 +398,16 @@ test("real edit_file dispatch keeps small and spike diagnostics as post-edit obs
       if (introducedErrors === 0) await checkpoints.commit([target])
       return { ok: true, message: "applied; diagnostics: " + introducedErrors }
     },
-    async create() { return { ok: true, message: "created" } }
+    async create() 
+{
+ return { ok: true, message: "created" } 
+}
   }
   const tools = workspaceTools(root, [], { legacyEditFile: true, edits: sink, git: false, instructions: false })
-  try {
-    for (let value = 1; value <= 3; value++) {
+  try 
+{
+    for (let value = 1; value <= 3; value++) 
+{
       const current = fs.readFileSync(file, "utf8").trim()
       const result = await tools.run({ name: "edit_file", args: { path: "panel.tsx", find: current, replace: "const value = " + value } })
       assert.equal(result.failed, undefined)
@@ -351,12 +416,15 @@ test("real edit_file dispatch keeps small and spike diagnostics as post-edit obs
     const unsafe = await tools.run({ name: "edit_file", args: { path: "panel.tsx", find: current, replace: "const value = 4" } })
     assert.equal(unsafe.failed, undefined)
     assert.equal(fs.readFileSync(file, "utf8"), "const value = 4\n")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("unsafe catastrophic recovery preserves a concurrent edit and reports content failure", async () => {
+test("unsafe catastrophic recovery preserves a concurrent edit and reports content failure", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("panel.tsx", "baseline\n")
   const checkpoints = new SafeEditCheckpoints(adapter)
@@ -367,7 +435,8 @@ test("unsafe catastrophic recovery preserves a concurrent edit and reports conte
   const result = await recoverSignificantEdit({
     file: "panel.tsx", introducedErrors: 20, diagnosticsObserved: true, diagnosticCheckAvailable: true, rollbackRequested: true, baseline: [], checkpoints,
     monitor: new DiagnosticRegressionMonitor(),
-    blockMutations: () => {},
+    blockMutations: () => 
+{},
     observeRestoredDiagnostics: async () => ({ errors: [], version: 2 })
   })
   assert.equal(result?.fileVerified, false)
@@ -377,7 +446,8 @@ test("unsafe catastrophic recovery preserves a concurrent edit and reports conte
   assert.equal(adapter.files.get("panel.tsx"), "agent change\n")
 })
 
-test("a scoped rollback restores only the affected file and keeps other checkpoints", async () => {
+test("a scoped rollback restores only the affected file and keeps other checkpoints", async () => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("a.ts", "a before\n")
   adapter.files.set("b.ts", "b before\n")
@@ -395,7 +465,8 @@ test("a scoped rollback restores only the affected file and keeps other checkpoi
   assert.equal(adapter.files.get("b.ts"), "b before\n")
 })
 
-const preparedRecovery = async (options: { restore?: boolean; diagnostics?: { errors: string[]; version?: number } | { status: "timeout"; errors: string[]; reason: string } } = {}) => {
+const preparedRecovery = async (options: { restore?: boolean; diagnostics?: { errors: string[]; version?: number } | { status: "timeout"; errors: string[]; reason: string } } = {}) => 
+{
   const adapter = new MemoryAdapter()
   adapter.files.set("panel.tsx", "baseline\n")
   const checkpoints = new SafeEditCheckpoints(adapter)
@@ -407,14 +478,21 @@ const preparedRecovery = async (options: { restore?: boolean; diagnostics?: { er
   const result = await recoverSignificantEdit({
     file: "panel.tsx", introducedErrors: 20, diagnosticsObserved: true, diagnosticCheckAvailable: true, rollbackRequested: true, baseline: [], checkpoints,
     monitor: new DiagnosticRegressionMonitor(),
-    blockMutations: () => { blocked = true },
-    clearMutations: () => { blocked = false },
+    blockMutations: () => 
+{
+ blocked = true 
+},
+    clearMutations: () => 
+{
+ blocked = false 
+},
     observeRestoredDiagnostics: async () => options.diagnostics ?? { errors: [], version: 2 }
   })
   return { adapter, result, blocked }
 }
 
-test("verified restore with matching diagnostics does not lock further mutations", async () => {
+test("verified restore with matching diagnostics does not lock further mutations", async () => 
+{
   const { adapter, result, blocked } = await preparedRecovery()
   assert.equal(result?.fileVerified, true)
   assert.equal(result?.diagnosticsVerified, true)
@@ -422,13 +500,15 @@ test("verified restore with matching diagnostics does not lock further mutations
   assert.equal(adapter.files.get("panel.tsx"), "baseline\n")
 })
 
-test("refused restore keeps further mutations locked", async () => {
+test("refused restore keeps further mutations locked", async () => 
+{
   const { result, blocked } = await preparedRecovery({ restore: false })
   assert.equal(result?.fileVerified, false)
   assert.equal(blocked, true)
 })
 
-test("verified restore with timeout diagnostics settles content without locking mutations", async () => {
+test("verified restore with timeout diagnostics settles content without locking mutations", async () => 
+{
   const { result, blocked } = await preparedRecovery({ diagnostics: { status: "timeout", errors: [], reason: "No diagnostics arrived after restore." } })
   assert.equal(result?.fileVerified, true)
   assert.equal(result?.diagnosticsVerified, false)
@@ -436,13 +516,20 @@ test("verified restore with timeout diagnostics settles content without locking 
   assert.match(result?.reason ?? "", /not file-integrity evidence/)
 })
 
-test("a throwing rollback is reported as failed and keeps further mutations locked", async () => {
+test("a throwing rollback is reported as failed and keeps further mutations locked", async () => 
+{
   let blocked = false
-  const checkpoints = { rollback: async () => { throw new Error("disk unavailable") } } as unknown as SafeEditCheckpoints
+  const checkpoints = { rollback: async () => 
+{
+ throw new Error("disk unavailable") 
+} } as unknown as SafeEditCheckpoints
   const result = await recoverSignificantEdit({
     file: "panel.tsx", introducedErrors: 20, diagnosticsObserved: true, diagnosticCheckAvailable: true, rollbackRequested: true, baseline: [], checkpoints,
     monitor: new DiagnosticRegressionMonitor(),
-    blockMutations: () => { blocked = true }
+    blockMutations: () => 
+{
+ blocked = true 
+}
   })
   assert.equal(result?.fileVerified, false)
   assert.match(result?.reason ?? "", /Rollback failed: disk unavailable/)

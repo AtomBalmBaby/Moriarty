@@ -38,7 +38,8 @@ export const scrollInstrumentation = {
   frame: 0,
   decisions: [] as ScrollDecision[],
 
-  record(decision: ScrollDecision): void {
+  record(decision: ScrollDecision): void 
+{
     if (!this.enabled) return
     if (this.decisions.length >= LIMIT) this.decisions.shift()
     this.decisions.push(decision)

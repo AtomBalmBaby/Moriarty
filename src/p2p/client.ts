@@ -31,11 +31,13 @@ export type ClientState = "disconnected" | "connecting" | "connected"
 
 export type ClientErrorCode = P2pErrorCode | "disconnected" | "timeout"
 
-export class P2pRequestError extends Error {
+export class P2pRequestError extends Error 
+{
   constructor(
     public readonly code: ClientErrorCode,
     message: string
-  ) {
+  ) 
+{
     super(message)
     this.name = "P2pRequestError"
   }
@@ -97,14 +99,16 @@ const REDIAL_MS = 1_500
 const noop = () => undefined
 
 /** "HOLEPUNCH_ABORTED: Holepunch aborted" rather than the code twice. */
-const describe = (error: Error): string => {
+const describe = (error: Error): string => 
+{
   const code = (error as { code?: unknown }).code
   return typeof code === "string" && !error.message.startsWith(code)
     ? `${code}: ${error.message}`
     : error.message
 }
 
-export class P2pClient extends EventEmitter {
+export class P2pClient extends EventEmitter 
+{
   public readonly remotePublicKeyHex: string
   private readonly _options: Required<P2pClientOptions>
   private _session?: PeerSession
@@ -125,17 +129,20 @@ export class P2pClient extends EventEmitter {
     private readonly _dial: Dialer,
     public readonly remotePublicKey: Buffer,
     options: P2pClientOptions = {}
-  ) {
+  ) 
+{
     super()
     this.remotePublicKeyHex = toHex(remotePublicKey)
     this._options = { ...DEFAULTS, ...options }
   }
 
-  public get state(): ClientState {
+  public get state(): ClientState 
+{
     return this._state
   }
 
-  public get connected(): boolean {
+  public get connected(): boolean 
+{
     return (
       this._state === "connected" && !!this._session && !this._session.closed
     )
@@ -149,13 +156,16 @@ export class P2pClient extends EventEmitter {
    * Takes over an open stream to this peer. The Noise handshake has already
    * verified the remote key.
    */
-  public attach(stream: PeerStream) {
-    if (this._destroyed) {
+  public attach(stream: PeerStream) 
+{
+    if (this._destroyed) 
+{
       stream.on("error", () => undefined)
       stream.destroy()
       return
     }
-    if (!stream.remotePublicKey.equals(this.remotePublicKey as Uint8Array)) {
+    if (!stream.remotePublicKey.equals(this.remotePublicKey as Uint8Array)) 
+{
       stream.on("error", () => undefined)
       stream.destroy(new Error("Stream is for a different peer"))
       return
@@ -164,7 +174,8 @@ export class P2pClient extends EventEmitter {
     const session = new PeerSession(stream)
     this._session = session
     session.on(SESSION_EVENT.frame, (frame: unknown) => this.onFrame(frame))
-    session.on(SESSION_EVENT.close, () => {
+    session.on(SESSION_EVENT.close, () => 
+{
       if (this._session === session) this._session = undefined
       this.failAll(
         new P2pRequestError(
@@ -182,20 +193,24 @@ export class P2pClient extends EventEmitter {
   }
 
   /** Resolves once a session is open; rejects after the connect timeout. */
-  public connect(timeoutMs = this._options.connectTimeoutMs): Promise<void> {
-    if (this._destroyed) {
+  public connect(timeoutMs = this._options.connectTimeoutMs): Promise<void> 
+{
+    if (this._destroyed) 
+{
       return Promise.reject(
         new P2pRequestError("disconnected", "Client destroyed")
       )
     }
     if (this.connected) return Promise.resolve()
 
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<void>((resolve, reject) => 
+{
       this._connectWaiters.push({ resolve, reject })
       if (this._state === "connecting") return
 
       this.setState("connecting")
-      this._connectTimer = setTimeout(() => {
+      this._connectTimer = setTimeout(() => 
+{
         this._connectTimer = undefined
         if (this.connected) return
         this.stopDialling()
@@ -220,12 +235,16 @@ export class P2pClient extends EventEmitter {
    * timeout gives up, since a node that just came online takes a moment to
    * be findable.
    */
-  private dial() {
+  private dial() 
+{
     if (this._destroyed || this._state !== "connecting" || this._dialing) return
     let stream: PeerStream
-    try {
+    try 
+{
       stream = this._dial()
-    } catch {
+    }
+ catch 
+{
       this.redialLater()
       return
     }
@@ -234,14 +253,17 @@ export class P2pClient extends EventEmitter {
     // listening that would take the whole process down.
     stream.on("error", noop)
 
-    const settle = () => {
+    const settle = () => 
+{
       stream.removeListener("open", onOpen)
       stream.removeListener("error", onFail)
       stream.removeListener("close", onFail)
     }
-    const onOpen = () => {
+    const onOpen = () => 
+{
       settle()
-      if (this._dialing !== stream) {
+      if (this._dialing !== stream) 
+{
         stream.destroy()
         return
       }
@@ -249,7 +271,8 @@ export class P2pClient extends EventEmitter {
       this._lastDialError = undefined
       this.attach(stream)
     }
-    const onFail = (error?: Error) => {
+    const onFail = (error?: Error) => 
+{
       settle()
       if (this._dialing !== stream) return
       this._dialing = undefined
@@ -264,16 +287,19 @@ export class P2pClient extends EventEmitter {
     stream.on("close", () => onFail())
   }
 
-  private redialLater() {
+  private redialLater() 
+{
     if (this._redialTimer || this._state !== "connecting") return
-    this._redialTimer = setTimeout(() => {
+    this._redialTimer = setTimeout(() => 
+{
       this._redialTimer = undefined
       this.dial()
     }, REDIAL_MS)
   }
 
   /** Stops the connect timer, any pending redial, and a dial in flight. */
-  private stopDialling() {
+  private stopDialling() 
+{
     this.clearConnectTimer()
     if (this._redialTimer) clearTimeout(this._redialTimer)
     this._redialTimer = undefined
@@ -282,7 +308,8 @@ export class P2pClient extends EventEmitter {
     if (dialing && !dialing.destroyed) dialing.destroy()
   }
 
-  public disconnect() {
+  public disconnect() 
+{
     this.stopDialling()
     this._session?.close()
     this._session = undefined
@@ -292,7 +319,8 @@ export class P2pClient extends EventEmitter {
     this.setState("disconnected")
   }
 
-  public destroy() {
+  public destroy() 
+{
     this._destroyed = true
     this.disconnect()
     this.removeAllListeners()
@@ -302,7 +330,8 @@ export class P2pClient extends EventEmitter {
   /*  Requests                                                                 */
   /* ------------------------------------------------------------------------ */
 
-  public async pair(secret: Buffer, name?: string): Promise<NodeInfo> {
+  public async pair(secret: Buffer, name?: string): Promise<NodeInfo> 
+{
     const reply = await this.request(
       {
         id: this.nextId(),
@@ -316,7 +345,8 @@ export class P2pClient extends EventEmitter {
     return reply.type === "paired" ? reply.node : this.unexpected(reply)
   }
 
-  public async ping(): Promise<PingResult> {
+  public async ping(): Promise<PingResult> 
+{
     const started = Date.now()
     const reply = await this.request(
       { id: this.nextId(), type: "ping" },
@@ -330,7 +360,8 @@ export class P2pClient extends EventEmitter {
     }
   }
 
-  public async listModels(): Promise<RemoteModel[]> {
+  public async listModels(): Promise<RemoteModel[]> 
+{
     const reply = await this.request(
       { id: this.nextId(), type: "models" },
       "models"
@@ -346,12 +377,14 @@ export class P2pClient extends EventEmitter {
     kind: InferenceKind,
     request: InferenceBody,
     handlers: InferenceHandlers
-  ): InferenceHandle {
+  ): InferenceHandle 
+{
     const id = this.nextId()
     const stream: OpenStream = { handlers }
     this._streams.set(id, stream)
 
-    stream.timer = setTimeout(() => {
+    stream.timer = setTimeout(() => 
+{
       this.finishStream(id)
       this.send({ type: "cancel", id })
       handlers.onError(
@@ -362,7 +395,8 @@ export class P2pClient extends EventEmitter {
       )
     }, this._options.firstByteTimeoutMs)
 
-    if (!this.send({ id, type: kind, request })) {
+    if (!this.send({ id, type: kind, request })) 
+{
       this.finishStream(id)
       queueMicrotask(() =>
         handlers.onError(
@@ -372,7 +406,8 @@ export class P2pClient extends EventEmitter {
     }
 
     return {
-      cancel: () => {
+      cancel: () => 
+{
         if (!this._streams.has(id)) return
         this.finishStream(id)
         this.send({ type: "cancel", id })
@@ -388,16 +423,20 @@ export class P2pClient extends EventEmitter {
   private request(
     frame: ClientFrame,
     expect: NodeFrame["type"]
-  ): Promise<NodeFrame> {
+  ): Promise<NodeFrame> 
+{
     const id = "id" in frame ? frame.id : this.nextId()
-    return new Promise<NodeFrame>((resolve, reject) => {
-      if (!this.send(frame)) {
+    return new Promise<NodeFrame>((resolve, reject) => 
+{
+      if (!this.send(frame)) 
+{
         reject(
           new P2pRequestError("disconnected", "Not connected to the device.")
         )
         return
       }
-      const timer = setTimeout(() => {
+      const timer = setTimeout(() => 
+{
         this._pending.delete(id)
         reject(
           new P2pRequestError("timeout", "The device did not answer in time.")
@@ -407,21 +446,27 @@ export class P2pClient extends EventEmitter {
     })
   }
 
-  private send(frame: ClientFrame): boolean {
+  private send(frame: ClientFrame): boolean 
+{
     return this._session?.send(frame) ?? false
   }
 
-  private onFrame(raw: unknown) {
+  private onFrame(raw: unknown) 
+{
     const frame = parseNodeFrame(raw)
     if (!frame) return
 
     const pending = this._pending.get(frame.id)
-    if (pending) {
+    if (pending) 
+{
       this._pending.delete(frame.id)
       clearTimeout(pending.timer)
-      if (frame.type === "error") {
+      if (frame.type === "error") 
+{
         pending.reject(new P2pRequestError(frame.code, frame.message))
-      } else {
+      }
+ else 
+{
         pending.resolve(frame)
       }
       return
@@ -429,11 +474,13 @@ export class P2pClient extends EventEmitter {
 
     const stream = this._streams.get(frame.id)
     if (!stream) return
-    if (stream.timer) {
+    if (stream.timer) 
+{
       clearTimeout(stream.timer)
       stream.timer = undefined
     }
-    switch (frame.type) {
+    switch (frame.type) 
+{
       case "head":
         stream.handlers.onHead?.(frame)
         break
@@ -453,42 +500,50 @@ export class P2pClient extends EventEmitter {
     }
   }
 
-  private finishStream(id: string) {
+  private finishStream(id: string) 
+{
     const stream = this._streams.get(id)
     if (!stream) return
     if (stream.timer) clearTimeout(stream.timer)
     this._streams.delete(id)
   }
 
-  private failAll(error: P2pRequestError) {
-    for (const [id, pending] of this._pending) {
+  private failAll(error: P2pRequestError) 
+{
+    for (const [id, pending] of this._pending) 
+{
       clearTimeout(pending.timer)
       this._pending.delete(id)
       pending.reject(error)
     }
-    for (const [id, stream] of this._streams) {
+    for (const [id, stream] of this._streams) 
+{
       this.finishStream(id)
       stream.handlers.onError(error)
     }
   }
 
-  private setState(state: ClientState) {
+  private setState(state: ClientState) 
+{
     if (this._state === state) return
     this._state = state
     this.emit(CLIENT_EVENT.state, state)
   }
 
-  private clearConnectTimer() {
+  private clearConnectTimer() 
+{
     if (!this._connectTimer) return
     clearTimeout(this._connectTimer)
     this._connectTimer = undefined
   }
 
-  private nextId(): string {
+  private nextId(): string 
+{
     return randomUUID()
   }
 
-  private unexpected(frame: NodeFrame): never {
+  private unexpected(frame: NodeFrame): never 
+{
     throw new P2pRequestError(
       "upstream",
       `Unexpected reply "${frame.type}" from the device.`

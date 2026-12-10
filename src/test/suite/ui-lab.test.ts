@@ -3,8 +3,10 @@ import * as vscode from "vscode"
 
 import { TWINNY_COMMAND_NAME } from "../../common/constants"
 
-suite("UI Lab", () => {
-  test("opens independently and does not replace the production command", async function () {
+suite("UI Lab", () => 
+{
+  test("opens independently and does not replace the production command", async function () 
+{
     this.timeout(30_000)
     const extension = vscode.extensions.getExtension("rjmacarthy.twinny")
     assert.ok(extension, "the extension under test is loaded")

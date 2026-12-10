@@ -20,7 +20,8 @@ const REASONING_MAX_HEIGHT_KEY = "reasoningMaxHeight"
  * leaves the lines above where they were. A reader who scrolled inside the panel
  * stays where they put themselves until they come back to its end.
  */
-export const useReasoningScroll = (text: string, open: boolean) => {
+export const useReasoningScroll = (text: string, open: boolean) => 
+{
   const [maxHeight, setMaxHeight] = useState(DEFAULT_REASONING_MAX_HEIGHT)
   const ref = useRef<HTMLDivElement>(null)
   const followBottom = useRef(true)
@@ -28,26 +29,33 @@ export const useReasoningScroll = (text: string, open: boolean) => {
   /** The place this panel wrote itself to, so its own movement is not read as the reader's. */
   const writtenToRef = useRef<number | null>(null)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key: REASONING_MAX_HEIGHT_KEY })
-      .then(({ value }) => {
-        if (typeof value === "number" && Number.isFinite(value) && value >= 100) {
+      .then(({ value }) => 
+{
+        if (typeof value === "number" && Number.isFinite(value) && value >= 100) 
+{
           setMaxHeight(Math.min(2000, Math.round(value)))
         }
       })
       .catch(() => undefined)
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
-    if (key === REASONING_MAX_HEIGHT_KEY && typeof value === "number" && Number.isFinite(value) && value >= 100) {
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+{
+    if (key === REASONING_MAX_HEIGHT_KEY && typeof value === "number" && Number.isFinite(value) && value >= 100) 
+{
       setMaxHeight(Math.min(2000, Math.round(value)))
     }
   })
 
-  const followMeasuredGrowth = (element: HTMLDivElement) => {
+  const followMeasuredGrowth = (element: HTMLDivElement) => 
+{
     const previousHeight = previousScrollHeight.current
-    if (previousHeight === undefined) {
+    if (previousHeight === undefined) 
+{
       previousScrollHeight.current = element.scrollHeight
       return
     }
@@ -79,10 +87,12 @@ export const useReasoningScroll = (text: string, open: boolean) => {
     previousScrollHeight.current = element.scrollHeight
   }
 
-  useLayoutEffect(() => {
+  useLayoutEffect(() => 
+{
     const element = ref.current
     if (!element) return
-    if (!open) {
+    if (!open) 
+{
       // A folded panel has nothing of its own to measure; it starts again when it opens.
       previousScrollHeight.current = undefined
       writtenToRef.current = null
@@ -91,7 +101,8 @@ export const useReasoningScroll = (text: string, open: boolean) => {
     followMeasuredGrowth(element)
   }, [text, open, maxHeight])
 
-  const onScroll = () => {
+  const onScroll = () => 
+{
     const element = ref.current
     if (!element) return
     if (writtenToRef.current === element.scrollTop) return

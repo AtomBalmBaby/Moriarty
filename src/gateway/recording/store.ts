@@ -104,15 +104,18 @@ const MAX_LIMIT = 500
 
 type ChatMessage = { role?: string; content?: unknown }
 
-const chatMessages = (record: RecordingRecord): ChatMessage[] | undefined => {
+const chatMessages = (record: RecordingRecord): ChatMessage[] | undefined => 
+{
   const request = record.request as Record<string, unknown> | undefined
   return record.route === "chat" && Array.isArray(request?.messages) ? (request?.messages as ChatMessage[]) : undefined
 }
 
 /** A message's words: a string as is, content parts by their text. */
-const wordsOf = (content: unknown): string => {
+const wordsOf = (content: unknown): string => 
+{
   if (typeof content === "string") return content
-  if (Array.isArray(content)) {
+  if (Array.isArray(content)) 
+{
     const texts = content.map((part) => (part as { text?: unknown })?.text).filter((text): text is string => typeof text === "string")
     if (texts.length) return texts.join("\n")
   }
@@ -128,18 +131,21 @@ const NEW_MESSAGE_HEADER = "[The user's new message:]"
  * that message and the key name it; the system prompt is left out because
  * it can change between turns.
  */
-export const threadOf = (record: RecordingRecord): string | undefined => {
+export const threadOf = (record: RecordingRecord): string | undefined => 
+{
   const first = chatMessages(record)?.find((m) => m.role === "user")
   if (!first) return undefined
   return createHash("sha1").update(`${record.key}\n${JSON.stringify(first.content ?? "")}`).digest("hex").slice(0, 12)
 }
 
 /** What a list row shows of the content: the last user turn, the prompt tail, or the inputs. */
-export const previewOf = (record: RecordingRecord): string => {
+export const previewOf = (record: RecordingRecord): string => 
+{
   const request = record.request as Record<string, unknown> | undefined
   const messages = chatMessages(record)
   let text = ""
-  if (messages) {
+  if (messages) 
+{
     const users = messages.filter((m) => m.role === "user")
     const last = users[users.length - 1]
     text = wordsOf(last?.content)
@@ -148,9 +154,13 @@ export const previewOf = (record: RecordingRecord): string => {
     // A tool run asks the same question once per step; the steps so far tell its rows apart.
     const results = messages.slice(messages.lastIndexOf(last) + 1).filter((m) => m.role === "tool").length
     if (results) text = `after ${results} tool result${results === 1 ? "" : "s"} · ${text}`
-  } else if (record.route === "fim" && typeof request?.prompt === "string") {
+  }
+ else if (record.route === "fim" && typeof request?.prompt === "string") 
+{
     text = request.prompt.slice(-160)
-  } else if (record.route === "embeddings") {
+  }
+ else if (record.route === "embeddings") 
+{
     const input = request?.input
     text = Array.isArray(input) ? input.map(String).join(" ⏎ ") : String(input ?? "")
   }
@@ -160,7 +170,8 @@ export const previewOf = (record: RecordingRecord): string => {
 const textOf = (record: RecordingRecord): string =>
   `${JSON.stringify(record.request)}\n${JSON.stringify(record.response)}`.toLowerCase()
 
-const matches = (record: RecordingRecord, query: RecordingQuery): boolean => {
+const matches = (record: RecordingRecord, query: RecordingQuery): boolean => 
+{
   if (query.route && record.route !== query.route) return false
   if (query.key && record.key !== query.key) return false
   if (query.outcome && record.outcome !== query.outcome) return false
@@ -171,7 +182,8 @@ const matches = (record: RecordingRecord, query: RecordingQuery): boolean => {
   return true
 }
 
-const summarize = (record: RecordingRecord): RecordingSummary => {
+const summarize = (record: RecordingRecord): RecordingSummary => 
+{
   const thread = threadOf(record)
   return {
     id: record.id,
@@ -198,24 +210,31 @@ const clampLimit = (limit?: number) => Math.min(MAX_LIMIT, Math.max(1, limit ?? 
 const dayOf = (iso: string) => iso.slice(0, 10)
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/
 
-export class JsonlRecordingStore implements RecordingStore {
+export class JsonlRecordingStore implements RecordingStore 
+{
   public readonly kind = "jsonl" as const
 
-  constructor(public readonly location: string) {
+  constructor(public readonly location: string) 
+{
     fs.mkdirSync(location, { recursive: true, mode: 0o700 })
   }
 
-  public append(record: RecordingRecord): void {
+  public append(record: RecordingRecord): void 
+{
     const file = path.join(this.location, `${dayOf(record.at)}.jsonl`)
     fs.appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 })
   }
 
   /** Day files, newest first, optionally bounded by the query's dates. */
-  private days(query: RecordingQuery = {}): string[] {
+  private days(query: RecordingQuery = {}): string[] 
+{
     let names: string[]
-    try {
+    try 
+{
       names = fs.readdirSync(this.location)
-    } catch {
+    }
+ catch 
+{
       return []
     }
     return names
@@ -226,31 +245,43 @@ export class JsonlRecordingStore implements RecordingStore {
       .reverse()
   }
 
-  private *read(day: string): Iterable<RecordingRecord> {
+  private *read(day: string): Iterable<RecordingRecord> 
+{
     let text: string
-    try {
+    try 
+{
       text = fs.readFileSync(path.join(this.location, `${day}.jsonl`), "utf8")
-    } catch {
+    }
+ catch 
+{
       return
     }
-    for (const line of text.split("\n")) {
+    for (const line of text.split("\n")) 
+{
       if (!line.trim()) continue
-      try {
+      try 
+{
         yield JSON.parse(line) as RecordingRecord
-      } catch {
+      }
+ catch 
+{
         // A torn last line from a crash mid-write; nothing to do with it.
       }
     }
   }
 
-  public list(query: RecordingQuery = {}): { records: RecordingSummary[]; nextBefore?: string } {
+  public list(query: RecordingQuery = {}): { records: RecordingSummary[]; nextBefore?: string } 
+{
     const limit = clampLimit(query.limit)
     const records: RecordingSummary[] = []
     let nextBefore: string | undefined
-    for (const day of this.days(query)) {
+    for (const day of this.days(query)) 
+{
       const matching = [...this.read(day)].filter((record) => matches(record, query)).sort((a, b) => (a.id < b.id ? 1 : -1))
-      for (const record of matching) {
-        if (records.length === limit) {
+      for (const record of matching) 
+{
+        if (records.length === limit) 
+{
           nextBefore = records[records.length - 1].id
           return { records, nextBefore }
         }
@@ -260,7 +291,8 @@ export class JsonlRecordingStore implements RecordingStore {
     return { records }
   }
 
-  public get(id: string): RecordingRecord | undefined {
+  public get(id: string): RecordingRecord | undefined 
+{
     const ms = Number(id.split("-")[0])
     if (!Number.isFinite(ms)) return undefined
     const day = dayOf(new Date(ms).toISOString())
@@ -268,29 +300,35 @@ export class JsonlRecordingStore implements RecordingStore {
     return undefined
   }
 
-  public count(query: RecordingQuery = {}): number {
+  public count(query: RecordingQuery = {}): number 
+{
     let n = 0
     for (const day of this.days(query)) for (const record of this.read(day)) if (matches(record, query)) n++
     return n
   }
 
-  public *each(query: RecordingQuery = {}): Iterable<RecordingRecord> {
-    for (const day of this.days(query).reverse()) {
+  public *each(query: RecordingQuery = {}): Iterable<RecordingRecord> 
+{
+    for (const day of this.days(query).reverse()) 
+{
       const matching = [...this.read(day)].filter((record) => matches(record, query)).sort((a, b) => (a.id < b.id ? -1 : 1))
       yield* matching
     }
   }
 
-  public keys(): string[] {
+  public keys(): string[] 
+{
     const names = new Set<string>()
     for (const day of this.days()) for (const record of this.read(day)) names.add(record.key)
     return [...names].sort()
   }
 
-  public prune(olderThan: Date): number {
+  public prune(olderThan: Date): number 
+{
     const cutoff = dayOf(olderThan.toISOString())
     let removed = 0
-    for (const day of this.days()) {
+    for (const day of this.days()) 
+{
       if (day >= cutoff) continue
       removed += [...this.read(day)].length
       fs.unlinkSync(path.join(this.location, `${day}.jsonl`))
@@ -298,7 +336,8 @@ export class JsonlRecordingStore implements RecordingStore {
     return removed
   }
 
-  public close(): void {
+  public close(): void 
+{
     // Nothing held open.
   }
 }
@@ -320,12 +359,16 @@ interface SqliteDatabase {
 }
 
 /** The built-in module, when this Node has it. */
-export const loadSqlite = (): { DatabaseSync: new (file: string) => SqliteDatabase } | undefined => {
-  try {
+export const loadSqlite = (): { DatabaseSync: new (file: string) => SqliteDatabase } | undefined => 
+{
+  try 
+{
     // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
     const mod = require("node:sqlite") as { DatabaseSync: new (file: string) => SqliteDatabase }
     return typeof mod?.DatabaseSync === "function" ? mod : undefined
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -357,11 +400,13 @@ CREATE INDEX IF NOT EXISTS recordings_key_ts ON recordings (key, ts);
 CREATE INDEX IF NOT EXISTS recordings_route_ts ON recordings (route, ts);
 `
 
-export class SqliteRecordingStore implements RecordingStore {
+export class SqliteRecordingStore implements RecordingStore 
+{
   public readonly kind = "sqlite" as const
   private readonly _db: SqliteDatabase
 
-  constructor(public readonly location: string) {
+  constructor(public readonly location: string) 
+{
     const sqlite = loadSqlite()
     if (!sqlite) throw new Error("This Node has no built-in sqlite (node:sqlite needs Node 22.5 or newer).")
     fs.mkdirSync(path.dirname(location), { recursive: true, mode: 0o700 })
@@ -370,18 +415,26 @@ export class SqliteRecordingStore implements RecordingStore {
     this._db.exec("PRAGMA journal_mode = WAL")
     this._db.exec(SCHEMA)
     // Databases made before the columns existed.
-    for (const column of ["ended", "thread"]) {
-      try {
+    for (const column of ["ended", "thread"]) 
+{
+      try 
+{
         this._db.exec(`ALTER TABLE recordings ADD COLUMN ${column} TEXT`)
-      } catch {
+      }
+ catch 
+{
         // Already there.
       }
     }
     this.backfillThreads()
-    if (fresh) {
-      try {
+    if (fresh) 
+{
+      try 
+{
         fs.chmodSync(location, 0o600)
-      } catch {
+      }
+ catch 
+{
         // Best effort; the directory is already private.
       }
     }
@@ -392,28 +445,35 @@ export class SqliteRecordingStore implements RecordingStore {
    * fresh preview, once. Empty threads mark rows with no user message so
    * they are not read again.
    */
-  private backfillThreads(): void {
+  private backfillThreads(): void 
+{
     // In batches: months of agent steps are too much request text to hold at once.
     const select = this._db.prepare("SELECT id, key, request FROM recordings WHERE thread IS NULL AND route = 'chat' LIMIT 200")
     const update = this._db.prepare("UPDATE recordings SET thread = ?, preview = ? WHERE id = ?")
-    for (;;) {
+    for (;;) 
+{
       const rows = select.all()
       if (!rows.length) return
       this._db.exec("BEGIN")
-      try {
-        for (const row of rows) {
+      try 
+{
+        for (const row of rows) 
+{
           const record = { id: String(row.id), key: String(row.key), route: "chat", request: JSON.parse(String(row.request)) } as RecordingRecord
           update.run(threadOf(record) ?? "", previewOf(record), record.id)
         }
         this._db.exec("COMMIT")
-      } catch (e) {
+      }
+ catch (e) 
+{
         this._db.exec("ROLLBACK")
         throw e
       }
     }
   }
 
-  public append(record: RecordingRecord): void {
+  public append(record: RecordingRecord): void 
+{
     this._db
       .prepare(
         `INSERT INTO recordings (id, ts, at, key, route, alias, model, provider, outcome, ended, ms, prompt_tokens, completion_tokens, request, response, preview, thread)
@@ -440,10 +500,12 @@ export class SqliteRecordingStore implements RecordingStore {
       )
   }
 
-  private where(query: RecordingQuery): { sql: string; params: unknown[] } {
+  private where(query: RecordingQuery): { sql: string; params: unknown[] } 
+{
     const clauses: string[] = []
     const params: unknown[] = []
-    const add = (clause: string, value: unknown) => {
+    const add = (clause: string, value: unknown) => 
+{
       clauses.push(clause)
       params.push(value)
     }
@@ -453,7 +515,8 @@ export class SqliteRecordingStore implements RecordingStore {
     if (query.since) add("ts >= ?", query.since.getTime())
     if (query.until) add("ts < ?", query.until.getTime())
     if (query.before) add("id < ?", query.before)
-    if (query.search) {
+    if (query.search) 
+{
       const like = `%${query.search.toLowerCase().replace(/[%_\\]/g, (c) => `\\${c}`)}%`
       clauses.push("(lower(request) LIKE ? ESCAPE '\\' OR lower(response) LIKE ? ESCAPE '\\')")
       params.push(like, like)
@@ -461,7 +524,8 @@ export class SqliteRecordingStore implements RecordingStore {
     return { sql: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params }
   }
 
-  private toRecord(row: Record<string, unknown>): RecordingRecord {
+  private toRecord(row: Record<string, unknown>): RecordingRecord 
+{
     const usage: RecordingUsage = {}
     if (row.prompt_tokens !== null && row.prompt_tokens !== undefined) usage.promptTokens = Number(row.prompt_tokens)
     if (row.completion_tokens !== null && row.completion_tokens !== undefined) usage.completionTokens = Number(row.completion_tokens)
@@ -482,13 +546,15 @@ export class SqliteRecordingStore implements RecordingStore {
     }
   }
 
-  public list(query: RecordingQuery = {}): { records: RecordingSummary[]; nextBefore?: string } {
+  public list(query: RecordingQuery = {}): { records: RecordingSummary[]; nextBefore?: string } 
+{
     const limit = clampLimit(query.limit)
     const { sql, params } = this.where(query)
     const rows = this._db
       .prepare(`SELECT id, at, key, route, alias, model, outcome, ended, ms, prompt_tokens, completion_tokens, preview, thread FROM recordings ${sql} ORDER BY id DESC LIMIT ?`)
       .all(...params, limit + 1)
-    const page = rows.slice(0, limit).map((row) => {
+    const page = rows.slice(0, limit).map((row) => 
+{
       const usage: RecordingUsage = {}
       if (row.prompt_tokens !== null) usage.promptTokens = Number(row.prompt_tokens)
       if (row.completion_tokens !== null) usage.completionTokens = Number(row.completion_tokens)
@@ -510,33 +576,39 @@ export class SqliteRecordingStore implements RecordingStore {
     return { records: page, ...(rows.length > limit ? { nextBefore: page[page.length - 1].id } : {}) }
   }
 
-  public get(id: string): RecordingRecord | undefined {
+  public get(id: string): RecordingRecord | undefined 
+{
     const row = this._db.prepare("SELECT * FROM recordings WHERE id = ?").get(id)
     return row ? this.toRecord(row) : undefined
   }
 
-  public count(query: RecordingQuery = {}): number {
+  public count(query: RecordingQuery = {}): number 
+{
     const { sql, params } = this.where(query)
     const row = this._db.prepare(`SELECT count(*) AS n FROM recordings ${sql}`).get(...params)
     return Number(row?.n ?? 0)
   }
 
-  public *each(query: RecordingQuery = {}): Iterable<RecordingRecord> {
+  public *each(query: RecordingQuery = {}): Iterable<RecordingRecord> 
+{
     const { sql, params } = this.where(query)
     const rows = this._db.prepare(`SELECT * FROM recordings ${sql} ORDER BY id ASC`).all(...params)
     for (const row of rows) yield this.toRecord(row)
   }
 
-  public keys(): string[] {
+  public keys(): string[] 
+{
     return this._db.prepare("SELECT DISTINCT key FROM recordings ORDER BY key").all().map((row) => String(row.key))
   }
 
-  public prune(olderThan: Date): number {
+  public prune(olderThan: Date): number 
+{
     const result = this._db.prepare("DELETE FROM recordings WHERE ts < ?").run(olderThan.getTime())
     return Number(result.changes)
   }
 
-  public close(): void {
+  public close(): void 
+{
     this._db.close()
   }
 }
@@ -550,7 +622,8 @@ export type RecordingStoreKind = "auto" | "sqlite" | "jsonl"
  * Node has it, else jsonl. Asking for sqlite where there is none is an
  * error the operator should see, not a silent downgrade.
  */
-export const openRecordingStore = (kind: RecordingStoreKind, dir: string): RecordingStore => {
+export const openRecordingStore = (kind: RecordingStoreKind, dir: string): RecordingStore => 
+{
   const useSqlite = kind === "sqlite" || (kind === "auto" && sqliteAvailable())
   if (useSqlite) return new SqliteRecordingStore(path.join(dir, "recordings.sqlite"))
   return new JsonlRecordingStore(path.join(dir, "jsonl"))

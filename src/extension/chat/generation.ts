@@ -35,7 +35,8 @@ import {
 } from "./reasoning-interruption"
 
 /** Message content is a string, or text parts alongside images. */
-const contentText = (content: ChatCompletionMessage["content"]): string => {
+const contentText = (content: ChatCompletionMessage["content"]): string => 
+{
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return ""
   return content
@@ -54,7 +55,8 @@ export const buildReasoningInterruptionContinuationRequest = (
   provider: TwinnyProvider,
   reasoning: string,
   prompt: string
-): ChatRequest => {
+): ChatRequest => 
+{
   const strataPrefix = request.strataPrefix ?? strataPrefixForRequest(provider, request.messages)
   return {
     ...request,
@@ -111,7 +113,8 @@ toolTranscript?(): ChatCompletionMessage[] | undefined
  * `prefix` is text shown (and saved) ahead of the model's reply, e.g. a part
  * heading in a multi-part review.
  */
-export class ChatGeneration {
+export class ChatGeneration 
+{
   private _run?: GenerationRun
   private _cancelled = false
   private _cancellationReason?: StopInitiator
@@ -125,27 +128,32 @@ export class ChatGeneration {
   constructor(
     private readonly _bridge: ExtensionBridge,
     private readonly _generations: GenerationTracker
-  ) {
+  ) 
+{
     // The stop command reaches every chat, the panel's as well as the
     // sidebar's, and between the parts of a review as well as during one.
     this._stopSubscription = _generations.onDidStop((initiator) => this.abort(initiator))
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._stopSubscription.dispose()
   }
 
   /** True once the user has stopped generation, until the next operation starts. */
-  public get cancelled() {
+  public get cancelled() 
+{
     return this._cancelled
   }
 
   /** Who stopped the operation, if anyone did. */
-  public get cancellationReason(): StopInitiator | undefined {
+  public get cancellationReason(): StopInitiator | undefined 
+{
     return this._cancellationReason
   }
 
-  public reset() {
+  public reset() 
+{
     this._cancelled = false
     this._cancellationReason = undefined
   }
@@ -154,10 +162,12 @@ export class ChatGeneration {
    * Stop the request in flight. The operation that owns the requests reports
    * its own terminal state to the webview, so this does not end it.
    */
-  public abort(initiator: StopInitiator = "user") {
+  public abort(initiator: StopInitiator = "user") 
+{
     this._cancelled = true
     this._cancellationReason ??= initiator
-    if (this._trace) {
+    if (this._trace) 
+{
       cancelInferenceOperation(this._trace, initiator, "generation-stopped")
     }
     this._run?.abort(new DOMException(
@@ -167,7 +177,8 @@ export class ChatGeneration {
   }
 
   /** Whether a reply is being written now. */
-  public get running(): boolean {
+  public get running(): boolean 
+{
     return !!this._run
   }
 
@@ -176,7 +187,8 @@ export class ChatGeneration {
    * another conversation or opened an old one, and the reply belongs to
    * neither.
    */
-  public discard() {
+  public discard() 
+{
     if (this._run) this._discarded.add(this._run)
     this.abort()
   }
@@ -192,7 +204,8 @@ export class ChatGeneration {
     prefix = "",
     extras: ReplyExtras = {},
     existingMonitor?: CooperativeReasoningMonitor
-  ): Promise<string> {
+  ): Promise<string> 
+{
     if (this._cancelled) return ""
     const run = this._generations.start("chat")
     this._run = run
@@ -207,7 +220,8 @@ export class ChatGeneration {
       modelId: provider.modelName
     }, Date.now)
     let lastProgressSignature: string | undefined
-    const emitProgress = () => {
+    const emitProgress = () => 
+{
       const snapshot = progressTracker.snapshot()
       const signature = inferenceProgressSignature(snapshot)
       if (signature === lastProgressSignature) return
@@ -265,7 +279,8 @@ export class ChatGeneration {
         ? {}
         : { ended: { outcome: operationState, ...(terminalReason ? { reason: terminalReason.slice(0, 300) } : {}) } })
     })
-    const emitReasoning = (force = false) => {
+    const emitReasoning = (force = false) => 
+{
       if (!reasoningPending) return
       const now = Date.now()
       if (!force && now - lastReasoningEmitAt < 50) return
@@ -277,7 +292,8 @@ export class ChatGeneration {
       })
       reasoningPending = ""
     }
-    const emitCompletion = (force = false) => {
+    const emitCompletion = (force = false) => 
+{
       if (holding) return
       const now = Date.now()
       if (!force && now - lastCompletionEmitAt < 50) return
@@ -289,26 +305,32 @@ export class ChatGeneration {
       })
     }
 
-    try {
+    try 
+{
       const chunks = inference.chat(request, {
         signal: run.signal,
         trace,
-        onBackend: (name) => {
+        onBackend: (name) => 
+{
           meta.provider = name
         },
-        onShield: (report) => {
+        onShield: (report) => 
+{
           meta.withheld = report
         }
       })
-      try {
-        for await (const chunk of chunks) {
+      try 
+{
+        for await (const chunk of chunks) 
+{
           streamChunks++
           streamedContentChars += chunk.content.length
           reasoningChars += chunk.reasoning?.length ?? 0
           interruptionMonitor?.updateConfig(
             extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
-          if (chunk.promptProgress) {
+          if (chunk.promptProgress) 
+{
             progressTracker.applyPromptProgress(chunk.promptProgress)
             interruptionMonitor?.recordPrefill(
               chunk.promptProgress.processed,
@@ -318,11 +340,13 @@ export class ChatGeneration {
             )
             emitProgress()
           }
-          if (chunk.usage?.promptTokens) {
+          if (chunk.usage?.promptTokens) 
+{
             interruptionMonitor?.recordPromptUsage(chunk.usage.promptTokens)
             progressTracker.recordUsage(chunk.usage.completionTokens)
           }
-          if (chunk.toolCallPreparations?.length) {
+          if (chunk.toolCallPreparations?.length) 
+{
             interruptionMonitor?.protectToolOrResponse()
             progressTracker.recordToolCall(
               chunk.toolCallPreparations[0]?.name,
@@ -331,26 +355,31 @@ export class ChatGeneration {
               chunk.toolCallPreparations
             )
           }
-          if (chunk.toolCalls?.length) {
+          if (chunk.toolCalls?.length) 
+{
             interruptionMonitor?.protectToolOrResponse()
             progressTracker.recordToolCall(
               chunk.toolCalls[0]?.name,
               undefined,
               chunk.toolCalls.map((call) => call.name).filter((name): name is string => !!name)
             )
-          } else if (chunk.content) {
+          }
+ else if (chunk.content) 
+{
             interruptionMonitor?.recordContinuationContent(chunk.content)
             interruptionMonitor?.protectToolOrResponse()
             progressTracker.fallbackActivity("response")
           }
-          if (chunk.reasoning) {
+          if (chunk.reasoning) 
+{
             interruptionMonitor?.recordContinuationReasoning(chunk.reasoning)
             if (!chunk.toolCalls?.length) progressTracker.fallbackActivity("reasoning")
             reasoningPending += redactEvidence(chunk.reasoning)
             reasoningPendingRound = `${reasoningRun}:${chunk.reasoningStep ?? 0}`
             emitReasoning()
             const interruption = interruptionMonitor?.observeReasoning(chunk.reasoning)
-            if (interruption?.kind === "dispatch") {
+            if (interruption?.kind === "dispatch") 
+{
               interrupted = true
               interruptedReasoning = interruptedReasoning + chunk.reasoning
               extras.onReasoningInterruption?.(interruption.metrics)
@@ -361,16 +390,20 @@ export class ChatGeneration {
           }
           emitProgress()
           if (chunk.finishReason) finishReason = chunk.finishReason
-          if (chunk.usage?.completionTokens) {
+          if (chunk.usage?.completionTokens) 
+{
             meta.completionTokens = chunk.usage.completionTokens
           }
-          if (chunk.usage?.promptTokens) {
+          if (chunk.usage?.promptTokens) 
+{
             meta.promptTokens = chunk.usage.promptTokens
           }
           text += chunk.content
           emitCompletion()
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         // Stopping is not a failure: what arrived is the reply.
         progressTracker.cancel()
         emitProgress()
@@ -379,9 +412,11 @@ export class ChatGeneration {
       emitReasoning(true)
       emitCompletion(true)
 
-      if (interrupted && interruptionMonitor) {
+      if (interrupted && interruptionMonitor) 
+{
         const config = extras.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
-        if (config.uninterruptedSeconds > 0 && interruptedReasoning.trim()) {
+        if (config.uninterruptedSeconds > 0 && interruptedReasoning.trim()) 
+{
           interruptionMonitor.beginContinuation()
           const continuationRequest = buildReasoningInterruptionContinuationRequest(
             request,
@@ -411,7 +446,8 @@ export class ChatGeneration {
           (run.signal.aborted ? " · stopped by the user" : "")
       )
       logger.block("Chat reply", reply)
-      if (!run.signal.aborted && !text.slice(prefix.length).trim() && !extras.keepEmpty?.()) {
+      if (!run.signal.aborted && !text.slice(prefix.length).trim() && !extras.keepEmpty?.()) 
+{
         const streamState = streamChunks === 0
           ? "the provider emitted no response chunks"
           : streamedContentChars === 0
@@ -438,7 +474,9 @@ export class ChatGeneration {
         terminalReason: operationState
       })
       return reply
-    } catch (error) {
+    }
+ catch (error) 
+{
       operationState = run.signal.aborted ? "cancelled" : "failed"
       terminalReason = error instanceof Error ? error.message : String(error)
       run.finish()
@@ -454,7 +492,9 @@ export class ChatGeneration {
       emitProgress()
       this.report(error, provider, finish())
       return partial
-    } finally {
+    }
+ finally 
+{
       run.finish()
       diagnosticEvent("agent", "agent.execution.terminal", {
         operationId: trace.operationId,
@@ -483,8 +523,10 @@ export class ChatGeneration {
   }
 
   /** Shows the reply now, or keeps it back until the host releases it. */
-  private present(holding: boolean, content: string, meta: ReplyMeta, toolNotes?: string, changes?: ReplyChangesView, toolTranscript?: ChatCompletionMessage[]) {
-    if (!holding) {
+  private present(holding: boolean, content: string, meta: ReplyMeta, toolNotes?: string, changes?: ReplyChangesView, toolTranscript?: ChatCompletionMessage[]) 
+{
+    if (!holding) 
+{
       this.addMessage(content, meta, toolNotes, changes, toolTranscript)
       return
     }
@@ -495,7 +537,8 @@ export class ChatGeneration {
    * Shows the reply the last generation held back. When it was not verified, it is shown marked as such, so the
    * reader sees what the model said without mistaking it for a checked answer.
    */
-  public releaseHeld(unverified?: NonNullable<ReplyMeta["unverified"]>) {
+  public releaseHeld(unverified?: NonNullable<ReplyMeta["unverified"]>) 
+{
     const held = this._held
     this._held = undefined
     if (!held) return
@@ -504,11 +547,13 @@ export class ChatGeneration {
   }
 
   /** Drops the held answer when a correction replaces it; its reasoning has already been shown. */
-  public discardHeld() {
+  public discardHeld() 
+{
     this._held = undefined
   }
 
-  private addMessage(content: string, meta?: ReplyMeta, toolNotes?: string, changes?: ReplyChangesView, toolTranscript?: ChatCompletionMessage[]) {
+  private addMessage(content: string, meta?: ReplyMeta, toolNotes?: string, changes?: ReplyChangesView, toolTranscript?: ChatCompletionMessage[]) 
+{
     diagnosticEvent("agent", "agent.final_answer.delivered", {
       operationId: this._trace?.operationId,
       requestId: this._trace?.requestId
@@ -535,7 +580,8 @@ export class ChatGeneration {
   private logRequest(
     messages: ChatCompletionMessage[],
     provider: TwinnyProvider
-  ) {
+  ) 
+{
     const chars = messages.reduce((sum, m) => sum + contentLength(m.content), 0)
     diagnosticEvent("prompts", "provider.request.initial", {
       operationId: this._trace?.operationId,
@@ -573,7 +619,8 @@ export class ChatGeneration {
    * One line saying what went wrong, with the record of how the generation ended: an engine that
    * stopped on its own is a failure even when part of the answer was written before it stopped.
    */
-  private report(error: unknown, provider: TwinnyProvider, meta?: ReplyMeta) {
+  private report(error: unknown, provider: TwinnyProvider, meta?: ReplyMeta) 
+{
     if (isAbortError(error) || this._cancelled) return
     logger.error(`Chat failed: ${describeProviderErrorPlain(error, provider)}`)
     this.addMessage(describeProviderError(error, provider), meta)

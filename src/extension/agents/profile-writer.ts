@@ -3,7 +3,8 @@ import { dump } from "js-yaml"
 
 import { ParsedAgentProfile } from "./profile"
 
-export const writeAgentProfile = (filePath: string, profile: ParsedAgentProfile) => {
+export const writeAgentProfile = (filePath: string, profile: ParsedAgentProfile) => 
+{
   // Build a fresh frontmatter object including only supported fields.
   const frontmatter: Record<string, unknown> = { ...profile.frontmatter }
   if (profile.tools !== undefined) frontmatter.tools = profile.tools

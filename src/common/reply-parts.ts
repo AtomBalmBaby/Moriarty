@@ -16,14 +16,16 @@ export interface Fence {
 
 const CALL_FENCES = new Set(["", "json", "tool", "xml"])
 
-export const opens = (line: string): Fence | undefined => {
+export const opens = (line: string): Fence | undefined => 
+{
   const match = line.match(FENCE_OPEN)
   if (!match || (match[1][0] === "`" && match[2].includes("`"))) return undefined
   return { char: match[1][0], size: match[1].length, wrapper: CALL_FENCES.has(match[2].trim().toLowerCase()) }
 }
 
 /** A closing line for `fence`: the same character, at least as many, nothing after. */
-export const closes = (line: string, fence: Fence) => {
+export const closes = (line: string, fence: Fence) => 
+{
   const match = line.match(FENCE_CLOSE)
   return !!match && match[1][0] === fence.char && match[1].length >= fence.size
 }
@@ -35,25 +37,37 @@ export const closes = (line: string, fence: Fence) => {
  * opening of a call the model fenced, which the loop took out; so is a
  * fence that never closes. The split then stays where the step ran.
  */
-const outsideFence = (text: string, at: number) => {
+const outsideFence = (text: string, at: number) => 
+{
   let open: Fence | undefined
   /** The open block has code in it before `at`. */
   let written = false
   let offset = 0
-  for (const line of text.split("\n")) {
+  for (const line of text.split("\n")) 
+{
     const end = offset + line.length
-    if (offset < at) {
-      if (!open) {
+    if (offset < at) 
+{
+      if (!open) 
+{
         open = opens(line)
         written = false
-      } else if (closes(line, open)) {
+      }
+ else if (closes(line, open)) 
+{
         open = undefined
-      } else if (line.trim()) {
+      }
+ else if (line.trim()) 
+{
         written = true
       }
-    } else if (!open || (open.wrapper && !written)) {
+    }
+ else if (!open || (open.wrapper && !written)) 
+{
       return at
-    } else if (closes(line, open)) {
+    }
+ else if (closes(line, open)) 
+{
       return end
     }
     offset = end + 1
@@ -74,7 +88,8 @@ type Activity = { step: ToolStepView } | { round: ReasoningRoundView }
  * steps with nothing between them share one part. Activity saved without a
  * place goes first, as it used to.
  */
-export const replyParts = (text: string, steps?: ToolStepView[], rounds?: ReasoningRoundView[]): ReplyPart[] => {
+export const replyParts = (text: string, steps?: ToolStepView[], rounds?: ReasoningRoundView[]): ReplyPart[] => 
+{
   if (!steps?.length && !rounds?.length) return [{ text }]
   const placed = [
     ...(rounds ?? []).map((round) => ({ at: round.at, order: round.order, item: { round } as Activity })),
@@ -89,18 +104,25 @@ export const replyParts = (text: string, steps?: ToolStepView[], rounds?: Reason
   const parts: ReplyPart[] = []
   let from = 0
   let run: ToolStepView[] | undefined
-  for (const entry of placed) {
-    if (entry.at > from) {
+  for (const entry of placed) 
+{
+    if (entry.at > from) 
+{
       parts.push({ text: text.slice(from, entry.at) })
       from = entry.at
       run = undefined
     }
-    if ("round" in entry.item) {
+    if ("round" in entry.item) 
+{
       parts.push({ round: entry.item.round })
       run = undefined
-    } else if (run) {
+    }
+ else if (run) 
+{
       run.push(entry.item.step)
-    } else {
+    }
+ else 
+{
       run = [entry.item.step]
       parts.push({ steps: run })
     }
@@ -158,7 +180,8 @@ const replyRows = (
   rounds: ReasoningRoundView[],
   activeId: string | undefined,
   steps: ToolStepView[] | undefined
-) => {
+) => 
+{
   const content = typeof source.content === "string" ? source.content : ""
   if (!content && !source.toolSteps?.length && !steps?.length && !rounds.length) return
   const { message: text } = getThinkingMessage(content)
@@ -167,12 +190,18 @@ const replyRows = (
   push("head", { kind: "head" })
   // Offsets into the text are keyed by where each piece starts, so a text row keeps its key as the reply grows.
   let offset = 0
-  for (const part of replyParts(text, source.toolSteps ?? steps, rounds)) {
-    if ("round" in part) {
+  for (const part of replyParts(text, source.toolSteps ?? steps, rounds)) 
+{
+    if ("round" in part) 
+{
       push(`round:${part.round.id}`, { kind: "round", round: part.round, active: part.round.id === activeId })
-    } else if ("steps" in part) {
+    }
+ else if ("steps" in part) 
+{
       push(`steps:${part.steps[0].id}`, { kind: "steps", steps: part.steps })
-    } else {
+    }
+ else 
+{
       if (part.text) push(`text:${offset}`, { kind: "text", text: part.text })
       offset += part.text.length
     }
@@ -187,15 +216,20 @@ const replyRows = (
  * progress take the `live` key prefix, so they keep their keys when it is
  * saved.
  */
-export const buildChatRows = ({ messages, completion, reasoning, steps, pending }: ChatRowsInput): ChatRows => {
+export const buildChatRows = ({ messages, completion, reasoning, steps, pending }: ChatRowsInput): ChatRows => 
+{
   const rows: ChatRow[] = []
   const last = messages.length - 1
   let anchor = 0
-  messages.forEach((message, index) => {
+  messages.forEach((message, index) => 
+{
     if (index === last) anchor = rows.length
-    if (message.role === "user") {
+    if (message.role === "user") 
+{
       rows.push({ key: `${replyKey(message, index)}:message`, index, live: false, part: { kind: "message" } })
-    } else if (message.role === "assistant") {
+    }
+ else if (message.role === "assistant") 
+{
       replyRows(
         rows,
         message,
@@ -208,7 +242,8 @@ export const buildChatRows = ({ messages, completion, reasoning, steps, pending 
       )
     }
   })
-  if (last >= 0 && completion) {
+  if (last >= 0 && completion) 
+{
     replyRows(
       rows,
       completion,
@@ -220,16 +255,22 @@ export const buildChatRows = ({ messages, completion, reasoning, steps, pending 
       steps
     )
     if (pending) rows.push({ key: "live:activity", index: last, live: true, part: { kind: "activity" } })
-  } else if (last >= 0 && pending) {
-    for (const part of replyParts("", steps, reasoning?.rounds)) {
-      if ("round" in part) {
+  }
+ else if (last >= 0 && pending) 
+{
+    for (const part of replyParts("", steps, reasoning?.rounds)) 
+{
+      if ("round" in part) 
+{
         rows.push({
           key: `live:round:${part.round.id}`,
           index: last,
           live: true,
           part: { kind: "round", round: part.round, active: part.round.id === reasoning?.activeId }
         })
-      } else if ("steps" in part) {
+      }
+ else if ("steps" in part) 
+{
         rows.push({ key: `live:steps:${part.steps[0].id}`, index: last, live: true, part: { kind: "steps", steps: part.steps } })
       }
     }

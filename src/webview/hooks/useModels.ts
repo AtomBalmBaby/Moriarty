@@ -4,7 +4,8 @@ import { useServerState } from "../messaging"
 
 const EMPTY: ModelCatalogue = {}
 
-export const useModels = () => {
+export const useModels = () => 
+{
   const { data } = useServerState(EVENT_NAME.twinnyGetModels, EMPTY)
   return { models: data ?? EMPTY }
 }

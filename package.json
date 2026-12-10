@@ -1,6 +1,6 @@
 {
   "name": "twinny",
-  "displayName": "twinny - AI Code Completion and Chat",
+  "displayName": "Moriarty - AI Code Completion and Chat",
   "description": "AI code completion, chat, inline edit and code review on models you run. Private, open source, one gateway for the whole team.",
   "version": "4.3.17",
   "icon": "assets/icon.png",
@@ -254,40 +254,40 @@
     "commands": [
       {
         "command": "twinny.explain",
-        "title": "Twinny - Explain"
+        "title": "Moriarty - Explain"
       },
       {
         "command": "twinny.refactor",
-        "title": "Twinny - Refactor"
+        "title": "Moriarty - Refactor"
       },
       {
         "command": "twinny.edit",
-        "title": "Twinny - Edit with instruction..."
+        "title": "Moriarty - Edit with instruction..."
       },
       {
         "command": "twinny.acceptEdit",
-        "title": "Twinny - Accept edit"
+        "title": "Moriarty - Accept edit"
       },
       {
         "command": "twinny.rejectEdit",
-        "title": "Twinny - Reject edit"
+        "title": "Moriarty - Reject edit"
       },
       {
         "command": "twinny.addTypes",
-        "title": "Twinny - Add types"
+        "title": "Moriarty - Add types"
       },
       {
         "command": "twinny.addTests",
-        "title": "Twinny - Write tests"
+        "title": "Moriarty - Write tests"
       },
       {
         "command": "twinny.generateDocs",
-        "title": "Twinny - Generate docs"
+        "title": "Moriarty - Generate docs"
       },
       {
         "command": "twinny.enable",
-        "shortTitle": "Enable twinny",
-        "title": "Enable twinny"
+        "shortTitle": "Enable Moriarty",
+        "title": "Enable Moriarty"
       },
       {
         "command": "twinny.stopGeneration",
@@ -295,48 +295,48 @@
       },
       {
         "command": "twinny.disable",
-        "title": "Disable twinny",
-        "shortTitle": "Disable twinny"
+        "title": "Disable Moriarty",
+        "shortTitle": "Disable Moriarty"
       },
       {
         "command": "twinny.sidebar.focus",
-        "shortTitle": "Enable twinny sidebar",
-        "title": "Enable twinny sidebar"
+        "shortTitle": "Enable Moriarty sidebar",
+        "title": "Enable Moriarty sidebar"
       },
       {
         "command": "twinny.settings",
-        "shortTitle": "twinny settings",
-        "title": "Open twinny settings",
+        "shortTitle": "Moriarty settings",
+        "title": "Open Moriarty settings",
         "icon": "$(gear)"
       },
       {
         "command": "twinny.setUpTeam",
         "shortTitle": "Set up for your team",
-        "title": "Twinny - Set up for your team (gateway, keys, usage)",
+        "title": "Moriarty - Set up for your team (gateway, keys, usage)",
         "icon": "$(organization)"
       },
       {
         "command": "twinny.openTeamPlugins",
         "shortTitle": "Team plugins",
-        "title": "Twinny - Open your team's plugins (pull requests, reviews)",
+        "title": "Moriarty - Open your team's plugins (pull requests, reviews)",
         "icon": "$(link-external)"
       },
       {
         "command": "twinny.review",
-        "shortTitle": "twinny code reviewer",
+        "shortTitle": "Moriarty code reviewer",
         "title": "Code reviewer",
         "icon": "$(git-pull-request)"
       },
       {
         "command": "twinny.conversationHistory",
-        "shortTitle": "twinny conversation history",
-        "title": "Open twinny conversation history",
+        "shortTitle": "Moriarty conversation history",
+        "title": "Open Moriarty conversation history",
         "icon": "$(history)"
       },
       {
         "command": "twinny.openPanelChat",
-        "shortTitle": "Open twinny panel chat",
-        "title": "Open twinny panel chat",
+        "shortTitle": "Open Moriarty panel chat",
+        "title": "Open Moriarty panel chat",
         "icon": "$(screen-full)"
       },
       {
@@ -347,35 +347,35 @@
       },
       {
         "command": "twinny.exportConversation",
-        "title": "Twinny - Open conversation as Markdown",
+        "title": "Moriarty - Open conversation as Markdown",
         "icon": "$(markdown)"
       },
       {
         "command": "twinny.copyEntireChat",
-        "title": "Twinny - Copy Entire Chat",
+        "title": "Moriarty - Copy Entire Chat",
         "icon": "$(copy)"
       },
       {
         "command": "twinny.saveEntireChat",
-        "title": "Twinny - Save Entire Chat…",
+        "title": "Moriarty - Save Entire Chat…",
         "icon": "$(save)"
       },
       {
         "command": "twinny.showShortcuts",
-        "title": "Twinny - Chat keyboard shortcuts",
+        "title": "Moriarty - Chat keyboard shortcuts",
         "icon": "$(keyboard)"
       },
       {
         "command": "twinny.forgetAlwaysRunCommands",
-        "title": "Twinny - Forget commands set to always run"
+        "title": "Moriarty - Forget commands set to always run"
       },
       {
         "command": "twinny.revokeFileAccess",
-        "title": "Twinny - Review and revoke always-allowed file and destructive approvals"
+        "title": "Moriarty - Review and revoke always-allowed file and destructive approvals"
       },
       {
         "command": "twinny.recoverEditOperations",
-        "title": "Twinny - Recover unresolved edit operations"
+        "title": "Moriarty - Recover unresolved edit operations"
       },
       {
         "command": "twinny.newConversation",
@@ -385,25 +385,25 @@
       },
       {
         "command": "twinny.templates",
-        "shortTitle": "Edit twinny templates",
-        "title": "Edit twinny templates",
+        "shortTitle": "Edit Moriarty templates",
+        "title": "Edit Moriarty templates",
         "icon": "$(pencil)"
       },
       {
         "command": "twinny.manageTemplates",
-        "shortTitle": "Manage twinny templates",
-        "title": "Manage twinny templates",
+        "shortTitle": "Manage Moriarty templates",
+        "title": "Manage Moriarty templates",
         "icon": "$(book)"
       },
       {
         "command": "twinny.manageProviders",
-        "shortTitle": "Manage twinny providers",
-        "title": "Manage twinny providers",
+        "shortTitle": "Manage Moriarty providers",
+        "title": "Manage Moriarty providers",
         "icon": "$(robot)"
       },
       {
         "command": "twinny.showLogs",
-        "title": "Twinny - Show logs"
+        "title": "Moriarty - Show logs"
       },
       {
         "command": "twinny.openChat",
@@ -413,38 +413,38 @@
       },
       {
         "command": "twinny.embeddings",
-        "shortTitle": "twinny embeddings",
+        "shortTitle": "Moriarty embeddings",
         "title": "Embedding options",
         "icon": "$(database)"
       },
       {
         "command": "twinny.addFileToContext",
-        "title": "Twinny - Add file to context"
+        "title": "Moriarty - Add file to context"
       },
       {
         "command": "twinny.addSelectionToContext",
-        "title": "Twinny: Add Selection to Context"
+        "title": "Moriarty: Add Selection to Context"
       },
       {
         "command": "twinny.generateCommitMessage",
-        "title": "Twinny - Generate commit message",
+        "title": "Moriarty - Generate commit message",
         "icon": "$(sparkle)"
       },
       {
         "command": "twinny.statusBarMenu",
-        "title": "Twinny - Status bar options"
+        "title": "Moriarty - Status bar options"
       },
       {
         "command": "twinny.shareOllama",
-        "title": "Twinny - Share this computer's Ollama with my other devices (P2P)"
+        "title": "Moriarty - Share this computer's Ollama with my other devices (P2P)"
       },
       {
         "command": "twinny.terminalCommand",
-        "title": "Twinny - Write a terminal command from a description"
+        "title": "Moriarty - Write a terminal command from a description"
       },
       {
         "command": "twinny.fixTerminalError",
-        "title": "Twinny - Fix the last terminal error"
+        "title": "Moriarty - Fix the last terminal error"
       }
     ],
     "keybindings": [
@@ -481,7 +481,7 @@
       "activitybar": [
         {
           "id": "twinny-sidebar-view",
-          "title": "twinny",
+          "title": "Moriarty",
           "icon": "assets/twinny.svg"
         }
       ]
@@ -491,14 +491,14 @@
         {
           "type": "webview",
           "id": "twinny.sidebar",
-          "name": "twinny",
+          "name": "Moriarty",
           "icon": "assets/twinny.svg",
-          "contextualTitle": "twinny"
+          "contextualTitle": "Moriarty"
         }
       ]
     },
     "configuration": {
-      "title": "twinny",
+      "title": "Moriarty",
       "properties": {
         "moriarty.playground.autoload": {
           "order": 0,

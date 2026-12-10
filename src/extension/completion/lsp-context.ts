@@ -25,12 +25,14 @@ const docText = (documentation: string | MarkdownString | undefined) =>
  * typed named, so the model knows what goes in the hole. Empty when the
  * cursor is not in a call or the language server has nothing.
  */
-export function formatSignatureHelp(help: SignatureHelp | undefined): string {
+export function formatSignatureHelp(help: SignatureHelp | undefined): string 
+{
   const signature = help?.signatures[help.activeSignature ?? 0]
   if (!signature?.label) return ""
   const lines = [`Signature at the cursor: ${compact(signature.label)}`]
   const parameter = signature.parameters?.[help?.activeParameter ?? -1]
-  if (parameter) {
+  if (parameter) 
+{
     const label =
       typeof parameter.label === "string"
         ? parameter.label
@@ -43,14 +45,18 @@ export function formatSignatureHelp(help: SignatureHelp | undefined): string {
 }
 
 /** Keep useful symbols and their available signatures, without large docs/snippets. */
-export function formatLspSuggestions(items: CompletionItem[], prefix: string) {
-  const matching = items.filter((item) => {
-    if (item.kind === CompletionItemKind.Snippet || item.kind === CompletionItemKind.Text) {
+export function formatLspSuggestions(items: CompletionItem[], prefix: string) 
+{
+  const matching = items.filter((item) => 
+{
+    if (item.kind === CompletionItemKind.Snippet || item.kind === CompletionItemKind.Text) 
+{
       return false
     }
     const label = typeof item.label === "string" ? item.label : item.label.label
     return (item.filterText || label).toLowerCase().startsWith(prefix.toLowerCase())
-  }).sort((a, b) => {
+  }).sort((a, b) => 
+{
     const aLabel = typeof a.label === "string" ? a.label : a.label.label
     const bLabel = typeof b.label === "string" ? b.label : b.label.label
     const aSort = a.sortText || aLabel
@@ -61,7 +67,8 @@ export function formatLspSuggestions(items: CompletionItem[], prefix: string) {
   const lines = ["IntelliSense suggestions at the cursor (name / type or signature):"]
   const seen = new Set<string>()
   let length = lines[0].length
-  for (const item of matching) {
+  for (const item of matching) 
+{
     const label = typeof item.label === "string" ? item.label : item.label.label
     const details = typeof item.label === "string"
       ? [] : [item.label.detail || "", item.label.description || ""]
@@ -76,21 +83,25 @@ export function formatLspSuggestions(items: CompletionItem[], prefix: string) {
   return seen.size ? lines.join("\n") : ""
 }
 
-export class LspContext {
+export class LspContext 
+{
   // The VS Code command has no cancellation argument. Avoid piling up requests
   // while a timed-out language provider is still running.
   private pending = false
 
-  async get(document: TextDocument, position: Position, token: CancellationToken): Promise<string> {
+  async get(document: TextDocument, position: Position, token: CancellationToken): Promise<string> 
+{
     if (this.pending || token.isCancellationRequested) return ""
     const version = document.version
     const word = document.getWordRangeAtPosition(position)
     const prefix = word ? document.getText(new Range(word.start, position)) : ""
     this.pending = true
 
-    return new Promise<string>((resolve) => {
+    return new Promise<string>((resolve) => 
+{
       let settled = false
-      const finish = (value: string) => {
+      const finish = (value: string) => 
+{
         if (settled) return
         settled = true
         clearTimeout(timeout)
@@ -101,8 +112,10 @@ export class LspContext {
       const cancellation = token.onCancellationRequested(() => finish(""))
       // No resolve pass: use details already supplied by the language provider.
       // https://code.visualstudio.com/api/references/commands
-      void (async () => {
-        try {
+      void (async () => 
+{
+        try 
+{
           const [list, help] = await Promise.all([
             commands.executeCommand<CompletionList>(
               "vscode.executeCompletionItemProvider", document.uri, position
@@ -117,7 +130,8 @@ export class LspContext {
               )
           ])
           if (settled) return
-          if (document.version !== version || token.isCancellationRequested) {
+          if (document.version !== version || token.isCancellationRequested) 
+{
             finish("")
             return
           }
@@ -126,9 +140,13 @@ export class LspContext {
               .filter(Boolean)
               .join("\n\n")
           )
-        } catch {
+        }
+ catch 
+{
           finish("")
-        } finally {
+        }
+ finally 
+{
           this.pending = false
         }
       })()

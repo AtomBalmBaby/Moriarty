@@ -33,27 +33,32 @@ const IDLE: GenerationState = { busy: false, stoppable: false }
  * stop command all read from here, so one feature finishing can never end
  * another's spinner, and stop reaches everything that is running.
  */
-export class GenerationTracker {
+export class GenerationTracker 
+{
   private readonly _live = new Set<GenerationRun>()
   private readonly _changed = new Set<Listener<GenerationState>>()
   private readonly _stopped = new Set<Listener<StopInitiator>>()
   private _state = IDLE
 
-  public get state(): GenerationState {
+  public get state(): GenerationState 
+{
     return this._state
   }
 
-  public start(kind: GenerationKind): GenerationRun {
+  public start(kind: GenerationKind): GenerationRun 
+{
     const controller = new AbortController()
     let live = true
     const run: GenerationRun = {
       kind,
       signal: controller.signal,
-      abort: (reason) => {
+      abort: (reason) => 
+{
         controller.abort(reason)
         run.finish()
       },
-      finish: () => {
+      finish: () => 
+{
         if (!live) return
         live = false
         this._live.delete(run)
@@ -70,7 +75,8 @@ export class GenerationTracker {
    * needs to know, even with nothing running (a multi-part review between
    * parts has to hear it too).
    */
-  public stopAll(initiator: StopInitiator = "user") {
+  public stopAll(initiator: StopInitiator = "user") 
+{
     const reason = new DOMException(
       `Twinny ${initiator === "user" ? "user stop" : "host cancellation"}`,
       "AbortError"
@@ -79,26 +85,31 @@ export class GenerationTracker {
     for (const listener of [...this._stopped]) listener(initiator)
   }
 
-  public onDidChange(listener: Listener<GenerationState>) {
+  public onDidChange(listener: Listener<GenerationState>) 
+{
     return this.subscribe(this._changed, listener)
   }
 
-  public onDidStop(listener: Listener<StopInitiator>) {
+  public onDidStop(listener: Listener<StopInitiator>) 
+{
     return this.subscribe(this._stopped, listener)
   }
 
-  private subscribe<T>(listeners: Set<Listener<T>>, listener: Listener<T>) {
+  private subscribe<T>(listeners: Set<Listener<T>>, listener: Listener<T>) 
+{
     listeners.add(listener)
     return { dispose: () => listeners.delete(listener) }
   }
 
-  private update() {
+  private update() 
+{
     const runs = [...this._live]
     const next: GenerationState = {
       busy: runs.length > 0,
       stoppable: runs.some((run) => run.kind !== "completion")
     }
-    if (next.busy === this._state.busy && next.stoppable === this._state.stoppable) {
+    if (next.busy === this._state.busy && next.stoppable === this._state.stoppable) 
+{
       return
     }
     this._state = next

@@ -30,7 +30,8 @@ const policyFor = (mode: ManagedCommandConfig["nativeToolPreference"]) => new Co
   config: { ...DEFAULTS, nativeToolPreference: mode }, enabledTools: new Set(["read_file", "grep"]), roots: [ROOT]
 })
 
-test("the tokenizer reads separators, quotes and redirections rather than matching substrings", async () => {
+test("the tokenizer reads separators, quotes and redirections rather than matching substrings", async () => 
+{
   const parsed = parseSimpleCommands("grep -n foo 'src/a b.ts' 2>&1 | head -5")
   assert.equal(parsed.pipeline, true)
   assert.equal(parsed.commands.length, 2)
@@ -40,7 +41,8 @@ test("the tokenizer reads separators, quotes and redirections rather than matchi
   assert.equal(background.shellStructure.includes("background_operator"), true)
 })
 
-test("enforce soft-refuses a plain source read with usable native arguments", async () => {
+test("enforce soft-refuses a plain source read with usable native arguments", async () => 
+{
   const decision = await policyFor("enforce").evaluate(request("sed -n '2,4p' src/a.ts"))
   assert.equal(decision.disposition, "soft_refuse")
   assert.equal(decision.executed, false, "a refusal never claims it ran anything")
@@ -49,21 +51,24 @@ test("enforce soft-refuses a plain source read with usable native arguments", as
   assert.match(decision.reason ?? "", /was not run/)
 })
 
-test("recommend gives the same equivalence as guidance without refusing it", async () => {
+test("recommend gives the same equivalence as guidance without refusing it", async () => 
+{
   const decision = await policyFor("recommend").evaluate(request("cat src/a.ts"))
   assert.equal(decision.disposition, "allow")
   assert.equal(decision.confidence, "high")
   assert.equal(decision.advisories.length > 0, true)
 })
 
-test("off makes no claim at all", async () => {
+test("off makes no claim at all", async () => 
+{
   const decision = await policyFor("off").evaluate(request("cat src/a.ts"))
   assert.equal(decision.disposition, "allow")
   assert.equal(decision.confidence, "none")
   assert.equal(decision.advisories.length, 0)
 })
 
-test("a pipeline or a transformation is not treated as an equivalent native read", async () => {
+test("a pipeline or a transformation is not treated as an equivalent native read", async () => 
+{
   const decision = await policyFor("enforce").evaluate(request("grep foo src/a.ts | head -5"))
   assert.equal(decision.disposition, "allow", "the equivalence is not provable through a pipe")
   assert.ok(decision.patterns.some((pattern) => pattern.id === "pipeline_filter_or_truncation"))
@@ -71,13 +76,15 @@ test("a pipeline or a transformation is not treated as an equivalent native read
   assert.equal(transform.disposition, "allow", "a real transformation is not a file read")
 })
 
-test("nothing outside the caller's roots is claimed as equivalent", async () => {
+test("nothing outside the caller's roots is claimed as equivalent", async () => 
+{
   const decision = await policyFor("enforce").evaluate(request("cat /etc/hosts"))
   assert.equal(decision.disposition, "allow")
   assert.equal(decision.confidence !== "high", true)
 })
 
-test("shell programming is allowed, and its wasteful parts are reported as guidance", async () => {
+test("shell programming is allowed, and its wasteful parts are reported as guidance", async () => 
+{
   const decision = await policyFor("recommend").evaluate(request(`cd ${ROOT} && grep -R foo src 2>&1; sleep 10; cat /tmp/log`))
   assert.equal(decision.disposition, "allow")
   const ids = decision.patterns.map((pattern) => pattern.id)
@@ -87,7 +94,8 @@ test("shell programming is allowed, and its wasteful parts are reported as guida
   assert.ok(exitCodeOnly.patterns.some((pattern) => pattern.id === "printed_exit_code"))
 })
 
-test("trailing background work stays guidance while nohup/disown remain unmanaged", async () => {
+test("trailing background work stays guidance while nohup/disown remain unmanaged", async () => 
+{
   const decision = await policyFor("enforce").evaluate(request("npm test &"))
   assert.equal(decision.disposition, "soft_refuse")
   assert.equal(decision.executed, false)
@@ -97,7 +105,8 @@ test("trailing background work stays guidance while nohup/disown remain unmanage
   assert.ok(recommended.patterns.some((pattern) => pattern.id === "unmanaged_background"))
 })
 
-test("a redundant cd into the project root is guidance; a cd outside the roots is refused", async () => {
+test("a redundant cd into the project root is guidance; a cd outside the roots is refused", async () => 
+{
   const inside = await policyFor("enforce").evaluate(request(`cd ${ROOT} && npm run build`))
   assert.equal(inside.disposition, "allow")
   assert.ok(inside.patterns.some((pattern) => pattern.id === "redundant_cd"))
@@ -106,13 +115,15 @@ test("a redundant cd into the project root is guidance; a cd outside the roots i
   assert.ok(outside.patterns.some((pattern) => pattern.id === "cd_outside_roots"))
 })
 
-test("the policy never rewrites the command it reports on", async () => {
+test("the policy never rewrites the command it reports on", async () => 
+{
   const given = "grep -n foo src/a.ts"
   const decision = await policyFor("enforce").evaluate(request(given))
   assert.equal(decision.command, given)
 })
 
-test("out-of-root parent traversal and multi-target reads are not falsely equivocated", async () => {
+test("out-of-root parent traversal and multi-target reads are not falsely equivocated", async () => 
+{
   const parent = await policyFor("enforce").evaluate(request("cd .. && ls"))
   assert.equal(parent.disposition, "soft_refuse")
   assert.ok(parent.patterns.some((pattern) => pattern.id === "cd_outside_roots"))
@@ -122,14 +133,16 @@ test("out-of-root parent traversal and multi-target reads are not falsely equivo
   assert.equal(grepMultiple.disposition, "allow")
 })
 
-test("a repeated call is answered from retained evidence rather than by running it again", async () => {
+test("a repeated call is answered from retained evidence rather than by running it again", async () => 
+{
   const ports = { config: { ...DEFAULTS, nativeToolPreference: "enforce" as const }, enabledTools: new Set(["read_file", "grep"]), roots: [ROOT], priorExecution: (command: string) => command === "npm test" ? ("exec-1" as ExecutionId) : undefined }
   const decision = await new CommandPolicy(ports).evaluate(request("npm test"))
   assert.equal(decision.disposition, "allow")
   assert.ok(decision.advisories.some((advisory) => advisory.includes("exec-1")))
 })
 
-test("compound, redirection and substitution commands execute as supplied", async () => {
+test("compound, redirection and substitution commands execute as supplied", async () => 
+{
   const policy = policyFor("enforce")
   assert.equal((await policy.evaluate(request("npm test 2>&1"))).disposition, "allow")
   assert.equal((await policy.evaluate(request("cd /workspace/project && npm test"))).disposition, "allow")

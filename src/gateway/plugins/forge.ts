@@ -248,11 +248,15 @@ interface ReposFile {
   settings: Record<string, unknown>
 }
 
-const parseReposFile = (text: string, file: string): ReposFile & { migrated: boolean } => {
+const parseReposFile = (text: string, file: string): ReposFile & { migrated: boolean } => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(
       `${file} is not valid JSON: ${messageOf(error)}`
     )
@@ -260,7 +264,8 @@ const parseReposFile = (text: string, file: string): ReposFile & { migrated: boo
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.repos))
     throw new Error(`${file} is not a twinny-server repositories file.`)
   const tokens: TokenRecord[] = []
-  for (const entry of Array.isArray(parsed.tokens) ? parsed.tokens : []) {
+  for (const entry of Array.isArray(parsed.tokens) ? parsed.tokens : []) 
+{
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
@@ -281,7 +286,8 @@ const parseReposFile = (text: string, file: string): ReposFile & { migrated: boo
   }
   let migrated = false
   const repos: RepoRecord[] = []
-  for (const entry of parsed.repos) {
+  for (const entry of parsed.repos) 
+{
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
@@ -294,11 +300,13 @@ const parseReposFile = (text: string, file: string): ReposFile & { migrated: boo
     let tokenId = typeof entry.tokenId === "string" ? entry.tokenId : undefined
     if (tokenId && !tokens.some((token) => token.id === tokenId))
       throw new Error(`${file} names a token ${entry.fullName} reads with that is not saved.`)
-    if (!tokenId && typeof entry.token === "string" && entry.token) {
+    if (!tokenId && typeof entry.token === "string" && entry.token) 
+{
       // An inline token from before tokens were saved once: the same value pasted for many repositories becomes one token.
       const value = entry.token
       let saved = tokens.find((token) => token.token === value)
-      if (!saved) {
+      if (!saved) 
+{
         saved = { id: newId(tokens), token: value, addedAt: entry.addedAt, addedBy: entry.addedBy }
         tokens.push(saved)
       }
@@ -327,7 +335,8 @@ const parseReposFile = (text: string, file: string): ReposFile & { migrated: boo
 }
 
 /** An eight-hex id no entry in the list has yet. */
-const newId = (taken: Array<{ id: string }>): string => {
+const newId = (taken: Array<{ id: string }>): string => 
+{
   let id = randomBytes(4).toString("hex")
   while (taken.some((entry) => entry.id === id)) id = randomBytes(4).toString("hex")
   return id
@@ -338,29 +347,35 @@ const newId = (taken: Array<{ id: string }>): string => {
  * host's settings. A repository record is handed out with its token's
  * value filled in, so a host reads `repo.token` whichever token it is.
  */
-export class RepoStore {
+export class RepoStore 
+{
   private _repos: RepoRecord[] = []
   private _tokens: TokenRecord[] = []
   private _settings: Record<string, unknown> = {}
 
-  constructor(public readonly file: string) {}
+  constructor(public readonly file: string) 
+{}
 
-  public static open(file: string): RepoStore {
+  public static open(file: string): RepoStore 
+{
     const store = new RepoStore(file)
     store.reload()
     return store
   }
 
-  public repos(): RepoRecord[] {
+  public repos(): RepoRecord[] 
+{
     return this._repos.map((repo) => this.resolved(repo))
   }
 
-  public get(id: string): RepoRecord | undefined {
+  public get(id: string): RepoRecord | undefined 
+{
     const repo = this._repos.find((entry) => entry.id === id)
     return repo && this.resolved(repo)
   }
 
-  public byName(fullName: string): RepoRecord | undefined {
+  public byName(fullName: string): RepoRecord | undefined 
+{
     const wanted = fullName.toLowerCase()
     const repo = this._repos.find(
       (entry) => entry.fullName.toLowerCase() === wanted
@@ -369,7 +384,8 @@ export class RepoStore {
   }
 
   /** Adds a repository; an inline `token` is saved as a token (or matched to the one saved with that value). */
-  public add(repo: Omit<RepoRecord, "id">): RepoRecord {
+  public add(repo: Omit<RepoRecord, "id">): RepoRecord 
+{
     if (this._repos.length >= MAX_REPOS)
       throw new PluginError(
         `This plugin watches at most ${MAX_REPOS} repositories.`,
@@ -377,7 +393,8 @@ export class RepoStore {
       )
     if (repo.tokenId && !this.token(repo.tokenId)) throw new PluginError("No such token.", 404)
     const record: RepoRecord = { id: newId(this._repos), ...repo }
-    if (record.token) {
+    if (record.token) 
+{
       if (!record.tokenId) record.tokenId = this.addToken({ token: record.token, addedAt: record.addedAt, addedBy: record.addedBy }).token.id
       delete record.token
     }
@@ -386,7 +403,8 @@ export class RepoStore {
     return this.resolved(record)
   }
 
-  public update(id: string, changes: Partial<Pick<RepoRecord, "autoReview" | "autoPost" | "autoTriage">> & { tokenId?: string | null }): RepoRecord {
+  public update(id: string, changes: Partial<Pick<RepoRecord, "autoReview" | "autoPost" | "autoTriage">> & { tokenId?: string | null }): RepoRecord 
+{
     const repo = this._repos.find((entry) => entry.id === id)
     if (!repo) throw new PluginError("No such repository.", 404)
     if (changes.autoReview === true) repo.autoReview = true
@@ -395,11 +413,14 @@ export class RepoStore {
     else if (changes.autoPost === false) delete repo.autoPost
     if (changes.autoTriage === true) repo.autoTriage = true
     else if (changes.autoTriage === false) delete repo.autoTriage
-    if (typeof changes.tokenId === "string") {
+    if (typeof changes.tokenId === "string") 
+{
       if (!this.token(changes.tokenId)) throw new PluginError("No such token.", 404)
       repo.auth = "token"
       repo.tokenId = changes.tokenId
-    } else if (changes.tokenId === null) {
+    }
+ else if (changes.tokenId === null) 
+{
       repo.auth = "app"
       delete repo.tokenId
     }
@@ -407,7 +428,8 @@ export class RepoStore {
     return this.resolved(repo)
   }
 
-  public remove(id: string): boolean {
+  public remove(id: string): boolean 
+{
     const before = this._repos.length
     this._repos = this._repos.filter((entry) => entry.id !== id)
     if (this._repos.length === before) return false
@@ -416,17 +438,20 @@ export class RepoStore {
   }
 
   /** The saved tokens, values included: for the plugin, never the page. */
-  public tokens(): TokenRecord[] {
+  public tokens(): TokenRecord[] 
+{
     return this._tokens.map((token) => ({ ...token }))
   }
 
-  public token(id: string): TokenRecord | undefined {
+  public token(id: string): TokenRecord | undefined 
+{
     const token = this._tokens.find((entry) => entry.id === id)
     return token && { ...token }
   }
 
   /** Repositories reading with a token. */
-  public usersOf(tokenId: string): RepoRecord[] {
+  public usersOf(tokenId: string): RepoRecord[] 
+{
     return this.repos().filter((repo) => repo.tokenId === tokenId)
   }
 
@@ -434,10 +459,13 @@ export class RepoStore {
    * Saves a token, or finds the one already saved with the same value, so
    * pasting a token again never splits the repositories that share it.
    */
-  public addToken(token: Omit<TokenRecord, "id">): { token: TokenRecord; existed: boolean } {
+  public addToken(token: Omit<TokenRecord, "id">): { token: TokenRecord; existed: boolean } 
+{
     const same = this._tokens.find((entry) => entry.token === token.token)
-    if (same) {
-      if (token.login && !same.login) {
+    if (same) 
+{
+      if (token.login && !same.login) 
+{
         same.login = token.login
         this.save()
       }
@@ -452,10 +480,12 @@ export class RepoStore {
   }
 
   /** A new value or label; every repository on the token reads with the new value from now on. */
-  public updateToken(id: string, changes: { token?: string; label?: string; login?: string; replacedAt?: string }): TokenRecord {
+  public updateToken(id: string, changes: { token?: string; label?: string; login?: string; replacedAt?: string }): TokenRecord 
+{
     const token = this._tokens.find((entry) => entry.id === id)
     if (!token) throw new PluginError("No such token.", 404)
-    if (changes.token !== undefined) {
+    if (changes.token !== undefined) 
+{
       if (this._tokens.some((entry) => entry.id !== id && entry.token === changes.token))
         throw new PluginError("That token is already saved: switch the repositories to it instead.", 409)
       token.token = changes.token
@@ -463,7 +493,8 @@ export class RepoStore {
     }
     if (changes.login) token.login = changes.login
     if (changes.replacedAt) token.replacedAt = changes.replacedAt
-    if (changes.label !== undefined) {
+    if (changes.label !== undefined) 
+{
       if (changes.label) token.label = changes.label
       else delete token.label
     }
@@ -472,7 +503,8 @@ export class RepoStore {
   }
 
   /** Forgets a token no repository reads with. */
-  public removeToken(id: string): boolean {
+  public removeToken(id: string): boolean 
+{
     const users = this._repos.filter((repo) => repo.tokenId === id).length
     if (users)
       throw new PluginError(`${users === 1 ? "A repository reads" : `${users} repositories read`} with this token: move or remove them first.`, 409)
@@ -483,24 +515,31 @@ export class RepoStore {
     return true
   }
 
-  public settings(): Record<string, unknown> {
+  public settings(): Record<string, unknown> 
+{
     return { ...this._settings }
   }
 
-  public setSettings(settings: Record<string, unknown>): void {
+  public setSettings(settings: Record<string, unknown>): void 
+{
     this._settings = { ...settings }
     this.save()
   }
 
-  public reload(): void {
-    try {
+  public reload(): void 
+{
+    try 
+{
       const parsed = parseReposFile(fs.readFileSync(this.file, "utf8"), this.file)
       this._repos = parsed.repos
       this._tokens = parsed.tokens
       this._settings = parsed.settings
       if (parsed.migrated) this.save()
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._repos = []
         this._tokens = []
         this._settings = {}
@@ -510,12 +549,14 @@ export class RepoStore {
     }
   }
 
-  private resolved(repo: RepoRecord): RepoRecord {
+  private resolved(repo: RepoRecord): RepoRecord 
+{
     const value = repo.tokenId ? this._tokens.find((entry) => entry.id === repo.tokenId)?.token : undefined
     return { ...repo, ...(value ? { token: value } : {}) }
   }
 
-  private save(): void {
+  private save(): void 
+{
     const content: ReposFile = {
       version: 1,
       repos: this._repos,
@@ -532,18 +573,23 @@ export const MAX_LISTED_REPOS = 300
 /** A stand-in record for asking the host about a token before any repository uses it. */
 export const tokenProbe = (token: string): RepoRecord => ({ id: "", fullName: "the token", auth: "token", token, addedAt: "", addedBy: "" })
 
-export const cutPatch = (patch: string | undefined): Pick<PullFile, "patch" | "truncated"> => {
+export const cutPatch = (patch: string | undefined): Pick<PullFile, "patch" | "truncated"> => 
+{
   if (patch === undefined) return {}
   if (patch.length <= MAX_PATCH_CHARS) return { patch }
   return { patch: patch.slice(0, MAX_PATCH_CHARS), truncated: true }
 }
 
 /** An `https://host` origin for a self-hosted instance; the path is dropped. */
-export const cleanBaseUrl = (value: string): string => {
+export const cleanBaseUrl = (value: string): string => 
+{
   let url: URL
-  try {
+  try 
+{
     url = new URL(value)
-  } catch {
+  }
+ catch 
+{
     throw new PluginError(`"${value}" is not a URL.`, 400)
   }
   if (url.protocol !== "https:" && url.protocol !== "http:")
@@ -552,7 +598,8 @@ export const cleanBaseUrl = (value: string): string => {
 }
 
 /** The origin a plugin talks to: its setting, or the public host. */
-export const baseUrlOf = (store: RepoStore, fallback: string): string => {
+export const baseUrlOf = (store: RepoStore, fallback: string): string => 
+{
   const set = store.settings().baseUrl
   return typeof set === "string" && set ? set : fallback
 }
@@ -565,15 +612,20 @@ export const isTokenRefused = (error: unknown): boolean => error instanceof Erro
 export const readJson = async (
   response: Response,
   what: string
-): Promise<Record<string, unknown>> => {
+): Promise<Record<string, unknown>> => 
+{
   const text = await response.text()
   let parsed: unknown
-  try {
+  try 
+{
     parsed = text ? JSON.parse(text) : {}
-  } catch {
+  }
+ catch 
+{
     parsed = undefined
   }
-  if (!response.ok) {
+  if (!response.ok) 
+{
     const detail =
       isRecord(parsed) && typeof parsed.message === "string"
         ? parsed.message
@@ -613,12 +665,15 @@ export const arr = (value: unknown): unknown[] =>
  * A whole unified diff (as `git diff` or a host's `.diff` route gives it)
  * split into one entry per file, with counts, capped like everything else.
  */
-export const splitUnifiedDiff = (text: string): { files: PullFile[]; moreFiles: number } => {
+export const splitUnifiedDiff = (text: string): { files: PullFile[]; moreFiles: number } => 
+{
   const files: PullFile[] = []
   let moreFiles = 0
   const chunks = text.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "))
-  for (const chunk of chunks) {
-    if (files.length >= MAX_FILES) {
+  for (const chunk of chunks) 
+{
+    if (files.length >= MAX_FILES) 
+{
       moreFiles++
       continue
     }
@@ -634,7 +689,8 @@ export const splitUnifiedDiff = (text: string): { files: PullFile[]; moreFiles: 
     const body = bodyStart === -1 ? "" : lines.slice(bodyStart).join("\n").replace(/\n$/, "")
     let additions = 0
     let deletions = 0
-    for (const line of body.split("\n")) {
+    for (const line of body.split("\n")) 
+{
       if (line.startsWith("+") && !line.startsWith("+++")) additions++
       else if (line.startsWith("-") && !line.startsWith("---")) deletions++
     }
@@ -651,7 +707,8 @@ export const splitUnifiedDiff = (text: string): { files: PullFile[]; moreFiles: 
 }
 
 /** One state for a set of checks: any failure fails, any pending pends. */
-export const rollup = (checks: PullCheck[]): CheckState => {
+export const rollup = (checks: PullCheck[]): CheckState => 
+{
   if (checks.length === 0) return "none"
   if (checks.some((check) => check.state === "failure")) return "failure"
   if (checks.some((check) => check.state === "pending")) return "pending"

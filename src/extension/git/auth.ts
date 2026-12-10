@@ -93,14 +93,16 @@ export interface GitProcessCredentials {
   report: GitCredentialReport
 }
 
-const recordOf = (values: ReadonlyMap<string, string> | undefined): Record<string, string> => {
+const recordOf = (values: ReadonlyMap<string, string> | undefined): Record<string, string> => 
+{
   const copy: Record<string, string> = {}
   if (values) for (const [key, value] of values) copy[key] = value
   return copy
 }
 
 /** `~` is read as the user's home, like the project home setting does. A path is never created here. */
-export const expandHomePath = (value: string, home = process.env.HOME ?? ""): string => {
+export const expandHomePath = (value: string, home = process.env.HOME ?? ""): string => 
+{
   if (value === "~") return home
   if (!/^[~][\\/]/.test(value)) return value
   return value.replace(/^~/, home)
@@ -109,12 +111,16 @@ export const expandHomePath = (value: string, home = process.env.HOME ?? ""): st
 export const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`
 
 /** The port an ssh remote names. A remote that is only a name carries none, and nothing here guesses ssh's default. */
-export const sshPortOfRemote = (remote: string): string | undefined => {
+export const sshPortOfRemote = (remote: string): string | undefined => 
+{
   if (!/^ssh:\/\//i.test(remote)) return undefined
-  try {
+  try 
+{
     const url = new URL(remote)
     return url.port === "" ? undefined : url.port
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -124,7 +130,8 @@ export const sshPortOfRemote = (remote: string): string | undefined => {
  * rather than replaced, so an option such as its port survives; only what is missing is added, and the identity
  * is quoted so it stays one argument.
  */
-export const dedicatedSshCommand = (identityFile: string, configuredCommand?: string, remote?: string): string => {
+export const dedicatedSshCommand = (identityFile: string, configuredCommand?: string, remote?: string): string => 
+{
   const command = configuredCommand === undefined || configuredCommand.trim() === "" ? "ssh" : configuredCommand.trim()
   const parts = [command]
   if (!/(?:^|\s)-o\s+IdentitiesOnly=yes/.test(command)) parts.push("-o IdentitiesOnly=yes")
@@ -142,7 +149,8 @@ export const looksLikeSecretName = (name: string): boolean => /(password|token|s
  * configuration error naming only the variable; nothing is silently fallen back on, and no value enters the
  * report.
  */
-export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitProcessCredentials | GitCredentialProblem> => {
+export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitProcessCredentials | GitCredentialProblem> => 
+{
   const auth = input.auth
   const base = input.environment ?? process.env
   const home = input.home ?? process.env.HOME ?? ""
@@ -157,7 +165,8 @@ export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitPro
   // Nothing is ever typed at a Git process, whatever mode was chosen.
   environment.GIT_TERMINAL_PROMPT = "0"
 
-  for (const name of report.references) {
+  for (const name of report.references) 
+{
     const reference = auth.env[name]
     if (reference === undefined) continue
     if (!("env" in reference)) return { code: "git_auth_invalid_reference", summary: `Credential configuration error: git.auth.env.${name} must name an environment variable`, output: `Store { "env": "NAME" } for git.auth.env.${name}; the project file holds names, not values.` }
@@ -166,19 +175,24 @@ export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitPro
     environment[name] = value
   }
 
-  if (auth.mode === "dedicated") {
+  if (auth.mode === "dedicated") 
+{
     // A helper name and a key path select a credential; they do not say who authored a commit.
     if (auth.credentialHelper !== undefined) gitConfig["credential.helper"] = auth.credentialHelper
     // What the project already set for this remote is kept as it was: its options and its port.
     if (report.sshIdentityFile !== undefined) environment.GIT_SSH_COMMAND = dedicatedSshCommand(report.sshIdentityFile, environment.GIT_SSH_COMMAND, input.remote)
   }
 
-  if (auth.mode === "managed") {
+  if (auth.mode === "managed") 
+{
     // The seam is a later stage's; without an installed provider the resolver says so plainly.
     let context: GitCredentialContext
-    try {
+    try 
+{
       context = await resolveManagedCredentials(input.provider, input.request)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = error instanceof Error ? error.message : String(error)
       return { code: "git_auth_provider_not_installed", summary: message, output: "Change git.auth.mode to inherit, dedicated or environment until a credential provider is installed." }
     }
@@ -192,14 +206,16 @@ export const resolveGitCredentials = async (input: GitAuthInput): Promise<GitPro
 }
 
 /** The managed provider is a later stage's. Without one installed this is the clear error it names. */
-export const resolveManagedCredentials = async (provider: GitCredentialProvider | undefined, request: GitCredentialRequest | undefined): Promise<GitCredentialContext> => {
+export const resolveManagedCredentials = async (provider: GitCredentialProvider | undefined, request: GitCredentialRequest | undefined): Promise<GitCredentialContext> => 
+{
   if (!provider) throw new Error(MANAGED_CREDENTIAL_PROVIDER_ERROR)
   if (!request) throw new Error("managed credential resolution needs a request naming the repository, the remote and the operation")
   return provider.resolve(request)
 }
 
 /** The line a diagnostic or a test reads: what mode is in force and which names it referenced. */
-export const describeGitCredentials = (report: GitCredentialReport): string => {
+export const describeGitCredentials = (report: GitCredentialReport): string => 
+{
   const parts = [`mode=${report.mode}`, `GIT_TERMINAL_PROMPT=${report.terminalPrompt}`]
   if (report.sshIdentityFile !== undefined) parts.push(`sshIdentityFile=${report.sshIdentityFile}`)
   if (report.credentialHelper !== undefined) parts.push(`credentialHelper=${report.credentialHelper}`)

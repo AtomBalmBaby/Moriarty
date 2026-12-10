@@ -39,7 +39,8 @@ const tagName = (node: HtmlNode): string | undefined =>
     : undefined
 
 /** The text inside a node, with line breaks kept and images named. */
-const plainText = (node: HtmlNode): string => {
+const plainText = (node: HtmlNode): string => 
+{
   if (node.type === "text") return node.data ?? ""
   const tag = tagName(node)
   if (tag === "br") return "\n"
@@ -49,7 +50,8 @@ const plainText = (node: HtmlNode): string => {
 }
 
 /** A code block, fenced with more backticks than any run inside it. */
-const fenced = (text: string) => {
+const fenced = (text: string) => 
+{
   const longest = Math.max(
     0,
     ...(text.match(/`+/g) ?? []).map((run) => run.length)
@@ -58,7 +60,8 @@ const fenced = (text: string) => {
   return `${fence}\n${text.replace(/\n$/, "")}\n${fence}`
 }
 
-const inlineCode = (text: string) => {
+const inlineCode = (text: string) => 
+{
   const longest = Math.max(
     0,
     ...(text.match(/`+/g) ?? []).map((run) => run.length)
@@ -71,12 +74,15 @@ const inlineCode = (text: string) => {
  * A composer's HTML as the Markdown it was typed as: line breaks kept,
  * paragraphs and lists kept, code blocks fenced, no tags left behind.
  */
-export const htmlToMarkdown = (html: string): string => {
-  const render = (node: HtmlNode): string => {
+export const htmlToMarkdown = (html: string): string => 
+{
+  const render = (node: HtmlNode): string => 
+{
     if (node.type === "text") return node.data ?? ""
     const tag = tagName(node)
     const inner = () => (node.children ?? []).map(render).join("")
-    switch (tag) {
+    switch (tag) 
+{
       case "br":
         return "\n"
       case "img":
@@ -166,17 +172,21 @@ interface Delimiter {
 
 const remaining = (run: Delimiter) => run.size - run.front - run.back
 
-const backtickRun = (text: string, from: number) => {
+const backtickRun = (text: string, from: number) => 
+{
   let end = from
   while (text[end] === "`") end++
   return end - from
 }
 
 /** Where the next backtick run of exactly `size` starts at or after `from`, or -1. */
-const closingBacktickRun = (text: string, from: number, size: number) => {
+const closingBacktickRun = (text: string, from: number, size: number) => 
+{
   let at = from
-  while (at < text.length) {
-    if (text[at] !== "`") {
+  while (at < text.length) 
+{
+    if (text[at] !== "`") 
+{
       at++
       continue
     }
@@ -193,44 +203,60 @@ const closingBacktickRun = (text: string, from: number, size: number) => {
  * existing escapes stay as written. Emphasis is matched the way CommonMark
  * matches it, minus the rule of three.
  */
-const escapeUnpairedDelimiters = (text: string): string => {
+const escapeUnpairedDelimiters = (text: string): string => 
+{
   const literal = new Array<boolean>(text.length).fill(false)
   // Link targets and bare URLs are not prose: their underscores and asterisks are part of the address.
-  for (const match of text.matchAll(/\]\([^)\s]*\)|<[^>\s]+>|https?:\/\/\S+/g)) {
+  for (const match of text.matchAll(/\]\([^)\s]*\)|<[^>\s]+>|https?:\/\/\S+/g)) 
+{
     literal.fill(true, match.index ?? 0, (match.index ?? 0) + match[0].length)
   }
-  for (let at = 0; at < text.length; ) {
-    if (text[at] === "\\") {
+  for (let at = 0; at < text.length; ) 
+{
+    if (text[at] === "\\") 
+{
       literal[at] = true
       if (at + 1 < text.length) literal[at + 1] = true
       at += 2
-    } else if (text[at] === "`") {
+    }
+ else if (text[at] === "`") 
+{
       const size = backtickRun(text, at)
       const close = closingBacktickRun(text, at + size, size)
-      if (close === -1) {
+      if (close === -1) 
+{
         at += size
-      } else {
+      }
+ else 
+{
         literal.fill(true, at, close + size)
         at = close + size
       }
-    } else {
+    }
+ else 
+{
       at++
     }
   }
 
   const runs: Delimiter[] = []
   const stray: Array<[number, number]> = []
-  for (let at = 0; at < text.length; ) {
+  for (let at = 0; at < text.length; ) 
+{
     const char = text[at]
-    if (literal[at] || !"*_~`".includes(char)) {
+    if (literal[at] || !"*_~`".includes(char)) 
+{
       at++
       continue
     }
     let end = at
     while (end < text.length && text[end] === char && !literal[end]) end++
-    if (char === "`") {
+    if (char === "`") 
+{
       stray.push([at, end])
-    } else {
+    }
+ else 
+{
       const before = text[at - 1]
       const after = text[end]
       const leftFlanking =
@@ -252,9 +278,12 @@ const escapeUnpairedDelimiters = (text: string): string => {
   }
 
   const openers: Delimiter[] = []
-  for (const run of runs) {
-    if (run.canClose) {
-      while (remaining(run) > 0) {
+  for (const run of runs) 
+{
+    if (run.canClose) 
+{
+      while (remaining(run) > 0) 
+{
         let k = openers.length - 1
         while (
           k >= 0 &&
@@ -278,11 +307,13 @@ const escapeUnpairedDelimiters = (text: string): string => {
   }
 
   const escape = new Array<boolean>(text.length).fill(false)
-  for (const run of runs) {
+  for (const run of runs) 
+{
     if (!run.canOpen && !run.canClose) continue
     for (let at = run.start + run.front; at < run.end - run.back; at++) escape[at] = true
   }
-  for (const [start, end] of stray) {
+  for (const [start, end] of stray) 
+{
     for (let at = start; at < end; at++) escape[at] = true
   }
   return Array.from(text, (char, at) => (escape[at] ? `\\${char}` : char)).join("")
@@ -295,29 +326,38 @@ const escapeUnpairedDelimiters = (text: string): string => {
  * delimiters are escaped and a fence still open at the end is closed. Nothing
  * else is changed.
  */
-const balanceMarkup = (text: string): string => {
+const balanceMarkup = (text: string): string => 
+{
   const out: string[] = []
   let paragraph: string[] = []
   let fence: Fence | undefined
-  const endParagraph = () => {
+  const endParagraph = () => 
+{
     if (!paragraph.length) return
     out.push(escapeUnpairedDelimiters(paragraph.join("\n")))
     paragraph = []
   }
-  for (const line of text.split("\n")) {
-    if (fence) {
+  for (const line of text.split("\n")) 
+{
+    if (fence) 
+{
       out.push(line)
       if (closes(line, fence)) fence = undefined
       continue
     }
     const opening = opens(line)
-    if (opening) {
+    if (opening) 
+{
       endParagraph()
       fence = opening
       out.push(line)
-    } else if (line.trim()) {
+    }
+ else if (line.trim()) 
+{
       paragraph.push(line)
-    } else {
+    }
+ else 
+{
       endParagraph()
       out.push(line)
     }
@@ -329,7 +369,8 @@ const balanceMarkup = (text: string): string => {
 
 const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 
-const renderRound = (round: ReasoningRoundView, inProgress: boolean): string => {
+const renderRound = (round: ReasoningRoundView, inProgress: boolean): string => 
+{
   const timing = round.durationMs !== undefined ? `, ${formatSeconds(round.durationMs)}` : ""
   const state = round.complete
     ? ""
@@ -339,7 +380,8 @@ const renderRound = (round: ReasoningRoundView, inProgress: boolean): string => 
   return quoted(`Reasoning${timing}${state}`, balanceMarkup(round.text.trim()))
 }
 
-const renderTool = (step: ToolStepView): string => {
+const renderTool = (step: ToolStepView): string => 
+{
   const kind = step.name.startsWith("twinny_todo") ? "TODO tool" : "Tool"
   const lines = [
     `#### ${kind}: \`${step.name}\` (${STATUS_LABEL[step.status]})`,
@@ -348,16 +390,20 @@ const renderTool = (step: ToolStepView): string => {
     ""
   ]
   const args = Object.entries(step.args ?? {})
-  if (args.length) {
+  if (args.length) 
+{
     lines.push(
       "Arguments:",
       "",
       fenced(args.map(([name, value]) => `${name}: ${value}`).join("\n"))
     )
-  } else {
+  }
+ else 
+{
     lines.push("Arguments: none")
   }
-  if (step.argsOmitted) {
+  if (step.argsOmitted) 
+{
     lines.push(
       "",
       note(
@@ -366,9 +412,11 @@ const renderTool = (step: ToolStepView): string => {
     )
   }
   lines.push("")
-  if (step.output !== undefined) {
+  if (step.output !== undefined) 
+{
     lines.push("Output:", "", fenced(step.output))
-    if (step.integrity) {
+    if (step.integrity) 
+{
       const integrity = step.integrity
       const coverage = integrity.delivered
         ? `Delivered lines: ${integrity.delivered.startLine}–${integrity.delivered.endLine} of ${integrity.delivered.totalLines}.`
@@ -387,10 +435,12 @@ const renderTool = (step: ToolStepView): string => {
         ].filter((value): value is string => !!value).join(" "))
       )
     }
-    if (step.observationId) {
+    if (step.observationId) 
+{
       lines.push("", note(`This result is an account of recorded observation ${step.observationId}.`))
     }
-    if (step.outputOmitted) {
+    if (step.outputOmitted) 
+{
       lines.push(
         "",
         note(
@@ -398,26 +448,35 @@ const renderTool = (step: ToolStepView): string => {
         )
       )
     }
-  } else if (step.status === "skipped") {
+  }
+ else if (step.status === "skipped") 
+{
     lines.push("Output: none, the step was not run.")
-  } else if (step.status === "running" || step.status === "waiting") {
+  }
+ else if (step.status === "running" || step.status === "waiting") 
+{
     lines.push(
       "Output: not available, the step had not finished when exported."
     )
-  } else {
+  }
+ else 
+{
     lines.push("Output unavailable: it was not saved with this chat.")
   }
   return lines.join("\n")
 }
 
-const renderStep = (step: ToolStepView): string => {
+const renderStep = (step: ToolStepView): string => 
+{
   if (step.said) return quoted(`${YOU} (during this reply)`, step.summary)
   return renderTool(step)
 }
 
-const renderChanges = (changes: ReplyChangesView | undefined): string => {
+const renderChanges = (changes: ReplyChangesView | undefined): string => 
+{
   if (!changes?.files.length) return ""
-  const files = changes.files.map((file) => {
+  const files = changes.files.map((file) => 
+{
     const notes = [
       file.undone ? "put back" : "",
       file.noUndo ? "no copy kept, cannot be undone" : ""
@@ -434,7 +493,8 @@ const EXECUTION_OUTCOME: Record<ExecutionDiagnostic["outcome"], string> = {
   cancelled: "Execution cancelled; the answer was not delivered."
 }
 
-const renderExecution = (execution: ExecutionDiagnostic): string => {
+const renderExecution = (execution: ExecutionDiagnostic): string => 
+{
   const rows = [
     `- Conversation: \`${execution.conversationId}\``,
     execution.planId ? `- Plan: \`${execution.planId}\`` : "",
@@ -451,7 +511,8 @@ const replyStatus = (
   message: ChatCompletionMessage,
   inProgress: boolean,
   stalledAfter: boolean
-): string => {
+): string => 
+{
   if (inProgress)
     return "**Status:** in progress when exported; this is what had been written so far."
   const meta = message.meta
@@ -471,7 +532,8 @@ const replyStatus = (
     parts.push("Stopped at the tool-step limit; the work may be unfinished.")
   if (
     steps.some((step) => step.status === "running" || step.status === "waiting")
-  ) {
+  ) 
+{
     parts.push(
       "Some tool steps were still running or waiting when the chat was exported."
     )
@@ -483,7 +545,8 @@ const replyStatus = (
   return `**Status:** ${parts.join(" ")}`
 }
 
-const renderWithheld = (message: ChatCompletionMessage): string => {
+const renderWithheld = (message: ChatCompletionMessage): string => 
+{
   const withheld = message.meta?.withheld ?? []
   if (!withheld.length) return ""
   const kinds = withheld
@@ -492,7 +555,8 @@ const renderWithheld = (message: ChatCompletionMessage): string => {
   return note(`Credentials withheld before sending to the model: ${kinds}.`)
 }
 
-const renderUnverified = (message: ChatCompletionMessage): string => {
+const renderUnverified = (message: ChatCompletionMessage): string => 
+{
   const unverified = message.meta?.unverified
   if (!unverified) return ""
   const why =
@@ -506,7 +570,8 @@ const renderUnverified = (message: ChatCompletionMessage): string => {
 
 const textOf = (message: ChatCompletionMessage) => messageText(message)
 
-const renderUser = (message: ChatCompletionMessage, number: number): string => {
+const renderUser = (message: ChatCompletionMessage, number: number): string => 
+{
   const text = textOf(message)
   // Marked messages are already Markdown; older ones are HTML from the composer.
   const body =
@@ -530,17 +595,20 @@ interface Counter {
 }
 
 /** A reply's text, with each automatic continuation marked where it begins. */
-const renderText = (text: string, counter: Counter): string[] => {
+const renderText = (text: string, counter: Counter): string[] => 
+{
   const pieces = text.split(CONTINUATION_PREFIX)
   const out: string[] = []
-  pieces.forEach((piece, index) => {
-    if (index > 0) {
+  pieces.forEach((piece, index) => 
+{
+    if (index > 0) 
+{
       counter.continuations += 1
       out.push(
         `### Automatic continuation ${counter.continuations}`,
         "",
         note(
-          "Twinny continued this reply automatically; the work carries on below."
+          "Moriarty continued this reply automatically; the work carries on below."
         ),
         ""
       )
@@ -555,8 +623,10 @@ const renderText = (text: string, counter: Counter): string[] => {
 const stalledBeforeNextUser = (
   messages: ChatCompletionMessage[],
   index: number
-): boolean => {
-  for (let next = index + 1; next < messages.length; next++) {
+): boolean => 
+{
+  for (let next = index + 1; next < messages.length; next++) 
+{
     const message = messages[next]
     if (message.role === USER) return false
     if (message.meta?.execution?.outcome === "stalled") return true
@@ -570,7 +640,8 @@ const renderAssistant = (
   counter: Counter,
   inProgress = false,
   stalledAfter = false
-): string => {
+): string => 
+{
   const { thinking, message: text } = getThinkingMessage(textOf(message))
   const model = message.meta?.model ? ` · \`${message.meta.model}\`` : ""
   const lines = [`## ${number}. ${TWINNY}${model}`, ""]
@@ -579,14 +650,20 @@ const renderAssistant = (
   const steps = message.toolSteps ?? []
   const rounds = message.reasoningRounds ?? []
   let wrote = false
-  for (const part of replyParts(text, steps, rounds)) {
-    if ("text" in part) {
+  for (const part of replyParts(text, steps, rounds)) 
+{
+    if ("text" in part) 
+{
       const rendered = renderText(part.text, counter)
       wrote ||= rendered.some(Boolean)
       lines.push(...rendered)
-    } else if ("round" in part) {
+    }
+ else if ("round" in part) 
+{
       lines.push(renderRound(part.round, inProgress), "")
-    } else {
+    }
+ else 
+{
       wrote = true
       for (const step of part.steps) lines.push(renderStep(step), "")
     }
@@ -606,14 +683,15 @@ const renderAssistant = (
 
 /**
  * The conversation as Markdown: the user's messages (their line breaks and
- * Markdown kept), Twinny's replies with their tool calls and outputs
+ * Markdown kept), Moriarty's replies with their tool calls and outputs
  * reviews, TODO activity and continuations, in order. What the chat did not
  * keep is said so, never left out.
  */
 export const exportConversation = (
   messages: ChatCompletionMessage[],
   options: ConversationExportOptions = {}
-): string => {
+): string => 
+{
   const counter: Counter = { continuations: 0 }
   const shown = messages.filter(
     (message) => message.role === USER || message.role === ASSISTANT
@@ -621,7 +699,8 @@ export const exportConversation = (
   const inProgress = options.inProgress ?? undefined
   const total = shown.length + (inProgress ? 1 : 0)
   const sections: string[] = []
-  shown.forEach((message, index) => {
+  shown.forEach((message, index) => 
+{
     const number = index + 1
     sections.push(
       message.role === USER
@@ -638,12 +717,12 @@ export const exportConversation = (
   if (inProgress)
     sections.push(renderAssistant(inProgress, total, counter, true))
   const exported = options.exportedAt ?? new Date()
-  const title = options.title?.trim() || "Twinny chat"
+  const title = options.title?.trim() || "Moriarty chat"
   const header = [
     `# ${title}`,
     "",
     note(
-      `Exported from Twinny on ${exported.toISOString()}: ${total} message${total === 1 ? "" : "s"}, ${counter.continuations} automatic continuation${counter.continuations === 1 ? "" : "s"}.`
+      `Exported from Moriarty on ${exported.toISOString()}: ${total} message${total === 1 ? "" : "s"}, ${counter.continuations} automatic continuation${counter.continuations === 1 ? "" : "s"}.`
     )
   ]
   return `${header.join("\n")}\n\n${sections.join("\n\n---\n\n")}\n`
@@ -664,7 +743,8 @@ export const exportEntireChat = (
   messages: ChatCompletionMessage[],
   live: LiveReply,
   options: Omit<ConversationExportOptions, "inProgress"> = {}
-): string => {
+): string => 
+{
   const hasLive = !!live.text || !!live.toolSteps?.length || !!live.reasoningRounds?.length
   if (!messages.length && !hasLive) return ""
   const inProgress: ChatCompletionMessage | null = hasLive

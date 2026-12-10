@@ -42,18 +42,24 @@ const signing = generateSigningKeys()
 const other = generateSigningKeys()
 const trusted = [signing.publicKeyRaw]
 
-const codeOf = (run: () => unknown): string => {
-  try {
+const codeOf = (run: () => unknown): string => 
+{
+  try 
+{
     run()
-  } catch (error) {
+  }
+ catch (error) 
+{
     assert.ok(error instanceof LicenseError, `expected a LicenseError, got ${String(error)}`)
     return error.code
   }
   assert.fail("expected a LicenseError")
 }
 
-suite("Licence tokens", () => {
-  test("a token round-trips, carries its claims, and verifies against the signing key only", () => {
+suite("Licence tokens", () => 
+{
+  test("a token round-trips, carries its claims, and verifies against the signing key only", () => 
+{
     const { token, claims } = issueLicense({ org: "Acme Ltd", seats: 25, validDays: 365, email: "ops@acme.example" }, signing.privateKeyPem)
     assert.match(token, /^twl1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)
     assert.match(claims.id, /^lic_[0-9a-f]{16}$/)
@@ -69,7 +75,8 @@ suite("Licence tokens", () => {
     assert.strictEqual(codeOf(() => verifyLicenseToken(token, [])), "untrusted-key")
   })
 
-  test("a tampered or malformed token is refused before anything is trusted", () => {
+  test("a tampered or malformed token is refused before anything is trusted", () => 
+{
     const { token } = issueLicense({ org: "Acme Ltd", seats: 5 }, signing.privateKeyPem)
     const [prefix, payload, signature] = token.split(".")
     const bigger = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(payload, "base64url").toString()), seats: 500 })).toString("base64url")
@@ -82,7 +89,8 @@ suite("Licence tokens", () => {
     assert.strictEqual(codeOf(() => decodeLicenseToken(`${prefix}.${notJson}.${signature}`)), "malformed")
   })
 
-  test("claims are checked field by field; unknown features are dropped, unknown fields refused", () => {
+  test("claims are checked field by field; unknown features are dropped, unknown fields refused", () => 
+{
     const base = { org: "Acme", seats: 3, issuedAt: new Date("2026-01-01T00:00:00Z"), expiresAt: new Date("2027-01-01T00:00:00Z") }
     const sign = (claims: Record<string, unknown>) =>
       `twl1.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.${"A".repeat(86)}`
@@ -103,11 +111,13 @@ suite("Licence tokens", () => {
   })
 })
 
-suite("Entitlements", () => {
+suite("Entitlements", () => 
+{
   const issued = new Date("2026-03-01T00:00:00Z")
   const claims = buildClaims({ org: "Acme", seats: 20, issuedAt: issued, validDays: 365 })
 
-  test("no licence, an invalid one, or one not yet valid means the free plan", () => {
+  test("no licence, an invalid one, or one not yet valid means the free plan", () => 
+{
     const free = entitlementsFor(undefined)
     assert.strictEqual(free.status, "free")
     assert.strictEqual(free.seats, FREE_SEATS)
@@ -121,7 +131,8 @@ suite("Entitlements", () => {
     assert.strictEqual(early.org, "Acme")
   })
 
-  test("a licence only ever adds to the free five: a token for fewer seats never takes a team below them", () => {
+  test("a licence only ever adds to the free five: a token for fewer seats never takes a team below them", () => 
+{
     const small = buildClaims({ org: "Solo", seats: 1, issuedAt: issued, validDays: 365 })
     const licensed = entitlementsFor({ claims: small }, at(issued, 10))
     assert.strictEqual(licensed.status, "licensed")
@@ -131,7 +142,8 @@ suite("Entitlements", () => {
     assert.strictEqual(entitlementsFor({ claims: buildClaims({ org: "Six", seats: 6, issuedAt: issued, validDays: 365 }) }, at(issued, 10)).seats, 6)
   })
 
-  test("a licence is licensed, then expiring, then in grace, then expired", () => {
+  test("a licence is licensed, then expiring, then in grace, then expired", () => 
+{
     const licensed = entitlementsFor({ claims }, at(issued, 10))
     assert.strictEqual(licensed.status, "licensed")
     assert.strictEqual(licensed.seats, 20)
@@ -157,7 +169,8 @@ suite("Entitlements", () => {
     assert.strictEqual(expired.org, "Acme")
   })
 
-  test("seats go to the oldest keys and the refusal says which plan is the limit", () => {
+  test("seats go to the oldest keys and the refusal says which plan is the limit", () => 
+{
     const keys = [
       { id: "c", createdAt: "2026-01-03T00:00:00Z" },
       { id: "a", createdAt: "2026-01-01T00:00:00Z" },
@@ -175,22 +188,27 @@ suite("Entitlements", () => {
     assert.match(seatRefusal(licensed, 20) ?? "", /licence for Acme allows 20/)
   })
 
-  test("paid features apply only during validity and grace, including exact boundaries", () => {
+  test("paid features apply only during validity and grace, including exact boundaries", () => 
+{
     const paid = buildClaims({ org: "Acme", seats: 20, issuedAt: issued, validDays: 365, features: ["policy", "recording"] })
-    for (const day of [-1, 365 + GRACE_DAYS, 400]) {
+    for (const day of [-1, 365 + GRACE_DAYS, 400]) 
+{
       const plan = entitlementsFor({ claims: paid }, at(issued, day))
       assert.strictEqual(plan.seats, FREE_SEATS)
       assert.deepStrictEqual(plan.features, [], `paid features must be disabled on day ${day}`)
       assert.strictEqual(plan.licenseId, paid.id, "retain licence details for renewal")
     }
-    for (const day of [0, 10, 365 - RENEWAL_NOTICE_DAYS, 365, 365 + GRACE_DAYS - 0.001]) {
+    for (const day of [0, 10, 365 - RENEWAL_NOTICE_DAYS, 365, 365 + GRACE_DAYS - 0.001]) 
+{
       assert.deepStrictEqual(entitlementsFor({ claims: paid }, at(issued, day)).features, ["policy", "recording"])
     }
   })
 })
 
-suite("Licence file", () => {
-  test("missing means free; a good token installs with mode 600 and is picked up on refresh; a bad one changes nothing", () => {
+suite("Licence file", () => 
+{
+  test("missing means free; a good token installs with mode 600 and is picked up on refresh; a bad one changes nothing", () => 
+{
     const file = path.join(scratch, "store", "license")
     const store = LicenseStore.open(file, trusted, 0)
     assert.strictEqual(store.installed, false)
@@ -229,13 +247,15 @@ suite("Licence file", () => {
     assert.strictEqual(store.current().status, "free")
   })
 
-  test("the summary names the keys without a seat and the plan line reads right", () => {
+  test("the summary names the keys without a seat and the plan line reads right", () => 
+{
     const keys = KeyStore.open(path.join(scratch, "summary", "keys.json"))
     const store = LicenseStore.open(path.join(scratch, "summary", "license"), trusted, 0)
     // Seven people on a six-seat licence: one more than it allows, and more than the free five.
     const made = ["ann", "ben", "cat", "dan", "eve", "fay", "gus"].map((name) => keys.create(name).record)
     // Creation happens within the same millisecond; make the order explicit.
-    made.forEach((record, i) => {
+    made.forEach((record, i) => 
+{
       record.createdAt = `2026-01-0${i + 1}T00:00:00Z`
     })
     const active = made
@@ -253,13 +273,17 @@ suite("Licence file", () => {
     assert.match(store.refuseNewKey(active) ?? "", /licence for Acme allows 6/)
   })
 
-  test("the seat book counts keys but not a demo's guests", () => {
+  test("the seat book counts keys but not a demo's guests", () => 
+{
     const keysFile = path.join(scratch, "seats", "keys.json")
     const keys = KeyStore.open(keysFile)
     const store = LicenseStore.open(path.join(scratch, "seats", "license"), trusted, 0)
     // Six seats, the smallest a licence adds over the free plan's five.
     store.install(issueLicense({ org: "Acme", seats: 6, validDays: 400 }, signing.privateKeyPem).token)
-    const log = { info() {}, warn() {}, error() {} }
+    const log = { info() 
+{}, warn() 
+{}, error() 
+{} }
     const seats = new SeatBook({ keys, license: store, demo: DEFAULT_DEMO, log })
 
     const people = ["ann", "ben", "cat", "dan", "eve", "fay"]
@@ -313,7 +337,8 @@ interface Reply {
 }
 
 const request = (url: string, method: string, key: string, body?: unknown): Promise<Reply> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const target = new URL(url)
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request(
@@ -327,7 +352,8 @@ const request = (url: string, method: string, key: string, body?: unknown): Prom
           ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {})
         }
       },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
@@ -338,7 +364,8 @@ const request = (url: string, method: string, key: string, body?: unknown): Prom
     req.end(payload)
   })
 
-suite("Gateway seats (in process)", function () {
+suite("Gateway seats (in process)", function () 
+{
   this.timeout(15_000)
   const dir = path.join(scratch, "gateway")
   let server: GatewayServer
@@ -347,7 +374,8 @@ suite("Gateway seats (in process)", function () {
   let license: LicenseStore
   const secrets: string[] = []
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const config = parseGatewayConfig(
       {
         listen: { host: "127.0.0.1", port: 0 },
@@ -362,7 +390,8 @@ suite("Gateway seats (in process)", function () {
     )
     keys = KeyStore.open(config.auth.keysFile, 0)
     // Six keys, made directly (the store itself never refuses; the CLI and API do).
-    for (const name of ["admin", "b", "c", "d", "e", "f"]) {
+    for (const name of ["admin", "b", "c", "d", "e", "f"]) 
+{
       secrets.push(keys.create(name, { admin: name === "admin" }).key)
     }
     license = LicenseStore.open(config.auth.licenseFile, trusted, 0)
@@ -371,11 +400,13 @@ suite("Gateway seats (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
   })
 
-  test("on the free plan the sixth key has no seat and no more can be made", async () => {
+  test("on the free plan the sixth key has no seat and no more can be made", async () => 
+{
     const plan = await request(`${url}/twinny/v1/admin/license`, "GET", secrets[0])
     assert.strictEqual(plan.status, 200)
     assert.strictEqual(plan.body.status, "free")
@@ -398,7 +429,8 @@ suite("Gateway seats (in process)", function () {
     assert.strictEqual((listed.body.plan as LicenseSummary).status, "free")
   })
 
-  test("installing a licence through the API seats everyone at once; a forged one is refused", async () => {
+  test("installing a licence through the API seats everyone at once; a forged one is refused", async () => 
+{
     const forged = issueLicense({ org: "Mallory", seats: 100 }, other.privateKeyPem).token
     const refused = await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token: forged })
     assert.strictEqual(refused.status, 400)
@@ -425,7 +457,8 @@ suite("Gateway seats (in process)", function () {
     assert.strictEqual(dev.status, 403)
   })
 
-  test("removing the licence puts the newest keys back without a seat, oldest first keep theirs", async () => {
+  test("removing the licence puts the newest keys back without a seat, oldest first keep theirs", async () => 
+{
     const removed = await request(`${url}/twinny/v1/admin/license`, "DELETE", secrets[0])
     assert.strictEqual(removed.status, 200)
     assert.strictEqual(removed.body.status, "free")
@@ -436,7 +469,8 @@ suite("Gateway seats (in process)", function () {
     assert.strictEqual(sixth.status, 401)
   })
 
-  test("the team policy is sent only while the licence carries the policy feature", async () => {
+  test("the team policy is sent only while the licence carries the policy feature", async () => 
+{
     const team = () => request(`${url}/twinny/v1/team`, "GET", secrets[0])
     assert.strictEqual((await team()).body.policy, undefined, "free plan must not send a policy")
     assert.deepStrictEqual((await team()).body.defaults, { chat: "coder" })
@@ -451,7 +485,8 @@ suite("Gateway seats (in process)", function () {
     assert.deepStrictEqual(installed.body.features, ["policy"])
     assert.deepStrictEqual((await team()).body.policy, { teamOnly: true, lockDefaults: true })
 
-    for (const issuedAt of [at(new Date(), -400), at(new Date(), 1)]) {
+    for (const issuedAt of [at(new Date(), -400), at(new Date(), 1)]) 
+{
       const inactive = issueLicense({ org: "Acme", seats: 10, issuedAt, validDays: 365, features: ["policy", "recording"] }, signing.privateKeyPem)
       const result = await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token: inactive.token })
       assert.strictEqual(result.status, 200)

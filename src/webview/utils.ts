@@ -17,10 +17,12 @@ const MentionPluginKey = new PluginKey("mention")
 export const getLanguageMatch = (
   language: LanguageType | undefined,
   className: string | undefined
-) => {
+) => 
+{
   const match = /language-(\w+)/.exec(className || "")
 
-  if (match && match.length) {
+  if (match && match.length) 
+{
     const matchedLanguage = supportedLanguages[match[1] as CodeLanguage]
 
     return matchedLanguage && matchedLanguage.derivedFrom
@@ -28,7 +30,8 @@ export const getLanguageMatch = (
       : match[1]
   }
 
-  if (language && language.languageId) {
+  if (language && language.languageId) 
+{
     const languageId = language.languageId.toString()
     const languageEntry = supportedLanguages[languageId as CodeLanguage]
 
@@ -46,8 +49,10 @@ export const getLanguageMatch = (
 export const compactCount = (count: number) =>
   count < 1000 ? String(count) : count < 10_000 ? `${(count / 1000).toFixed(1)}k` : `${Math.round(count / 1000)}k`
 
-export const getModelShortName = (name: string) => {
-  if (name.length > 40) {
+export const getModelShortName = (name: string) => 
+{
+  if (name.length > 40) 
+{
     return `${name.substring(0, 35)}...`
   }
   return name
@@ -58,13 +63,16 @@ export const getModelShortName = (name: string) => {
 // or a literal newline inside a fenced code block. A hard break would put a
 // `\` into the Markdown and stop block syntax from working on later lines.
 // A second Shift-Enter on an empty line at the end of a code block leaves it.
-export const insertLineBreak = (editor: Editor): boolean => {
-  if (editor.isActive("codeBlock")) {
+export const insertLineBreak = (editor: Editor): boolean => 
+{
+  if (editor.isActive("codeBlock")) 
+{
     const { state, dispatch } = editor.view
     const { $from, empty } = state.selection
     const block = $from.parent
     const atEnd = empty && $from.parentOffset === block.content.size
-    if (atEnd && block.textContent.endsWith("\n")) {
+    if (atEnd && block.textContent.endsWith("\n")) 
+{
       const tr = state.tr.delete($from.pos - 1, $from.pos)
       const after = tr.mapping.map($from.after())
       tr.insert(after, state.schema.nodes.paragraph.create())
@@ -89,11 +97,14 @@ export const CustomKeyMap = Extension.create({
   // Ahead of StarterKit's HardBreak, which also binds Shift-Enter and Mod-Enter.
   priority: 1000,
 
-  addKeyboardShortcuts() {
+  addKeyboardShortcuts() 
+{
     return {
-      Enter: ({ editor }) => {
+      Enter: ({ editor }) => 
+{
         const mentionState = MentionPluginKey.getState(editor.state)
-        if (mentionState && mentionState.active) {
+        if (mentionState && mentionState.active) 
+{
           return false
         }
         // An empty composer answers a command waiting on the user.
@@ -103,32 +114,37 @@ export const CustomKeyMap = Extension.create({
         return true
       },
       "Mod-Enter": ({ editor }) => insertLineBreak(editor),
-      "Shift-Enter": ({ editor }) => {
+      "Shift-Enter": ({ editor }) => 
+{
         if (editor.isEmpty && this.options.approve?.("always")) return true
         return insertLineBreak(editor)
       },
       // Stops a reply on its way, from where the user is already typing;
       // pressed twice with nothing running, it clears the draft.
-      Escape: ({ editor }) => {
+      Escape: ({ editor }) => 
+{
         const mentionState = MentionPluginKey.getState(editor.state)
         if (mentionState && mentionState.active) return false
         return this.options.escape?.() ?? false
       },
       // As in a terminal: stop the reply, or clear the line. With text
       // selected it stays a copy.
-      "Ctrl-c": ({ editor }) => {
+      "Ctrl-c": ({ editor }) => 
+{
         if (!editor.state.selection.empty) return false
         return this.options.interrupt?.() ?? false
       },
       "Ctrl-l": () => this.options.newConversation?.() ?? false,
       // On an empty composer "?" asks for the shortcuts; anywhere else it
       // is a question mark.
-      "?": ({ editor }) => {
+      "?": ({ editor }) => 
+{
         if (!editor.isEmpty) return false
         return this.options.toggleShortcuts?.() ?? false
       },
       // Agent mode on and off, where Claude Code switches its modes.
-      "Shift-Tab": ({ editor }) => {
+      "Shift-Tab": ({ editor }) => 
+{
         const mentionState = MentionPluginKey.getState(editor.state)
         if (mentionState && mentionState.active) return false
         return this.options.toggleAgentMode?.() ?? false
@@ -137,12 +153,14 @@ export const CustomKeyMap = Extension.create({
       PageDown: () => this.options.scrollTranscript?.(1) ?? false,
       // Earlier prompts, as in a shell: from an empty composer, or while
       // already stepping through them.
-      ArrowUp: ({ editor }) => {
+      ArrowUp: ({ editor }) => 
+{
         const mentionState = MentionPluginKey.getState(editor.state)
         if (mentionState && mentionState.active) return false
         return this.options.recallPrompt?.(-1, editor.isEmpty) ?? false
       },
-      ArrowDown: ({ editor }) => {
+      ArrowDown: ({ editor }) => 
+{
         const mentionState = MentionPluginKey.getState(editor.state)
         if (mentionState && mentionState.active) return false
         return this.options.recallPrompt?.(1, editor.isEmpty) ?? false
@@ -157,7 +175,8 @@ const UNDERLINE_INPUT_RULE = /(?:^|\s)(\+\+([^+\s](?:[^+]*[^+\s])?)\+\+)$/
 const LINK_INPUT_RULE = /\[([^\]]+)\]\(([^)\s]+)\)$/
 
 export const UnderlineExtension = Underline.extend({
-  addInputRules() {
+  addInputRules() 
+{
     return [markInputRule({ find: UNDERLINE_INPUT_RULE, type: this.type })]
   }
 })
@@ -165,11 +184,13 @@ export const UnderlineExtension = Underline.extend({
 export const LinkExtension = Link.extend({
   // Text typed after a link should not join the link.
   inclusive: false,
-  addInputRules() {
+  addInputRules() 
+{
     return [
       new InputRule({
         find: LINK_INPUT_RULE,
-        handler: ({ state, range, match }) => {
+        handler: ({ state, range, match }) => 
+{
           const [, text, href] = match
           if (!isAllowedUri(href)) return
           const { tr } = state
@@ -197,7 +218,8 @@ export const handleMarkdownPaste = (
   view: EditorView,
   event: ClipboardEvent,
   parser: { parse: (markdown: string) => string } | undefined
-): boolean => {
+): boolean => 
+{
   // pasteHTML re-enters handlePaste with the same event; the inner call lets ProseMirror insert the parsed HTML.
   if (pastingMarkdown) return false
   const html = event.clipboardData?.getData("text/html") ?? ""
@@ -205,23 +227,28 @@ export const handleMarkdownPaste = (
   const text = event.clipboardData?.getData("text/plain") ?? ""
   if (!parser || !MARKDOWN_PASTE_SYNTAX.test(text)) return false
   pastingMarkdown = true
-  try {
+  try 
+{
     // Raw HTML in pasted Markdown is kept only as structure, so images and scripts never reach the editor.
     const html = DOMPurify.sanitize(parser.parse(text), {
       ALLOWED_TAGS: PASTED_MARKDOWN_TAGS,
       ALLOWED_ATTR: ["href", "class"]
     })
     return view.pasteHTML(html, event)
-  } finally {
+  }
+ finally 
+{
     pastingMarkdown = false
   }
 }
 
 export const MentionWithMarkdown = Mention.extend({
-  addStorage() {
+  addStorage() 
+{
     return {
       markdown: {
-        serialize: (state: { write: (text: string) => void }, node: { attrs: { label?: string | null } }) => {
+        serialize: (state: { write: (text: string) => void }, node: { attrs: { label?: string | null } }) => 
+{
           state.write(`@${node.attrs.label ?? ""}`)
         },
         parse: {}
@@ -236,13 +263,17 @@ const isUnderlineTag = (node: MarkdownNode, tag: "<u>" | "</u>") =>
   node.type === "html" && node.value?.trim().toLowerCase() === tag
 
 // Only a matched `<u>…</u>` pair becomes an element; other raw HTML is dropped.
-const withUnderlines = (nodes: MarkdownNode[]): MarkdownNode[] => {
+const withUnderlines = (nodes: MarkdownNode[]): MarkdownNode[] => 
+{
   const out: MarkdownNode[] = []
-  for (let i = 0; i < nodes.length; i++) {
+  for (let i = 0; i < nodes.length; i++) 
+{
     const node = nodes[i]
-    if (isUnderlineTag(node, "<u>")) {
+    if (isUnderlineTag(node, "<u>")) 
+{
       const close = nodes.findIndex((next, j) => j > i && isUnderlineTag(next, "</u>"))
-      if (close !== -1) {
+      if (close !== -1) 
+{
         out.push({
           type: "underline",
           data: { hName: "u" },
@@ -259,7 +290,8 @@ const withUnderlines = (nodes: MarkdownNode[]): MarkdownNode[] => {
 }
 
 /** Renders the `<u>…</u>` underline convention of the composer's Markdown. */
-export const remarkUnderline = () => (tree: MarkdownNode) => {
+export const remarkUnderline = () => (tree: MarkdownNode) => 
+{
   tree.children = withUnderlines(tree.children ?? [])
 }
 

@@ -146,7 +146,8 @@ const digestOf = (bytes: Buffer): string => createHash("sha256").update(bytes).d
 /** A byte view equals its decode only when re-encoding gives the same bytes back. */
 const decodesLosslessly = (bytes: Buffer): boolean => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)
 
-const encodingOf = (bytes: Buffer): "utf8" | "bytes" | "mixed" => {
+const encodingOf = (bytes: Buffer): "utf8" | "bytes" | "mixed" => 
+{
   if (!decodesLosslessly(bytes)) return "bytes"
   return bytes.includes(0) ? "mixed" : "utf8"
 }
@@ -159,18 +160,21 @@ const isPending = (status: string): boolean => PENDING_STATES.includes(status)
 const storageStateOf = (storedBytes: number, originalBytes: number, evicted: boolean): StorageCompleteness =>
   evicted ? "evicted" : storedBytes >= originalBytes ? "complete" : storedBytes > 0 ? "partial" : "inaccessible"
 
-const lineRunsOf = (bytes: Buffer, limit: number): { runs: { lineNo: number; byteStart: number; byteEnd: number }[]; bounded: boolean } => {
+const lineRunsOf = (bytes: Buffer, limit: number): { runs: { lineNo: number; byteStart: number; byteEnd: number }[]; bounded: boolean } => 
+{
   const runs: { lineNo: number; byteStart: number; byteEnd: number }[] = []
   let lineNo = 1
   let start = 0
-  for (let index = 0; index < bytes.length; index += 1) {
+  for (let index = 0; index < bytes.length; index += 1) 
+{
     if (bytes[index] !== 10) continue
     if (runs.length >= limit) return { runs, bounded: true }
     runs.push({ lineNo, byteStart: start, byteEnd: index + 1 })
     lineNo += 1
     start = index + 1
   }
-  if (start < bytes.length) {
+  if (start < bytes.length) 
+{
     if (runs.length >= limit) return { runs, bounded: true }
     runs.push({ lineNo, byteStart: start, byteEnd: bytes.length })
   }
@@ -229,9 +233,11 @@ interface Measurement {
   chunks: { seq: number; byteStart: number; byteEnd: number; receivedAt: string }[]
 }
 
-const measurementsOf = (captured: CapturedResult): Measurement[] => {
+const measurementsOf = (captured: CapturedResult): Measurement[] => 
+{
   const byStream = new Map<EvidenceStream, Measurement>()
-  for (const chunk of [...captured.chunks].sort((left, right) => left.seq - right.seq)) {
+  for (const chunk of [...captured.chunks].sort((left, right) => left.seq - right.seq)) 
+{
     const seen = byStream.get(chunk.stream) ?? { stream: chunk.stream, bytes: Buffer.alloc(0), chunks: [] }
     const start = seen.bytes.length
     seen.bytes = Buffer.concat([seen.bytes, chunk.bytes])
@@ -239,7 +245,8 @@ const measurementsOf = (captured: CapturedResult): Measurement[] => {
     byStream.set(chunk.stream, seen)
   }
   const buffers: Record<Exclude<EvidenceStream, "payload">, Buffer | undefined> = { stdout: captured.streams.stdout, stderr: captured.streams.stderr, terminal: captured.streams.terminal }
-  for (const stream of ["stdout", "stderr", "terminal"] as Exclude<EvidenceStream, "payload">[]) {
+  for (const stream of ["stdout", "stderr", "terminal"] as Exclude<EvidenceStream, "payload">[]) 
+{
     const buffer = buffers[stream]
     if (buffer === undefined || byStream.has(stream)) continue
     byStream.set(stream, { stream, bytes: buffer, chunks: [{ seq: 0, byteStart: 0, byteEnd: buffer.length, receivedAt: captured.startedAt }] })
@@ -247,10 +254,14 @@ const measurementsOf = (captured: CapturedResult): Measurement[] => {
   return [...byStream.values()].sort((left, right) => STREAMS.indexOf(left.stream) - STREAMS.indexOf(right.stream))
 }
 
-const parseGap = (json: string | null): GapDetails => {
-  try {
+const parseGap = (json: string | null): GapDetails => 
+{
+  try 
+{
     return JSON.parse(json ?? "{}") as GapDetails
-  } catch {
+  }
+ catch 
+{
     return {}
   }
 }
@@ -275,13 +286,15 @@ const unrecorded = (captured: CapturedResult, scope: CaptureScope | undefined, r
   lineIndex: { lines: 0, bounded: false }
 })
 
-export class ProjectEvidenceStore implements EvidenceStore {
+export class ProjectEvidenceStore implements EvidenceStore 
+{
   private readonly sqlite: SqliteFile
   private readonly policySource: PolicySource
   private readonly blobsDirectory: string
   private readonly options: StoreOptions
 
-  constructor(sqlite: SqliteFile, policySource: PolicySource, projectHome: string, options: StoreOptions = {}) {
+  constructor(sqlite: SqliteFile, policySource: PolicySource, projectHome: string, options: StoreOptions = {}) 
+{
     this.sqlite = sqlite
     this.policySource = policySource
     this.blobsDirectory = options.blobDirectory ?? path.join(projectHome, ".twinny", "blobs")
@@ -289,15 +302,18 @@ export class ProjectEvidenceStore implements EvidenceStore {
   }
 
   /** What the next write would use: the file is read again only when it has changed. */
-  policy(): Promise<PolicyReading> {
+  policy(): Promise<PolicyReading> 
+{
     return this.policySource.effective()
   }
 
-  async record(captured: CapturedResult, scope?: CaptureScope): Promise<StoredOutcome> {
+  async record(captured: CapturedResult, scope?: CaptureScope): Promise<StoredOutcome> 
+{
     const reading = await this.policySource.effective()
     if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
     if (!scope?.projectId) return unrecorded(captured, scope, "the capture names no project to record in")
-    return this.sqlite.write((database) => {
+    return this.sqlite.write((database) => 
+{
       const resolved = this.resolveScope(database, scope)
       if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
       return this.recordInTransaction(database, captured, resolved, reading.reading.policy)
@@ -308,7 +324,8 @@ export class ProjectEvidenceStore implements EvidenceStore {
    * Runs inside the caller's transaction so the invocation, outcome, bytes and chunks commit together.
    * The pending record is written first; the terminal result is appended in the same write.
    */
-  recordInTransaction(database: Database, captured: CapturedResult, scope: CaptureScope, policy: EvidenceStoragePolicy): StoredOutcome {
+  recordInTransaction(database: Database, captured: CapturedResult, scope: CaptureScope, policy: EvidenceStoragePolicy): StoredOutcome 
+{
     const observationId = this.ensureObservation(database, captured, scope)
     const outcomeId = this.ensurePendingRecord(database, captured, scope, observationId)
     const states: StoredStreamState[] = []
@@ -318,16 +335,20 @@ export class ProjectEvidenceStore implements EvidenceStore {
   }
 
   /** The pending record on its own, which is what a crash between a chunk and the final status leaves. */
-  async beginPending(captured: CapturedResult, scope: CaptureScope): Promise<StoredOutcome> {
+  async beginPending(captured: CapturedResult, scope: CaptureScope): Promise<StoredOutcome> 
+{
     const reading = await this.policySource.effective()
     if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
-    return this.sqlite.write((database) => {
+    return this.sqlite.write((database) => 
+{
       const resolved = this.resolveScope(database, scope)
       if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
       const observationId = this.ensureObservation(database, captured, resolved)
       const outcomeId = this.ensurePendingRecord(database, captured, resolved, observationId)
-      for (const measurement of measurementsOf(captured)) {
-        for (const chunk of measurement.chunks) {
+      for (const measurement of measurementsOf(captured)) 
+{
+        for (const chunk of measurement.chunks) 
+{
           if (chunk.byteEnd <= chunk.byteStart) continue
           execute(database, "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, chunk.byteEnd, chunk.receivedAt])
         }
@@ -343,19 +364,24 @@ export class ProjectEvidenceStore implements EvidenceStore {
     at: string
     byteStart?: number
     byteEnd?: number
-  }, captured: CapturedResult, scope: CaptureScope): Promise<StoredOutcome> {
+  }, captured: CapturedResult, scope: CaptureScope): Promise<StoredOutcome> 
+{
     const reading = await this.policySource.effective()
     if (reading.state === "invalid") return unrecorded(captured, scope, reading.reason)
-    return this.sqlite.write((database) => {
+    return this.sqlite.write((database) => 
+{
       const resolved = this.resolveScope(database, scope)
       if (!resolved) return unrecorded(captured, scope, "the project fingerprint names no project row")
       const observationId = this.ensureObservation(database, captured, resolved)
       const outcomeId = this.ensurePendingRecord(database, captured, resolved, observationId)
-      if (event.type === "output" && event.stream && event.byteStart !== undefined && event.byteEnd !== undefined) {
+      if (event.type === "output" && event.stream && event.byteStart !== undefined && event.byteEnd !== undefined) 
+{
         execute(database,
           "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)",
           [outcomeId, event.stream, event.sequence, event.byteStart, event.byteEnd, event.at])
-      } else if (event.type === "stdin_write" || event.type === "stdin_close") {
+      }
+ else if (event.type === "stdin_write" || event.type === "stdin_close") 
+{
         const seq = (rows<CountRow>(database, "SELECT COALESCE(MAX(seq), -1) AS n FROM evidence_io_events WHERE outcome_id = ?", [outcomeId])[0]?.n ?? -1) + 1
         execute(database,
           "INSERT INTO evidence_io_events(id, outcome_id, seq, kind, byte_count, result, occurred_at, details_json) VALUES (?, ?, ?, ?, NULL, 'received', ?, NULL)",
@@ -365,9 +391,11 @@ export class ProjectEvidenceStore implements EvidenceStore {
     })
   }
 
-  async pending(invocationId: string, scope?: CaptureScope): Promise<StoredOutcome | undefined> {
+  async pending(invocationId: string, scope?: CaptureScope): Promise<StoredOutcome | undefined> 
+{
     if (!scope?.projectId) return undefined
-    return this.sqlite.read((database) => {
+    return this.sqlite.read((database) => 
+{
       const resolved = this.resolveScope(database, scope)
       if (!resolved) return undefined
       const observation = rows<{ id: string }>(database, "SELECT id FROM todo_tool_observations WHERE project_id = ? AND (id = ? OR request_id = ?)", [resolved.projectId, invocationId, invocationId])[0]
@@ -381,10 +409,13 @@ export class ProjectEvidenceStore implements EvidenceStore {
    * nothing can be said about it - never a success. Every byte-object pointer is checked against the
    * bytes on disk, and byte objects with no pointer are reported, not deleted.
    */
-  reconcile(): Promise<ReconciliationReport> {
-    return this.sqlite.write((database) => {
+  reconcile(): Promise<ReconciliationReport> 
+{
+    return this.sqlite.write((database) => 
+{
       const settled: ReconciliationReport["settled"] = []
-      for (const outcome of rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE status IN ('accepted','queued','starting','running') ORDER BY created_at, id")) {
+      for (const outcome of rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE status IN ('accepted','queued','starting','running') ORDER BY created_at, id")) 
+{
         const received = (rows<CountRow>(database, "SELECT COUNT(*) AS n FROM evidence_chunks WHERE outcome_id = ?", [outcome.id])[0]?.n ?? 0)
         const to = received > 0 ? "lost" : "unknown"
         execute(database, "UPDATE evidence_outcomes SET status = ?, storage_complete = 0, gap_reason = ? WHERE id = ?", [to, received > 0 ? "inaccessible" : "not_captured", outcome.id])
@@ -392,16 +423,21 @@ export class ProjectEvidenceStore implements EvidenceStore {
       }
       const pointers = rows<BlobRow>(database, "SELECT * FROM evidence_blobs WHERE storage_kind = 'file' ORDER BY created_at, id")
       const unverified: { blobId: string; reason: string }[] = []
-      for (const blob of pointers) {
+      for (const blob of pointers) 
+{
         const file = path.join(this.blobsDirectory, blob.relative_path ?? "")
         let bytes: Buffer
-        try {
+        try 
+{
           bytes = fsSync.readFileSync(file)
-        } catch (error) {
+        }
+ catch (error) 
+{
           unverified.push({ blobId: blob.id, reason: `the byte object at ${blob.relative_path} could not be read: ${error instanceof Error ? error.message : String(error)}` })
           continue
         }
-        if (digestOf(bytes) !== blob.content_digest) {
+        if (digestOf(bytes) !== blob.content_digest) 
+{
           unverified.push({ blobId: blob.id, reason: `the bytes on disk digest to ${digestOf(bytes)}, not the ${blob.content_digest} the row claims` })
           continue
         }
@@ -412,13 +448,15 @@ export class ProjectEvidenceStore implements EvidenceStore {
     })
   }
 
-  private resolveScope(database: Database, scope: CaptureScope): CaptureScope | undefined {
+  private resolveScope(database: Database, scope: CaptureScope): CaptureScope | undefined 
+{
     const project = rows<{ id: string }>(database, "SELECT id FROM todo_projects WHERE id = ? OR fingerprint = ? LIMIT 1", [scope.projectId, scope.projectId])[0]
     if (!project) return undefined
     return { ...scope, projectId: project.id }
   }
 
-  private ensureObservation(database: Database, captured: CapturedResult, scope: CaptureScope): string {
+  private ensureObservation(database: Database, captured: CapturedResult, scope: CaptureScope): string 
+{
     const existing = rows<{ id: string }>(database, "SELECT id FROM todo_tool_observations WHERE project_id = ? AND (id = ? OR request_id = ?)", [scope.projectId, captured.invocationId, captured.invocationId])[0]
     if (existing) return existing.id
     const id = randomUUID()
@@ -428,7 +466,8 @@ export class ProjectEvidenceStore implements EvidenceStore {
     return id
   }
 
-  private ensurePendingRecord(database: Database, captured: CapturedResult, scope: CaptureScope, observationId: string): string {
+  private ensurePendingRecord(database: Database, captured: CapturedResult, scope: CaptureScope, observationId: string): string 
+{
     const existing = rows<{ id: string }>(database, "SELECT id FROM evidence_outcomes WHERE project_id = ? AND observation_id = ?", [scope.projectId, observationId])[0]
     if (existing) return existing.id
     const id = randomUUID()
@@ -438,10 +477,12 @@ export class ProjectEvidenceStore implements EvidenceStore {
     return id
   }
 
-  private storeMeasurement(database: Database, scope: CaptureScope, policy: EvidenceStoragePolicy, outcomeId: string, captured: CapturedResult, measurement: Measurement): StoredStreamState {
+  private storeMeasurement(database: Database, scope: CaptureScope, policy: EvidenceStoragePolicy, outcomeId: string, captured: CapturedResult, measurement: Measurement): StoredStreamState 
+{
     const received = measurement.bytes
     const chunks = measurement.chunks.map((chunk) => ({ fromByte: chunk.byteStart, toByte: chunk.byteEnd }))
-    if (received.length === 0) {
+    if (received.length === 0) 
+{
       // Zero bytes arrived on this stream: no blob row and no ID exists for content the store does not hold, while "no output" and "output not captured" stay different states.
       this.recordGap(database, outcomeId, measurement.stream, "not_captured", 0, 0, measurement.chunks.length, { retained: 0, captured: 0, capturedComplete: "not_captured", storageComplete: "inaccessible" })
       return this.streamState(measurement, undefined, 0, "none", "not_captured", [], false)
@@ -453,7 +494,8 @@ export class ProjectEvidenceStore implements EvidenceStore {
       redactEvidence(receivedText) !== receivedText
     const secretExcluded = providerCredentialExcluded || policySecretExcluded
     const overBlobCap = policy.enabled && received.length > policy.maxBlobBytes
-    if (!policy.enabled || secretExcluded || overBlobCap) {
+    if (!policy.enabled || secretExcluded || overBlobCap) 
+{
       // Nothing is retained for this stream, so no blob row exists and no ID is reported for it.
       this.recordGap(database, outcomeId, measurement.stream, secretExcluded ? "redaction" : "storage_limit", 0, received.length, measurement.chunks.length, { retained: 0, captured: received.length, redaction: secretExcluded ? "excluded_by_policy" : "none", capturedComplete: secretExcluded ? "excluded" : "complete" })
       return this.streamState(measurement, undefined, 0, secretExcluded ? "excluded_by_policy" : "none", secretExcluded ? "redaction" : "storage_limit", [], false)
@@ -461,14 +503,16 @@ export class ProjectEvidenceStore implements EvidenceStore {
     let room = projectRoom(database, scope.projectId, policy)
     if (room < received.length) room += this.evictForRoom(database, scope.projectId, policy, received.length - room)
     const retained = Math.min(received.length, Math.max(room, 0))
-    if (retained <= 0) {
+    if (retained <= 0) 
+{
       this.recordGap(database, outcomeId, measurement.stream, "storage_limit", 0, received.length, measurement.chunks.length, { retained: 0, captured: received.length, capturedComplete: "complete" })
       return this.streamState(measurement, undefined, 0, "none", "storage_limit", [], false)
     }
     const bytes = retained >= received.length ? received : received.subarray(0, retained)
     const digest = digestOf(bytes)
     const shared = rows<BlobRow>(database, "SELECT * FROM evidence_blobs WHERE project_id = ? AND content_digest = ?", [scope.projectId, digest])[0]
-    if (shared && !shared.evicted_at) {
+    if (shared && !shared.evicted_at) 
+{
       // Sharing the bytes never merges the receipt history: each outcome keeps its own chunks.
       this.recordChunks(database, outcomeId, measurement, bytes.length)
       this.linkOutcomeColumn(database, outcomeId, measurement.stream, shared.id)
@@ -476,10 +520,14 @@ export class ProjectEvidenceStore implements EvidenceStore {
     }
     const storageKind = this.options.forceStorageKind ?? (bytes.length > INLINE_BLOB_LIMIT ? "file" : "inline")
     let relativePath: string | null = null
-    if (storageKind === "file") {
-      try {
+    if (storageKind === "file") 
+{
+      try 
+{
         relativePath = this.stageByteObject(digest, bytes)
-      } catch (error) {
+      }
+ catch (error) 
+{
         const reason = error instanceof Error ? error.message : String(error)
         this.recordGap(database, outcomeId, measurement.stream, "storage_error", 0, received.length, measurement.chunks.length, { retained: 0, error: reason })
         return this.streamState(measurement, undefined, 0, "none", "storage_error", [], false)
@@ -492,7 +540,8 @@ export class ProjectEvidenceStore implements EvidenceStore {
     const stored = rows<BlobRow>(database, "SELECT * FROM evidence_blobs WHERE id = ?", [blobId])[0]
     this.recordChunks(database, outcomeId, measurement, bytes.length)
     const runs = lineRunsOf(bytes, MAX_INDEXED_LINES)
-    for (const run of runs.runs) {
+    for (const run of runs.runs) 
+{
       const lineText = bytes.subarray(run.byteStart, run.byteEnd).toString("utf8")
       execute(database, "INSERT INTO evidence_lines(blob_id, line_no, char_start, char_end, byte_start, byte_end) VALUES (?, ?, ?, ?, ?, ?)", [blobId, run.lineNo, 0, lineText.length, run.byteStart, run.byteEnd])
     }
@@ -503,13 +552,16 @@ export class ProjectEvidenceStore implements EvidenceStore {
   }
 
   /** Each observation keeps its own receipt history, even when the stored bytes are shared. */
-  private recordChunks(database: Database, outcomeId: string, measurement: Measurement, retainedBytes: number): void {
-    for (const chunk of measurement.chunks) {
+  private recordChunks(database: Database, outcomeId: string, measurement: Measurement, retainedBytes: number): void 
+{
+    for (const chunk of measurement.chunks) 
+{
       if (chunk.byteEnd <= chunk.byteStart || chunk.byteStart >= retainedBytes) continue
       execute(database, "INSERT OR IGNORE INTO evidence_chunks(outcome_id, stream, seq, byte_start, byte_end, received_at) VALUES (?, ?, ?, ?, ?, ?)", [outcomeId, measurement.stream, chunk.seq, chunk.byteStart, Math.min(chunk.byteEnd, retainedBytes), chunk.receivedAt])
     }
   }
-  private streamState(measurement: Measurement, blob: BlobRow | undefined, storedBytes: number, redaction: "none" | "applied" | "excluded_by_policy", gapReason: StorageGapReason | undefined, coverage: { fromByte: number; toByte: number }[], evicted: boolean): StoredStreamState {
+  private streamState(measurement: Measurement, blob: BlobRow | undefined, storedBytes: number, redaction: "none" | "applied" | "excluded_by_policy", gapReason: StorageGapReason | undefined, coverage: { fromByte: number; toByte: number }[], evicted: boolean): StoredStreamState 
+{
     return {
       stream: measurement.stream,
       ...(blob ? { blobId: blob.id, contentDigest: blob.content_digest } : {}),
@@ -530,11 +582,13 @@ export class ProjectEvidenceStore implements EvidenceStore {
 
 
   /** Staged write, verify, atomic rename: a SQLite transaction does not make a filesystem object commit. */
-  private stageByteObject(digest: string, bytes: Buffer): string {
+  private stageByteObject(digest: string, bytes: Buffer): string 
+{
     fsSync.mkdirSync(this.blobsDirectory, { recursive: true })
     const name = `${digest}.bin`
     const final = path.join(this.blobsDirectory, name)
-    if (fsSync.existsSync(final)) {
+    if (fsSync.existsSync(final)) 
+{
       if (digestOf(fsSync.readFileSync(final)) !== digest) throw new Error(`the byte object at ${name} does not match its content digest`)
       return name
     }
@@ -545,11 +599,13 @@ export class ProjectEvidenceStore implements EvidenceStore {
     return name
   }
 
-  private linkOutcomeColumn(database: Database, outcomeId: string, stream: EvidenceStream, blobId: string): void {
+  private linkOutcomeColumn(database: Database, outcomeId: string, stream: EvidenceStream, blobId: string): void 
+{
     execute(database, `UPDATE evidence_outcomes SET ${STREAM_COLUMN[stream]} = ? WHERE id = ?`, [blobId, outcomeId])
   }
 
-  private recordGap(database: Database, outcomeId: string, stream: EvidenceStream | "output", reason: StorageGapReason, fromByte: number, toByte: number, chunks: number, extra: Record<string, unknown> = {}): void {
+  private recordGap(database: Database, outcomeId: string, stream: EvidenceStream | "output", reason: StorageGapReason, fromByte: number, toByte: number, chunks: number, extra: Record<string, unknown> = {}): void 
+{
     const seq = (rows<CountRow>(database, "SELECT COALESCE(MAX(seq), -1) AS n FROM evidence_io_events WHERE outcome_id = ?", [outcomeId])[0]?.n ?? -1) + 1
     execute(database, "INSERT INTO evidence_io_events(id, outcome_id, seq, kind, byte_count, result, occurred_at, details_json) VALUES (?, ?, ?, 'capture_gap', ?, ?, ?, ?)", [randomUUID(), outcomeId, seq, toByte - fromByte, reason, nowIso(), JSON.stringify({ stream, fromByte, toByte, chunks, ...extra, reason })])
   }
@@ -562,15 +618,18 @@ export class ProjectEvidenceStore implements EvidenceStore {
    * reach past a preferred record reports itself as what it was. Inline bytes are what the database holds; byte
    * objects on disk are not deleted by this path.
    */
-  private evictForRoom(database: Database, projectId: string, policy: EvidenceStoragePolicy, needed: number): number {
+  private evictForRoom(database: Database, projectId: string, policy: EvidenceStoragePolicy, needed: number): number 
+{
     if (!policy.enabled) return 0
     let freed = 0
-    while (freed < needed) {
+    while (freed < needed) 
+{
       const candidate = rows<{ id: string; stored_bytes: number; preferred: number }>(database,
         "SELECT b.id, b.stored_bytes, (SELECT COUNT(*) AS n FROM evidence_favourites AS f JOIN evidence_outcomes AS o ON o.observation_id = f.observation_id WHERE o.project_id = b.project_id AND (o.stdout_blob_id = b.id OR o.stderr_blob_id = b.id OR o.terminal_blob_id = b.id OR o.payload_blob_id = b.id)) AS preferred FROM evidence_blobs AS b WHERE b.project_id = ? AND b.evicted_at IS NULL AND b.storage_kind = 'inline' ORDER BY preferred, b.created_at, b.id LIMIT 1", [projectId])[0]
       if (!candidate) break
       execute(database, "UPDATE evidence_blobs SET inline_bytes = NULL, evicted_at = ? WHERE id = ?", [nowIso(), candidate.id])
-      for (const owner of rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE ? IN (stdout_blob_id, stderr_blob_id, terminal_blob_id, payload_blob_id)", [candidate.id])) {
+      for (const owner of rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE ? IN (stdout_blob_id, stderr_blob_id, terminal_blob_id, payload_blob_id)", [candidate.id])) 
+{
         const stream = STREAMS.find((name) => blobColumnOf(owner, name) === candidate.id)
         if (!stream) continue
         this.recordGap(database, owner.id, stream, "eviction", 0, candidate.stored_bytes, 0, { evictedBlob: candidate.id, retained: 0, capturedComplete: "complete", ...(candidate.preferred > 0 ? { despitePreference: true } : {}) })
@@ -583,7 +642,8 @@ export class ProjectEvidenceStore implements EvidenceStore {
 
 
 
-  private settleTerminal(database: Database, captured: CapturedResult, scope: CaptureScope, policy: EvidenceStoragePolicy, outcomeId: string, states: StoredStreamState[]): void {
+  private settleTerminal(database: Database, captured: CapturedResult, scope: CaptureScope, policy: EvidenceStoragePolicy, outcomeId: string, states: StoredStreamState[]): void 
+{
     const status = captured.executed ? captured.status : "refused"
     const received = states.reduce((sum, state) => sum + state.capturedBytes, 0)
     const stored = states.reduce((sum, state) => sum + state.storedBytes, 0)
@@ -596,11 +656,13 @@ export class ProjectEvidenceStore implements EvidenceStore {
     execute(database,
       "UPDATE evidence_outcomes SET status = ?, exit_code = ?, signal = ?, termination_reason = ?, capture_mode = ?, captured_complete = ?, storage_complete = ?, gap_reason = ? WHERE id = ?",
       [status, captured.exitCode ?? null, captured.signal ?? null, captured.terminationReason ?? null, captured.captureMode, capturedComplete === "complete" ? 1 : 0, storageComplete === "complete" ? 1 : 0, gap?.gapReason ?? null, outcomeId])
-    for (const event of captured.inputEvents ?? []) {
+    for (const event of captured.inputEvents ?? []) 
+{
       const seq = (rows<CountRow>(database, "SELECT COALESCE(MAX(seq), -1) AS n FROM evidence_io_events WHERE outcome_id = ?", [outcomeId])[0]?.n ?? -1) + 1
       execute(database, "INSERT INTO evidence_io_events(id, outcome_id, seq, kind, byte_count, result, occurred_at, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)", [randomUUID(), outcomeId, seq, event.kind, event.byteCount, event.result, event.receivedAt])
     }
-    if (captured.executed) {
+    if (captured.executed) 
+{
       const seq = (rows<CountRow>(database, "SELECT COALESCE(MAX(seq), -1) AS n FROM evidence_io_events WHERE outcome_id = ?", [outcomeId])[0]?.n ?? -1) + 1
       const kind = captured.terminationReason === "timeout" ? "timeout" : captured.terminationReason === "cancel" ? "cancel" : captured.terminationReason === "spawn_error" ? "spawn_error" : captured.terminationReason === "signal" ? "signal" : "exit"
       execute(database, "INSERT INTO evidence_io_events(id, outcome_id, seq, kind, byte_count, result, occurred_at, details_json) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)", [randomUUID(), outcomeId, seq, kind, status, captured.finishedAt ?? nowIso(), JSON.stringify({ exitCode: captured.exitCode ?? null, signal: captured.signal ?? null })])
@@ -609,25 +671,29 @@ export class ProjectEvidenceStore implements EvidenceStore {
   }
 
   /** The database row mirrors the effective JSON settings; it is an audit snapshot, not a second setting. */
-  private mirrorPolicy(database: Database, projectId: string, policy: EvidenceStoragePolicy): void {
+  private mirrorPolicy(database: Database, projectId: string, policy: EvidenceStoragePolicy): void 
+{
     execute(database,
       "INSERT INTO storage_policy(project_id, max_project_bytes, max_blob_bytes, eviction_order, redaction_mode, enabled) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET max_project_bytes = excluded.max_project_bytes, max_blob_bytes = excluded.max_blob_bytes, eviction_order = excluded.eviction_order, redaction_mode = excluded.redaction_mode, enabled = excluded.enabled",
       [projectId, policy.maxProjectBytes, policy.maxBlobBytes, policy.evictionOrder, policy.redactionMode, policy.enabled ? 1 : 0])
   }
 
   /** What the store can prove it holds for one outcome, read back from the rows it wrote. */
-  readOutcome(database: Database, projectId: string, outcomeId: string): StoredOutcome | undefined {
+  readOutcome(database: Database, projectId: string, outcomeId: string): StoredOutcome | undefined 
+{
     return readStoredOutcome(database, projectId, outcomeId)
   }
 }
 
 /** The same state the repository reads: what the store measured, not what was claimed. */
-export const storedOutcomeForObservation = (database: Database, projectId: string, observationId: string): StoredOutcome | undefined => {
+export const storedOutcomeForObservation = (database: Database, projectId: string, observationId: string): StoredOutcome | undefined => 
+{
   const outcome = rows<{ id: string }>(database, "SELECT id FROM evidence_outcomes WHERE project_id = ? AND observation_id = ?", [projectId, observationId])[0]
   return outcome ? readStoredOutcome(database, projectId, outcome.id) : undefined
 }
 
-const readStoredOutcome = (database: Database, projectId: string, outcomeId: string): StoredOutcome | undefined => {
+const readStoredOutcome = (database: Database, projectId: string, outcomeId: string): StoredOutcome | undefined => 
+{
   const row = rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE id = ?", [outcomeId])[0]
   if (!row) return undefined
   // The outcome is read within its own project; a caller outside it gets nothing, not a hint of what project owns it.
@@ -635,7 +701,8 @@ const readStoredOutcome = (database: Database, projectId: string, outcomeId: str
   const gaps = rows<{ details_json: string | null }>(database, "SELECT details_json FROM evidence_io_events WHERE outcome_id = ? AND kind = 'capture_gap' ORDER BY seq", [outcomeId]).map((event) => parseGap(event.details_json))
   const streams: StoredStreamState[] = []
   const blobs: string[] = []
-  for (const stream of STREAMS) {
+  for (const stream of STREAMS) 
+{
     const blobId = blobColumnOf(row, stream)
     const coverage = rows<ChunkRangeRow>(database, "SELECT stream, seq, byte_start, byte_end, received_at FROM evidence_chunks WHERE outcome_id = ? AND stream = ? ORDER BY seq", [outcomeId, stream])
     const gapsForStream = gaps.filter((gap) => gap.stream === stream)
@@ -701,7 +768,8 @@ const reasonOfName = (value: string | null | undefined): StorageGapReason =>
 const capturedCompletenessOf = (value: string | undefined, capturedBytes: number): CaptureCompleteness =>
   value === "excluded" ? "excluded" : value === "not_captured" ? "not_captured" : value === "partial" ? "partial" : capturedBytes > 0 ? "complete" : "not_captured"
 
-const blobColumnOf = (row: OutcomeRow, stream: EvidenceStream): string | null => {
+const blobColumnOf = (row: OutcomeRow, stream: EvidenceStream): string | null => 
+{
   if (stream === "stdout") return row.stdout_blob_id
   if (stream === "stderr") return row.stderr_blob_id
   if (stream === "terminal") return row.terminal_blob_id
@@ -709,7 +777,8 @@ const blobColumnOf = (row: OutcomeRow, stream: EvidenceStream): string | null =>
 }
 
 /** Bytes the project still has room for, counted from what the store actually holds. */
-const projectRoom = (database: Database, projectId: string, policy: EvidenceStoragePolicy): number => {
+const projectRoom = (database: Database, projectId: string, policy: EvidenceStoragePolicy): number => 
+{
   if (!policy.enabled) return -1
   const held = (rows<CountRow>(database, "SELECT COALESCE(SUM(stored_bytes), 0) AS n FROM evidence_blobs WHERE project_id = ? AND evicted_at IS NULL", [projectId])[0]?.n ?? 0)
   return policy.maxProjectBytes - held
@@ -734,7 +803,8 @@ export const textCapture = (input: {
   finishedAt?: string
   streams?: { stdout?: Buffer; stderr?: Buffer; terminal?: Buffer }
   captureMode?: CaptureMode
-}): CapturedResult => {
+}): CapturedResult => 
+{
   const bytes = Buffer.from(input.text, "utf8")
   const executed = input.executed ?? input.error === undefined
   return {

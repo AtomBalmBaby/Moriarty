@@ -50,7 +50,8 @@ export const LOCAL_SERVER_PROVIDERS: string[] = [
 ]
 
 export const DEFAULT_LOCAL_CANDIDATES: LocalServerCandidate[] =
-  LOCAL_SERVER_PROVIDERS.flatMap((provider) => {
+  LOCAL_SERVER_PROVIDERS.flatMap((provider) => 
+{
     const defaults = getEndpointDefaults(provider, "chat")
     if (!defaults?.apiHostname || !defaults.apiPort) return []
     return [
@@ -75,7 +76,8 @@ const sameAddress = (a: LocalServerCandidate, b: LocalServerCandidate) =>
  */
 export const candidateList = (
   extras: LocalServerCandidate[] = []
-): LocalServerCandidate[] => {
+): LocalServerCandidate[] => 
+{
   const list = DEFAULT_LOCAL_CANDIDATES.map(
     (candidate) => extras.find((extra) => sameAddress(extra, candidate)) || candidate
   )
@@ -105,9 +107,11 @@ export const describeServer = (server: DiscoveredServer) =>
 export const providersForServer = (
   server: DiscoveredServer,
   makeId: () => string
-): TwinnyProvider[] => {
+): TwinnyProvider[] => 
+{
   const providers: TwinnyProvider[] = []
-  for (const type of PROVIDER_TYPES) {
+  for (const type of PROVIDER_TYPES) 
+{
     const modelName = pickModelStrict(server.models, type)
     if (!modelName) continue
     const endpoint = getEndpointDefaults(server.provider, type)
@@ -128,7 +132,8 @@ export const providersForServer = (
   return providers
 }
 
-const labelFor = (server: DiscoveredServer, type: ProviderType) => {
+const labelFor = (server: DiscoveredServer, type: ProviderType) => 
+{
   const name = PROVIDER_DISPLAY_NAMES[server.provider] || server.provider
   return type === "chat" || type === "intent" ? name : `${name} ${type.toUpperCase()}`
 }

@@ -8,9 +8,12 @@ interface ToastProps {
   onClose: () => void;
 }
 
-export const Toast: React.FC<ToastProps> = ({ message, duration = 2000, onClose }) => {
-  useEffect(() => {
-    const timer = setTimeout(() => {
+export const Toast: React.FC<ToastProps> = ({ message, duration = 2000, onClose }) => 
+{
+  useEffect(() => 
+{
+    const timer = setTimeout(() => 
+{
       onClose();
     }, duration);
 
@@ -24,14 +27,17 @@ export const Toast: React.FC<ToastProps> = ({ message, duration = 2000, onClose 
   );
 };
 
-export const useToast = () => {
+export const useToast = () => 
+{
   const [toast, setToast] = React.useState<{ message: string; key: number } | null>(null);
 
-  const showToast = React.useCallback((message: string) => {
+  const showToast = React.useCallback((message: string) => 
+{
     setToast({ message, key: Date.now() });
   }, []);
 
-  const hideToast = React.useCallback(() => {
+  const hideToast = React.useCallback(() => 
+{
     setToast(null);
   }, []);
 

@@ -56,27 +56,34 @@ export interface BackupIo {
   env: NodeJS.ProcessEnv
 }
 
-const takeOptions = (argv: string[]) => {
+const takeOptions = (argv: string[]) => 
+{
   const rest: string[] = []
   let configFile: string | undefined
   let yes = false
   let passphraseEnv = "TWINNY_BACKUP_PASSPHRASE"
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
-    if (arg === "--config" || arg === "-c") {
+    if (arg === "--config" || arg === "-c") 
+{
       configFile = argv[++i]
       if (!configFile) throw new Error(`${arg} needs a file path.`)
-    } else if (arg.startsWith("--config=")) configFile = arg.slice("--config=".length)
+    }
+ else if (arg.startsWith("--config=")) configFile = arg.slice("--config=".length)
     else if (arg === "--yes" || arg === "-y") yes = true
-    else if (arg === "--passphrase-env") {
+    else if (arg === "--passphrase-env") 
+{
       passphraseEnv = argv[++i]
       if (!passphraseEnv) throw new Error("--passphrase-env needs a variable name.")
-    } else rest.push(arg)
+    }
+ else rest.push(arg)
   }
   return { rest, configFile, yes, passphraseEnv }
 }
 
-const pathsFor = (configFile: string | undefined): GatewayPaths => {
+const pathsFor = (configFile: string | undefined): GatewayPaths => 
+{
   if (!configFile)
     return {
       dataDir: path.dirname(DEFAULT_KEYS_FILE),
@@ -103,32 +110,44 @@ const settingsFor = (paths: GatewayPaths): BackupSettings =>
 const size = (bytes: number): string =>
   bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`
 
-export const runBackup = async (argv: string[], io: BackupIo): Promise<number> => {
+export const runBackup = async (argv: string[], io: BackupIo): Promise<number> => 
+{
   let options: ReturnType<typeof takeOptions>
-  try {
+  try 
+{
     options = takeOptions(argv)
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
   const [command, ...args] = options.rest
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || command === "--help" || command === "-h") 
+{
     io.out(BACKUP_HELP)
     return command ? EXIT_CODE.ok : EXIT_CODE.config
   }
   let paths: GatewayPaths
-  try {
+  try 
+{
     paths = pathsFor(options.configFile)
-  } catch (error) {
-    if (error instanceof GatewayConfigError) {
+  }
+ catch (error) 
+{
+    if (error instanceof GatewayConfigError) 
+{
       io.err(`Cannot read the configuration (${error.code}):`)
       for (const problem of error.problems) io.err(`  - ${problem}`)
-    } else io.err(messageOf(error))
+    }
+ else io.err(messageOf(error))
     return EXIT_CODE.config
   }
   const settings = settingsFor(paths)
-  try {
-    switch (command) {
+  try 
+{
+    switch (command) 
+{
       case "now": {
         const destination = destinationFor(settings)
         const built = buildArchive(paths, { includeRecordings: settings.includeRecordings, passphrase: settings.passphrase })
@@ -139,7 +158,8 @@ export const runBackup = async (argv: string[], io: BackupIo): Promise<number> =
       case "list": {
         const destination = destinationFor(settings)
         const archives = await destination.list()
-        if (archives.length === 0) {
+        if (archives.length === 0) 
+{
           io.out(`No backups at ${destination.describe()}.`)
           return EXIT_CODE.ok
         }
@@ -149,13 +169,15 @@ export const runBackup = async (argv: string[], io: BackupIo): Promise<number> =
       }
       case "restore": {
         const [source] = args
-        if (!source) {
+        if (!source) 
+{
           io.err("Say which archive to restore: a file, or a name from `backup list`.")
           return EXIT_CODE.config
         }
         let data: Buffer
         if (fs.existsSync(source)) data = fs.readFileSync(source)
-        else {
+        else 
+{
           const destination = destinationFor(settings)
           data = await destination.get(path.basename(source))
         }
@@ -165,7 +187,8 @@ export const runBackup = async (argv: string[], io: BackupIo): Promise<number> =
         io.out(`Backup made ${opened.manifest.createdAt} on ${opened.manifest.host} by twinny-server ${opened.manifest.server}: ${plan.writes.length} files.`)
         for (const write of plan.writes) io.out(`  ${write.exists ? "overwrite" : "create   "}  ${write.to}  (${size(write.size)})`)
         for (const skipped of plan.skipped) io.out(`  skip       ${skipped}${skipped.startsWith("config/") ? "  (pass --config to put the configuration back)" : ""}`)
-        if (!options.yes) {
+        if (!options.yes) 
+{
           io.out("")
           io.out("Nothing written. Stop the gateway, then run again with --yes to restore these files.")
           return EXIT_CODE.ok
@@ -178,7 +201,9 @@ export const runBackup = async (argv: string[], io: BackupIo): Promise<number> =
         io.err(`Unknown backup command "${command}". Try: twinny-server backup --help`)
         return EXIT_CODE.config
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.failure
   }

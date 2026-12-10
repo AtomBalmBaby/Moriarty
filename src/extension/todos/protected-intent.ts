@@ -83,29 +83,34 @@ const segmentOf = (row: SegmentRow): StoredContextSegment => ({
 /** Whether this segment may be dropped by a retention rule. Protected content is never dropped, only reported. */
 export const prunableOf = (kind: SegmentKind): boolean => !PROTECTED_BY_KIND.includes(kind)
 
-export class ProtectedIntent {
+export class ProtectedIntent 
+{
   private readonly sqlite: SqliteFile
   private readonly scope: ProtectionScope
   private readonly index?: DependencyIndex
 
-  constructor(sqlite: SqliteFile, scope: ProtectionScope, index?: DependencyIndex) {
+  constructor(sqlite: SqliteFile, scope: ProtectionScope, index?: DependencyIndex) 
+{
     this.sqlite = sqlite
     this.scope = { projectId: scope.projectId, conversationId: scope.conversationId, writer: scope.writer }
     this.index = index
   }
 
   /** Records one segment. A kind that is protected by what it is cannot be recorded as droppable. */
-  async record(input: ProtectionInput): Promise<ProtectionOutcome> {
+  async record(input: ProtectionInput): Promise<ProtectionOutcome> 
+{
     const kind = input.kind
     if (!KINDS.includes(kind)) return { state: "refused", reason: `segment kind ${kind} is not one this record knows` }
     if (!Number.isSafeInteger(input.ageOrder) || input.ageOrder < 1) return { state: "refused", reason: "ageOrder must be a whole number from 1, so the order a projector reads is the order it was recorded in" }
     if (!Number.isSafeInteger(input.approxTokens) || input.approxTokens < 0) return { state: "refused", reason: "approxTokens must be a whole number from 0" }
-    if (input.requestedProtected === false && PROTECTED_BY_KIND.includes(kind)) {
+    if (input.requestedProtected === false && PROTECTED_BY_KIND.includes(kind)) 
+{
       return { state: "refused", reason: `a ${kind} segment is protected by what it is; this call cannot record it as droppable, and nothing was written` }
     }
     const protectedByKind = PROTECTED_BY_KIND.includes(kind)
     if (input.observationId !== undefined && input.observationId.trim() === "") return { state: "refused", reason: "an empty observation id is not a record this segment came from" }
-    return this.sqlite.write((database) => {
+    return this.sqlite.write((database) => 
+{
       const created = database.prepare("SELECT COUNT(*) AS n FROM todo_tool_observations WHERE id = ?").get(input.observationId?.trim() ?? "") as { n: number } | undefined
       if (input.observationId !== undefined && (created?.n ?? 0) === 0) return { state: "refused", reason: `no recorded observation answers ${input.observationId}, so this segment cannot be linked to a record that does not exist` }
       const segment = {
@@ -128,7 +133,8 @@ export class ProtectedIntent {
   }
 
   /** The recorded segments for one conversation, in the order they were recorded. A read never restricts them. */
-  async segmentsFor(conversationId?: string): Promise<SegmentProtection[]> {
+  async segmentsFor(conversationId?: string): Promise<SegmentProtection[]> 
+{
     const wanted = conversationId === undefined ? this.scope.conversationId : conversationId.trim()
     return this.sqlite.read((database) => (database.prepare(
       "SELECT id, project_id, conversation_id, execution_id, kind, observation_id, protected, favourite, age_order, approx_tokens, created_at FROM context_segments WHERE project_id = ? AND conversation_id = ? ORDER BY age_order, created_at, id"
@@ -139,7 +145,8 @@ export class ProtectedIntent {
    * Records that a later decision replaced an earlier one for future action. The original keeps its row, its
    * protection and its text: this is the relationship Stage 4's index knows, not a stale classification.
    */
-  async supersede(input: { previousObservationId: string; observationId: string }): Promise<{ state: "recorded" | "refused"; reason: string }> {
+  async supersede(input: { previousObservationId: string; observationId: string }): Promise<{ state: "recorded" | "refused"; reason: string }> 
+{
     const previous = input.previousObservationId.trim()
     const current = input.observationId.trim()
     if (previous === "" || current === "" || previous === current) return { state: "refused", reason: "supersession needs two different records" }
@@ -150,8 +157,10 @@ export class ProtectedIntent {
   }
 
   /** The protection the record holds for one segment. It reports what is stored; it changes nothing. */
-  async protectionOf(segmentId: string): Promise<SegmentProtection | undefined> {
-    return this.sqlite.read((database) => {
+  async protectionOf(segmentId: string): Promise<SegmentProtection | undefined> 
+{
+    return this.sqlite.read((database) => 
+{
       const row = database.prepare("SELECT id, project_id, conversation_id, execution_id, kind, observation_id, protected, favourite, age_order, approx_tokens, created_at FROM context_segments WHERE project_id = ? AND id = ?").get(this.scope.projectId, segmentId.trim()) as SegmentRow | undefined
       if (row === undefined) return undefined
       return { segment: segmentOf(row), prunable: prunableOf(row.kind as SegmentKind) }

@@ -11,16 +11,18 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { changesBetween, snapshotTree } from "../../extension/chat/command-snapshot"
-import { CommandCapture } from "../../extension/tools/command-evidence"
 import { ReplyChanges, viewOf } from "../../extension/chat/reply-changes"
+import { CommandCapture } from "../../extension/tools/command-evidence"
 
-const repository = (files: Record<string, string | Buffer>) => {
+const repository = (files: Record<string, string | Buffer>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-snapshot-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
   git("init", "-q")
   git("config", "user.email", "t@example.com")
   git("config", "user.name", "T")
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
@@ -29,7 +31,8 @@ const repository = (files: Record<string, string | Buffer>) => {
   return { root, git }
 }
 
-test("a command's changes are read from the tree before and after: changed, made, removed; ignored files never", async () => {
+test("a command's changes are read from the tree before and after: changed, made, removed; ignored files never", async () => 
+{
   const { root, git } = repository({ ".gitignore": "dist/\n", "src/a.ts": "const a = 1\n", "old.ts": "gone soon\n", "dist/out.js": "x" })
   // Work in progress before the command: kept as it was, not as committed.
   fs.writeFileSync(path.join(root, "src/a.ts"), "const a = 2 // unsaved idea\n")
@@ -58,12 +61,14 @@ test("a command's changes are read from the tree before and after: changed, made
   assert.deepStrictEqual(await changesBetween(after!, after!), [], "nothing changed, nothing listed")
 })
 
-test("outside a repository there is no snapshot", async () => {
+test("outside a repository there is no snapshot", async () => 
+{
   const plain = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-nosnapshot-"))
   assert.strictEqual(await snapshotTree(plain), undefined)
 })
 
-test("a binary file a command changed is listed but not kept", async () => {
+test("a binary file a command changed is listed but not kept", async () => 
+{
   const { root } = repository({ "logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2]) })
   const before = await snapshotTree(root)
   fs.writeFileSync(path.join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 3, 4]))
@@ -71,7 +76,8 @@ test("a binary file a command changed is listed but not kept", async () => {
   assert.deepStrictEqual(changes?.map((c) => c.before), [undefined])
 })
 
-test("a file an edit kept first keeps that copy when a command changes it later", async () => {
+test("a file an edit kept first keeps that copy when a command changes it later", async () => 
+{
   const { root } = repository({ "a.ts": "original\n" })
   const file = path.join(root, "a.ts")
   const changes = new ReplyChanges(root)
@@ -85,7 +91,8 @@ test("a file an edit kept first keeps that copy when a command changes it later"
   assert.deepStrictEqual(viewOf(record!).files.map((f) => f.status), ["modified"])
 })
 
-test("a run's tree changes belong to the one execution that ran them, not to a later claim", async () => {
+test("a run's tree changes belong to the one execution that ran them, not to a later claim", async () => 
+{
   const { root } = repository({ "a.ts": "original\n" })
   const before = await snapshotTree(root)
   const capture = new CommandCapture({ command: "node build.js", cwd: root, executionId: "exec-snapshot", captureMode: "pipes" })

@@ -104,8 +104,10 @@ const PROVIDER_RETRY_DELAY_MS = 750
 export type GenerationStopReason = "duration_limit" | "no_progress" | "output_limit"
 
 /** Ends a request's stream. It carries the reason, so the stop is never read as a finished reply. */
-export class GenerationStopped extends Error {
-  constructor(readonly reason: GenerationStopReason, readonly limit: number) {
+export class GenerationStopped extends Error 
+{
+  constructor(readonly reason: GenerationStopReason, readonly limit: number) 
+{
     super(`generation stopped: ${reason}`)
     this.name = "GenerationStopped"
   }
@@ -137,7 +139,8 @@ export const generationLimitsFrom = (settings: { durationSeconds: number; noProg
 })
 
 /** Tracks one request against its limits. The clock is injected, so the limits test without waiting. */
-export class GenerationMonitor {
+export class GenerationMonitor 
+{
   private readonly started: number
   private lastConfirmedProgress: number
 
@@ -145,23 +148,27 @@ export class GenerationMonitor {
     private readonly limits: GenerationLimits,
     private readonly clock: () => number = Date.now,
     private readonly tracker?: InferenceProgressTracker
-  ) {
+  ) 
+{
     this.started = clock()
     this.lastConfirmedProgress = this.started
   }
 
   /** Whether any time limit applies, so a checking timer is needed. */
-  get timed(): boolean {
+  get timed(): boolean 
+{
     return this.limits.maxDurationSeconds > 0 || this.limits.noProgressSeconds > 0
   }
 
   /** Streaming fallback: only actual newly received content or activity calls this. */
-  output(): void {
+  output(): void 
+{
     this.lastConfirmedProgress = this.clock()
   }
 
   /** Structured prompt progress confirms progress only when a counter advances. */
-  progress(processed: number, total: number, cached: number, timeMs: number): boolean {
+  progress(processed: number, total: number, cached: number, timeMs: number): boolean 
+{
     const changed = this.tracker?.applyPromptProgress({
       processed,
       total,
@@ -173,20 +180,24 @@ export class GenerationMonitor {
   }
 
   /** Reasoning, response or tool-call fallback activity confirms real streaming activity. */
-  activity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): void {
+  activity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): void 
+{
     this.tracker?.fallbackActivity(activity, toolName, toolNames)
     this.output()
   }
 
   /** The limit this request has run past, if any. */
-  exceeded(): GenerationStopped | undefined {
+  exceeded(): GenerationStopped | undefined 
+{
     const now = this.clock()
     const elapsedSeconds = (now - this.started) / 1000
-    if (this.limits.maxDurationSeconds > 0 && elapsedSeconds >= this.limits.maxDurationSeconds) {
+    if (this.limits.maxDurationSeconds > 0 && elapsedSeconds >= this.limits.maxDurationSeconds) 
+{
       return new GenerationStopped("duration_limit", this.limits.maxDurationSeconds)
     }
     const noProgressSeconds = (now - this.lastConfirmedProgress) / 1000
-    if (this.limits.noProgressSeconds > 0 && noProgressSeconds >= this.limits.noProgressSeconds) {
+    if (this.limits.noProgressSeconds > 0 && noProgressSeconds >= this.limits.noProgressSeconds) 
+{
       return new GenerationStopped("no_progress", this.limits.noProgressSeconds)
     }
     return undefined
@@ -194,8 +205,10 @@ export class GenerationMonitor {
 }
 
 /** What the user is told when the host stopped a request. */
-export const generationStopNotice = (stop: GenerationStopped): string => {
-  switch (stop.reason) {
+export const generationStopNotice = (stop: GenerationStopped): string => 
+{
+  switch (stop.reason) 
+{
     case "duration_limit":
       return `Stopped: this request ran past its ${stop.limit} second limit before the model finished. Completed tool results are kept; continue to resume.`
     case "no_progress":
@@ -457,11 +470,13 @@ const charsOf = (messages: ChatMessage[]) =>
     0
   )
 
-const stableFingerprint = (value: unknown): string => {
+const stableFingerprint = (value: unknown): string => 
+{
   const text = typeof value === "string" ? value : JSON.stringify(value)
   let hash1 = 0x811c9dc5
   let hash2 = 0x9e3779b9
-  for (let i = 0; i < text.length; i++) {
+  for (let i = 0; i < text.length; i++) 
+{
     const code = text.charCodeAt(i)
     hash1 = Math.imul(hash1 ^ code, 0x01000193)
     hash2 = Math.imul(hash2 ^ code, 0x85ebca6b)
@@ -481,9 +496,11 @@ export const promptContinuityFingerprint = (messages: ChatMessage[], tools: read
   })
 
 /** The conversation with the tool section added to its system prompt. */
-const withToolPrompt = (messages: ChatMessage[], section: string): ChatMessage[] => {
+const withToolPrompt = (messages: ChatMessage[], section: string): ChatMessage[] => 
+{
   const [first, ...rest] = messages
-  if (first?.role === SYSTEM) {
+  if (first?.role === SYSTEM) 
+{
     return [{ role: SYSTEM, content: `${textOf(first.content).trim()}\n\n${section}` }, ...rest]
   }
   return [{ role: SYSTEM, content: section }, ...messages]
@@ -495,7 +512,8 @@ const withToolPrompt = (messages: ChatMessage[], section: string): ChatMessage[]
  * some servers refuse two user turns in a row; as a turn of its own after
  * a native tool result.
  */
-const withClosingPrompt = (messages: ChatMessage[]): ChatMessage[] => {
+const withClosingPrompt = (messages: ChatMessage[]): ChatMessage[] => 
+{
   const final = messages[messages.length - 1]
   return final?.role === USER && typeof final.content === "string"
     ? [...messages.slice(0, -1), { ...final, content: `${final.content}\n\n${FINAL_ANSWER_PROMPT}` }]
@@ -517,10 +535,12 @@ export const steeringMessage = (said: string[]) =>
  * calls are never run: the text before the first call, and each piece
  * of prose after one.
  */
-const withoutCalls = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { lead: string; after: string[] } => {
+const withoutCalls = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { lead: string; after: string[] } => 
+{
   const pieces: string[] = []
   let rest = text
-  for (let found = findToolCall(rest, true, abe); found; found = findToolCall(rest, true, abe)) {
+  for (let found = findToolCall(rest, true, abe); found; found = findToolCall(rest, true, abe)) 
+{
     pieces.push(rest.slice(0, found.start))
     rest = rest.slice(found.end)
   }
@@ -549,13 +569,16 @@ const cancelled = (reason?: unknown) =>
   new InferenceError("cancelled", "The request was cancelled.", { cause: reason })
 
 /** Resolves after `ms`, or rejects as cancelled as soon as `signal` aborts. */
-export const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+export const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => 
+{
   if (signal?.aborted) return reject(cancelled(signal.reason))
-  const onAbort = () => {
+  const onAbort = () => 
+{
     clearTimeout(timer)
     reject(cancelled(signal?.reason))
   }
-  const timer = setTimeout(() => {
+  const timer = setTimeout(() => 
+{
     signal?.removeEventListener("abort", onAbort)
     resolve()
   }, ms)
@@ -570,7 +593,8 @@ export const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((re
  */
 type ArgumentParseResult = (ToolCall & { encoding: AbeParseSuccess["encoding"] | "malformed"; profiles: AbeProfile[] }) | { error: string; detail?: string; encoding: AbeParseSuccess["encoding"] | "malformed"; profiles: AbeProfile[] }
 
-const parseArguments = (call: ChatToolCall, abe: AbePolicy = DEFAULT_ABE_POLICY): ArgumentParseResult => {
+const parseArguments = (call: ChatToolCall, abe: AbePolicy = DEFAULT_ABE_POLICY): ArgumentParseResult => 
+{
   if (!call.arguments.trim()) return { name: call.name, args: {}, encoding: "json", profiles: [] }
   const abeParsed = abe.enabled ? parseAbeDocument(call.arguments, abe) : undefined
   const abeMetadata = abeParsed && "encoding" in abeParsed
@@ -602,7 +626,8 @@ const MAX_QUOTED_CALL = 600
  * why, in the parser's words when it had some, what it wrote, and the
  * form that works.
  */
-export const unreadableCallMessage = (pending: { error?: string; detail?: string; written?: string }, native: boolean) => {
+export const unreadableCallMessage = (pending: { error?: string; detail?: string; written?: string }, native: boolean) => 
+{
   const why = `Your tool call could not be read: ${pending.error}${pending.detail ? ` (${pending.detail})` : ""}.`
   const written = pending.written?.trim()
   const quoted = written
@@ -615,20 +640,28 @@ export const unreadableCallMessage = (pending: { error?: string; detail?: string
 }
 
 /** Whether `text` is JSON as written, or empty (no arguments). */
-const strictJson = (text: string) => {
+const strictJson = (text: string) => 
+{
   if (!text.trim()) return true
-  try {
+  try 
+{
     JSON.parse(text)
     return true
-  } catch {
+  }
+ catch 
+{
     return false
   }
 }
 
-const parsedOr = (json: string): unknown => {
-  try {
+const parsedOr = (json: string): unknown => 
+{
+  try 
+{
     return JSON.parse(json)
-  } catch {
+  }
+ catch 
+{
     return {}
   }
 }
@@ -638,17 +671,21 @@ const parsedOr = (json: string): unknown => {
  * text protocol writes it, each result as a user turn. For the one server
  * that will not take tool history without the tools declared beside it.
  */
-export const flattenToolHistory = (messages: ChatMessage[]): ChatMessage[] => {
+export const flattenToolHistory = (messages: ChatMessage[]): ChatMessage[] => 
+{
   const names = new Map<string, string>()
   const flat: { role: string; content: ChatMessage["content"]; own: boolean }[] = []
-  const add = (role: string, content: string) => {
+  const add = (role: string, content: string) => 
+{
     const previous = flat[flat.length - 1]
     if (previous?.own && previous.role === role) previous.content = `${previous.content}\n\n${content}`
     else flat.push({ role, content, own: true })
   }
-  for (const message of messages) {
+  for (const message of messages) 
+{
     const calls = callsOf(message)
-    if (message.role === ASSISTANT && calls.length) {
+    if (message.role === ASSISTANT && calls.length) 
+{
       for (const call of calls) names.set(call.id, call.function.name)
       add(
         ASSISTANT,
@@ -664,10 +701,14 @@ export const flattenToolHistory = (messages: ChatMessage[]): ChatMessage[] => {
           .filter(Boolean)
           .join("\n")
       )
-    } else if (message.role === "tool") {
+    }
+ else if (message.role === "tool") 
+{
       const id = (message as { tool_call_id?: string }).tool_call_id ?? ""
       add(USER, toolResultMessage(names.get(id) ?? "tool", textOf(message.content)))
-    } else {
+    }
+ else 
+{
       flat.push({ role: message.role, content: message.content, own: false })
     }
   }
@@ -742,8 +783,10 @@ interface ResultSlot {
   after?: string
 }
 
-const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity | undefined => {
-  if (typeof raw === "number") {
+const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity | undefined => 
+{
+  if (typeof raw === "number") 
+{
     return raw > 0 ? { tokens: raw, source: "unspecified", confirmed: false, assumed: true, basis: "unspecified", considered: [] } : undefined
   }
   return raw && raw.tokens > 0 ? raw : undefined
@@ -751,24 +794,30 @@ const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity 
 
 export const assembleNativeToolCallFragments = (
   toolCalls: ChatToolCall[] | undefined
-): ChatToolCall[] => {
+): ChatToolCall[] => 
+{
   const assembled: ChatToolCall[] = []
-  for (const fragment of toolCalls ?? []) {
+  for (const fragment of toolCalls ?? []) 
+{
     const existing = fragment.id
       ? assembled.find((call) => call.id === fragment.id)
       : undefined
-    if (existing) {
+    if (existing) 
+{
       if (existing.name === fragment.name && existing.arguments === fragment.arguments) continue
       existing.name += fragment.name
       existing.arguments += fragment.arguments
-    } else {
+    }
+ else 
+{
       assembled.push({ ...fragment, name: fragment.name, arguments: fragment.arguments })
     }
   }
   return assembled
 }
 
-class ToolLoop {
+class ToolLoop 
+{
   private readonly _logicalRequestId = createInferenceTrace().operationId
   private _mode: ToolMode
   private _effort: ChatRequest["reasoningEffort"]
@@ -809,21 +858,27 @@ class ToolLoop {
     private readonly _client: InferenceClient,
     private readonly _workspace: WorkspaceTools,
     private readonly _options: ToolLoopOptions
-  ) {
+  ) 
+{
     this._mode = _options.mode ?? "text"
     this._effort = _options.reasoningEffort
     toolInstructionService.registerBundledTools(_workspace.tools)
-    this._effectiveTools = _workspace.tools.map((tool) => {
+    this._effectiveTools = _workspace.tools.map((tool) => 
+{
       const instruction = toolInstructionService.applyToTool(tool, _options.provider ?? "", _options.model ?? "")
       return { ...tool, ...instruction }
     })
   }
 
-  async *run(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> {
+  async *run(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> 
+{
     this._workspace.invalidateRepairs?.()
-    try {
+    try 
+{
       yield* this.steps(request, options)
-    } finally {
+    }
+ finally 
+{
       this._workspace.invalidateRepairs?.()
       // However the reply ends (answered, stopped, failed), what the tools
       // did is kept for the next turn and the host is told it is over.
@@ -833,7 +888,8 @@ class ToolLoop {
     }
   }
 
-  private prompt(request: ChatRequest) {
+  private prompt(request: ChatRequest) 
+{
     const { orientation, instructions } = this._workspace
     const tools = this._effectiveTools
     const abe = this._options.abe ?? DEFAULT_ABE_POLICY
@@ -846,7 +902,8 @@ class ToolLoop {
    * What the request is made of, in characters, from what is sent. The rows
    * add up to the characters `charsOf` counts for `sent`, plus the schemas.
    */
-  private measure(sent: ChatMessage[], closing: boolean, schemas: number) {
+  private measure(sent: ChatMessage[], closing: boolean, schemas: number) 
+{
     // Dynamic state is appended to conversation history, never to this system section.
     const section = this._sections.join("\n\n")
     const sectionChars = section.length
@@ -858,15 +915,18 @@ class ToolLoop {
     let history = 0
     let calls = 0
     let results = 0
-    for (const message of base) {
+    for (const message of base) 
+{
       const text = textOf(message.content)
       calls += callsOf(message).reduce((n, c) => n + c.function.name.length + c.function.arguments.length, 0)
       if (message.role === "tool") results += text.length
-      else if (message.role === USER) {
+      else if (message.role === USER) 
+{
         const end = toolResultEnd(text)
         results += end
         history += text.length - end
-      } else history += text.length
+      }
+ else history += text.length
     }
     const final = this._messages[this._messages.length - 1]
     const closingChars = !closing
@@ -887,7 +947,8 @@ class ToolLoop {
     return buildBreakdown(chars, this._estimator.charsPerToken)
   }
 
-  private async *steps(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> {
+  private async *steps(request: ChatRequest, options?: InferenceOptions): AsyncGenerator<ChatChunk> 
+{
     const maxSteps = this._options.maxSteps ?? DEFAULT_MAX_STEPS
     const configuredNoProgress = this._options.maxNoProgressSteps ?? DEFAULT_NO_PROGRESS_STEPS
     const maxNoProgressSteps = Number.isFinite(configuredNoProgress)
@@ -921,8 +982,10 @@ class ToolLoop {
       providerId: this._options.provider,
       modelId: request.model
     }, Date.now)
-    for (let step = 0; ; step++) {
-      if (outer?.aborted) {
+    for (let step = 0; ; step++) 
+{
+      if (outer?.aborted) 
+{
         inferenceEvent("request.cancelled_before_dispatch", {
           operation_id: operationId,
           tool_loop_step: step + 1,
@@ -947,7 +1010,8 @@ class ToolLoop {
       const nextContext = context?.trim()
       const contextChanged = !!nextContext && nextContext !== lastRequestContext
       await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (contextChanged ? nextContext!.length : 0), step)
-      if (outer?.aborted) {
+      if (outer?.aborted) 
+{
         inferenceEvent("request.cancelled_before_dispatch", {
           operation_id: operationId,
           tool_loop_step: step + 1,
@@ -957,7 +1021,8 @@ class ToolLoop {
         }, "warn")
         throw cancelled(outer.reason)
       }
-      if (nextContext) {
+      if (nextContext) 
+{
         lastRequestContext = nextContext
       }
       if (contextChanged) reconstructionReason = undefined
@@ -966,7 +1031,8 @@ class ToolLoop {
       if (
         step === 0 &&
         preservedPrefixMessages === undefined
-      ) {
+      ) 
+{
         preservedPrefixMessages = sent.length
       }
       const requestId = `${operationId}-request-${++requestSequence}`
@@ -975,9 +1041,11 @@ class ToolLoop {
       this._options.onRequest?.(promptChars, step, this._mode, this._estimator.tokens(promptChars), breakdown)
       this._options.onRequestPayload?.(step, { mode: this._mode, messages: sent, tools: tools ?? [] })
       const currentToolFingerprint = stableFingerprint(tools ?? [])
-      if (this._options.promptContinuityDiagnostics) {
+      if (this._options.promptContinuityDiagnostics) 
+{
         let firstDifferentMessage = previousSent
-          ? sent.findIndex((message, index) => {
+          ? sent.findIndex((message, index) => 
+{
               const prior = previousSent![index]
               return !prior || promptContinuityFingerprint([prior], []) !== promptContinuityFingerprint([message], [])
             })
@@ -986,7 +1054,8 @@ class ToolLoop {
         const unchangedPrefix = firstDifferentMessage < 0 ? sent.length : firstDifferentMessage
         const appendOnly = !!previousSent &&
           sent.length >= previousSent.length &&
-          previousSent.every((message, index) => {
+          previousSent.every((message, index) => 
+{
             const current = sent[index]
             return !!current && promptContinuityFingerprint([current], []) === promptContinuityFingerprint([message], [])
           }) &&
@@ -1064,7 +1133,8 @@ class ToolLoop {
       )
       tracker.setPhase("connecting")
       let lastProgressSignature: string | undefined
-      const emitProgress = () => {
+      const emitProgress = () => 
+{
         const snapshot = tracker.snapshot()
         const signature = inferenceProgressSignature(snapshot)
         if (signature === lastProgressSignature) return
@@ -1094,12 +1164,14 @@ class ToolLoop {
       let processedPromptTokens: number | undefined
       let cachedPromptTokens: number | undefined
       const watch = monitor.timed
-        ? setInterval(() => {
+        ? setInterval(() => 
+{
           const stop = monitor.exceeded()
           if (stop && !stepAbort.signal.aborted) stepAbort.abort(stop)
         }, GENERATION_CHECK_MS)
         : undefined
-      try {
+      try 
+{
         const chunks = this._client.chat(
           {
             ...request,
@@ -1127,15 +1199,18 @@ class ToolLoop {
           }
         )
         interruptionContinuation = false
-        for await (const chunk of chunks) {
+        for await (const chunk of chunks) 
+{
           tracker.communicate()
-          if (chunk.phase) {
+          if (chunk.phase) 
+{
             if (tracker.setPhase(chunk.phase)) emitProgress()
           }
           interruptionMonitor.updateConfig(
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
-          if (chunk.promptProgress) {
+          if (chunk.promptProgress) 
+{
             processedPromptTokens = chunk.promptProgress.processed
             cachedPromptTokens = chunk.promptProgress.cache
             const progressChanged = monitor.progress(
@@ -1150,7 +1225,8 @@ class ToolLoop {
               chunk.promptProgress.cache,
               chunk.promptProgress.timeMs
             )
-            if (progressChanged) {
+            if (progressChanged) 
+{
               const confirmed = tracker.snapshot()
               logger.trace(
                 `Chat inference progress · request=${requestId} · phase=prefilling · processed=${confirmed.processedPromptTokens ?? "unknown"} · total=${confirmed.totalPromptTokens ?? "unknown"} · cached=${confirmed.cachedPromptTokens ?? "unknown"}`
@@ -1168,30 +1244,36 @@ class ToolLoop {
             }
             emitProgress()
           }
-          if (typeof chunk.reasoning === "string" && chunk.reasoning && !chunk.toolCalls?.length) {
+          if (typeof chunk.reasoning === "string" && chunk.reasoning && !chunk.toolCalls?.length) 
+{
             monitor.activity("reasoning")
           }
-          if (chunk.content && !chunk.toolCalls?.length) {
+          if (chunk.content && !chunk.toolCalls?.length) 
+{
             monitor.activity("response")
             interruptionMonitor.recordContinuationContent(chunk.content)
             interruptionMonitor.protectToolOrResponse()
           }
-          if (chunk.toolCalls?.length) {
+          if (chunk.toolCalls?.length) 
+{
             const first = chunk.toolCalls[0]
             const names = chunk.toolCalls.map((call) => call.name).filter((name): name is string => !!name)
             tracker.recordToolCall(first?.name, undefined, names)
             monitor.activity("tool-call", first?.name, names)
             interruptionMonitor.protectToolOrResponse()
           }
-          if (chunk.usage) {
+          if (chunk.usage) 
+{
             tracker.recordUsage(chunk.usage.completionTokens)
-            if (chunk.usage.promptTokens) {
+            if (chunk.usage.promptTokens) 
+{
               interruptionMonitor.recordPromptUsage(chunk.usage.promptTokens)
             }
           }
           emitProgress()
           reply.text += chunk.content
-          if (typeof chunk.reasoning === "string" && chunk.reasoning) {
+          if (typeof chunk.reasoning === "string" && chunk.reasoning) 
+{
             reply.reasoning += chunk.reasoning
             interruptionMonitor.recordContinuationReasoning(chunk.reasoning)
             const interruption = interruptionMonitor.observeReasoning(chunk.reasoning)
@@ -1202,7 +1284,8 @@ class ToolLoop {
             }, { delta: chunk.reasoning })
             // Passed on as it arrives, so the chat can show the thinking while it happens.
             yield { content: "", reasoning: chunk.reasoning, reasoningStep: step }
-            if (interruption.kind === "dispatch") {
+            if (interruption.kind === "dispatch") 
+{
               this._options.onReasoningInterruption?.(interruption.metrics)
               throw new CooperativeReasoningInterrupt()
             }
@@ -1212,7 +1295,8 @@ class ToolLoop {
             requestId,
             step: step + 1
           }, { delta: chunk.content })
-          if (chunk.toolCalls) {
+          if (chunk.toolCalls) 
+{
             reply.toolCalls = [...(reply.toolCalls ?? []), ...chunk.toolCalls]
             diagnosticEvent("transport", "provider.tool_calls.delta", {
               operationId,
@@ -1235,7 +1319,8 @@ class ToolLoop {
             requestId,
             step: step + 1
           }, chunk.usage)
-          if (chunk.finishReason) {
+          if (chunk.finishReason) 
+{
             finishReason = chunk.finishReason
             diagnosticEvent("transport", "provider.finish", {
               operationId,
@@ -1245,26 +1330,33 @@ class ToolLoop {
           }
           // Native mode reads text calls too: qwen3-coder sometimes writes its
           // own call syntax as prose, and Ollama passes it through untouched.
-          if (!last) {
+          if (!last) 
+{
             found = findToolCall(reply.text, false, this._options.abe ?? DEFAULT_ABE_POLICY)
             if (found) break
           }
           // A call's opening is held back in every case; on the last request
           // one may still come, and it is never shown.
           const safe = displayableLength(reply.text)
-          if (safe > reply.shown) {
+          if (safe > reply.shown) 
+{
             yield this.show(reply.text.slice(reply.shown, safe))
             reply.shown = safe
           }
         }
         providerRetries = 0
         strataRecoveryAttempts = 0
-      } catch (error) {
-        if (error instanceof CooperativeReasoningInterrupt) {
+      }
+ catch (error) 
+{
+        if (error instanceof CooperativeReasoningInterrupt) 
+{
           const config = this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
-          if (config.uninterruptedSeconds > 0) {
+          if (config.uninterruptedSeconds > 0) 
+{
             const accumulated = reply.reasoning.trim()
-            if (accumulated) {
+            if (accumulated) 
+{
               this._messages.push({
                 role: "assistant",
                 content: "",
@@ -1300,12 +1392,14 @@ class ToolLoop {
           step--
           continue
         }
-        if (outer?.aborted) {
+        if (outer?.aborted) 
+{
           tracker.cancel()
           emitProgress()
           throw error
         }
-        if (stepAbort.signal.reason instanceof GenerationStopped) {
+        if (stepAbort.signal.reason instanceof GenerationStopped) 
+{
           tracker.cancel()
           emitProgress()
           // The host stopped this request. It is not retried, and what it was
@@ -1313,7 +1407,8 @@ class ToolLoop {
           yield* this.stopped(stepAbort.signal.reason)
           return
         }
-        if (!isRepetition(error) && this._effort && !reply.text && refusesReasoningEffort(error)) {
+        if (!isRepetition(error) && this._effort && !reply.text && refusesReasoningEffort(error)) 
+{
           inferenceEvent("tool_loop.retry_decision", {
             operation_id: operationId,
             request_id: requestId,
@@ -1328,9 +1423,11 @@ class ToolLoop {
         }
         // A repetition is the model's own output, not a server refusing tools:
         // the message names tool arguments, so it must be read before the refusals.
-        if (!isRepetition(error) && native && !reply.text && refusesNativeTools(error)) {
+        if (!isRepetition(error) && native && !reply.text && refusesNativeTools(error)) 
+{
           // tool-schema grammar; either way, no tool ran and text mode is safe.
-          if (!this._results.length) {
+          if (!this._results.length) 
+{
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
               request_id: requestId,
@@ -1347,7 +1444,8 @@ class ToolLoop {
           }
           // Refused on the last request, which carries tool history but no
           // tools: say the history in plain messages instead, once.
-          if (last && !this._flattened) {
+          if (last && !this._flattened) 
+{
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
               request_id: requestId,
@@ -1365,7 +1463,8 @@ class ToolLoop {
             continue
           }
         }
-        if (isRepetition(error)) {
+        if (isRepetition(error)) 
+{
           repetitionRecoveryAttempts++
           const config = this._options.repetition?.() ?? DEFAULT_REPETITION_CONFIG
           const detected = (error as InferenceError).cause as RepetitionDetected | undefined
@@ -1388,7 +1487,8 @@ class ToolLoop {
             step: step + 1,
             provider: this._options.provider
           }, report)
-          if (recovered) {
+          if (recovered) 
+{
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
               request_id: requestId,
@@ -1410,7 +1510,8 @@ class ToolLoop {
         const continuationMessage = error instanceof Error ? error.message : String(error)
         const continuationTimeout =
           /did not emit resumed inference|tool-result delivery remains uncertain|tool-result acknowledgement timed out/i.test(continuationMessage)
-        if (continuationTimeout) {
+        if (continuationTimeout) 
+{
           tracker.setPhase("timeout")
           emitProgress()
         }
@@ -1419,7 +1520,8 @@ class ToolLoop {
           isStrataRecoveryError(error) &&
           strataRecoveryAttempts < 3 &&
           !outer?.aborted
-        ) {
+        ) 
+{
           strataRecoveryAttempts++
           const status = `Recovering Strata engine (attempt ${strataRecoveryAttempts}/3); redetecting context capacity`
           tracker.setPhase("automatic-retry")
@@ -1447,7 +1549,8 @@ class ToolLoop {
           !reply.toolCalls &&
           providerRetries < MAX_PROVIDER_RETRIES &&
           !outer?.aborted
-        ) {
+        ) 
+{
           providerRetries++
           const delay = (this._options.providerRetryDelayMs ?? PROVIDER_RETRY_DELAY_MS) * providerRetries
           inferenceEvent("tool_loop.retry_decision", {
@@ -1470,7 +1573,9 @@ class ToolLoop {
         tracker.providerError(error instanceof Error ? error.message : String(error))
         emitProgress()
         if (!isCancelled(error)) throw error
-      } finally {
+      }
+ finally 
+{
         if (watch) clearInterval(watch)
         outer?.removeEventListener("abort", forward)
         if (found) stepAbort.abort(new Error("Twinny tool call detected"))
@@ -1488,7 +1593,8 @@ class ToolLoop {
         itemized
       })
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
-      if (this._options.promptContinuityDiagnostics) {
+      if (this._options.promptContinuityDiagnostics) 
+{
         diagnosticEvent("prompts", "provider.prompt_continuity.cache", {
           conversationId: this._options.conversationId?.(),
           operationId,
@@ -1526,7 +1632,8 @@ class ToolLoop {
       })
       // A reply the output cap cut short may hold half a call: nothing it
       // says is run, and it is not presented as finished.
-      if (finishReason === "length") {
+      if (finishReason === "length") 
+{
         yield* this.stopped(new GenerationStopped("output_limit", maxOutputTokens ?? 0))
         return
       }
@@ -1538,18 +1645,23 @@ class ToolLoop {
       const written = reply.text
       const calls = nativeCalls.length ? nativeCalls : last ? [] : this.textCall(found, reply, step)
 
-      if (!calls.length) {
+      if (!calls.length) 
+{
         // The answer. A call written on the last request is never run and
         // never shown, but what the model wrote after it is; anything else
         // held back was prose after all.
-        if (last && found) {
+        if (last && found) 
+{
           const { lead, after } = withoutCalls(written.slice(reply.shown), this._options.abe ?? DEFAULT_ABE_POLICY)
           if (lead) yield this.show(lead)
           for (const piece of after) yield this.show(`${gapAfter(this._shown)}${piece}`)
-        } else if (written.length > reply.shown) {
+        }
+ else if (written.length > reply.shown) 
+{
           yield this.show(written.slice(reply.shown))
         }
-        if (!this._shown.trim() && this._record.length) {
+        if (!this._shown.trim() && this._record.length) 
+{
           yield this.show(
             settled
               ? "The change is waiting in the editor for you to accept or reject."
@@ -1562,7 +1674,8 @@ class ToolLoop {
         }
         if (last && !settled && !this._stuck && step >= maxSteps) this._options.onOutOfSteps?.()
         const usage = this._usage.promptTokens || this._usage.completionTokens ? { ...this._usage } : undefined
-        if (usage || finishReason) {
+        if (usage || finishReason) 
+{
           yield { content: "", ...(usage ? { usage } : {}), ...(finishReason ? { finishReason } : {}) }
         }
         return
@@ -1577,7 +1690,8 @@ class ToolLoop {
       const results: ToolResult[] = []
       /** Each call's key among the answered ones, when it is a read worth keeping. */
       const keys: (string | undefined)[] = []
-      for (const [i, pending] of calls.entries()) {
+      for (const [i, pending] of calls.entries()) 
+{
         const id = `${step}.${i}`
         const name = pending.call?.name ?? pending.raw?.name ?? "unknown"
         const toolCallId = pending.raw?.id
@@ -1660,14 +1774,18 @@ class ToolLoop {
               : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
         // A read that failed (a search that ran out of time, a language
         // server still starting) is worth trying again, so it is not kept.
-        if (ran.failed && failureKey) {
+        if (ran.failed && failureKey) 
+{
           if (this._lastFailedCall === failureKey) this._repeats++
-          else {
+          else 
+{
             this._lastFailedCall = failureKey
             this._repeats = 1
           }
           this._answered.set(failureKey, { summary: ran.summary })
-        } else if (!ran.failed) {
+        }
+ else if (!ran.failed) 
+{
           this._lastFailedCall = undefined
           this._repeats = 0
         }
@@ -1691,10 +1809,14 @@ class ToolLoop {
             deliveredChars: ran.output.length
           }
         }
-        if (room) {
-          if (ran.integrity?.source?.kind === "file") {
+        if (room) 
+{
+          if (ran.integrity?.source?.kind === "file") 
+{
             fitted = fitFileResult(ran.output, room, ran.integrity)
-          } else if (ran.output.length > room) {
+          }
+ else if (ran.output.length > room) 
+{
             const integrity: ToolResultIntegrity = {
               ...(ran.integrity ?? { status: "complete" }),
               status: "partial",
@@ -1721,18 +1843,21 @@ class ToolLoop {
               : `read file · partial · line ${fitted.integrity.truncation?.nextStartLine ?? fitted.integrity.selected?.startLine ?? 1} exceeds budget`
             : ran.summary
         }
-        if (pending.call && !repeated && !stored) {
+        if (pending.call && !repeated && !stored) 
+{
           const recorded = await this._options.onToolResult?.(pending.call, result)
           if (typeof recorded === "string" && result.observationId === undefined) result.observationId = recorded
         }
         /** §4.7: an envelope the model reads carries the real id; a complete plain result stays plain text. */
-        if (result.observationId && result.integrity && result.integrity.status !== "complete") {
+        if (result.observationId && result.integrity && result.integrity.status !== "complete") 
+{
           const envelope = { ...result.integrity, observationId: result.observationId }
           result.integrity = envelope
           result.output = withResultIntegrity(result.output, envelope)
         }
         result.output = `${result.output}${note}`.trim() || "(no output)"
-        if (ran.failed) {
+        if (ran.failed) 
+{
           logToolFailure({
             name,
             callId: pending.raw?.id,
@@ -1795,12 +1920,14 @@ class ToolLoop {
           severity: result.severity,
           promptChars
         })
-        if (this._options.stepLines !== false) {
+        if (this._options.stepLines !== false) 
+{
           yield this.show(`${gapAfter(this._shown)}${stepLine(result.summary)}`)
         }
       }
       const slots = this.remember(calls, results, reply.text, found, step, reply.reasoning || undefined)
-      keys.forEach((key, i) => {
+      keys.forEach((key, i) => 
+{
         if (key) this._answered.set(key, { summary: results[i].summary, slot: slots[i], ...(results[i].observationId ? { observationId: results[i].observationId } : {}) })
       })
       this._unreadable = calls.every((pending) => !pending.call) ? this._unreadable + 1 : 0
@@ -1810,7 +1937,8 @@ class ToolLoop {
       if (
         this._repeats >= repeatLimit ||
         (calls.every((pending) => !pending.call) && this._unreadable >= MAX_UNREADABLE_IN_A_ROW)
-      ) {
+      ) 
+{
         this._stuck = true
       }
       settled = results.some((result) => result.final)
@@ -1819,7 +1947,8 @@ class ToolLoop {
   }
 
   /** A read-only call by its name and arguments, so the same one asked twice is known; undefined for any other call. */
-  private answerKey(call: ToolCall): string | undefined {
+  private answerKey(call: ToolCall): string | undefined 
+{
     const spec = this._workspace.tools.find((listed) => listed.name === call.name)
     if (!spec || !(spec.readOnlyFor ? spec.readOnlyFor(call.args) : spec.readOnly)) return undefined
     const args = Object.entries(call.args)
@@ -1829,7 +1958,8 @@ class ToolLoop {
     return JSON.stringify([call.name, args])
   }
 
-  private failureKey(call: ToolCall): string {
+  private failureKey(call: ToolCall): string 
+{
     const args = Object.entries(call.args)
       .map(([name, value]) => [name, typeof value === "string" ? value.trim() : JSON.stringify(value)])
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -1843,18 +1973,22 @@ class ToolLoop {
    * turn that carries a text-mode result. It goes in the notes too, so the
    * next turn knows what was asked along the way.
    */
-  private steer() {
+  private steer() 
+{
     const said = (this._options.steering?.() ?? []).map((text) => text.trim()).filter(Boolean)
     if (!said.length) return
     const message = steeringMessage(said)
     const at = this._messages.length - 1
     const final = this._messages[at]
-    if (this._mode === "text" && final?.role === USER && typeof final.content === "string") {
+    if (this._mode === "text" && final?.role === USER && typeof final.content === "string") 
+{
       this.replace(at, { ...final, content: `${final.content}\n\n${message}` })
       // The result it follows may be trimmed later; what the user said is not.
       const slot = this._results.find((result) => result.message === at)
       if (slot) slot.after = `${slot.after ?? ""}\n\n${message}`
-    } else {
+    }
+ else 
+{
       this._messages.push({ role: USER, content: message })
     }
     for (const text of said) this._record.push({ said: text })
@@ -1865,21 +1999,26 @@ class ToolLoop {
     call: ToolCall,
     signal?: AbortSignal,
     diagnostic?: { operationId?: string; requestId?: string; step?: number; invocationId?: string }
-  ): Promise<ToolResult> {
+  ): Promise<ToolResult> 
+{
     // Checked before dispatch: a stop during an earlier call must not start a later one.
     if (signal?.aborted) throw cancelled(signal.reason)
     const work = this._workspace.run(call, { signal, diagnostic })
     if (!signal) return work
     work.catch(() => undefined)
     let onAbort = () => undefined as void
-    const stopped = new Promise<never>((_, reject) => {
+    const stopped = new Promise<never>((_, reject) => 
+{
       onAbort = () => reject(cancelled(signal.reason))
       signal.addEventListener("abort", onAbort, { once: true })
     })
     stopped.catch(() => undefined)
-    try {
+    try 
+{
       return await Promise.race([work, stopped])
-    } finally {
+    }
+ finally 
+{
       signal.removeEventListener("abort", onAbort)
     }
   }
@@ -1890,7 +2029,8 @@ class ToolLoop {
     promptTokens?: number,
     completionTokens?: number,
     contextUsage?: Omit<ToolLoopUsage, "promptTokens" | "completionTokens">
-  ) {
+  ) 
+{
     this._estimator.observe(promptChars, promptTokens)
     if (!promptTokens && !completionTokens &&
       contextUsage?.currentTokens === undefined &&
@@ -1918,11 +2058,15 @@ class ToolLoop {
    * they are cut to the room left, never to a preview; a result with too little
    * room left is replaced by a notice saying it was left out.
    */
-  private async fit(extraChars: number, step: number) {
+  private async fit(extraChars: number, step: number) 
+{
     let raw: number | ContextCapacity | undefined
-    try {
+    try 
+{
       raw = await this._options.contextWindow?.()
-    } catch {
+    }
+ catch 
+{
       raw = undefined
     }
     const capacity = toCapacity(raw)
@@ -1950,17 +2094,21 @@ class ToolLoop {
     const projection = this._options.project !== undefined && projectorSettings !== undefined
       ? this._options.project(this.projectSegments(facts), projectorSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
       : undefined
-    if (projection !== undefined) {
+    if (projection !== undefined) 
+{
       const replaced = this.applyProjection(projection, changed)
       if (replaced) this._options.onTrim?.(replaced, estimate())
     }
     // The provider's hard limit is enforced whatever the projector decided. Its own threshold decides trimming when the projector did not run, was off or could not plan.
     const fitAgainst = projection === undefined || projectorSettings === undefined || !projectorSettings.enabled || projection.problems.length > 0 ? plan.threshold : plan.limit
-    if (!plan.refused && estimate() > fitAgainst) {
+    if (!plan.refused && estimate() > fitAgainst) 
+{
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
       let trimmed = 0
-      for (const eligible of passes) {
-        for (const slot of this._results) {
+      for (const eligible of passes) 
+{
+        for (const slot of this._results) 
+{
           if (slot.trimmed || !eligible(slot)) continue
           if (estimate() <= plan.target) break
           this.trim(slot)
@@ -1977,14 +2125,16 @@ class ToolLoop {
         trimmedResults: trimmed,
         retainedInstructions: this._sections
       })
-      for (const slot of this._results) {
+      for (const slot of this._results) 
+{
         if (slot.trimmed || slot.step !== newest) continue
         const over = estimate() - plan.limit
         if (over <= 0) break
         changed.set(slot, this.cut(slot, over * this._estimator.charsPerToken))
       }
     }
-    for (const slot of this._results) {
+    for (const slot of this._results) 
+{
       if (slot.step !== newest && !changed.has(slot)) continue
       const message = this._messages[slot.message]
       this._options.onBudget?.({
@@ -1999,7 +2149,8 @@ class ToolLoop {
     }
     const used = estimate()
     const freshSlots = this._results.filter((slot) => slot.step === newest)
-    const removedFrom = (reasons: ResultBudget["reason"][]) => {
+    const removedFrom = (reasons: ResultBudget["reason"][]) => 
+{
       const slots = [...changed].filter(([, reason]) => reasons.includes(reason)).map(([slot]) => slot)
       const chars = slots.reduce((sum, slot) => sum + (before.get(slot) ?? 0) - sizeOf(slot), 0)
       return { results: slots.length, chars, tokens: this._estimator.tokens(chars) }
@@ -2060,8 +2211,10 @@ class ToolLoop {
   }
 
   /** The request as §4.6's segments. What the loop cannot know - what the boundary decided for a record and whether the store can still answer content for it - is filled in by the caller that supplies the projector. */
-  private projectSegments(facts?: Map<string, EvidenceProjectionFacts>): ProjectedSegment[] {
-    return this._messages.map((message, index) => {
+  private projectSegments(facts?: Map<string, EvidenceProjectionFacts>): ProjectedSegment[] 
+{
+    return this._messages.map((message, index) => 
+{
       const slot = this._results.find((result) => result.message === index)
       const kind: SegmentKind = slot !== undefined
         ? "evidence_projection"
@@ -2087,28 +2240,35 @@ class ToolLoop {
 
   /** The boundary's facts for the results this request carries. An unavailable boundary leaves every fact unknown, which the projector must not read as current or retained.
  */
-  private async projectionFacts(): Promise<Map<string, EvidenceProjectionFacts> | undefined> {
+  private async projectionFacts(): Promise<Map<string, EvidenceProjectionFacts> | undefined> 
+{
     const ids = this._results.map((slot) => slot.observationId).filter((id): id is string => id !== undefined)
     if (this._options.projectionFacts === undefined || ids.length === 0) return undefined
-    try {
+    try 
+{
       return await this._options.projectionFacts(ids)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Context] projector facts unavailable: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
   }
 
   /** A body the projector decided against is replaced by its bounded reference inside the same message, never dropped, so each call keeps the result it produced. */
-  private applyProjection(projection: ProjectionResult, changed: Map<ResultSlot, ResultBudget["reason"]>): number {
+  private applyProjection(projection: ProjectionResult, changed: Map<ResultSlot, ResultBudget["reason"]>): number 
+{
     const slotOf = new Map<string, ResultSlot>()
     for (const slot of this._results) slotOf.set(slot.id, slot)
     let replaced = 0
-    for (const segment of projection.segments) {
+    for (const segment of projection.segments) 
+{
       if (segment.decision === undefined || segment.decision === "kept" || segment.decision === "removed") continue
       const reference = projection.references.find((entry) => entry.segmentId === segment.id)
       if (reference === undefined) continue
       const slot = slotOf.get(segment.id)
-      if (slot === undefined) {
+      if (slot === undefined) 
+{
         const index = Number(segment.id.slice(4)) - 1
         const message = this._messages[index]
         if (message === undefined) continue
@@ -2131,7 +2291,8 @@ class ToolLoop {
   }
 
   /** A result's output as the conversation holds it, apart from the folder's instructions and any text after it. */
-  private split(slot: ResultSlot) {
+  private split(slot: ResultSlot) 
+{
     const message = this._messages[slot.message]
     if (!message) return undefined
     const whole = textOf(message.content)
@@ -2144,7 +2305,8 @@ class ToolLoop {
     return { message, after, preface, output: stripResultIntegrity(output) }
   }
 
-  private rewrite(slot: ResultSlot, output: string) {
+  private rewrite(slot: ResultSlot, output: string) 
+{
     const parts = this.split(slot)
     if (!parts) return
     const outputWithIntegrity = slot.integrity ? withResultIntegrity(output, slot.integrity) : output
@@ -2157,20 +2319,23 @@ class ToolLoop {
   }
 
   /** Adds a message to the conversation, and to this reply's tool transcript. */
-  private keep(message: ChatMessage) {
+  private keep(message: ChatMessage) 
+{
     this._messages.push(message)
     this._turn.push(message)
   }
 
   /** Replaces a message of the conversation, and of this reply's tool transcript when it is kept there. */
-  private replace(at: number, message: ChatMessage) {
+  private replace(at: number, message: ChatMessage) 
+{
     const previous = this._messages[at]
     this._messages[at] = message
     const kept = this._turn.indexOf(previous)
     if (kept !== -1) this._turn[kept] = message
   }
 
-  private trim(slot: ResultSlot) {
+  private trim(slot: ResultSlot) 
+{
     const parts = this.split(slot)
     if (!parts) return
     slot.integrity = {
@@ -2189,13 +2354,15 @@ class ToolLoop {
    * Cuts a fresh result by `excess` characters, or leaves it out with a notice
    * when too little of it would remain to be worth the model's attention.
    */
-  private cut(slot: ResultSlot, excess: number): ResultBudget["reason"] {
+  private cut(slot: ResultSlot, excess: number): ResultBudget["reason"] 
+{
     const parts = this.split(slot)
     if (!parts) return "kept whole"
     // A short result costs little, and is often a notice the model needs, such as a refused repeat.
     if (parts.output.length <= MIN_FRESH_CHARS) return "kept whole"
     const room = parts.output.length - Math.ceil(excess)
-    if (room >= MIN_FRESH_CHARS) {
+    if (room >= MIN_FRESH_CHARS) 
+{
       slot.integrity = {
         ...(slot.integrity ?? { status: "complete" }),
         status: "partial",
@@ -2229,7 +2396,8 @@ class ToolLoop {
   private plannedFacts?: Map<string, EvidenceProjectionFacts>
 
   /** The facts a message may state for one result: only what this reply has, never what it assumes. */
-  private guidanceFacts(slot: ResultSlot, execution: GuidanceExecution, action: GuidanceAction): GuidanceFacts | undefined {
+  private guidanceFacts(slot: ResultSlot, execution: GuidanceExecution, action: GuidanceAction): GuidanceFacts | undefined 
+{
     const tools = this._options.registeredTools
     if (tools === undefined) return undefined
     const known = slot.observationId === undefined || slot.observationId === "" ? undefined : this.plannedFacts?.get(slot.observationId)
@@ -2246,14 +2414,16 @@ class ToolLoop {
     }
   }
   /** What a result that is not carried in this request gets said about it: only what the store and the reply actually have. */
-  private trimGuidance(slot: ResultSlot, execution: "executed" | "not_run", action: "retrieve" | "acquire"): string {
+  private trimGuidance(slot: ResultSlot, execution: "executed" | "not_run", action: "retrieve" | "acquire"): string 
+{
     const facts = this.guidanceFacts(slot, execution, action)
     return facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)
   }
 
 
   /** The calls made and what they returned, cut to a size worth carrying into the next turn. */
-  private notes(): string | undefined {
+  private notes(): string | undefined 
+{
     if (!this._record.length) return undefined
     const budget = this._plan?.notesChars ?? 6000
     const each = Math.max(200, Math.min(1200, Math.floor(budget / this._record.length) - 100))
@@ -2267,24 +2437,29 @@ class ToolLoop {
     return clipTo(blocks.join("\n\n"), budget)
   }
 
-  private show(content: string): ChatChunk {
+  private show(content: string): ChatChunk 
+{
     this._shown += content
     return { content }
   }
 
   /** Tells the user the host stopped the request; no finished reply is written after it. */
-  private *stopped(stop: GenerationStopped): Generator<ChatChunk> {
+  private *stopped(stop: GenerationStopped): Generator<ChatChunk> 
+{
     this._options.onGenerationStop?.(stop)
     yield this.show(`${this._shown.trim() ? "\n\n" : ""}${generationStopNotice(stop)}`)
   }
 
-  private nativeCalls(toolCalls: ChatToolCall[] | undefined): PendingCall[] {
+  private nativeCalls(toolCalls: ChatToolCall[] | undefined): PendingCall[] 
+{
     const assembled = assembleNativeToolCallFragments(toolCalls)
-    return assembled.slice(0, MAX_CALLS_PER_REPLY).map((raw) => {
+    return assembled.slice(0, MAX_CALLS_PER_REPLY).map((raw) => 
+{
       const call = parseArguments(raw, this._options.abe ?? DEFAULT_ABE_POLICY)
       // What goes back to the server must parse there too: fluency.js and
       // Ollama both read the arguments as JSON, so mended ones go back mended.
-      if ("error" in call) {
+      if ("error" in call) 
+{
         diagnosticEvent("toolcalls", "abe.argument.parse", {
           step: 0,
           provider: this._options.provider
@@ -2299,12 +2474,14 @@ class ToolLoop {
     })
   }
 
-  private textCall(found: FoundCall | undefined, reply: { text: string }, step: number): PendingCall[] {
+  private textCall(found: FoundCall | undefined, reply: { text: string }, step: number): PendingCall[] 
+{
     if (!found) return []
     if (found.call) found.call = nameArguments(found.call, this._workspace.tools)
     const written = reply.text.slice(found.start, found.end)
     const unread = found.call ? {} : { detail: found.detail }
-    if (this._mode === "native") {
+    if (this._mode === "native") 
+{
       // Carried on as a native call, so the conversation stays in one form.
       reply.text = reply.text.slice(0, found.start).trimEnd()
       const raw = {
@@ -2327,7 +2504,8 @@ class ToolLoop {
     found: FoundCall | undefined,
     step: number,
     reasoning?: string
-  ): ResultSlot[] {
+  ): ResultSlot[] 
+{
     const slot = (name: string, preface: string | undefined, id: string, result?: ToolResult): ResultSlot => ({
       id,
       message: this._messages.length,
@@ -2341,7 +2519,8 @@ class ToolLoop {
       ...(preface ? { preface } : {})
     })
     const slots: ResultSlot[] = []
-    if (this._mode === "native") {
+    if (this._mode === "native") 
+{
       const assistant: ChatMessage = {
         role: ASSISTANT,
         // Some OpenAI-compatible servers reject `null` for assistant content
@@ -2355,7 +2534,8 @@ class ToolLoop {
       }
       if (reasoning) assistant.reasoning = reasoning
       this.keep(assistant)
-      calls.forEach(({ raw }, i) => {
+      calls.forEach(({ raw }, i) => 
+{
         slots.push(slot(raw!.name, results[i].preface, `${step}.${i}`, results[i]))
         this.keep({ role: "tool", tool_call_id: raw!.id, content: results[i].output } as ChatMessage)
       })

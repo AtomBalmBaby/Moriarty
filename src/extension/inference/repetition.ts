@@ -62,7 +62,8 @@ export const repetitionConfigFrom = (settings: {
   minWordRepetitions?: number
   minRepeatedChars?: number
   maxRecoveryAttempts?: number
-}): RepetitionConfig => {
+}): RepetitionConfig => 
+{
   const whole = (value: number | undefined, fallback: number, maximum: number): number =>
     typeof value === "number" && Number.isSafeInteger(value) && value > 0
       ? Math.min(maximum, value)
@@ -156,7 +157,8 @@ export interface RepetitionReport {
 }
 
 
-export class IncrementalRepetitionDetector {
+export class IncrementalRepetitionDetector 
+{
   private readonly window = new Map<RepetitionChannel, string>()
   private readonly units = new Map<RepetitionChannel, Map<number, UnitState>>()
   private readonly words = new Map<RepetitionChannel, string[]>()
@@ -166,10 +168,12 @@ export class IncrementalRepetitionDetector {
   private unitsCompared = 0
   private readonly startedAt = Date.now()
 
-  constructor(private readonly config: RepetitionConfig = DEFAULT_REPETITION_CONFIG) {}
+  constructor(private readonly config: RepetitionConfig = DEFAULT_REPETITION_CONFIG) 
+{}
 
   /** Looks only at what this feed added. */
-  feed(channel: RepetitionChannel, text: string): RepetitionDetection | undefined {
+  feed(channel: RepetitionChannel, text: string): RepetitionDetection | undefined 
+{
     if (!this.config.enabled || !text) return undefined
     this.feeds++
     this.counts[channel] += text.length
@@ -186,7 +190,8 @@ export class IncrementalRepetitionDetector {
     return found
   }
 
-  metrics(): RepetitionMetrics {
+  metrics(): RepetitionMetrics 
+{
     let windowChars = 0
     for (const value of this.window.values()) windowChars += value.length
     return {
@@ -200,32 +205,38 @@ export class IncrementalRepetitionDetector {
   }
 
   /** What the reply looked like so far, bounded to the window: for the record. */
-  seen(channel: RepetitionChannel): string {
+  seen(channel: RepetitionChannel): string 
+{
     return this.window.get(channel) ?? ""
   }
-  private checkUnits(channel: RepetitionChannel, appended: string): RepetitionDetection | undefined {
+  private checkUnits(channel: RepetitionChannel, appended: string): RepetitionDetection | undefined 
+{
     const states = this.units.get(channel) ?? new Map<number, UnitState>()
     this.units.set(channel, states)
     this.units.set(channel, states)
 
-    for (const period of PERIODS) {
+    for (const period of PERIODS) 
+{
       if (period < this.config.minUnitChars || period > this.config.maxBlockPeriod) continue
       const state = states.get(period) ?? { pending: "", reference: undefined, run: 0 }
       states.set(period, state)
 
-      for (const character of appended) {
+      for (const character of appended) 
+{
         state.pending += character
         if (state.pending.length < period) continue
         this.unitsCompared++
         const unit = state.pending
         state.pending = ""
-        if (state.reference === undefined) {
+        if (state.reference === undefined) 
+{
           state.reference = unit
           state.run = 1
           continue
         }
         state.run = unit === state.reference ? state.run + 1 : 1
-        if (state.run === 1) {
+        if (state.run === 1) 
+{
           state.reference = unit
           continue
         }
@@ -248,7 +259,8 @@ export class IncrementalRepetitionDetector {
     return undefined
   }
 
-  private checkWords(channel: RepetitionChannel, appended: string): RepetitionDetection | undefined {
+  private checkWords(channel: RepetitionChannel, appended: string): RepetitionDetection | undefined 
+{
     const appendedWords = appended.split(" ").filter(Boolean)
     if (!appendedWords.length) return undefined
 
@@ -257,23 +269,27 @@ export class IncrementalRepetitionDetector {
     const runs = this.wordRuns.get(channel) ?? new Map<number, WordState>()
     this.wordRuns.set(channel, runs)
 
-    for (const word of appendedWords) {
+    for (const word of appendedWords) 
+{
       history.push(word)
       if (history.length > this.config.maxWordWindow) history.shift()
-      for (const period of WORD_PERIODS) {
+      for (const period of WORD_PERIODS) 
+{
         const state = runs.get(period) ?? { reference: undefined, run: 0 }
         runs.set(period, state)
         if (history.length < period * 2) continue
         this.unitsCompared++
         const unit = history.slice(-period).join(" ")
-        if (state.reference === undefined) {
+        if (state.reference === undefined) 
+{
           state.reference = unit
           state.run = 1
           continue
         }
         const same = unit === state.reference
         state.run = same ? state.run + 1 : 1
-        if (!same) {
+        if (!same) 
+{
           state.reference = unit
           continue
         }
@@ -296,11 +312,13 @@ export class IncrementalRepetitionDetector {
   }
 }
 
-export class RepetitionDetected extends Error {
+export class RepetitionDetected extends Error 
+{
   constructor(
     public readonly detection: RepetitionDetection,
     public readonly metrics: RepetitionMetrics
-  ) {
+  ) 
+{
     super(`Repetition detected: ${detection.pattern} (${detection.repetitions} repetitions of a ${detection.unitLength}-character unit) in ${detection.channel}: ${JSON.stringify(detection.evidence)}`)
     this.name = "RepetitionDetected"
   }

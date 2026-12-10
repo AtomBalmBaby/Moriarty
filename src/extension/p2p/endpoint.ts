@@ -14,7 +14,8 @@ import type { P2pGateway } from "./gateway"
 
 let gateway: P2pGateway | undefined
 
-export const setP2pGateway = (instance: P2pGateway | undefined) => {
+export const setP2pGateway = (instance: P2pGateway | undefined) => 
+{
   gateway = instance
 }
 
@@ -37,11 +38,13 @@ export const p2pListingBase = (provider: TwinnyProvider): string =>
 
 export const resolveProviderEndpoint = <T extends TwinnyProvider | undefined>(
   provider: T
-): T => {
+): T => 
+{
   if (!provider || provider.provider !== API_PROVIDERS.TwinnyP2P) return provider
   const deviceId = provider.deviceId || ""
   const address = gateway?.addressFor(deviceId)
-  if (!address) {
+  if (!address) 
+{
     // No gateway means no route; a refused connection on a closed port gives
     // the provider error path something honest to report.
     return {

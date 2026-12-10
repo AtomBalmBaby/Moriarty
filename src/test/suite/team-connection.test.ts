@@ -10,7 +10,8 @@ import { memoryPolicyStorage, TeamConnection, teamUrl } from "../../extension/pr
 import { RemoteTeam } from "../../protocol/types"
 import { parseTeam } from "../../protocol/wire"
 
-suite("Connect to team", function () {
+suite("Connect to team", function () 
+{
   this.timeout(10_000)
   let server: http.Server
   let url: string
@@ -41,7 +42,8 @@ suite("Connect to team", function () {
   })
   const input = () => ({ url, token })
 
-  setup(async () => {
+  setup(async () => 
+{
     team = {
       protocol: 1,
       defaults: { chat: "coder", fim: "coder", embeddings: "embed" },
@@ -61,13 +63,16 @@ suite("Connect to team", function () {
     providers = {}
     active = {}
     tokens = new Map()
-    server = http.createServer((req, res) => {
+    server = http.createServer((req, res) => 
+{
       let raw = ""
       req.setEncoding("utf8")
       req.on("data", (chunk: string) => (raw += chunk))
-      req.on("end", () => {
+      req.on("end", () => 
+{
         res.setHeader("Content-Type", "application/json")
-        if (req.url === "/base/twinny/v1/signin") {
+        if (req.url === "/base/twinny/v1/signin") 
+{
           assert.strictEqual(req.headers.authorization, undefined, "sign-in must carry no credential")
           const body = JSON.parse(raw) as { name?: string; machine?: string }
           assert.strictEqual(typeof body.machine, "string")
@@ -81,10 +86,12 @@ suite("Connect to team", function () {
           )
           return
         }
-        if (req.url === "/base/twinny/v1/join") {
+        if (req.url === "/base/twinny/v1/join") 
+{
           assert.strictEqual(req.headers.authorization, undefined, "join must carry no credential")
           const body = JSON.parse(raw) as { code?: string; machine?: string }
-          if (body.code !== invite.code) {
+          if (body.code !== invite.code) 
+{
             res.writeHead(410).end(JSON.stringify({ error: { kind: "authentication", message: "This invite has already been used." } }))
             return
           }
@@ -93,7 +100,8 @@ suite("Connect to team", function () {
           res.writeHead(201).end(JSON.stringify({ key: token, name: "alice", admin: false }))
           return
         }
-        if (req.url === "/base/twinny/v1/signin/poll") {
+        if (req.url === "/base/twinny/v1/signin/poll") 
+{
           assert.strictEqual(req.headers.authorization, undefined)
           assert.strictEqual((JSON.parse(raw) as { deviceCode: string }).deviceCode, signIn.deviceCode)
           signIn.polls++
@@ -107,7 +115,8 @@ suite("Connect to team", function () {
           return
         }
         assert.strictEqual(req.headers.authorization, `Bearer ${token}`)
-        if (refused) {
+        if (refused) 
+{
           res
             .writeHead(401)
             .end(
@@ -117,20 +126,24 @@ suite("Connect to team", function () {
             )
           return
         }
-        if (req.url === "/base/twinny/v1/team") {
+        if (req.url === "/base/twinny/v1/team") 
+{
           res.end(JSON.stringify(team))
           return
         }
-        if (req.url === "/base/twinny/v1/whoami") {
+        if (req.url === "/base/twinny/v1/whoami") 
+{
           res.end(JSON.stringify({ protocol: 1, key: "alice", shared }))
           return
         }
         if (/\/(embeddings|fim|chat)$/.test(req.url ?? "")) inferenceRequests++
-        if (req.url === "/base/twinny/v1/embeddings") {
+        if (req.url === "/base/twinny/v1/embeddings") 
+{
           res.end(JSON.stringify({ vectors: [[0.1, 0.2]] }))
           return
         }
-        if (req.url === "/base/twinny/v1/fim" && failFim) {
+        if (req.url === "/base/twinny/v1/fim" && failFim) 
+{
           res
             .writeHead(503)
             .end(
@@ -158,31 +171,37 @@ suite("Connect to team", function () {
     service = new TeamConnection(
       {
         getProviders: async () => providers,
-        saveProviders: async (next) => {
-          if (failSave) {
+        saveProviders: async (next) => 
+{
+          if (failSave) 
+{
             failSave = false
             throw new Error("Storage unavailable")
           }
           providers = next
         },
         getActive: (type) => active[type],
-        setActive: async (type, provider) => {
+        setActive: async (type, provider) => 
+{
           active[type] = provider
         }
       },
       {
         get: (id) => tokens.get(id),
-        set: async (id, key) => {
+        set: async (id, key) => 
+{
           tokens.set(id, key)
         },
-        delete: async (id) => {
+        delete: async (id) => 
+{
           tokens.delete(id)
         }
       },
       policies
     )
   })
-  teardown(async () => {
+  teardown(async () => 
+{
     service.cancel()
     ;(
       server as unknown as { closeAllConnections(): void }
@@ -190,7 +209,8 @@ suite("Connect to team", function () {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   })
 
-  test("legacy defaults without intent do not silently assign chat to intent", async () => {
+  test("legacy defaults without intent do not silently assign chat to intent", async () => 
+{
     const preview = await service.preview(input())
     assert.deepStrictEqual(preview.roles.map((role) => role.type), ["chat", "fim", "embedding"])
     assert.deepStrictEqual(preview.roles.map((role) => role.alias), ["coder", "coder", "embed"])
@@ -198,7 +218,8 @@ suite("Connect to team", function () {
     assert.strictEqual(active.intent, undefined)
   })
 
-  test("an explicit intent default is preserved and stays separate from chat", async () => {
+  test("an explicit intent default is preserved and stays separate from chat", async () => 
+{
     team.defaults = { chat: "coder", intent: "coder", fim: "coder", embeddings: "embed" }
     const preview = await service.preview(input())
     assert.deepStrictEqual(preview.roles.map((role) => role.type), ["chat", "intent", "fim", "embedding"])
@@ -206,7 +227,8 @@ suite("Connect to team", function () {
     team.defaults = { chat: "coder", fim: "coder", embeddings: "embed" }
   })
 
-  test("previews the team defaults without touching the models, then saves them with keys only in secret storage", async () => {
+  test("previews the team defaults without touching the models, then saves them with keys only in secret storage", async () => 
+{
     const preview = await service.preview(input())
     assert.strictEqual(preview.identity, "alice")
     assert.deepStrictEqual(preview.roles.map((role) => role.alias), ["coder", "coder", "embed"])
@@ -235,7 +257,8 @@ suite("Connect to team", function () {
     assert.ok(!JSON.stringify(providers).includes(token))
   })
 
-  test("replacing active personal settings needs consent and preserves the original providers", async () => {
+  test("replacing active personal settings needs consent and preserves the original providers", async () => 
+{
     const original = personal("chat")
     providers[original.id] = original
     active.chat = original
@@ -252,7 +275,8 @@ suite("Connect to team", function () {
     assert.notStrictEqual(active.chat?.id, original.id)
   })
 
-  test("a missing default leaves that job alone; a model that is down still connects", async () => {
+  test("a missing default leaves that job alone; a model that is down still connects", async () => 
+{
     delete team.defaults.embeddings
     failFim = true
     active.embedding = personal("embedding")
@@ -268,7 +292,8 @@ suite("Connect to team", function () {
     assert.strictEqual(active.fim?.modelName, "coder", "the admin fixes the model later; the developer is already connected")
   })
 
-  test("reconnecting updates the same team entries rather than duplicating them", async () => {
+  test("reconnecting updates the same team entries rather than duplicating them", async () => 
+{
     const first = await service.preview(input())
     await service.apply({ previewId: first.id, replaceExisting: false })
     const ids = Object.keys(providers)
@@ -277,7 +302,8 @@ suite("Connect to team", function () {
     assert.deepStrictEqual(Object.keys(providers), ids)
   })
 
-  test("changed defaults, changed personal settings and revoked keys invalidate an unapplied preview", async () => {
+  test("changed defaults, changed personal settings and revoked keys invalidate an unapplied preview", async () => 
+{
     let preview = await service.preview(input())
     team.defaults = { chat: "coder" }
     await assert.rejects(
@@ -299,7 +325,8 @@ suite("Connect to team", function () {
     assert.strictEqual(Object.keys(providers).length, 0)
   })
 
-  test("shared tokens, cancelled previews and empty defaults cannot connect", async () => {
+  test("shared tokens, cancelled previews and empty defaults cannot connect", async () => 
+{
     shared = true
     await assert.rejects(service.preview(input()), /personal gateway key/)
     shared = false
@@ -318,7 +345,8 @@ suite("Connect to team", function () {
     assert.strictEqual(tokens.size, 0)
   })
 
-  test("storage failure restores providers, active selections and secrets", async () => {
+  test("storage failure restores providers, active selections and secrets", async () => 
+{
     const old = personal("chat")
     providers[old.id] = old
     active.chat = old
@@ -333,7 +361,8 @@ suite("Connect to team", function () {
     assert.strictEqual(tokens.size, 0)
   })
 
-  test("a sign-in shows the code, polls at the gateway's pace, and lands on the same preview with the key held here", async () => {
+  test("a sign-in shows the code, polls at the gateway's pace, and lands on the same preview with the key held here", async () => 
+{
     const started = await service.startSignIn({ url })
     assert.strictEqual(started.userCode, "BCDF-GHJK")
     assert.strictEqual(started.intervalMs, 1_000)
@@ -368,7 +397,8 @@ suite("Connect to team", function () {
     await assert.rejects(service.preview({ url, token: "" }), /personal key/, "nothing remembered outside secret storage")
   })
 
-  test("an invite link opens into the same preview, with the key held here until apply", async () => {
+  test("an invite link opens into the same preview, with the key held here until apply", async () => 
+{
     const opened = await service.redeemInvite({ url, code: invite.code })
     assert.strictEqual(invite.opened, 1)
     assert.strictEqual(opened.name, "alice")
@@ -386,7 +416,8 @@ suite("Connect to team", function () {
     await assert.rejects(service.redeemInvite({ url: "ftp://x", code: invite.code }), /http/i)
   })
 
-  test("a denied or failed sign-in reports why and keeps nothing", async () => {
+  test("a denied or failed sign-in reports why and keeps nothing", async () => 
+{
     const started = await service.startSignIn({ url })
     signIn.decision = "denied"
     assert.deepStrictEqual(await service.pollSignIn({ id: started.id }), { status: "denied" })
@@ -396,7 +427,8 @@ suite("Connect to team", function () {
     assert.strictEqual(tokens.size, 0)
   })
 
-  test("a policy is shown before connecting, kept on apply, refreshed from the gateway, and released on leave", async () => {
+  test("a policy is shown before connecting, kept on apply, refreshed from the gateway, and released on leave", async () => 
+{
     team.policy = { teamOnly: true, lockDefaults: true }
     const preview = await service.preview(input())
     assert.deepStrictEqual(preview.policy, { teamOnly: true, lockDefaults: true })
@@ -452,7 +484,8 @@ suite("Connect to team", function () {
     await assert.rejects(service.leave(), /not connected to a team/)
   })
 
-  test("reconnecting with a blank key reuses the stored one, so no new sign-in is needed", async () => {
+  test("reconnecting with a blank key reuses the stored one, so no new sign-in is needed", async () => 
+{
     const first = await service.preview(input())
     await service.apply({ previewId: first.id, replaceExisting: false })
     const blank = await service.preview({ url, token: "" })
@@ -466,7 +499,8 @@ suite("Connect to team", function () {
     await assert.rejects(service.preview({ url, token: "" }), /personal key/)
   })
 
-  test("a team that sets no policy still reports as connected and can be left", async () => {
+  test("a team that sets no policy still reports as connected and can be left", async () => 
+{
     delete team.policy
     assert.strictEqual(await service.status(), undefined)
     const preview = await service.preview(input())
@@ -476,11 +510,13 @@ suite("Connect to team", function () {
     const restarted = new TeamConnection(
       {
         getProviders: async () => providers,
-        saveProviders: async (next) => {
+        saveProviders: async (next) => 
+{
           providers = next
         },
         getActive: (type) => active[type],
-        setActive: async (type, provider) => {
+        setActive: async (type, provider) => 
+{
           active[type] = provider
         }
       },
@@ -505,7 +541,8 @@ suite("Connect to team", function () {
     await assert.rejects(restarted.leave(), /not connected to a team/)
   })
 
-  test("a team connected before the policy existed picks it up on refresh", async () => {
+  test("a team connected before the policy existed picks it up on refresh", async () => 
+{
     delete team.policy
     const preview = await service.preview(input())
     await service.apply({ previewId: preview.id, replaceExisting: false })
@@ -520,7 +557,8 @@ suite("Connect to team", function () {
     assert.deepStrictEqual(service.policy(), found)
   })
 
-  test("a policy that only sets a system prompt is kept and reaches the chat", async () => {
+  test("a policy that only sets a system prompt is kept and reaches the chat", async () => 
+{
     delete team.policy
     const preview = await service.preview(input())
     await service.apply({ previewId: preview.id, replaceExisting: false })
@@ -530,7 +568,8 @@ suite("Connect to team", function () {
     assert.strictEqual(policyIsEmpty(found?.policy), false, "a prompt alone is a policy worth keeping")
   })
 
-  test("a gateway without a policy clears one previously accepted for the same URL", async () => {
+  test("a gateway without a policy clears one previously accepted for the same URL", async () => 
+{
     team.policy = { lockDefaults: true }
     const first = await service.preview(input())
     await service.apply({ previewId: first.id, replaceExisting: false })
@@ -542,7 +581,8 @@ suite("Connect to team", function () {
     assert.strictEqual(service.policy(), undefined)
   })
 
-  test("URLs and advertised defaults reject unsafe or incompatible input", () => {
+  test("URLs and advertised defaults reject unsafe or incompatible input", () => 
+{
     for (const value of [
       "file:///etc/passwd",
       "https://user:secret@host",

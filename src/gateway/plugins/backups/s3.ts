@@ -36,23 +36,27 @@ const encode = (value: string, keepSlash: boolean): string =>
     .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
     .replace(/%2F/g, keepSlash ? "/" : "%2F")
 
-const amzDate = (now: Date): { date: string; stamp: string } => {
+const amzDate = (now: Date): { date: string; stamp: string } => 
+{
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")
   return { date: stamp.slice(0, 8), stamp }
 }
 
-export class S3Client {
+export class S3Client 
+{
   constructor(
     private readonly _settings: S3Settings,
     private readonly _fetch: typeof fetch = fetch,
     private readonly _now: () => number = Date.now
-  ) {}
+  ) 
+{}
 
   private url(key: string, query: Record<string, string> = {}): {
     url: URL
     canonicalPath: string
     host: string
-  } {
+  } 
+{
     const endpoint = new URL(this._settings.endpoint)
     const { bucket, forcePathStyle } = this._settings
     const host = forcePathStyle ? endpoint.host : `${bucket}.${endpoint.host}`
@@ -68,7 +72,8 @@ export class S3Client {
     method: string,
     key: string,
     options: { query?: Record<string, string>; body?: Buffer } = {}
-  ): Promise<Response> {
+  ): Promise<Response> 
+{
     const { url, canonicalPath, host } = this.url(key, options.query)
     const body = options.body ?? Buffer.alloc(0)
     const payloadHash = sha256(body)
@@ -106,7 +111,8 @@ export class S3Client {
     })
   }
 
-  private async fail(response: Response, what: string): Promise<never> {
+  private async fail(response: Response, what: string): Promise<never> 
+{
     const text = (await response.text()).slice(0, 400)
     const code = /<Code>([^<]+)<\/Code>/.exec(text)?.[1]
     const message = /<Message>([^<]+)<\/Message>/.exec(text)?.[1]
@@ -115,40 +121,47 @@ export class S3Client {
     )
   }
 
-  private fullKey(name: string): string {
+  private fullKey(name: string): string 
+{
     return `${this._settings.prefix}${name}`
   }
 
-  public async put(name: string, data: Buffer): Promise<void> {
+  public async put(name: string, data: Buffer): Promise<void> 
+{
     const response = await this.request("PUT", this.fullKey(name), { body: data })
     if (!response.ok) await this.fail(response, `Uploading ${name}`)
     await response.arrayBuffer()
   }
 
-  public async get(name: string): Promise<Buffer> {
+  public async get(name: string): Promise<Buffer> 
+{
     const response = await this.request("GET", this.fullKey(name))
     if (!response.ok) await this.fail(response, `Downloading ${name}`)
     return Buffer.from(await response.arrayBuffer())
   }
 
-  public async delete(name: string): Promise<void> {
+  public async delete(name: string): Promise<void> 
+{
     const response = await this.request("DELETE", this.fullKey(name))
     if (!response.ok && response.status !== 404) await this.fail(response, `Deleting ${name}`)
     await response.arrayBuffer()
   }
 
   /** Objects under the prefix, names without it, oldest first. */
-  public async list(): Promise<S3Object[]> {
+  public async list(): Promise<S3Object[]> 
+{
     const objects: S3Object[] = []
     let token: string | undefined
-    do {
+    do 
+{
       const query: Record<string, string> = { "list-type": "2", "max-keys": "1000" }
       if (this._settings.prefix) query.prefix = this._settings.prefix
       if (token) query["continuation-token"] = token
       const response = await this.request("GET", "", { query })
       if (!response.ok) await this.fail(response, "Listing the bucket")
       const xml = await response.text()
-      for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) 
+{
         const entry = match[1]
         const key = /<Key>([^<]+)<\/Key>/.exec(entry)?.[1]
         if (!key) continue

@@ -42,8 +42,10 @@ export interface GitLabStatus {
   baseUrl: string
 }
 
-const jobState = (status: string): CheckState => {
-  switch (status) {
+const jobState = (status: string): CheckState => 
+{
+  switch (status) 
+{
     case "SUCCESS":
     case "SKIPPED":
     case "MANUAL":
@@ -58,9 +60,11 @@ const jobState = (status: string): CheckState => {
   }
 }
 
-const mergeState = (node: Record<string, unknown>): MergeState => {
+const mergeState = (node: Record<string, unknown>): MergeState => 
+{
   if (node.conflicts === true) return "conflicting"
-  switch (str(node.detailedMergeStatus)) {
+  switch (str(node.detailedMergeStatus)) 
+{
     case "MERGEABLE":
       return "mergeable"
     case "CONFLICT":
@@ -74,7 +78,8 @@ const mergeState = (node: Record<string, unknown>): MergeState => {
   }
 }
 
-const reviewState = (node: Record<string, unknown>): ReviewState => {
+const reviewState = (node: Record<string, unknown>): ReviewState => 
+{
   if (node.approved === true) return "approved"
   const left = num(node.approvalsLeft) ?? 0
   return left > 0 || str(node.detailedMergeStatus) === "NOT_APPROVED"
@@ -86,12 +91,14 @@ const toPull = (
   repo: string,
   baseUrl: string,
   node: Record<string, unknown>
-): PullSummary => {
+): PullSummary => 
+{
   const pipeline = rec(node.headPipeline)
   const jobs = arr(rec(pipeline.jobs).nodes)
   const checkRuns: PullCheck[] =
     jobs.length > 0
-      ? jobs.map((entry) => {
+      ? jobs.map((entry) => 
+{
           const job = rec(entry)
           return {
             name: str(job.name, "job"),
@@ -134,11 +141,13 @@ const toPull = (
 }
 
 /** Who approved, which reviewers asked for changes or have not answered, and the approval rule. */
-const approvalsOf = (node: Record<string, unknown>): PullApprovals => {
+const approvalsOf = (node: Record<string, unknown>): PullApprovals => 
+{
   const approved = arr(rec(node.approvedBy).nodes).map((entry) => str(rec(entry).username)).filter(Boolean)
   const changes: string[] = []
   const pending: string[] = []
-  for (const entry of arr(rec(node.reviewers).nodes)) {
+  for (const entry of arr(rec(node.reviewers).nodes)) 
+{
     const reviewer = rec(entry)
     const name = str(reviewer.username)
     if (!name || approved.includes(name)) continue
@@ -151,64 +160,78 @@ const approvalsOf = (node: Record<string, unknown>): PullApprovals => {
 }
 
 /** Lines added and removed in a unified diff body. */
-const countDiff = (diff: string): { additions: number; deletions: number } => {
+const countDiff = (diff: string): { additions: number; deletions: number } => 
+{
   let additions = 0
   let deletions = 0
-  for (const line of diff.split("\n")) {
+  for (const line of diff.split("\n")) 
+{
     if (line.startsWith("+") && !line.startsWith("+++")) additions++
     else if (line.startsWith("-") && !line.startsWith("---")) deletions++
   }
   return { additions, deletions }
 }
 
-export class GitLabForge implements Forge {
+export class GitLabForge implements Forge 
+{
   public readonly noun = "Merge request"
 
   constructor(
     private readonly _store: RepoStore,
     private readonly _context: PluginContext
-  ) {}
+  ) 
+{}
 
-  private get baseUrl(): string {
+  private get baseUrl(): string 
+{
     return baseUrlOf(this._store, GITLAB_URL)
   }
 
-  public repoUrl(fullName: string): string {
+  public repoUrl(fullName: string): string 
+{
     return `${this.baseUrl}/${fullName}`
   }
 
-  public hasAppAuth(): boolean {
+  public hasAppAuth(): boolean 
+{
     return false
   }
 
-  public status(): GitLabStatus {
+  public status(): GitLabStatus 
+{
     return { baseUrl: this.baseUrl }
   }
 
-  private token(repo: RepoRecord): string {
+  private token(repo: RepoRecord): string 
+{
     if (!repo.token) throw new PluginError(`${repo.fullName} has no token.`, 409)
     return repo.token
   }
 
-  private headers(repo: RepoRecord): Record<string, string> {
+  private headers(repo: RepoRecord): Record<string, string> 
+{
     return {
       Authorization: `Bearer ${this.token(repo)}`,
       "User-Agent": USER_AGENT
     }
   }
 
-  private project(repo: RepoRecord): string {
+  private project(repo: RepoRecord): string 
+{
     return `${this.baseUrl}/api/v4/projects/${encodeURIComponent(repo.fullName)}`
   }
 
-  public async whoAmI(repo: RepoRecord, signal: AbortSignal): Promise<string | undefined> {
+  public async whoAmI(repo: RepoRecord, signal: AbortSignal): Promise<string | undefined> 
+{
     const response = await this._context.fetch(`${this.baseUrl}/api/v4/user`, { headers: this.headers(repo), signal })
     return str((await readJson(response, "Asking GitLab who the token is")).username) || undefined
   }
 
-  public async listRepos(token: string, signal: AbortSignal): Promise<string[]> {
+  public async listRepos(token: string, signal: AbortSignal): Promise<string[]> 
+{
     const names: string[] = []
-    for (let page = 1; names.length < MAX_LISTED_REPOS; page++) {
+    for (let page = 1; names.length < MAX_LISTED_REPOS; page++) 
+{
       const response = await this._context.fetch(`${this.baseUrl}/api/v4/projects?membership=true&simple=true&archived=false&order_by=last_activity_at&per_page=100&page=${page}`, { headers: this.headers(tokenProbe(token)), signal })
       const answer = arr(await readJson(response, "Listing what the token can read"))
       names.push(...answer.map((entry) => str(rec(entry).path_with_namespace)).filter(Boolean))
@@ -217,12 +240,14 @@ export class GitLabForge implements Forge {
     return names.slice(0, MAX_LISTED_REPOS)
   }
 
-  public tokenKind(token: string): string | undefined {
+  public tokenKind(token: string): string | undefined 
+{
     if (token.startsWith("glpat-")) return "personal, group or project"
     return undefined
   }
 
-  public async checkRepo(repo: RepoRecord, signal: AbortSignal): Promise<string> {
+  public async checkRepo(repo: RepoRecord, signal: AbortSignal): Promise<string> 
+{
     const response = await this._context.fetch(this.project(repo), {
       headers: this.headers(repo),
       signal
@@ -234,7 +259,8 @@ export class GitLabForge implements Forge {
   public async listPulls(
     repo: RepoRecord,
     signal: AbortSignal
-  ): Promise<PullSummary[]> {
+  ): Promise<PullSummary[]> 
+{
     const what = `Listing merge requests of ${repo.fullName}`
     const response = await this._context.fetch(`${this.baseUrl}/api/graphql`, {
       method: "POST",
@@ -263,12 +289,14 @@ export class GitLabForge implements Forge {
     )
   }
 
-  public async listIssues(repo: RepoRecord, signal: AbortSignal): Promise<IssueSummary[]> {
+  public async listIssues(repo: RepoRecord, signal: AbortSignal): Promise<IssueSummary[]> 
+{
     const answer = await readJson(
       await this._context.fetch(`${this.project(repo)}/issues?state=opened&per_page=${MAX_PULLS_PER_REPO}&order_by=updated_at`, { headers: this.headers(repo), signal }),
       `Listing issues of ${repo.fullName}`
     )
-    return arr(answer).map((entry) => {
+    return arr(answer).map((entry) => 
+{
       const issue = rec(entry)
       return {
         repo: repo.fullName,
@@ -284,17 +312,20 @@ export class GitLabForge implements Forge {
     })
   }
 
-  public async issueBody(repo: RepoRecord, number: number, signal: AbortSignal): Promise<string> {
+  public async issueBody(repo: RepoRecord, number: number, signal: AbortSignal): Promise<string> 
+{
     const issue = await readJson(await this._context.fetch(`${this.project(repo)}/issues/${number}`, { headers: this.headers(repo), signal }), `Reading ${repo.fullName}#${number}`)
     return str(issue.description)
   }
 
-  public async listLabels(repo: RepoRecord, signal: AbortSignal): Promise<string[]> {
+  public async listLabels(repo: RepoRecord, signal: AbortSignal): Promise<string[]> 
+{
     const answer = await readJson(await this._context.fetch(`${this.project(repo)}/labels?per_page=100`, { headers: this.headers(repo), signal }), `Listing labels of ${repo.fullName}`)
     return arr(answer).map((label) => str(rec(label).name)).filter(Boolean)
   }
 
-  public async commentIssue(repo: RepoRecord, number: number, body: string, signal: AbortSignal): Promise<{ url?: string }> {
+  public async commentIssue(repo: RepoRecord, number: number, body: string, signal: AbortSignal): Promise<{ url?: string }> 
+{
     const note = await readJson(
       await this._context.fetch(`${this.project(repo)}/issues/${number}/notes`, { method: "POST", headers: { ...this.headers(repo), "Content-Type": "application/json" }, body: JSON.stringify({ body }), signal }),
       `Replying on ${repo.fullName}#${number}`
@@ -303,14 +334,16 @@ export class GitLabForge implements Forge {
     return { url: id !== undefined ? `${this.repoUrl(repo.fullName)}/-/issues/${number}#note_${id}` : undefined }
   }
 
-  public async labelIssue(repo: RepoRecord, number: number, labels: string[], signal: AbortSignal): Promise<void> {
+  public async labelIssue(repo: RepoRecord, number: number, labels: string[], signal: AbortSignal): Promise<void> 
+{
     await readJson(
       await this._context.fetch(`${this.project(repo)}/issues/${number}`, { method: "PUT", headers: { ...this.headers(repo), "Content-Type": "application/json" }, body: JSON.stringify({ add_labels: labels.join(",") }), signal }),
       `Labelling ${repo.fullName}#${number}`
     )
   }
 
-  public async postReview(repo: RepoRecord, pull: PullSummary, body: string, as: ReviewPostAs, signal: AbortSignal): Promise<{ url?: string }> {
+  public async postReview(repo: RepoRecord, pull: PullSummary, body: string, as: ReviewPostAs, signal: AbortSignal): Promise<{ url?: string }> 
+{
     const what = `Posting the review on ${repo.fullName}!${pull.number}`
     const note = await readJson(
       await this._context.fetch(`${this.project(repo)}/merge_requests/${pull.number}/notes`, {
@@ -328,7 +361,8 @@ export class GitLabForge implements Forge {
     return { url: id !== undefined ? `${pull.url}#note_${id}` : pull.url }
   }
 
-  public async approvePull(repo: RepoRecord, pull: PullSummary, signal: AbortSignal): Promise<void> {
+  public async approvePull(repo: RepoRecord, pull: PullSummary, signal: AbortSignal): Promise<void> 
+{
     await readJson(
       await this._context.fetch(`${this.project(repo)}/merge_requests/${pull.number}/approve`, {
         method: "POST",
@@ -344,7 +378,8 @@ export class GitLabForge implements Forge {
     repo: RepoRecord,
     number: number,
     signal: AbortSignal
-  ): Promise<PullContent> {
+  ): Promise<PullContent> 
+{
     const what = `Reading ${repo.fullName}!${number}`
     const detail = await readJson(
       await this._context.fetch(`${this.project(repo)}/merge_requests/${number}`, {
@@ -355,7 +390,8 @@ export class GitLabForge implements Forge {
     )
     const files: PullFile[] = []
     let moreFiles = 0
-    for (let page = 1; page <= Math.ceil(MAX_FILES / 100); page++) {
+    for (let page = 1; page <= Math.ceil(MAX_FILES / 100); page++) 
+{
       const entries = arr(
         await readJson(
           await this._context.fetch(
@@ -365,9 +401,11 @@ export class GitLabForge implements Forge {
           `${what} (diffs)`
         )
       )
-      for (const entry of entries) {
+      for (const entry of entries) 
+{
         const file = rec(entry)
-        if (files.length >= MAX_FILES) {
+        if (files.length >= MAX_FILES) 
+{
           moreFiles++
           continue
         }

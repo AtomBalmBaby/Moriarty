@@ -28,13 +28,16 @@ const record = (over: Partial<RecordingRecord> = {}): RecordingRecord => ({
   ...over
 })
 
-test("sqlite store: append, list, page, filter, search, get, count, each, keys, prune", { skip: !sqliteAvailable() && "node:sqlite not available" }, () => {
+test("sqlite store: append, list, page, filter, search, get, count, each, keys, prune", { skip: !sqliteAvailable() && "node:sqlite not available" }, () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-sqlite-"))
   const store = openRecordingStore("auto", dir)
   assert.strictEqual(store.kind, "sqlite")
   assert.ok(store instanceof SqliteRecordingStore)
-  for (let day = 13; day <= 15; day++) {
-    for (let i = 0; i < 3; i++) {
+  for (let day = 13; day <= 15; day++) 
+{
+    for (let i = 0; i < 3; i++) 
+{
       store.append(
         record({
           at: `2026-09-${day}T1${i}:00:00.000Z`,
@@ -90,7 +93,8 @@ test("sqlite store: append, list, page, filter, search, get, count, each, keys, 
   assert.strictEqual(openRecordingStore("jsonl", dir).kind, "jsonl")
 })
 
-test("sqlite store: chat records carry their conversation's thread, old rows get one on open", { skip: !sqliteAvailable() && "node:sqlite not available" }, () => {
+test("sqlite store: chat records carry their conversation's thread, old rows get one on open", { skip: !sqliteAvailable() && "node:sqlite not available" }, () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-sqlite-thread-"))
   const opener = { role: "user", content: "fix the build" }
   const steps = [

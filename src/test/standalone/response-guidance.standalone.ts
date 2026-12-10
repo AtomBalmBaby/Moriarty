@@ -23,7 +23,8 @@ import { workspaceTools } from "../../extension/tools/workspace"
 
 const facts = (part: Partial<GuidanceFacts> & { trigger: string; execution: GuidanceFacts["execution"]; retained: GuidanceFacts["retained"]; freshness: GuidanceFacts["freshness"]; registeredTools: readonly string[]; action: GuidanceFacts["action"] }): GuidanceFacts => part as GuidanceFacts
 
-test("a trimmed result the store can still serve is answered by retrieval, and only through a tool registered for this reply", () => {
+test("a trimmed result the store can still serve is answered by retrieval, and only through a tool registered for this reply", () => 
+{
   const stored = guidanceFor(facts({
     trigger: "read_file lines 687-710 was cut to fit the model's context",
     execution: "executed",
@@ -55,7 +56,8 @@ test("a trimmed result the store can still serve is answered by retrieval, and o
   assert.match(withoutTool, /freshness is unknown and is not read as current/)
 })
 
-test("evicted content, a refusal and a launch are reported as what they are", () => {
+test("evicted content, a refusal and a launch are reported as what they are", () => 
+{
   const evicted = guidanceFor(facts({
     trigger: "the observation this reply names",
     execution: "executed",
@@ -101,7 +103,8 @@ test("evicted content, a refusal and a launch are reported as what they are", ()
   assert.doesNotMatch(zeroMatches, /failed/)
 })
 
-test("a derived record is described as a record built from its contributors, never as an execution", () => {
+test("a derived record is described as a record built from its contributors, never as an execution", () => 
+{
   const line = guidanceFor(facts({
     trigger: "lazy consolidation over two compatible observations",
     execution: "executed",
@@ -119,7 +122,8 @@ test("a derived record is described as a record built from its contributors, nev
   assert.doesNotMatch(line, /execution/, "no execution is invented for it")
 })
 
-test("a stale fingerprint refuses a write and demands a verified read before anything is changed", () => {
+test("a stale fingerprint refuses a write and demands a verified read before anything is changed", () => 
+{
   const line = staleHashGuidance(["query_evidence"], "44444444-4444-4444-8444-444444444444")
   assert.match(line, /refused before execution/)
   assert.match(line, /freshness is stale/)
@@ -129,9 +133,11 @@ test("a stale fingerprint refuses a write and demands a verified read before any
   assert.doesNotMatch(withoutRegistration, /query_evidence/, "a tool outside this reply is not named")
 })
 
-test("the payload audit: what a model actually receives, measured on one fixed fixture", async () => {
+test("the payload audit: what a model actually receives, measured on one fixed fixture", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage11-payload-"))
-  try {
+  try 
+{
     const file = path.join(directory, "fixture.txt")
     const body = Array.from({ length: 200 }, (_, index) => `line ${index + 1}`).join("\n")
     fs.writeFileSync(file, `${body}\n`)
@@ -179,12 +185,15 @@ test("the payload audit: what a model actually receives, measured on one fixed f
     assert.ok(copies >= 1, "the delivery keeps its integrity fact")
 
     assert.ok(verbose.length > delivered.length, `fixture envelope: ${verbose.length} verbose characters against ${delivered.length} delivered (${estimator.tokens(verbose.length)} against ${estimator.tokens(delivered.length)} estimator tokens)`)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("the model-facing payload a retrieval answer carries, measured through the real tool path", async () => {
+test("the model-facing payload a retrieval answer carries, measured through the real tool path", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "stage11-payload-tool-"))
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
   const body = Array.from({ length: 200 }, (_, index) => `line ${index}`).join("\n")
@@ -195,7 +204,8 @@ test("the model-facing payload a retrieval answer carries, measured through the 
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage11-payload", writer: "stage11-payload" }
   await repository.initialize()
   await repository.getList(scope)
-  try {
+  try 
+{
     const access = await repository.evidenceAccess(scope)
     const tools = withEvidenceTools(workspaceTools(root), access)
     const read = { name: "read_file", args: { path: "src/big.ts", start_line: 1, end_line: 60 } }
@@ -245,13 +255,16 @@ test("the model-facing payload a retrieval answer carries, measured through the 
     assert.equal(quiet.retrievableThrough, undefined, "no tool outside the registration is named")
     assert.equal(quiet.nextAction, "reuse", "stored content already answers it, so no rerun is recommended")
     assert.equal((await access.lookupSummary("src/big.ts", 0, [QUERY_EVIDENCE_TOOL_NAME])).retrievableThrough, QUERY_EVIDENCE_TOOL_NAME)
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("one entry carries every audit field the catalogue promises, and never answers servable content with a rerun", async () => {
+test("one entry carries every audit field the catalogue promises, and never answers servable content with a rerun", async () => 
+{
   const entry = guidanceFor(facts({
     trigger: "the read_file result for src/a.ts was trimmed to fit the model's context",
     execution: "executed",
@@ -288,7 +301,8 @@ test("one entry carries every audit field the catalogue promises, and never answ
   assert.doesNotMatch(unknown, new RegExp(QUERY_EVIDENCE_TOOL_NAME), "a tool outside this reply's registration is never named")
 })
 
-test("a coverage gap is answered with the cheapest honest action, through the same catalogue", async () => {
+test("a coverage gap is answered with the cheapest honest action, through the same catalogue", async () => 
+{
   const served = describeGap({ anchor: "src/a.ts", reason: "incomplete" }, {
     observationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     registeredTools: [QUERY_EVIDENCE_TOOL_NAME],
@@ -307,7 +321,8 @@ test("a coverage gap is answered with the cheapest honest action, through the sa
   assert.match(unregistered, /a fresh authorized read is required/)
 })
 
-test("the compact consolidated reference stays smaller than the same facts spelled out", async () => {
+test("the compact consolidated reference stays smaller than the same facts spelled out", async () => 
+{
   const estimator = new TokenEstimator()
   const compact = JSON.stringify({
     operation: "reference",

@@ -158,13 +158,15 @@ export const TWINNY_EXTENSION_ID = "rjmacarthy.twinny"
  * scheme) connects the developer: the extension opens the invite, gets a
  * key, and shows the team's defaults to confirm.
  */
-export const inviteLink = (gatewayUrl: string, code: string, scheme = "vscode"): string => {
+export const inviteLink = (gatewayUrl: string, code: string, scheme = "vscode"): string => 
+{
   const query = new URLSearchParams({ url: gatewayUrl.replace(/\/+$/, ""), code })
   return `${scheme}://${TWINNY_EXTENSION_ID}/join?${query.toString()}`
 }
 
 /** A link with no code: opens Connect to team with the URL filled in. */
-export const teamLink = (gatewayUrl: string, scheme = "vscode"): string => {
+export const teamLink = (gatewayUrl: string, scheme = "vscode"): string => 
+{
   const query = new URLSearchParams({ url: gatewayUrl.replace(/\/+$/, "") })
   return `${scheme}://${TWINNY_EXTENSION_ID}/team?${query.toString()}`
 }
@@ -210,7 +212,8 @@ export interface PageLinkNames {
  * the hosts VS Code knows. The code sits in the fragment, which browsers
  * never send, so no proxy or access log sees it.
  */
-export const signedInPageLink = (gatewayUrl: string, code: string, view?: string, names: PageLinkNames = {}): string => {
+export const signedInPageLink = (gatewayUrl: string, code: string, view?: string, names: PageLinkNames = {}): string => 
+{
   const fragment = new URLSearchParams({
     link: code,
     ...(view && PAGE_LINK_VIEW_PATTERN.test(view) ? { view } : {}),

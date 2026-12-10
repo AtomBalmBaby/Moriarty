@@ -19,7 +19,8 @@ interface TodoTreeRow {
   children: number
 }
 
-export const TodoPanel = ({ conversationId }: TodoPanelProps) => {
+export const TodoPanel = ({ conversationId }: TodoPanelProps) => 
+{
   const { t } = useTranslation()
   const [heldSnapshot, setHeldSnapshot] = useState<TodoListSnapshot>()
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({})
@@ -30,47 +31,60 @@ export const TodoPanel = ({ conversationId }: TodoPanelProps) => {
   conversationIdRef.current = conversationId
   const snapshot = snapshotForConversation(conversationId, heldSnapshot)
 
-  const refresh = async () => {
-    if (!conversationId) {
+  const refresh = async () => 
+{
+    if (!conversationId) 
+{
       setHeldSnapshot(undefined)
       return
     }
     const next = await bridge.request(TODO_EVENT_NAME.getList, { conversationId })
-    if (conversationIdRef.current === conversationId) {
+    if (conversationIdRef.current === conversationId) 
+{
       setHeldSnapshot((current) => next ? applyTodoSnapshot(conversationId, current, next) : current)
     }
   }
 
-  useEffect(() => {
+  useEffect(() => 
+{
     setHeldSnapshot(undefined)
     void refresh()
   }, [conversationId])
 
-  useServerEvent(TODO_EVENT_NAME.changed, (next) => {
-    if (next.conversationId === conversationIdRef.current) {
+  useServerEvent(TODO_EVENT_NAME.changed, (next) => 
+{
+    if (next.conversationId === conversationIdRef.current) 
+{
       setHeldSnapshot((current) => applyTodoSnapshot(conversationIdRef.current, current, next))
     }
   })
 
-  const visibleItems = useMemo(() => {
+  const visibleItems = useMemo(() => 
+{
     const items = snapshot?.items ?? []
     return showCompleted ? items : items.filter((item) => item.status !== "completed" && item.status !== "cancelled")
   }, [snapshot, showCompleted])
 
-  const treeRows = useMemo(() => {
+  const treeRows = useMemo(() => 
+{
     const ids = new Set(visibleItems.map((item) => item.id))
     const childrenOf = new Map<string, TodoItem[]>()
     const roots: TodoItem[] = []
-    for (const item of visibleItems) {
-      if (item.parentId && ids.has(item.parentId)) {
+    for (const item of visibleItems) 
+{
+      if (item.parentId && ids.has(item.parentId)) 
+{
         childrenOf.set(item.parentId, [...(childrenOf.get(item.parentId) ?? []), item])
-      } else {
+      }
+ else 
+{
         roots.push(item)
       }
     }
     const rows: TodoTreeRow[] = []
     const seen = new Set<string>()
-    const visit = (item: TodoItem, depth: number) => {
+    const visit = (item: TodoItem, depth: number) => 
+{
       if (seen.has(item.id)) return
       seen.add(item.id)
       const children = childrenOf.get(item.id) ?? []
@@ -100,7 +114,8 @@ export const TodoPanel = ({ conversationId }: TodoPanelProps) => {
             aria-expanded={!collapsedMap[item.id]}
             aria-label={collapsedMap[item.id] ? t("todo-expand-children") : t("todo-collapse-children")}
             title={collapsedMap[item.id] ? t("todo-expand-children") : t("todo-collapse-children")}
-            onClick={(event) => {
+            onClick={(event) => 
+{
               event.stopPropagation()
               setCollapsedMap((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
             }}

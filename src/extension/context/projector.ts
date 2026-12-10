@@ -152,11 +152,13 @@ const retrieveFor = (segment: ProjectedSegment): RetrievedCall | undefined =>
     ? { tool: "query_evidence", ...(segment.storedRange === undefined ? {} : { startLine: segment.storedRange.fromLine, endLine: segment.storedRange.toLine }) }
     : undefined
 
-const referenceText = (reference: Omit<ProjectionReference, "text">): string => {
+const referenceText = (reference: Omit<ProjectionReference, "text">): string => 
+{
   const envelope: Record<string, unknown> = {}
   if (reference.observationId !== undefined) envelope.observation_id = reference.observationId
   if (reference.toolName !== undefined && reference.toolName !== "") envelope.tool = bounded(reference.toolName, 60)
-  if (reference.derivedRecordId !== undefined) {
+  if (reference.derivedRecordId !== undefined) 
+{
     // A consolidated reference carries the derived record and the runs its contributors hold, not the contributor graph.
     envelope.derived_record_id = reference.derivedRecordId
     if (reference.coverage !== undefined && reference.coverage.length > 0) envelope.coverage = reference.coverage.map((run) => `${run.fromLine}-${run.toLine}`)
@@ -165,7 +167,8 @@ const referenceText = (reference: Omit<ProjectionReference, "text">): string => 
   envelope.delivery = "reference"
   envelope.reason = reference.reason
   if (reference.staleReason !== undefined) envelope.stale_reason = reference.staleReason
-  if (reference.retrieve !== undefined) {
+  if (reference.retrieve !== undefined) 
+{
     envelope.retrieve = { tool: reference.retrieve.tool, start_line: reference.retrieve.startLine, end_line: reference.retrieve.endLine }
   }
   const full = JSON.stringify(envelope)
@@ -186,7 +189,8 @@ export const project = (
   segments: ProjectedSegment[],
   settings: ProjectorSettings,
   options: ProjectorOptions
-): ProjectionResult => {
+): ProjectionResult => 
+{
   const problems = validateProjectorSettings(settings)
   const budget = options.plan.limit
   const work = segments.map((segment) => ({ ...segment }))
@@ -206,13 +210,16 @@ export const project = (
   let removedValid = 0
   let compactedFavourites = 0
 
-  const decide = (segment: ProjectedSegment, decision: SegmentDecision, reason: SegmentReason): void => {
+  const decide = (segment: ProjectedSegment, decision: SegmentDecision, reason: SegmentReason): void => 
+{
     segment.decision = decision
     segment.reason = reason
   }
 
-  const prune = (segment: ProjectedSegment, reason: SegmentReason): void => {
-    if (segment.carriedInRequest === false) {
+  const prune = (segment: ProjectedSegment, reason: SegmentReason): void => 
+{
+    if (segment.carriedInRequest === false) 
+{
       decide(segment, "removed", reason)
       used -= bodyTokens(segment)
       segment.tokens = 0
@@ -241,41 +248,52 @@ export const project = (
 
   const crossing = problems.length === 0 && budget > 0 && tokensBefore >= thresholdTokens
 
-  if (problems.length > 0 || !settings.enabled) {
+  if (problems.length > 0 || !settings.enabled) 
+{
     for (const segment of work) decide(segment, "kept", prunableBy(segment) ? "pruning_not_allowed" : "protected_by_rule_0")
-  } else {
+  }
+ else 
+{
     // 0. What the projection can never prune: user instructions, system/tool policy and the pending task state.
-    for (const segment of work) {
+    for (const segment of work) 
+{
       if (!prunableBy(segment)) decide(segment, "kept", "protected_by_rule_0")
     }
     const prunable = work.filter((segment) => prunableBy(segment) && segment.decision === undefined)
-    if (!crossing && settings.strategy !== "stale-first") {
+    if (!crossing && settings.strategy !== "stale-first") 
+{
       // 1. At or under the threshold every body stays in chronological order, each with the class the boundary
       // gave it, so a stale body is never rendered as current.
       for (const segment of prunable) decide(segment, "kept", "kept_in_order")
-    } else {
+    }
+ else 
+{
       // 2. The oldest non-favourite stale bodies first, then the rest of what can be pruned.
       const staleTier = prunable.filter((segment) => !segment.favourite && segment.validity === "stale").sort(rankInTier)
       const validTier = prunable.filter((segment) => !segment.favourite && segment.validity !== "stale").sort(rankInTier)
-      for (const segment of staleTier) {
+      for (const segment of staleTier) 
+{
         if (settings.strategy !== "stale-first" && used <= targetTokens) break
         prune(segment, "oldest_stale_pruned")
         removedStale++
       }
-      for (const segment of validTier) {
+      for (const segment of validTier) 
+{
         if (!crossing || used <= targetTokens) break
         prune(segment, "current_body_pruned")
         removedValid++
       }
       // 3. A preference is retention priority, not immunity: it is compacted only while the hard limit requires it.
-      for (const segment of prunable.filter((segment) => segment.favourite).sort(rankInTier)) {
+      for (const segment of prunable.filter((segment) => segment.favourite).sort(rankInTier)) 
+{
         if (!crossing || used <= thresholdTokens) break
         prune(segment, "favourite_compacted_to_reference")
         compactedFavourites++
       }
       for (const segment of work) if (segment.decision === undefined) decide(segment, "kept", "kept_in_order")
     }
-    if (used > budget) {
+    if (used > budget) 
+{
       problems.push(
         `what cannot be pruned comes to ${used} tokens against a ${budget}-token planning budget: the request cannot be carried inside it, and no user text was altered to make it fit`
       )

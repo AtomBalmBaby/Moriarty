@@ -50,20 +50,27 @@ export type PluginEventHandler = (event: PluginEvent) => void
 
 const KEEP = 300
 
-export class PluginEventBus {
+export class PluginEventBus 
+{
   private readonly _handlers = new Set<PluginEventHandler>()
   private readonly _recent: PluginEvent[] = []
 
-  constructor(private readonly _now: () => number = Date.now, private readonly _onError?: (error: unknown) => void) {}
+  constructor(private readonly _now: () => number = Date.now, private readonly _onError?: (error: unknown) => void) 
+{}
 
-  public emit(event: Omit<PluginEvent, "at"> & { at?: string }): PluginEvent {
+  public emit(event: Omit<PluginEvent, "at"> & { at?: string }): PluginEvent 
+{
     const full: PluginEvent = { ...event, at: event.at ?? new Date(this._now()).toISOString() }
     this._recent.push(full)
     if (this._recent.length > KEEP) this._recent.splice(0, this._recent.length - KEEP)
-    for (const handler of [...this._handlers]) {
-      try {
+    for (const handler of [...this._handlers]) 
+{
+      try 
+{
         handler(full)
-      } catch (error) {
+      }
+ catch (error) 
+{
         this._onError?.(error)
       }
     }
@@ -71,12 +78,14 @@ export class PluginEventBus {
   }
 
   /** Listens; the returned function stops listening. */
-  public on(handler: PluginEventHandler): () => void {
+  public on(handler: PluginEventHandler): () => void 
+{
     this._handlers.add(handler)
     return () => this._handlers.delete(handler)
   }
 
-  public recent(limit = 50): PluginEvent[] {
+  public recent(limit = 50): PluginEvent[] 
+{
     return this._recent.slice(-limit).reverse()
   }
 }

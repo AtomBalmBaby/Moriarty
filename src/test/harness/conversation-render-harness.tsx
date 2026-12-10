@@ -92,7 +92,8 @@ let frameNumber = 0
 let decisionSeen = 0
 let readerMoved = false
 
-const PanelRow = () => {
+const PanelRow = () => 
+{
   const panel = useReasoningScroll(snapshot.panelText, snapshot.open)
   return (
     <div className={messageStyles.thinkingSection} data-reasoning-section data-scenario-row="panel">
@@ -138,7 +139,8 @@ const HistoryRow = ({ index }: { index: number }) => (
 
 const ROW_HEIGHT = 60
 
-const Transcript = () => {
+const Transcript = () => 
+{
   const [, setVersion] = useState(0)
   commit = () => setVersion((version) => version + 1)
   const viewport = useViewportAnchor()
@@ -152,22 +154,26 @@ const Transcript = () => {
         style={{ height: "100%", paddingBottom: "8px" }}
         data={Array.from({ length: snapshot.historyRows + 3 }, (_, index) => index)}
         defaultItemHeight={ROW_HEIGHT}
-        itemContent={(index) => {
+        itemContent={(index) => 
+{
           if (index === snapshot.historyRows) return <PanelRow />
           if (index === snapshot.historyRows + 1) return <TextRow />
           if (index === snapshot.historyRows + 2) return <StatusRow />
           return <HistoryRow index={index} />
         }}
-        scrollerRef={(element: HTMLElement | Window | null) => {
+        scrollerRef={(element: HTMLElement | Window | null) => 
+{
           scrollerKind = element === window ? "window" : element instanceof HTMLElement ? "element" : "none"
           hookScroller = element
           viewport.scrollerRef(element)
         }}
-        totalListHeightChanged={() => {
+        totalListHeightChanged={() => 
+{
           signals.push({ frame: frameNumber, name: "totalListHeightChanged" })
           viewport.onTotalListHeightChanged()
         }}
-        rangeChanged={() => {
+        rangeChanged={() => 
+{
           signals.push({ frame: frameNumber, name: "rangeChanged" })
           viewport.onRangeChanged()
         }}
@@ -180,11 +186,13 @@ let scrollerKind = "none"
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
-const observe = async (scenario: string): Promise<void> => {
+const observe = async (scenario: string): Promise<void> => 
+{
   await nextFrame()
   await nextFrame()
   await nextFrame()
-  if (scenario === "overflow reaches the live status") {
+  if (scenario === "overflow reaches the live status") 
+{
     jumpToLatestNow?.()
     for (let frame = 0; frame < 6; frame++) await nextFrame()
   }
@@ -222,9 +230,11 @@ const observe = async (scenario: string): Promise<void> => {
   readerMoved = false
 }
 
-const grow = async (scenario: string, text: string): Promise<void> => {
+const grow = async (scenario: string, text: string): Promise<void> => 
+{
   snapshot = { ...snapshot, panelText: `${snapshot.panelText}${snapshot.panelText ? "\n" : ""}${text}` }
-  if (scenario === "sustained streaming advances") {
+  if (scenario === "sustained streaming advances") 
+{
     snapshot = { ...snapshot, text: `${snapshot.text}${snapshot.text ? "\n" : ""}${text}` }
     snapshot = { ...snapshot, historyRows: snapshot.historyRows + 1 }
   }
@@ -233,7 +243,8 @@ const grow = async (scenario: string, text: string): Promise<void> => {
   await observe(scenario)
 }
 
-const changeTo = async (scenario: string, patch: Partial<typeof snapshot>): Promise<void> => {
+const changeTo = async (scenario: string, patch: Partial<typeof snapshot>): Promise<void> => 
+{
   snapshot = { ...snapshot, ...patch }
   commit?.()
   applyHeightNow?.()
@@ -242,7 +253,8 @@ const changeTo = async (scenario: string, patch: Partial<typeof snapshot>): Prom
 }
 
 /** A reader's scroll is input first and movement second; the authority must read it that way. */
-const readerScrollTo = async (scenario: string, position: number): Promise<void> => {
+const readerScrollTo = async (scenario: string, position: number): Promise<void> => 
+{
   const scroller = document.querySelector<HTMLElement>("[data-virtuoso-scroller]")
   if (!scroller) return
   readerMoved = true
@@ -251,7 +263,8 @@ const readerScrollTo = async (scenario: string, position: number): Promise<void>
   await observe(scenario)
 }
 
-const panelReaderScrollTo = async (scenario: string, position: number): Promise<void> => {
+const panelReaderScrollTo = async (scenario: string, position: number): Promise<void> => 
+{
   const panel = document.querySelector<HTMLDivElement>("[data-reasoning-state='active']")
   if (!panel) return
   readerMoved = true
@@ -259,7 +272,8 @@ const panelReaderScrollTo = async (scenario: string, position: number): Promise<
   await observe(scenario)
 }
 
-const run = async (): Promise<RenderReport> => {
+const run = async (): Promise<RenderReport> => 
+{
   const root = createRoot(document.getElementById("root")!)
   scrollInstrumentation.enabled = true
 
@@ -303,7 +317,8 @@ const run = async (): Promise<RenderReport> => {
   const queried = document.querySelector<HTMLElement>("[data-virtuoso-scroller]")
   const writtenTo = hookScroller instanceof HTMLElement ? hookScroller : (document.scrollingElement as HTMLElement | null)
   const maxScrollTop = writtenTo ? Math.max(0, writtenTo.scrollHeight - writtenTo.clientHeight) : -1
-  if (writtenTo) {
+  if (writtenTo) 
+{
     writtenTo.scrollTop = Math.min(140, maxScrollTop)
   }
 
@@ -321,10 +336,12 @@ const run = async (): Promise<RenderReport> => {
   return { samples, decisions: scrollInstrumentation.decisions, signals, probe }
 }
 
-run().then((report) => {
+run().then((report) => 
+{
   window.__report = report
   window.__reportReady = true
-}).catch((error) => {
+}).catch((error) => 
+{
   window.__reportError = String(error instanceof Error ? error.stack ?? error.message : error)
   window.__reportReady = true
 })

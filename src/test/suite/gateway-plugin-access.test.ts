@@ -24,7 +24,8 @@ import { MEMBER_ROUTES } from "../../gateway/plugins/pulls"
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-plugin-access-test-"))
 
-const fileIn = (name: string): string => {
+const fileIn = (name: string): string => 
+{
   const dir = path.join(scratch, name)
   fs.mkdirSync(dir, { recursive: true })
   return path.join(dir, "plugins.json")
@@ -49,15 +50,18 @@ const hostWith = (file: string) =>
     log: createGatewayLog(() => undefined)
   })
 
-suite("Plugin access records", () => {
-  test("names are trimmed, deduplicated and sorted; everyone is a plain switch", () => {
+suite("Plugin access records", () => 
+{
+  test("names are trimmed, deduplicated and sorted; everyone is a plain switch", () => 
+{
     assert.deepStrictEqual(parseAccess({ people: [" bob", "alice", "bob "] }), { everyone: false, people: ["alice", "bob"] })
     assert.deepStrictEqual(parseAccess({ everyone: true }), { everyone: true, people: [] })
     assert.deepStrictEqual(parseAccess({}), { everyone: false, people: [] })
     assert.deepStrictEqual(parseAccess({ people: ["ci-bot@acme.dev", "j.doe_2"] }).people, ["ci-bot@acme.dev", "j.doe_2"])
   })
 
-  test("anything that could not be a key name, or is not the shape, is refused with a reason", () => {
+  test("anything that could not be a key name, or is not the shape, is refused with a reason", () => 
+{
     for (const [value, reason] of [
       [null, /everyone, people/],
       [[], /everyone, people/],
@@ -67,7 +71,8 @@ suite("Plugin access records", () => {
       [{ people: [""] }, /not a key name/],
       [{ people: [7] }, /"7" is not a key name/],
       [{ people: ["-leading"] }, /not a key name/]
-    ] as const) {
+    ] as const) 
+{
       assert.throws(() => parseAccess(value), reason, JSON.stringify(value))
     }
     const many = Array.from({ length: MAX_PEOPLE + 1 }, (_, i) => `dev${i}`)
@@ -75,14 +80,16 @@ suite("Plugin access records", () => {
     assert.strictEqual(parseAccess({ people: many.slice(1) }).people.length, MAX_PEOPLE)
   })
 
-  test("a record lets in everyone, or exactly the people it names", () => {
+  test("a record lets in everyone, or exactly the people it names", () => 
+{
     assert.ok(grants({ everyone: true, people: [] }, "anyone"))
     assert.ok(grants({ everyone: false, people: ["alice"] }, "alice"))
     assert.ok(!grants({ everyone: false, people: ["alice"] }, "Alice"), "names are exact")
     assert.ok(!grants({ everyone: false, people: [] }, "alice"))
   })
 
-  test("a route must match both method and the whole path", () => {
+  test("a route must match both method and the whole path", () => 
+{
     const routes = [{ method: "GET" as const, path: /^things$/ }]
     assert.ok(memberMay(routes, "GET", "things"))
     assert.ok(!memberMay(routes, "POST", "things"))
@@ -91,8 +98,10 @@ suite("Plugin access records", () => {
   })
 })
 
-suite("Plugin access in plugins.json", () => {
-  test("a grant survives a reopen; shared with nobody, the plugin has no entry at all", () => {
+suite("Plugin access in plugins.json", () => 
+{
+  test("a grant survives a reopen; shared with nobody, the plugin has no entry at all", () => 
+{
     const file = fileIn("store")
     const store = PluginStore.open(file)
     store.setEnabled("github", true)
@@ -111,7 +120,8 @@ suite("Plugin access in plugins.json", () => {
     assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600)
   })
 
-  test("a file from before sharing reads as shared with nobody; a malformed access section is refused", () => {
+  test("a file from before sharing reads as shared with nobody; a malformed access section is refused", () => 
+{
     const file = fileIn("older")
     fs.writeFileSync(file, JSON.stringify({ version: 1, enabled: ["github"] }))
     assert.deepStrictEqual(PluginStore.open(file).access("github"), { everyone: false, people: [] })
@@ -123,8 +133,10 @@ suite("Plugin access in plugins.json", () => {
   })
 })
 
-suite("Plugin host and developers", () => {
-  test("the admin listing says what can be shared and with whom; a developer's lists only what they may open", () => {
+suite("Plugin host and developers", () => 
+{
+  test("the admin listing says what can be shared and with whom; a developer's lists only what they may open", () => 
+{
     const host = hostWith(fileIn("host-list"))
     host.enable("shared")
     host.enable("private")
@@ -142,7 +154,8 @@ suite("Plugin host and developers", () => {
     assert.deepStrictEqual(host.listFor("bob"), [])
   })
 
-  test("sharing is refused for a plugin that names no developer routes, and bad records say why", () => {
+  test("sharing is refused for a plugin that names no developer routes, and bad records say why", () => 
+{
     const host = hostWith(fileIn("host-refuse"))
     assert.throws(() => host.setAccess("private", { everyone: true }), (error: unknown) => error instanceof PluginError && error.status === 400 && /cannot be shared/.test(error.message))
     assert.throws(() => host.access("private"), (error: unknown) => error instanceof PluginError && error.status === 404)
@@ -150,7 +163,8 @@ suite("Plugin host and developers", () => {
     assert.throws(() => host.setAccess("nope", {}), (error: unknown) => error instanceof PluginError && error.status === 404)
   })
 
-  test("a developer is told whether the plugin is not theirs or the route is an admin's", async () => {
+  test("a developer is told whether the plugin is not theirs or the route is an admin's", async () => 
+{
     const host = hostWith(fileIn("host-refuse-member"))
     host.enable("shared")
     assert.match(host.refuseMember("shared", "alice", "GET", "things") ?? "", /not shared with alice/)
@@ -166,11 +180,13 @@ suite("Plugin host and developers", () => {
   })
 })
 
-suite("Pull-request routes a developer reaches", () => {
+suite("Pull-request routes a developer reaches", () => 
+{
   const repo = "repos/0a1b2c3d"
   const reaches = (method: string, route: string) => memberMay(MEMBER_ROUTES, method, route)
 
-  test("reading, syncing, reviewing, posting, asking, triaging and naming themselves", () => {
+  test("reading, syncing, reviewing, posting, asking, triaging and naming themselves", () => 
+{
     for (const [method, route] of [
       ["GET", ""],
       ["POST", "sync"],
@@ -183,12 +199,14 @@ suite("Pull-request routes a developer reaches", () => {
       ["GET", `${repo}/issues/12`],
       ["POST", `${repo}/issues/12/triage`],
       ["POST", `${repo}/issues/12/triage/post`]
-    ]) {
+    ]) 
+{
       assert.ok(reaches(method, route), `${method} ${route}`)
     }
   })
 
-  test("never the repositories, their tokens, the host, the App, the review model or an approval", () => {
+  test("never the repositories, their tokens, the host, the App, the review model or an approval", () => 
+{
     for (const [method, route] of [
       ["POST", "repos"],
       ["POST", `${repo}/pulls/7/approve`],
@@ -204,12 +222,14 @@ suite("Pull-request routes a developer reaches", () => {
       ["GET", `${repo}/pulls/7/extra`],
       ["GET", "repos/ZZZZZZZZ/pulls/7"],
       ["POST", `${repo}/issues/12/triage/post/again`]
-    ]) {
+    ]) 
+{
       assert.ok(!reaches(method, route), `${method} ${route}`)
     }
   })
 
-  test("the forges share the one table; nothing else bundled can be shared", () => {
+  test("the forges share the one table; nothing else bundled can be shared", () => 
+{
     const shareable = BUNDLED_PLUGINS.filter((plugin) => plugin.memberRoutes)
     assert.deepStrictEqual(shareable.map((plugin) => plugin.id), ["github", "gitlab", "gitea", "bitbucket"])
     for (const plugin of shareable) assert.strictEqual(plugin.memberRoutes, MEMBER_ROUTES)

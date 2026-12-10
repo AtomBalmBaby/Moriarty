@@ -71,23 +71,28 @@ interface TriageFile {
   triages: TriageRecord[]
 }
 
-export class TriageStore {
+export class TriageStore 
+{
   private _triages: TriageRecord[] = []
 
-  constructor(public readonly file: string) {}
+  constructor(public readonly file: string) 
+{}
 
-  public static open(file: string): TriageStore {
+  public static open(file: string): TriageStore 
+{
     const store = new TriageStore(file)
     store.reload()
     return store
   }
 
-  public latest(repoId: string, number: number): TriageRecord | undefined {
+  public latest(repoId: string, number: number): TriageRecord | undefined 
+{
     const mine = this._triages.filter((t) => t.repoId === repoId && t.number === number)
     return mine.length ? { ...mine[mine.length - 1] } : undefined
   }
 
-  public brief(repoId: string, number: number): TriageBrief | undefined {
+  public brief(repoId: string, number: number): TriageBrief | undefined 
+{
     const t = this.latest(repoId, number)
     return (
       t && {
@@ -102,25 +107,32 @@ export class TriageStore {
     )
   }
 
-  public put(record: TriageRecord): void {
+  public put(record: TriageRecord): void 
+{
     this._triages = this._triages.filter((t) => !(t.repoId === record.repoId && t.number === record.number))
     this._triages.push(record)
     if (this._triages.length > MAX_TRIAGES) this._triages = this._triages.slice(-MAX_TRIAGES)
     this.save()
   }
 
-  public forgetRepo(repoId: string): void {
+  public forgetRepo(repoId: string): void 
+{
     const before = this._triages.length
     this._triages = this._triages.filter((t) => t.repoId !== repoId)
     if (this._triages.length !== before) this.save()
   }
 
-  public reload(): void {
+  public reload(): void 
+{
     let parsed: unknown
-    try {
+    try 
+{
       parsed = JSON.parse(fs.readFileSync(this.file, "utf8"))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._triages = []
         return
       }
@@ -132,7 +144,8 @@ export class TriageStore {
     )
   }
 
-  private save(): void {
+  private save(): void 
+{
     const content: TriageFile = { version: 1, triages: this._triages }
     writePrivateJson(this.file, content)
   }
@@ -149,7 +162,8 @@ Rules:
 - priority: high for data loss, security, crashes for many users or a blocked release; low for cosmetics and ideas; medium otherwise.
 - reply: two to five sentences to the reporter, in Markdown: thank them briefly, say what you understood, ask for anything missing (version, steps, logs), and if it is a duplicate point to the other issue. Do not promise a fix or a date. Do not invent facts about the project.`
 
-export const triageMessages = (issue: IssueSummary, body: string, labels: string[], others: IssueSummary[]): ChatMessage[] => {
+export const triageMessages = (issue: IssueSummary, body: string, labels: string[], others: IssueSummary[]): ChatMessage[] => 
+{
   const text = body.trim()
   const user = [
     `# Issue #${issue.number}: ${issue.title}`,
@@ -178,15 +192,19 @@ export const triageMessages = (issue: IssueSummary, body: string, labels: string
 export const parseTriage = (
   text: string,
   knownLabels: string[]
-): { labels: string[]; duplicateOf?: number; priority?: TriagePriority; reply: string } => {
+): { labels: string[]; duplicateOf?: number; priority?: TriagePriority; reply: string } => 
+{
   const cleaned = stripThinking(text)
   const start = cleaned.indexOf("{")
   const end = cleaned.lastIndexOf("}")
   if (start === -1 || end <= start) throw new Error("The model did not answer with JSON.")
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(cleaned.slice(start, end + 1))
-  } catch {
+  }
+ catch 
+{
     throw new Error("The model's JSON could not be read.")
   }
   if (!isRecord(parsed)) throw new Error("The model's answer was not an object.")
@@ -211,20 +229,24 @@ export interface TriageJob {
   requestedBy: string
 }
 
-export class Triager {
+export class Triager 
+{
   private readonly _running = new Set<string>()
 
   constructor(
     private readonly _store: TriageStore,
     private readonly _inference: PluginInference | undefined,
     private readonly _now: () => number = Date.now
-  ) {}
+  ) 
+{}
 
-  public isTriaging(repoId: string, number: number): boolean {
+  public isTriaging(repoId: string, number: number): boolean 
+{
     return this._running.has(`${repoId}#${number}`)
   }
 
-  public async triage(job: TriageJob, signal: AbortSignal): Promise<TriageRecord> {
+  public async triage(job: TriageJob, signal: AbortSignal): Promise<TriageRecord> 
+{
     const inference = this._inference
     if (!inference) throw new PluginError("This gateway offers plugins no models, so triage is unavailable.", 503)
     const key = `${job.repoId}#${job.issue.number}`
@@ -233,7 +255,8 @@ export class Triager {
     this._running.add(key)
     const started = this._now()
     const base = { repoId: job.repoId, number: job.issue.number, alias: job.alias, requestedBy: job.requestedBy }
-    try {
+    try 
+{
       const [body, labels] = await Promise.all([job.body(), job.labels()])
       let text = ""
       for await (const piece of inference.chat(job.alias, triageMessages(job.issue, body, labels, job.others), { signal, maxTokens: TRIAGE_MAX_TOKENS, temperature: 0.1, think: false, workspace: repoWorkspace(job.issue.repo) }))
@@ -242,7 +265,9 @@ export class Triager {
       const record: TriageRecord = { ...base, createdAt: new Date(this._now()).toISOString(), ms: this._now() - started, status: "done", ...parsed, text: text.trim() }
       this._store.put(record)
       return record
-    } catch (error) {
+    }
+ catch (error) 
+{
       const record: TriageRecord = {
         ...base,
         createdAt: new Date(this._now()).toISOString(),
@@ -255,7 +280,9 @@ export class Triager {
       }
       this._store.put(record)
       return record
-    } finally {
+    }
+ finally 
+{
       this._running.delete(key)
     }
   }

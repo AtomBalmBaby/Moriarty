@@ -34,11 +34,15 @@ interface Harness {
   scope: TodoWriteRequest
 }
 
-const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => {
+const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => 
+{
   const database = new BetterSqlite(file, { fileMustExist: true })
-  try {
+  try 
+{
     return action(database)
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
@@ -50,7 +54,8 @@ const projectOf = (file: string): string =>
   (rowsOf(file, "SELECT id FROM todo_projects ORDER BY created_at, id")[0] as { id: string }).id
 
 /** A result that answers with an envelope is JSON; a short one is plain text. */
-const envelope = (result: ToolResult): Record<string, unknown> => {
+const envelope = (result: ToolResult): Record<string, unknown> => 
+{
   assert.ok(result.output.startsWith("{"), `the answer was not an object: ${result.output}`)
   return JSON.parse(result.output) as Record<string, unknown>
 }
@@ -63,7 +68,8 @@ const call = (observationId: string, favourite: boolean, requestId: string): Too
 const body = (length: number): string => "x".repeat(length)
 
 /** One read through the production path, recorded as an observation with its bytes. Long enough for an envelope. */
-const recordRead = async (state: Harness, file: string, text: string, invocationId: string): Promise<string> => {
+const recordRead = async (state: Harness, file: string, text: string, invocationId: string): Promise<string> => 
+{
   fs.writeFileSync(path.join(state.root, file), text)
   const read: ToolCall = { name: "read_file", args: { path: file } }
   const produced = await state.tools.run(read)
@@ -89,7 +95,8 @@ const gapsOf = (state: Harness): { observation_id: string; result: string; detai
     state.projectId).map((row) => ({ observation_id: String(row.observation_id), result: String(row.result), details: JSON.parse(String(row.details)) as Record<string, unknown> }))
 
 
-const withProject = async (prefix: string, run: (state: Harness) => Promise<void>): Promise<void> => {
+const withProject = async (prefix: string, run: (state: Harness) => Promise<void>): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -98,7 +105,8 @@ const withProject = async (prefix: string, run: (state: Harness) => Promise<void
   const conversation = prefix.replace(/[^a-z]/g, "")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], {}, { hostKey: "stage6-harness" })
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: conversation, writer: conversation }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     const access = await repository.evidenceAccess(scope)
@@ -107,14 +115,18 @@ const withProject = async (prefix: string, run: (state: Harness) => Promise<void
       directory, root, databasePath, projectId: projectOf(databasePath), repository, access, favourites, scope,
       tools: workspaceTools(root, [], { evidence: { access, favourites }, readFileMaxLines: 5000, readFileAllowFullFile: true })
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
 
-test("marking one record writes only the preference row; the observation body stays byte for byte", async () => {
-  await withProject("stage6-mark-", async (state) => {
+test("marking one record writes only the preference row; the observation body stays byte for byte", async () => 
+{
+  await withProject("stage6-mark-", async (state) => 
+{
     const observationId = await recordRead(state, "src/one.ts", body(1400), "stage6-mark-read")
     const before = rowsOf(state.databasePath, "SELECT * FROM todo_tool_observations WHERE id = ?", observationId)[0]
     const outcomeBefore = rowsOf(state.databasePath, "SELECT * FROM evidence_outcomes WHERE project_id = ? AND observation_id = ?", state.projectId, observationId)[0]
@@ -135,8 +147,10 @@ test("marking one record writes only the preference row; the observation body st
   })
 })
 
-test("unmarking releases the preference and keeps both the record and what its request answered", async () => {
-  await withProject("stage6-unmark-", async (state) => {
+test("unmarking releases the preference and keeps both the record and what its request answered", async () => 
+{
+  await withProject("stage6-unmark-", async (state) => 
+{
     const observationId = await recordRead(state, "src/one.ts", body(1400), "stage6-unmark-read")
     await state.tools.run(call(observationId, true, "stage6-unmark-first"))
     const before = rowsOf(state.databasePath, "SELECT * FROM todo_tool_observations WHERE id = ?", observationId)[0]
@@ -163,8 +177,10 @@ test("unmarking releases the preference and keeps both the record and what its r
   })
 })
 
-test("one call takes one observation UUID: a list is refused before anything is written", async () => {
-  await withProject("stage6-array-", async (state) => {
+test("one call takes one observation UUID: a list is refused before anything is written", async () => 
+{
+  await withProject("stage6-array-", async (state) => 
+{
     const first = await recordRead(state, "src/one.ts", body(1400), "stage6-array-read-one")
     const second = await recordRead(state, "src/two.ts", body(1400), "stage6-array-read-two")
 
@@ -193,8 +209,10 @@ test("one call takes one observation UUID: a list is refused before anything is 
   })
 })
 
-test("unknown and denied stay distinct, and a refusal names nothing it cannot reach", async () => {
-  await withProject("stage6-scope-", async (state) => {
+test("unknown and denied stay distinct, and a refusal names nothing it cannot reach", async () => 
+{
+  await withProject("stage6-scope-", async (state) => 
+{
     const nowhere = envelope(await state.tools.run(call("00000000-0000-0000-0000-000000000000", true, "stage6-scope-nowhere")))
     assert.equal(nowhere.state, "unknown")
     assert.ok(!JSON.stringify(nowhere).includes(state.projectId), "the answer names no project for a record that does not exist")
@@ -214,8 +232,10 @@ test("unknown and denied stay distinct, and a refusal names nothing it cannot re
   })
 })
 
-test("another conversation's record is refused unless the host permits it", async () => {
-  await withProject("stage6-conversation-", async (state) => {
+test("another conversation's record is refused unless the host permits it", async () => 
+{
+  await withProject("stage6-conversation-", async (state) => 
+{
     const mine = await recordRead(state, "src/mine.ts", body(1400), "stage6-conversation-read")
     const other = { ...state.scope, conversationId: "stage6-other-chat", writer: "stage6-other-chat" }
     await state.repository.getList(other)
@@ -240,8 +260,10 @@ test("another conversation's record is refused unless the host permits it", asyn
   })
 })
 
-test("a preference never makes a stale record current, and nothing is written as `favourite: false`", async () => {
-  await withProject("stage6-stale-", async (state) => {
+test("a preference never makes a stale record current, and nothing is written as `favourite: false`", async () => 
+{
+  await withProject("stage6-stale-", async (state) => 
+{
     const observationId = await recordRead(state, "src/one.ts", body(1400), "stage6-stale-read")
     fs.writeFileSync(path.join(state.root, "src/one.ts"), `${body(1400)}\nchanged after the capture`)
     const before = (await state.repository.projectObservations(state.scope, { toolName: "read_file" }))[0]
@@ -268,8 +290,10 @@ test("a preference never makes a stale record current, and nothing is written as
   })
 })
 
-test("the storage policy still excludes what it excludes; a preference changes no byte", async () => {
-  await withProject("stage6-policy-", async (state) => {
+test("the storage policy still excludes what it excludes; a preference changes no byte", async () => 
+{
+  await withProject("stage6-policy-", async (state) => 
+{
     fs.writeFileSync(path.join(state.root, ".twinny", "config.json"), JSON.stringify({
       evidence: { storage: { maxBlobBytes: 50, evictionOrder: "oldest_first", enabled: true } }
     }))
@@ -287,8 +311,10 @@ test("the storage policy still excludes what it excludes; a preference changes n
   })
 })
 
-test("eviction takes a record with no preference first, and still reaches the preferred one when the cap needs it", async () => {
-  await withProject("stage6-eviction-", async (state) => {
+test("eviction takes a record with no preference first, and still reaches the preferred one when the cap needs it", async () => 
+{
+  await withProject("stage6-eviction-", async (state) => 
+{
     fs.writeFileSync(path.join(state.root, ".twinny", "config.json"), JSON.stringify({
       evidence: { storage: { maxProjectBytes: 400, evictionOrder: "oldest_unfavourited_first", enabled: true } }
     }))
@@ -313,8 +339,10 @@ test("eviction takes a record with no preference first, and still reaches the pr
   })
 })
 
-test("the protection record decides protection from what a segment is, and no call can unset it", async () => {
-  await withProject("stage6-protected-", async (state) => {
+test("the protection record decides protection from what a segment is, and no call can unset it", async () => 
+{
+  await withProject("stage6-protected-", async (state) => 
+{
     const intent: ProtectedIntent = await state.repository.protectedIntent(state.scope)
     const recorded = await intent.record({ kind: "user_instruction", ageOrder: 1, approxTokens: 40 })
     assert.equal(recorded.state, "recorded")
@@ -343,8 +371,10 @@ test("the protection record decides protection from what a segment is, and no ca
   })
 })
 
-test("a superseded requirement keeps its original user request intact and unprunable", async () => {
-  await withProject("stage6-supersede-", async (state) => {
+test("a superseded requirement keeps its original user request intact and unprunable", async () => 
+{
+  await withProject("stage6-supersede-", async (state) => 
+{
     const first = await recordRead(state, "src/a.ts", body(1400), "stage6-supersede-first")
     const second = await recordRead(state, "src/b.ts", body(1400), "stage6-supersede-second")
     const intent = await state.repository.protectedIntent(state.scope)
@@ -373,8 +403,10 @@ test("a superseded requirement keeps its original user request intact and unprun
     assert.ok(classes.includes("superseded") || classes.length === 2, "a superseded record is named by the dependency the operation recorded")
   })
 })
-test("stale, unauthorised and contentless are three different answers that can all be true at once", async () => {
-  await withProject("stage6-three-", async (state) => {
+test("stale, unauthorised and contentless are three different answers that can all be true at once", async () => 
+{
+  await withProject("stage6-three-", async (state) => 
+{
     fs.writeFileSync(path.join(state.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxBlobBytes: 20, enabled: true } } }))
     const observationId = await recordRead(state, "src/one.ts", body(120), "stage6-three-read")
     fs.writeFileSync(path.join(state.root, "src/one.ts"), `${body(120)}\nchanged after the capture`)
@@ -405,16 +437,20 @@ test("stale, unauthorised and contentless are three different answers that can a
 })
 
 
-test("the single-item tool is offered only when the host holds a writer for this project", async () => {
-  await withProject("stage6-registered-", async (state) => {
+test("the single-item tool is offered only when the host holds a writer for this project", async () => 
+{
+  await withProject("stage6-registered-", async (state) => 
+{
     assert.ok(state.tools.tools.some((tool) => tool.name === "set_evidence_favourite"), "it is registered because the host supplied the service")
     const without = workspaceTools(state.root, [], { evidence: { access: state.access } })
     assert.ok(!without.tools.some((tool) => tool.name === "set_evidence_favourite"), "without a writer the tool is not offered, so no message can recommend it")
   })
 })
 
-test("marking a failed or refused invocation changes only the preference; the record still says what it did", async () => {
-  await withProject("stage6-failed-", async (state) => {
+test("marking a failed or refused invocation changes only the preference; the record still says what it did", async () => 
+{
+  await withProject("stage6-failed-", async (state) => 
+{
     const failedCall: ToolCall = { name: "read_file", args: { path: "src/missing.ts" } }
     const failedResult = await state.tools.run(failedCall)
     assert.ok(failedResult.failed, "the tool ran and failed")
@@ -444,8 +480,10 @@ test("marking a failed or refused invocation changes only the preference; the re
   })
 })
 
-test("unmarking a protected user segment cannot unprotect it: protection comes from what the segment is", async () => {
-  await withProject("stage6-unprotected-", async (state) => {
+test("unmarking a protected user segment cannot unprotect it: protection comes from what the segment is", async () => 
+{
+  await withProject("stage6-unprotected-", async (state) => 
+{
     const observationId = await recordRead(state, "src/asked.ts", body(1400), "stage6-unprotected-read")
     const intent = await state.repository.protectedIntent(state.scope)
     const recorded = await intent.record({ kind: "user_instruction", observationId, ageOrder: 1, approxTokens: 40 })

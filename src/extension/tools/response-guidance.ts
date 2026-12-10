@@ -74,10 +74,12 @@ const FRESHNESS_LINES: Record<GuidanceFacts["freshness"], string> = {
 }
 
 /** The action part. A stored result that already answers the request is never sent back through a rerun. */
-const actionLine = (facts: GuidanceFacts): string => {
+const actionLine = (facts: GuidanceFacts): string => 
+{
   const tool = canRetrieveThrough(facts.registeredTools) ? QUERY_EVIDENCE_TOOL_NAME : undefined
   const coverage = facts.coverage === undefined ? "" : ` for the lines it holds (${runsText(facts.coverage.runs)}), gaps ${gapsText(facts.coverage.gaps)}`
-  switch (facts.action) {
+  switch (facts.action) 
+{
     case "reuse":
       return tool === undefined
         ? `the stored content already answers this request, so nothing was merged or re-read${coverage}`
@@ -101,7 +103,8 @@ const actionLine = (facts: GuidanceFacts): string => {
  * One entry, in audit order. A part is written only when it has something to say, so nothing unknown or absent
  * is implied by a default.
  */
-export const guidanceFor = (facts: GuidanceFacts): string => {
+export const guidanceFor = (facts: GuidanceFacts): string => 
+{
   const parts = [
     facts.trigger,
     EXECUTION_LINES[facts.execution],

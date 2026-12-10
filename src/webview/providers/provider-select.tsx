@@ -27,7 +27,8 @@ export const ProviderSelect = ({
 }: {
   contextWindow?: ContextWindowStatus | null
   conversationModelName?: string
-}) => {
+}) => 
+{
   const { t } = useTranslation()
   const { models } = useModels()
   const {
@@ -50,8 +51,10 @@ export const ProviderSelect = ({
     models[provider.provider as keyof typeof models]?.models?.[0] ||
     ""
 
-  React.useEffect(() => {
-    if (chatProvider && !isActiveProviderInList && chatProviders.length > 0) {
+  React.useEffect(() => 
+{
+    if (chatProvider && !isActiveProviderInList && chatProviders.length > 0) 
+{
       const firstProvider = chatProviders[0]
       setActiveChatProvider({
         ...firstProvider,
@@ -84,8 +87,10 @@ export const ProviderSelect = ({
             effectiveProvider.copilotAutoLowestCost ? "auto" : "manual"
       ].join("|")
     : ""
-  React.useEffect(() => {
-    if (!effectiveProvider || !servesModels) {
+  React.useEffect(() => 
+{
+    if (!effectiveProvider || !servesModels) 
+{
       setEndpointModels([])
       setEndpointLabels({})
       setEndpointBilling({})
@@ -93,7 +98,8 @@ export const ProviderSelect = ({
       return
     }
     let cancelled = false
-    listModels(effectiveProvider).then((result) => {
+    listModels(effectiveProvider).then((result) => 
+{
       if (cancelled) return
       setEndpointLabels(result.labels || {})
       setEndpointBilling(result.billing || {})
@@ -113,7 +119,8 @@ export const ProviderSelect = ({
         : result.models
       setEndpointModels(nextModels)
     })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [endpointKey])
@@ -131,7 +138,8 @@ export const ProviderSelect = ({
     effectiveProvider?.modelName ||
     ""
 
-  const handleChangeChatProvider = (e: unknown): void => {
+  const handleChangeChatProvider = (e: unknown): void => 
+{
     const event = e as React.ChangeEvent<HTMLSelectElement>
     const value = event.target.value
     const provider = providers[value]
@@ -163,7 +171,8 @@ export const ProviderSelect = ({
         .join(" · ")
     : undefined
 
-  if (chatProviders.length === 0) {
+  if (chatProviders.length === 0) 
+{
     return (
       <div className={styles.noProviderNotice}>
         <i className="codicon codicon-warning" />
@@ -205,9 +214,11 @@ export const ProviderSelect = ({
             title={selectedModel || providerModels[0] || ""}
             name="model"
             disabled={effectiveProvider.copilotAutoLowestCost === true}
-            onChange={(e: unknown) => {
+            onChange={(e: unknown) => 
+{
               const event = e as React.ChangeEvent<HTMLSelectElement>
-              if (effectiveProvider && event.target.value !== selectedModel) {
+              if (effectiveProvider && event.target.value !== selectedModel) 
+{
                 setActiveChatProvider({
                   ...effectiveProvider,
                   modelName: event.target.value
@@ -236,11 +247,13 @@ export const ProviderSelect = ({
           <VSCodeTextField
             value={selectedModel}
             placeholder={t("enter-model-name")}
-            onChange={(e: unknown) => {
+            onChange={(e: unknown) => 
+{
               const event = e as React.ChangeEvent<HTMLInputElement>
               const value = event.target.value.trim()
               if (!value || value === selectedModel) return
-              if (effectiveProvider) {
+              if (effectiveProvider) 
+{
                 setActiveChatProvider({
                   ...effectiveProvider,
                   modelName: value

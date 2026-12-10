@@ -15,36 +15,44 @@ const USER_AGENT = "twinny-server"
 const statusState = (value: string): CheckState =>
   value === "SUCCESSFUL" ? "success" : value === "INPROGRESS" ? "pending" : value === "" ? "none" : "failure"
 
-export class BitbucketForge implements Forge {
+export class BitbucketForge implements Forge 
+{
   public readonly noun = "Pull request"
 
   constructor(
     private readonly _store: RepoStore,
     private readonly _context: PluginContext
-  ) {}
+  ) 
+{}
 
-  private get baseUrl(): string {
+  private get baseUrl(): string 
+{
     return baseUrlOf(this._store, BITBUCKET_URL)
   }
 
   /** api.bitbucket.org for the cloud; `<host>/rest/api`-style servers are not supported. */
-  private get apiUrl(): string {
+  private get apiUrl(): string 
+{
     return this.baseUrl === BITBUCKET_URL ? "https://api.bitbucket.org/2.0" : `${this.baseUrl}/2.0`
   }
 
-  public repoUrl(fullName: string): string {
+  public repoUrl(fullName: string): string 
+{
     return `${this.baseUrl}/${fullName}`
   }
 
-  public hasAppAuth(): boolean {
+  public hasAppAuth(): boolean 
+{
     return false
   }
 
-  public status() {
+  public status() 
+{
     return { baseUrl: this.baseUrl }
   }
 
-  private headers(repo: RepoRecord): Record<string, string> {
+  private headers(repo: RepoRecord): Record<string, string> 
+{
     if (!repo.token) throw new PluginError(`${repo.fullName} has no token.`, 409)
     // `user:app-password` is Basic; anything else is taken as an API token.
     const auth = repo.token.includes(":")
@@ -53,23 +61,28 @@ export class BitbucketForge implements Forge {
     return { Authorization: auth, Accept: "application/json", "User-Agent": USER_AGENT }
   }
 
-  private api(repo: RepoRecord, route: string): string {
+  private api(repo: RepoRecord, route: string): string 
+{
     return `${this.apiUrl}/repositories/${repo.fullName}${route}`
   }
 
-  private async get(repo: RepoRecord, route: string, signal: AbortSignal, what: string): Promise<Record<string, unknown>> {
+  private async get(repo: RepoRecord, route: string, signal: AbortSignal, what: string): Promise<Record<string, unknown>> 
+{
     return readJson(await this._context.fetch(this.api(repo, route), { headers: this.headers(repo), signal }), what)
   }
 
-  public async whoAmI(repo: RepoRecord, signal: AbortSignal): Promise<string | undefined> {
+  public async whoAmI(repo: RepoRecord, signal: AbortSignal): Promise<string | undefined> 
+{
     const answer = await readJson(await this._context.fetch(`${this.apiUrl}/user`, { headers: this.headers(repo), signal }), "Asking Bitbucket who the token is")
     return str(answer.nickname, str(answer.display_name)) || undefined
   }
 
-  public async listRepos(token: string, signal: AbortSignal): Promise<string[]> {
+  public async listRepos(token: string, signal: AbortSignal): Promise<string[]> 
+{
     const names: string[] = []
     let next: string | undefined = `${this.apiUrl}/repositories?role=member&sort=-updated_on&pagelen=100`
-    while (next && names.length < MAX_LISTED_REPOS) {
+    while (next && names.length < MAX_LISTED_REPOS) 
+{
       const answer: Record<string, unknown> = await readJson(await this._context.fetch(next, { headers: this.headers(tokenProbe(token)), signal }), "Listing what the token can read")
       names.push(...arr(answer.values).map((entry) => str(rec(entry).full_name)).filter(Boolean))
       next = str(answer.next) || undefined
@@ -77,16 +90,19 @@ export class BitbucketForge implements Forge {
     return names.slice(0, MAX_LISTED_REPOS)
   }
 
-  public tokenKind(token: string): string | undefined {
+  public tokenKind(token: string): string | undefined 
+{
     return token.includes(":") ? "app password" : "API token"
   }
 
-  public async checkRepo(repo: RepoRecord, signal: AbortSignal): Promise<string> {
+  public async checkRepo(repo: RepoRecord, signal: AbortSignal): Promise<string> 
+{
     const answer = await this.get(repo, "", signal, `Reading ${repo.fullName}`)
     return str(answer.full_name, repo.fullName)
   }
 
-  public async listPulls(repo: RepoRecord, signal: AbortSignal): Promise<PullSummary[]> {
+  public async listPulls(repo: RepoRecord, signal: AbortSignal): Promise<PullSummary[]> 
+{
     const what = `Listing pulls of ${repo.fullName}`
     const answer = await this.get(
       repo,
@@ -95,12 +111,14 @@ export class BitbucketForge implements Forge {
       what
     )
     const out: PullSummary[] = []
-    for (const entry of arr(answer.values)) {
+    for (const entry of arr(answer.values)) 
+{
       const pull = rec(entry)
       const number = num(pull.id) ?? 0
       const sha = str(rec(rec(pull.source).commit).hash)
       let checkRuns: PullCheck[] = []
-      if (sha) {
+      if (sha) 
+{
         const statuses = await this.get(repo, `/commit/${sha}/statuses?pagelen=100`, signal, `${what} (statuses)`).catch(() => ({}))
         checkRuns = arr(rec(statuses).values).map((s) => ({
           name: str(rec(s).name, str(rec(s).key, "build")),
@@ -145,7 +163,8 @@ export class BitbucketForge implements Forge {
     return out
   }
 
-  public async postReview(repo: RepoRecord, pull: PullSummary, body: string, as: ReviewPostAs, signal: AbortSignal): Promise<{ url?: string }> {
+  public async postReview(repo: RepoRecord, pull: PullSummary, body: string, as: ReviewPostAs, signal: AbortSignal): Promise<{ url?: string }> 
+{
     const what = `Posting the review on ${repo.fullName}#${pull.number}`
     const comment = await readJson(
       await this._context.fetch(this.api(repo, `/pullrequests/${pull.number}/comments`), {
@@ -156,19 +175,22 @@ export class BitbucketForge implements Forge {
       }),
       what
     )
-    if (as !== "comment") {
+    if (as !== "comment") 
+{
       const response = await this._context.fetch(this.api(repo, `/pullrequests/${pull.number}/${as === "approve" ? "approve" : "request-changes"}`), { method: "POST", headers: this.headers(repo), signal })
       if (!response.ok) await readJson(response, `${what} (${as})`)
     }
     return { url: str(rec(rec(comment.links).html).href, pull.url) }
   }
 
-  public async approvePull(repo: RepoRecord, pull: PullSummary, signal: AbortSignal): Promise<void> {
+  public async approvePull(repo: RepoRecord, pull: PullSummary, signal: AbortSignal): Promise<void> 
+{
     const response = await this._context.fetch(this.api(repo, `/pullrequests/${pull.number}/approve`), { method: "POST", headers: this.headers(repo), signal })
     if (!response.ok) await readJson(response, `Approving ${repo.fullName}#${pull.number}`)
   }
 
-  public async pullContent(repo: RepoRecord, number: number, signal: AbortSignal): Promise<PullContent> {
+  public async pullContent(repo: RepoRecord, number: number, signal: AbortSignal): Promise<PullContent> 
+{
     const what = `Reading ${repo.fullName}#${number}`
     const pull = await this.get(repo, `/pullrequests/${number}`, signal, what)
     const response = await this._context.fetch(this.api(repo, `/pullrequests/${number}/diff`), {

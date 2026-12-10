@@ -65,7 +65,8 @@ export interface RemoteEndpoint {
 type Fetch = typeof fetch
 
 /** The endpoint a stored provider names; the token is whatever it carries. */
-export const endpointFromProvider = (config: TwinnyProvider): RemoteEndpoint => {
+export const endpointFromProvider = (config: TwinnyProvider): RemoteEndpoint => 
+{
   const origin = getProviderOrigin({
     ...config,
     apiHostname: config.apiHostname || "localhost"
@@ -74,7 +75,8 @@ export const endpointFromProvider = (config: TwinnyProvider): RemoteEndpoint => 
   return { baseUrl: `${origin}${base}`, token: config.apiKey || undefined }
 }
 
-export class RemoteInferenceProvider implements InferenceProvider {
+export class RemoteInferenceProvider implements InferenceProvider 
+{
   public readonly id = API_PROVIDERS.TwinnyRemote
 
   constructor(
@@ -82,35 +84,42 @@ export class RemoteInferenceProvider implements InferenceProvider {
     private readonly _fetch: Fetch = fetch,
     /** The workspace the request is for, sent as `X-Twinny-Workspace` so routing rules can apply. */
     private readonly _workspace: () => string | undefined = () => undefined
-  ) {}
+  ) 
+{}
 
-  public static fromProvider(config: TwinnyProvider, fetchImpl?: Fetch, workspace?: () => string | undefined) {
+  public static fromProvider(config: TwinnyProvider, fetchImpl?: Fetch, workspace?: () => string | undefined) 
+{
     return new RemoteInferenceProvider(endpointFromProvider(config), fetchImpl, workspace)
   }
 
   /** The gateway decides per alias; the client can attempt any of them. */
-  public capabilities(): InferenceCapability[] {
+  public capabilities(): InferenceCapability[] 
+{
     return ["fim", "chat", "embeddings"]
   }
 
-  public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
+  public async models(options?: InferenceOptions): Promise<InferenceModel[]> 
+{
     const response = await this.send("models", undefined, options?.signal)
     return parseModels(await response.json())
   }
 
   /** Who the gateway takes this provider's credential for. */
-  public async whoami(options?: InferenceOptions): Promise<RemoteIdentity> {
+  public async whoami(options?: InferenceOptions): Promise<RemoteIdentity> 
+{
     const response = await this.send("whoami", undefined, options?.signal)
     return parseIdentity(await response.json())
   }
 
   /** The gateway's live check of its backends. */
-  public async status(options?: InferenceOptions): Promise<RemoteStatus> {
+  public async status(options?: InferenceOptions): Promise<RemoteStatus> 
+{
     const response = await this.send("status", undefined, options?.signal)
     return parseStatus(await response.json())
   }
 
-  public async team(options?: InferenceOptions): Promise<RemoteTeam> {
+  public async team(options?: InferenceOptions): Promise<RemoteTeam> 
+{
     const response = await this.send("team", undefined, options?.signal)
     return parseTeam(await response.json())
   }
@@ -119,14 +128,16 @@ export class RemoteInferenceProvider implements InferenceProvider {
   public async startSignIn(
     request: { name?: string; machine?: string },
     options?: InferenceOptions
-  ): Promise<RemoteSignInStart> {
+  ): Promise<RemoteSignInStart> 
+{
     const response = await this.send(REMOTE_SIGNIN_PATH, request, options?.signal)
     const body = (await response.json()) as Record<string, unknown>
     if (
       typeof body?.deviceCode !== "string" ||
       typeof body?.userCode !== "string" ||
       typeof body?.expiresAt !== "string"
-    ) {
+    ) 
+{
       throw new InferenceError("inference-failure", "The gateway sent no sign-in code.")
     }
     return {
@@ -142,27 +153,32 @@ export class RemoteInferenceProvider implements InferenceProvider {
    * Needs no credential. A used, withdrawn, expired or unknown code is an
    * `authentication` error with the gateway's reason.
    */
-  public async join(request: { code: string; machine?: string }, options?: InferenceOptions): Promise<RemoteJoinResult> {
+  public async join(request: { code: string; machine?: string }, options?: InferenceOptions): Promise<RemoteJoinResult> 
+{
     const response = await this.send(REMOTE_JOIN_PATH, request, options?.signal)
     const body = (await response.json()) as Record<string, unknown>
-    if (typeof body?.key !== "string" || typeof body?.name !== "string") {
+    if (typeof body?.key !== "string" || typeof body?.name !== "string") 
+{
       throw new InferenceError("inference-failure", "The gateway accepted the invite but sent no key.")
     }
     return { key: body.key, name: body.name, admin: body.admin === true }
   }
 
   /** Whether the admin has approved yet. The key, when it comes, comes once. */
-  public async pollSignIn(deviceCode: string, options?: InferenceOptions): Promise<RemoteSignInPoll> {
+  public async pollSignIn(deviceCode: string, options?: InferenceOptions): Promise<RemoteSignInPoll> 
+{
     const response = await this.send(REMOTE_SIGNIN_POLL_PATH, { deviceCode }, options?.signal)
     const body = (await response.json()) as Record<string, unknown>
-    switch (body?.status) {
+    switch (body?.status) 
+{
       case "pending":
       case "slow-down":
       case "denied":
       case "expired":
         return { status: body.status }
       case "approved":
-        if (typeof body.key !== "string" || typeof body.name !== "string") {
+        if (typeof body.key !== "string" || typeof body.name !== "string") 
+{
           throw new InferenceError("inference-failure", "The gateway approved the sign-in but sent no key.")
         }
         return { status: "approved", key: body.key, name: body.name }
@@ -172,10 +188,12 @@ export class RemoteInferenceProvider implements InferenceProvider {
   }
 
   /** A one-time code that signs this key in to the gateway's page. Personal keys only. */
-  public async pageLink(options?: InferenceOptions): Promise<RemotePageLink> {
+  public async pageLink(options?: InferenceOptions): Promise<RemotePageLink> 
+{
     const response = await this.send(REMOTE_PAGE_LINK_PATH, {}, options?.signal)
     const body = (await response.json()) as Record<string, unknown>
-    if (typeof body?.code !== "string" || typeof body?.expiresAt !== "string") {
+    if (typeof body?.code !== "string" || typeof body?.expiresAt !== "string") 
+{
       throw new InferenceError("inference-failure", "The gateway sent no sign-in link.")
     }
     return { code: body.code, expiresAt: body.expiresAt }
@@ -185,18 +203,21 @@ export class RemoteInferenceProvider implements InferenceProvider {
    * The plugins this key opens on the gateway's page: what an admin shared
    * with a developer, or every running plugin for an admin.
    */
-  public async sharedPlugins(options?: InferenceOptions): Promise<RemoteSharedPlugin[]> {
+  public async sharedPlugins(options?: InferenceOptions): Promise<RemoteSharedPlugin[]> 
+{
     const response = await this.send("/admin/plugins", undefined, options?.signal)
     const body = (await response.json()) as { plugins?: unknown }
     if (!Array.isArray(body?.plugins)) return []
-    return body.plugins.flatMap((entry: unknown) => {
+    return body.plugins.flatMap((entry: unknown) => 
+{
       const plugin = entry as Record<string, unknown>
       if (typeof plugin?.id !== "string" || typeof plugin.name !== "string" || plugin.enabled === false) return []
       return [{ id: plugin.id, name: plugin.name, ...(typeof plugin.description === "string" ? { description: plugin.description } : {}) }]
     })
   }
 
-  public fim(request: FimRequest, options?: InferenceOptions) {
+  public fim(request: FimRequest, options?: InferenceOptions) 
+{
     // Structured context is for adapters that consume it directly. The
     // traditional gateway request already carries that context rendered in
     // prompt, and older gateways correctly reject unknown wire fields.
@@ -205,12 +226,14 @@ export class RemoteInferenceProvider implements InferenceProvider {
     return this.stream<FimChunk>("fim", wireRequest, options)
   }
 
-  public chat(request: ChatRequest, options?: InferenceOptions) {
+  public chat(request: ChatRequest, options?: InferenceOptions) 
+{
     // The protocol carries a conversation as roles and content, plus what
     // a tool conversation needs: the calls an assistant turn made and the
     // call a result answers. Anything else the extension keeps on a
     // message for itself stays here.
-    const messages = request.messages.map((message) => {
+    const messages = request.messages.map((message) => 
+{
       const { role, content } = message
       const { tool_calls, tool_call_id } = message as { tool_calls?: unknown[]; tool_call_id?: string }
       return {
@@ -226,11 +249,13 @@ export class RemoteInferenceProvider implements InferenceProvider {
   public async embeddings(
     request: EmbeddingRequest,
     options?: InferenceOptions
-  ): Promise<EmbeddingResponse> {
+  ): Promise<EmbeddingResponse> 
+{
     const response = await this.send("embeddings", request, options?.signal)
     const body = (await response.json()) as { vectors?: unknown }
     const vectors = Array.isArray(body?.vectors) ? (body.vectors as number[][]) : []
-    if (!vectors.length) {
+    if (!vectors.length) 
+{
       throw new InferenceError(
         "inference-failure",
         "The gateway answered but returned no embedding vector."
@@ -241,7 +266,8 @@ export class RemoteInferenceProvider implements InferenceProvider {
 
   /* ------------------------------------------------------------------------ */
 
-  private headers(): Record<string, string> {
+  private headers(): Record<string, string> 
+{
     const { token } = this._endpoint
     return {
       Accept: "application/json, application/x-ndjson",
@@ -253,7 +279,8 @@ export class RemoteInferenceProvider implements InferenceProvider {
     }
   }
 
-  private url(route: RemoteRoute | `/${string}`) {
+  private url(route: RemoteRoute | `/${string}`) 
+{
     return `${this._endpoint.baseUrl}${route.startsWith("/") ? `${REMOTE_PROTOCOL_BASE}${route}` : remoteRoutePath(route as RemoteRoute)}`
   }
 
@@ -266,7 +293,8 @@ export class RemoteInferenceProvider implements InferenceProvider {
     body: unknown,
     signal: AbortSignal | undefined,
     keepOpen?: (answered: () => void, done: () => void) => void
-  ): Promise<Response> {
+  ): Promise<Response> 
+{
     const timer = deadline(CONNECT_TIMEOUT_MS, {
       parent: signal,
       reason: () =>
@@ -276,7 +304,8 @@ export class RemoteInferenceProvider implements InferenceProvider {
         )
     })
     let response: Response
-    try {
+    try 
+{
       response = await this._fetch(this.url(route), {
         method: body === undefined ? "GET" : "POST",
         headers: this.headers(),
@@ -284,7 +313,9 @@ export class RemoteInferenceProvider implements InferenceProvider {
         signal: timer.signal,
         redirect: "manual"
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       timer.done()
       throw this.transportError(error, timer.signal)
     }
@@ -294,7 +325,8 @@ export class RemoteInferenceProvider implements InferenceProvider {
     else if (keepOpen) keepOpen(timer.answered, timer.done)
     else timer.done()
 
-    if (redirected) {
+    if (redirected) 
+{
       throw new InferenceError(
         "provider-unavailable",
         "The gateway answered with a redirect. Requests are not repeated at another address; point the provider at the gateway itself.",
@@ -309,22 +341,27 @@ export class RemoteInferenceProvider implements InferenceProvider {
     route: "fim" | "chat",
     request: unknown,
     options?: InferenceOptions
-  ): AsyncGenerator<T> {
+  ): AsyncGenerator<T> 
+{
     let answered = () => undefined as void
     let release = () => undefined as void
-    const response = await this.send(route, request, options?.signal, (onAnswer, onDone) => {
+    const response = await this.send(route, request, options?.signal, (onAnswer, onDone) => 
+{
       answered = onAnswer
       release = onDone
     })
-    if (!response.body) {
+    if (!response.body) 
+{
       release()
       throw new InferenceError("inference-failure", "The gateway sent no reply body.")
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     let buffer = ""
     let ended = false
-    try {
-      for (;;) {
+    try 
+{
+      for (;;) 
+{
         const { value, done } = await reader.read()
         if (done) break
         // The first byte arrived: the connect clock stops, the consumer's
@@ -332,13 +369,15 @@ export class RemoteInferenceProvider implements InferenceProvider {
         answered()
         buffer += value
         let newline: number
-        while ((newline = buffer.indexOf("\n")) !== -1) {
+        while ((newline = buffer.indexOf("\n")) !== -1) 
+{
           const line = buffer.slice(0, newline)
           buffer = buffer.slice(newline + 1)
           const frame = parseFrame(line)
           if (frame === undefined) continue
           if (isErrorBody(frame)) throw errorFromBody(frame)
-          if (isDoneFrame(frame)) {
+          if (isDoneFrame(frame)) 
+{
             ended = true
             return
           }
@@ -346,44 +385,59 @@ export class RemoteInferenceProvider implements InferenceProvider {
         }
       }
       const rest = parseFrame(buffer)
-      if (rest !== undefined) {
+      if (rest !== undefined) 
+{
         if (isErrorBody(rest)) throw errorFromBody(rest)
-        if (isDoneFrame(rest)) {
+        if (isDoneFrame(rest)) 
+{
           ended = true
           return
         }
         yield rest as T
       }
-      if (!ended) {
+      if (!ended) 
+{
         throw new InferenceError(
           "provider-unavailable",
           "The gateway closed the stream before the reply finished."
         )
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw this.transportError(error, options?.signal)
-    } finally {
+    }
+ finally 
+{
       release()
       await reader.cancel().catch(() => undefined)
     }
   }
 
-  private transportError(error: unknown, signal?: AbortSignal): InferenceError {
+  private transportError(error: unknown, signal?: AbortSignal): InferenceError 
+{
     if (signal?.aborted && signal.reason instanceof InferenceError) return signal.reason
     return toInferenceError(error)
   }
 
-  private async responseError(response: Response): Promise<InferenceError> {
+  private async responseError(response: Response): Promise<InferenceError> 
+{
     let text = ""
-    try {
+    try 
+{
       text = (await response.text()).slice(0, MAX_ERROR_BODY)
-    } catch {
+    }
+ catch 
+{
       // The status alone will have to do.
     }
-    try {
+    try 
+{
       const parsed = JSON.parse(text)
       if (isErrorBody(parsed)) return errorFromBody(parsed, response.status)
-    } catch {
+    }
+ catch 
+{
       // Not the protocol's error shape: a proxy in front of the gateway, probably.
     }
     return new InferenceError(

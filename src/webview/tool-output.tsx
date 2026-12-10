@@ -32,32 +32,40 @@ interface CodeProps {
   startLine?: number
 }
 
-export const toolStepCompleteCopyText = (step: ToolStepView): string => {
+export const toolStepCompleteCopyText = (step: ToolStepView): string => 
+{
   const sections = [
     `Tool: ${step.name}`,
     `Status: ${step.status}`,
     `Summary: ${step.summary}`
   ]
-  if (step.preparation) {
+  if (step.preparation) 
+{
     const preparation = [`Preparation: ${toolActivityDescription(step.preparation.toolName, step.args, "preparation")}`]
-    if (step.preparation.toolCallTokens !== undefined) {
+    if (step.preparation.toolCallTokens !== undefined) 
+{
       preparation.push(`${step.preparation.toolCallTokens.toLocaleString("en-US")} tool-call tokens`)
     }
-    if (step.preparation.processingRate !== undefined) {
+    if (step.preparation.processingRate !== undefined) 
+{
       preparation.push(`${step.preparation.processingRate.toFixed(1)} tok/s`)
     }
     sections.push(preparation.join(" · "))
   }
-  if (Object.keys(step.args ?? {}).length) {
+  if (Object.keys(step.args ?? {}).length) 
+{
     sections.push(`Input:\n${JSON.stringify(step.args, null, 2)}`)
   }
-  if (step.output?.trim()) {
+  if (step.output?.trim()) 
+{
     sections.push(`Output:\n${step.output.trimEnd()}`)
   }
-  if (step.command?.trim()) {
+  if (step.command?.trim()) 
+{
     sections.push(`Command:\n${step.command.trim()}`)
   }
-  if (step.observationId) {
+  if (step.observationId) 
+{
     sections.push(`Observation: ${step.observationId}`)
   }
   return sections.join("\n\n")
@@ -67,7 +75,8 @@ export const toolStepCompleteCopyText = (step: ToolStepView): string => {
 const GUTTER = "3.6em"
 
 /** Code highlighted as in the chat's code blocks, sized for a step. */
-export const Code = ({ code, language, startLine }: CodeProps) => {
+export const Code = ({ code, language, startLine }: CodeProps) => 
+{
   const theme = useCodeTheme()
   const numbered = startLine !== undefined
   return (
@@ -170,7 +179,8 @@ const Plain = ({ text }: { text: string }) => (
   </div>
 )
 
-const Args = ({ args }: { args: Record<string, string> }) => {
+const Args = ({ args }: { args: Record<string, string> }) => 
+{
   const entries = Object.entries(args)
   if (!entries.length) return null
   return (
@@ -194,12 +204,14 @@ const Args = ({ args }: { args: Record<string, string> }) => {
 }
 
 /** What a step was given and what came back, shown the way that suits the tool. */
-export const ToolOutput = ({ step }: { step: ToolStepView }) => {
+export const ToolOutput = ({ step }: { step: ToolStepView }) => 
+{
   const { t } = useTranslation()
   const args = step.args ?? {}
   const output = step.output ?? ""
 
-  switch (step.name) {
+  switch (step.name) 
+{
     case "read_file": {
       const slice = parseReadFile(output)
       if (!slice) break

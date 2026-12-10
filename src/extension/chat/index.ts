@@ -79,17 +79,17 @@ import { decideGitCall, gitProblemDisplay, gitStatusDisplay, readTaskRestriction
 import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
 import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, repetitionConfigFrom, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
+import { isStrataProvider } from "../inference/adapters/fluency"
 import {
   CHAT_CONTEXT_FALLBACK_SETTING,
   CHAT_CONTEXT_WINDOW_SETTING,
   contextCapacityOf,
-  forgetContextWindows,
   forgetContextWindow,
+  forgetContextWindows,
   knownContextCapacity,
   rememberContextProbe,
   serverProbeOf
 } from "../inference/context-window"
-import { isStrataProvider } from "../inference/adapters/fluency"
 import { ExtensionBridge } from "../messaging/bridge"
 import { PromptInstructionResolver } from "../prompts/instructions"
 import { Base } from "../providers/base"
@@ -197,34 +197,41 @@ const PROVIDER_RESUME_DELAY_MS = 1000
 const DEFAULT_RESULT_CHARS = 100_000
 const MIN_RESULT_CHARS = 10_000
 const MAX_RESULT_CHARS = 200_000
-const clampNumericSetting = (value: number | undefined, min: number, max: number, fallback: number) => {
+const clampNumericSetting = (value: number | undefined, min: number, max: number, fallback: number) => 
+{
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
-const normalizeText = (value: unknown): string => {
+const normalizeText = (value: unknown): string => 
+{
   if (typeof value === "string") return value
-  if (Array.isArray(value)) {
+  if (Array.isArray(value)) 
+{
     return value
       .map((entry) => normalizeText(entry))
       .filter(Boolean)
       .join("\n")
   }
-  if (value && typeof value === "object") {
+  if (value && typeof value === "object") 
+{
     return JSON.stringify(value)
   }
   return String(value ?? "")
 }
 
-const stableMessageKey = (message: ChatCompletionMessage, fallbackIndex: number) => {
+const stableMessageKey = (message: ChatCompletionMessage, fallbackIndex: number) => 
+{
   const base = normalizeText(
     message.prompt ?? message.originalPrompt ?? message.content ?? ""
   )
   return message.id ?? `${message.role}:${fallbackIndex}:${base.slice(0, 80).replace(/\s+/g, " ").trim()}`
 }
 
-export const summarizeIntentHistory = (history: ChatCompletionMessage[] = [], maxLevels = 3) => {
-  if (maxLevels <= 0 || history.length === 0) {
+export const summarizeIntentHistory = (history: ChatCompletionMessage[] = [], maxLevels = 3) => 
+{
+  if (maxLevels <= 0 || history.length === 0) 
+{
     return {
       maxLevels,
       pairs: [] as Array<{
@@ -251,25 +258,30 @@ export const summarizeIntentHistory = (history: ChatCompletionMessage[] = [], ma
   let pendingUser: ChatCompletionMessage | undefined
   const seen = new Set<string>()
 
-  for (const [index, message] of history.entries()) {
-    if (message.role === USER) {
+  for (const [index, message] of history.entries()) 
+{
+    if (message.role === USER) 
+{
       const key = stableMessageKey(message, index)
       if (seen.has(key)) continue
       seen.add(key)
       pendingUser = message
       continue
     }
-    if (message.role === ASSISTANT && pendingUser) {
+    if (message.role === ASSISTANT && pendingUser) 
+{
       const promptFromUser =
         pendingUser.prompt ?? pendingUser.originalPrompt ?? pendingUser.content ?? ""
       const prompt = normalizeText(promptFromUser).trim()
       const response = normalizeText(message.content).trim()
-      if (!prompt && !response) {
+      if (!prompt && !response) 
+{
         pendingUser = undefined
         continue
       }
       const key = `${stableMessageKey(pendingUser, index)}:${stableMessageKey(message, index)}`
-      if (seen.has(key)) {
+      if (seen.has(key)) 
+{
         pendingUser = undefined
         continue
       }
@@ -296,7 +308,8 @@ export const summarizeIntentHistory = (history: ChatCompletionMessage[] = [], ma
 const previousPromptHistory = (
   history: ChatCompletionMessage[] = [],
   maxLevels = 3
-): string => {
+): string => 
+{
   const summary = summarizeIntentHistory(history, maxLevels)
   const turns: string[] = summary.pairs.map(({ prompt, response }) =>
     `Prompt: ${prompt || "[no prompt text]"}\nResponse: ${response || "[no response text]"}`
@@ -310,7 +323,8 @@ const previousPromptHistory = (
 const writePromptCompilerTrace = async (
   context: ExtensionContext | undefined,
   record: PromptCompilerTraceRecord & { history: ChatCompletionMessage[]; maxTurns: number; instructions: { mode: string; source?: string; hash: string } }
-) => {
+) => 
+{
   const storageDir = (context?.globalStorageUri ?? context?.storageUri)?.fsPath ?? os.tmpdir()
   const traceDir = path.join(storageDir, "prompt-compiler-traces")
   await fs.mkdir(traceDir, { recursive: true })
@@ -344,7 +358,8 @@ const writePromptCompilerTrace = async (
   return tracePath
 }
 
-const fingerprintIndexOf = (provider: WorkspaceSearchProvider | undefined): FingerprintCandidates | undefined => {
+const fingerprintIndexOf = (provider: WorkspaceSearchProvider | undefined): FingerprintCandidates | undefined => 
+{
   if (!provider?.candidatesFor || !provider.coverage) return undefined
   const candidatesFor = provider.candidatesFor.bind(provider)
   const coverage = provider.coverage.bind(provider)
@@ -363,7 +378,8 @@ const fingerprintIndexOf = (provider: WorkspaceSearchProvider | undefined): Fing
  * provider the inference layer resolves. Holds the running conversation,
  * replies included, between turns.
  */
-export class Chat extends Base {
+export class Chat extends Base 
+{
   private _conversation: ChatCompletionMessage[] = []
   private readonly _backgroundRuns = new Set<GenerationRun>()
   private _suggestion?: GenerationRun
@@ -425,7 +441,8 @@ export class Chat extends Base {
   /** Open operations (planning, replies, reviews, continuations); Stop stays available while any is open. */
   private readonly _lifecycle: OperationLifecycle
   private readonly _operationNotifier = new OperationNotifier(
-    () => {
+    () => 
+{
       const settings = workspace.getConfiguration("twinny")
       return operationNotificationConfig(
         workspace.isTrusted,
@@ -500,17 +517,20 @@ export class Chat extends Base {
     workspaceSearch?: WorkspaceSearchProvider,
     editCommands?: EditCommandRunner,
     editOwnerId: string = hostEditOwnerId
-  ) {
+  ) 
+{
     super(extensionContext)
     setDiagnosticStorageDirectory(extensionContext.globalStorageUri.fsPath)
     this._generations = generations
     this._extensionContext = extensionContext
     this._todoRepository = todoRepository
-    if (todoRepository) {
+    if (todoRepository) 
+{
       this._hostEventStore = sqliteHostEventStore(todoRepository.sqliteFile())
       this._hostDelivery = new CompletedDelivery({
         store: this._hostEventStore,
-        evidenceFinalized: async (executionId) => {
+        evidenceFinalized: async (executionId) => 
+{
           const record = await this._managedEvidence()?.retrieve(executionId as never)
           return {
             finalized: !!record?.observationId && !!record.status && !["accepted", "queued", "starting", "running"].includes(record.status),
@@ -524,8 +544,10 @@ export class Chat extends Base {
     this._promptInstructions = new PromptInstructionResolver(extensionContext)
     void this.loadToolInstructionOverrides()
     extensionContext.subscriptions.push(
-      workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration("twinny.toolInstructions") || event.affectsConfiguration("twinny.toolInstructionsProjectOverridesEnabled")) {
+      workspace.onDidChangeConfiguration((event) => 
+{
+        if (event.affectsConfiguration("twinny.toolInstructions") || event.affectsConfiguration("twinny.toolInstructionsProjectOverridesEnabled")) 
+{
           void this.loadToolInstructionOverrides()
         }
       })
@@ -542,7 +564,8 @@ export class Chat extends Base {
     // Stage 4's wiring point: an event names what an operation reported. The index records it for a path this
     // project already recorded as a source; it decides no state, and a path outside the roots names nothing.
     workspaceSearch?.observeSourceEvents?.((event) => this.recordSourceEvent(event))
-    this._sourceEventSubscriptions.push(workspace.onDidChangeTextDocument((event) => {
+    this._sourceEventSubscriptions.push(workspace.onDidChangeTextDocument((event) => 
+{
       if (event.document.uri.scheme !== "file") return
       const absolute = path.normalize(event.document.uri.fsPath)
       const entry = this._agentOperationWrites.get(absolute)
@@ -550,7 +573,8 @@ export class Chat extends Base {
       if (entry.conversationId !== this._activeConversationId || contentDigest(event.document.getText()) !== entry.digest)
         this._agentOperationWrites.delete(absolute)
     }))
-    this._sourceEventSubscriptions.push(workspace.onDidSaveTextDocument((document) => {
+    this._sourceEventSubscriptions.push(workspace.onDidSaveTextDocument((document) => 
+{
       if (document.uri.scheme !== "file") return
       const absolute = path.normalize(document.uri.fsPath)
       this.recordSourceEvent({ path: toPosixPath(absolute), reason: "source_modified", origin: "editor_save" })
@@ -581,10 +605,14 @@ export class Chat extends Base {
     this._gitOwnership = createGitOwnershipStore(this._gitBaselines)
     this._destructiveApprovals = new DestructiveApprovalStore(
       extensionContext.globalState,
-      () => {
-        try {
+      () => 
+{
+        try 
+{
           return currentProjectTodoStorage().home
-        } catch {
+        }
+ catch 
+{
           return ""
         }
       },
@@ -593,17 +621,23 @@ export class Chat extends Base {
     )
     this._gitApprovals = new GitApprovalStore(
       extensionContext.globalState,
-      () => {
-        try {
+      () => 
+{
+        try 
+{
           return currentProjectTodoStorage().home
-        } catch {
+        }
+ catch 
+{
           return ""
         }
       },
       () => this._activeConversationId ?? "chat"
     )
-    this._steps = new ToolSteps((steps) => {
-      for (const step of steps) {
+    this._steps = new ToolSteps((steps) => 
+{
+      for (const step of steps) 
+{
         if (step.status !== "waiting" || !step.approvalRequestId) continue
         const operationId = this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId
         if (operationId) notifyApprovalRequired(this._operationNotifier, operationId, step.approvalRequestId, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown")
@@ -620,11 +654,13 @@ export class Chat extends Base {
     // Initialize generation and context
     this._generation = new ChatGeneration(bridge, generations)
     this._lifecycle = new OperationLifecycle(
-      () => {
+      () => 
+{
         this._lastInferenceProgressSignature = undefined
         this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
       },
-      (operationId, outcome, reason) => {
+      (operationId, outcome, reason) => 
+{
         const paused = this._interrupted === operationId
         this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
           operationId,
@@ -637,7 +673,8 @@ export class Chat extends Base {
         notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit, reason })
         this._stepLimitOperations.delete(operationId)
       },
-      (event, operationId, detail) => {
+      (event, operationId, detail) => 
+{
         logger.debug(`[Operation] ${event} operation=${operationId} conversation=${this._activeConversationId ?? "-"}${detail ? " " + detail : ""}`)
         diagnosticEvent("agent", event, {
           conversationId: this._activeConversationId,
@@ -652,28 +689,36 @@ export class Chat extends Base {
     )
     this._context = new ChatContextBuilder(extensionContext, bridge, new TemplateProvider(templateDir), search)
     this._stopSubscription = generations.onDidStop(() => this._steps.cancelWaiting())
-    this._editOwnerHeartbeat = setInterval(() => {
+    this._editOwnerHeartbeat = setInterval(() => 
+{
       const scope = this.activeTodoScope()
       if (scope) void this._todoRepository?.heartbeatEditOwner(scope, this._editOwnerId, this._activeConversationId)
     }, 30 * 1000)
-    try {
+    try 
+{
       this._reasoningInterruptionSource = createDocumentSource(currentProjectTodoStorage().home)
       void this.refreshReasoningInterruptionConfig()
-      this._reasoningInterruptionHeartbeat = setInterval(() => {
+      this._reasoningInterruptionHeartbeat = setInterval(() => 
+{
         void this.refreshReasoningInterruptionConfig()
       }, 1000)
-    } catch {
+    }
+ catch 
+{
       this._reasoningInterruptionConfig = { ...DEFAULT_REASONING_INTERRUPTION_CONFIG }
     }
 
-this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
+this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => 
+{
   logger.debug("twinny-tool-inventory requested");
-  try {
+  try 
+{
     // Ensure MCP is ready before accessing its tools
     await this._mcp.ready();
     const root = workspace.workspaceFolders?.[0]?.uri.fsPath ?? "";
     let nativeList: ToolInventoryItem[] = [];
-    if (root) {
+    if (root) 
+{
       // Build a minimal extras object that enables all native tools
       const extras: ToolExtras = {
         ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
@@ -730,7 +775,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const inventory = [...nativeList, ...mcpList];
     logger.debug(`twinny-tool-inventory: native=${nativeList.length} mcp=${mcpList.length} total=${inventory.length}`);
     return inventory;
-  } catch (e) {
+  }
+ catch (e) 
+{
     logger.error(`twinny-tool-inventory error: ${e}`);
     throw e;
   }
@@ -740,7 +787,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   
   
   /** Cancelled for this work: the generation was stopped, or this work belongs to an operation already cancelled. */
-  public get cancelled(): boolean {
+  public get cancelled(): boolean 
+{
     return this._generation.cancelled || this._lifecycle.contextCancelled
   }
   
@@ -751,7 +799,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Pauses the open operation. Its work is interrupted and its reply is kept as a paused task
    * that only Continue resumes. Ignored unless `operationId` is the operation running now.
    */
-  public pause = (operationId?: string) => {
+  public pause = (operationId?: string) => 
+{
     const current = this._lifecycle.operationId
     if (!current || (operationId !== undefined && operationId !== current)) return
     this._managedLifecycleState = "paused"
@@ -760,7 +809,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this.interrupt()
   }
 
-  private interrupt() {
+  private interrupt() 
+{
     const operationId = this._lifecycle.operationId
     if (operationId) this._interrupted = operationId
     this._steps.cancelWaiting()
@@ -774,7 +824,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Stop every chat request, including background titles and draft hints. */
-  public abortAll = () => {
+  public abortAll = () => 
+{
     this._managedLifecycleState = "stopped"
     this.clearManagedWaitRegistrations("stop")
     if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "stopped")
@@ -789,21 +840,26 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Always run keeps that exact command, to run unasked from then on.
    * Answering records no contribution: it says what the user permitted, not who wrote the file.
    */
-  public answerToolApproval(id: string, run: boolean, always = false, project = false) {
+  public answerToolApproval(id: string, run: boolean, always = false, project = false) 
+{
     const step = this._steps.steps.find((s) => s.id === id)
-    if (run && step?.name === "git" && typeof step.args?.operation === "string") {
+    if (run && step?.name === "git" && typeof step.args?.operation === "string") 
+{
       const kind = step.args.operation
-      if (kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") {
+      if (kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") 
+{
         const lifetime = project ? "project" : always ? "session" : undefined
         const repository = this._pendingGitApprovalRequest?.absolute
         if (lifetime && repository) void this._gitApprovals.add(kind, repository, lifetime)
       }
     }
-    if (run && step?.approval === "change" && step.operation && step.resource) {
+    if (run && step?.approval === "change" && step.operation && step.resource) 
+{
       if (always) void this._destructiveApprovals.add(step.operation, step.resource, "session")
       if (project) void this._destructiveApprovals.add(step.operation, step.resource, "project")
     }
-    if (run && always && step?.approval === "command" && step.command && !currentTeamPolicy()?.agent?.commands) {
+    if (run && always && step?.approval === "command" && step.command && !currentTeamPolicy()?.agent?.commands) 
+{
       // An MCP tool is kept by name: its arguments differ from call to call.
       const list = step.mcpTool ? GLOBAL_STORAGE_KEY.alwaysRunMcpTools : GLOBAL_STORAGE_KEY.alwaysRunCommands
       const key = `${EVENT_NAME.twinnyGlobalContext}-${list}`
@@ -819,7 +875,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * the user chose Always run for that tool (and the team does not ask for
    * every command).
    */
-  private approveMcp(detail: string, tool: McpToolSpec): Promise<boolean> {
+  private approveMcp(detail: string, tool: McpToolSpec): Promise<boolean> 
+{
     const team = currentTeamPolicy()?.agent?.commands
     const name = `${tool.server}/${tool.tool}`
     const kept = this.context?.globalState.get<string[]>(
@@ -830,7 +887,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Whether a reply is being written now. */
-  public get replying(): boolean {
+  public get replying(): boolean 
+{
     return this._generation.running || this._preparing
   }
 
@@ -839,7 +897,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * new conversation or opened another one while it was being written, or
    * while its context was still being gathered (then it never starts).
    */
-  public discardReply() {
+  public discardReply() 
+{
     this._managedLifecycleState = "closed"
     this.clearManagedWaitRegistrations("conversation_closed")
     if (!this.replying) return
@@ -852,8 +911,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Where what agent replies changed is kept: the workspace's storage,
    * made on first use.
    */
-  private changes() {
-    if (!this._changes) {
+  private changes() 
+{
+    if (!this._changes) 
+{
       const storage = (this.context?.storageUri ?? this.context?.globalStorageUri)?.fsPath ?? os.tmpdir()
       const store = new ChangeStore(path.join(storage, "agent-changes"))
       this._changes = { store, editor: new ReplyChangesEditor(store, openDocumentText) }
@@ -862,26 +923,33 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** A file a reply changed, beside what it was before. */
-  public openChange(id: string, file: string) {
+  public openChange(id: string, file: string) 
+{
     return this.changes().editor.openDiff(id, file)
   }
 
   /** Put a reply's changed files (all, or `paths`) back as they were. */
-  public undoChanges(id: string, paths?: string[]) {
+  public undoChanges(id: string, paths?: string[]) 
+{
     return this.changes().editor.undo(id, paths)
   }
 
   /** Accept a reply's changed files without changing workspace or Git state. */
-  public acceptChanges(id: string, paths?: string[]) {
+  public acceptChanges(id: string, paths?: string[]) 
+{
     const answer = this.changes().editor.accept(id, paths)
-    if (!answer.error) {
+    if (!answer.error) 
+{
       const record = this.changes().store.load(id)
-      if (record) {
+      if (record) 
+{
         const selected = record.files
           .filter(file => !file.undone && (!paths || paths.includes(file.path)))
           .map(file => path.join(record.root, ...file.path.split("/")))
         void this._safeEditCheckpoints?.release(selected)
-      } else if (!paths) {
+      }
+ else if (!paths) 
+{
         void this._safeEditCheckpoints?.release()
       }
     }
@@ -889,23 +957,27 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Refresh serialized historical summaries from their persistent change records. */
-  public hydrateConversationChanges(conversation: Conversation | undefined) {
+  public hydrateConversationChanges(conversation: Conversation | undefined) 
+{
     return conversation ? hydrateConversationChanges(conversation, this.changes().store) : undefined
   }
 
   /** The stop button on a running command: ends it, and the reply carries on. */
-  public stopToolStep(id: string) {
+  public stopToolStep(id: string) 
+{
     this._steps.stop(id)
   }
 
   /** A queued message offered to the agent reply that is working (`text`), or taken back. */
-  public steer(id: string, text?: string) {
+  public steer(id: string, text?: string) 
+{
     this._steering = this._steering.filter((entry) => entry.id !== id)
     if (text?.trim() && this._steerable) this._steering.push({ id, text: text.trim() })
   }
 
   /** The messages on offer, handed to the model now and shown in the steps where it read them. */
-  private async offerManagedHostEvents(operationId: string, step: number, resumedTurn: boolean): Promise<void> {
+  private async offerManagedHostEvents(operationId: string, step: number, resumedTurn: boolean): Promise<void> 
+{
     if (!this._hostDelivery) return
     const scope = this._managedCommandScope()
     const inputs = await this._hostDelivery.offerAtStepBoundary(scope, operationId, { step, resumedTurn })
@@ -919,28 +991,34 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       .filter(Boolean) as HostEventId[]
   }
 
-  private clearManagedWaitRegistrations(reason: "timeout" | "cancellation" | "stop" | "disposal" | "conversation_closed", executionIds?: readonly ExecutionId[]): void {
+  private clearManagedWaitRegistrations(reason: "timeout" | "cancellation" | "stop" | "disposal" | "conversation_closed", executionIds?: readonly ExecutionId[]): void 
+{
     if (this._managedWaitFinalization &&
-        (!executionIds || this._managedWaitFinalization.executionIds.some((id) => executionIds.includes(id)))) {
+        (!executionIds || this._managedWaitFinalization.executionIds.some((id) => executionIds.includes(id)))) 
+{
       this._managedWaitFinalization.resolve()
       this._managedWaitFinalization = undefined
     }
-    for (const [key, registration] of this._managedWaitRegistrations) {
+    for (const [key, registration] of this._managedWaitRegistrations) 
+{
       if (executionIds && !registration.executionIds.some((id) => executionIds.includes(id))) continue
       logger.debug(`[ManagedWait] removed wait registration reason=${reason} operation=${registration.operationId} executions=${registration.executionIds.join(",")}`)
       this._managedWaitRegistrations.delete(key)
     }
   }
 
-  private async resumeManagedWaits(executionId: ExecutionId, scope: ManagedCommandScope): Promise<void> {
-    for (const [key, registration] of this._managedWaitRegistrations) {
+  private async resumeManagedWaits(executionId: ExecutionId, scope: ManagedCommandScope): Promise<void> 
+{
+    for (const [key, registration] of this._managedWaitRegistrations) 
+{
       if (registration.scope.projectId !== scope.projectId ||
           registration.scope.conversationId !== scope.conversationId ||
           !registration.executionIds.includes(executionId)) continue
       if (this._managedLifecycleState !== "active") continue
       if (registration.authorization.scope.conversationId !== this._activeConversationId) continue
       this._managedWaitRegistrations.delete(key)
-      if (this._managedWaitFinalization?.executionIds.some((id) => registration.executionIds.includes(id))) {
+      if (this._managedWaitFinalization?.executionIds.some((id) => registration.executionIds.includes(id))) 
+{
         this._managedWaitFinalization.resolve()
         this._managedWaitFinalization = undefined
       }
@@ -949,17 +1027,21 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private async managedRequestContext(): Promise<string | undefined> {
+  private async managedRequestContext(): Promise<string | undefined> 
+{
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     const host = this._hostEventInputs
     this._hostEventInputs = []
     const plan = await this.planRequestContext()
     let planUpdate: string | undefined
     const normalizedPlan = plan?.trim()
-    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) {
+    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) 
+{
       planUpdate = `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${normalizedPlan}`
       this._lastDeliveredPlanContext = normalizedPlan
-    } else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) {
+    }
+ else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) 
+{
       planUpdate = "[current_plan]\nAuthoritative current plan: no active plan state."
       this._lastDeliveredPlanContext = undefined
     }
@@ -968,20 +1050,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       .join("\n\n") || undefined
   }
 
-  private async waitForManagedEvidence(executionIds: readonly ExecutionId[]): Promise<void> {
-    for (let attempt = 0; attempt < 1000; attempt++) {
+  private async waitForManagedEvidence(executionIds: readonly ExecutionId[]): Promise<void> 
+{
+    for (let attempt = 0; attempt < 1000; attempt++) 
+{
       const records = await Promise.all(executionIds.map((executionId) => this._managedEvidence()?.retrieve(executionId)))
       const evidenceReady = records.every((record) => !!record?.observationId && !!record.status && record.status !== "accepted" && record.status !== "queued" && record.status !== "starting" && record.status !== "running")
       const envelopes = this._hostDelivery ? await this._hostDelivery.replay(this._managedCommandScope()) : []
       const deliveryReady = executionIds.every((executionId) => envelopes.some((envelope) => envelope.event.executionId === executionId))
       if (evidenceReady && deliveryReady) return
-      if (evidenceReady && !deliveryReady && this._hostDelivery && this._managedEngine) {
-        for (let index = 0; index < executionIds.length; index++) {
+      if (evidenceReady && !deliveryReady && this._hostDelivery && this._managedEngine) 
+{
+        for (let index = 0; index < executionIds.length; index++) 
+{
           const executionId = executionIds[index]
           const record = await this._managedEngine.status(executionId)
           const evidenceRecord = records[index]
           if (!evidenceRecord) continue
-          try {
+          try 
+{
             await this._hostDelivery.notify({
               executionId,
               sessionId: record.sessionId,
@@ -993,7 +1080,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
               signal: record.signal,
               terminationReason: record.terminationReason
             }, evidenceRecord)
-          } catch (error) {
+          }
+ catch (error) 
+{
             logger.error(`Managed wait completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
           }
         }
@@ -1002,31 +1091,41 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private async markManagedHostEventsDelivered(operationId: string): Promise<void> {
+  private async markManagedHostEventsDelivered(operationId: string): Promise<void> 
+{
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
-    try {
+    try 
+{
       await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
-    } catch (error) {
+    }
+ catch (error) 
+{
       // A delivery that could not be recorded stays unacknowledged and replayable; the failure is reported as itself.
       logger.warn(`[ManagedWait] could not record delivery for ${operationId}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  private async acknowledgeManagedHostEvents(): Promise<void> {
+  private async acknowledgeManagedHostEvents(): Promise<void> 
+{
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
-    try {
+    try 
+{
       await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
       // Only an acknowledged pass clears the pending ids; a storage failure leaves them for the next one.
       this._pendingHostEventIds = []
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[ManagedWait] could not acknowledge host events: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  private takeSteering(): string[] {
+  private takeSteering(): string[] 
+{
     const taken = this._steering
     this._steering = []
-    for (const { id, text } of taken) {
+    for (const { id, text } of taken) 
+{
       this._steps.said(id, text)
       logger.info(`Chat tools · the user's message reached the model mid-reply (${formatCount(text.length)} chars)`)
     }
@@ -1035,7 +1134,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return [...taken.map(({ text }) => text), ...host]
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._managedLifecycleState = "closed"
     this.clearManagedWaitRegistrations("disposal")
     this.abortAll()
@@ -1051,21 +1151,26 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     for (const subscription of this._sourceEventSubscriptions) subscription.dispose()
   }
 
-  private async refreshReasoningInterruptionConfig(): Promise<void> {
+  private async refreshReasoningInterruptionConfig(): Promise<void> 
+{
     if (!this._reasoningInterruptionSource) return
     const reading = await this._reasoningInterruptionSource.effective()
     const parsed = parseReasoningInterruptionConfig(reading)
     this._reasoningInterruptionConfig = parsed.config
     const problem = parsed.problem ? `${parsed.problem.path}: ${parsed.problem.reason}` : undefined
-    if (problem && problem !== this._lastReasoningInterruptionProblem) {
+    if (problem && problem !== this._lastReasoningInterruptionProblem) 
+{
       logger.warn(`[Reasoning interruption] ${problem}; feature will use ${parsed.config.uninterruptedSeconds === 0 ? "the disabled default" : "the safest available value"}`)
-    } else if (!problem && this._lastReasoningInterruptionProblem) {
+    }
+ else if (!problem && this._lastReasoningInterruptionProblem) 
+{
       logger.info("[Reasoning interruption] project config is valid again")
     }
     this._lastReasoningInterruptionProblem = problem
   }
 
-  private recordReasoningInterruptionMetrics(metrics: ReasoningInterruptionMetrics): void {
+  private recordReasoningInterruptionMetrics(metrics: ReasoningInterruptionMetrics): void 
+{
     logger.info(
       `[Cooperative interruption] dispatched=${metrics.dispatched} cancelled=${metrics.cancelled}` +
       ` reasoning=${metrics.reasoningDurationMs}ms boundaryWait=${metrics.naturalBoundaryWaitMs}ms` +
@@ -1099,7 +1204,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     })
   }
 
-  public resetConversation() {
+  public resetConversation() 
+{
     this._conversation = []
     this._managedLifecycleState = "idle"
     this.clearManagedWaitRegistrations("conversation_closed")
@@ -1113,14 +1219,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * explicitly, when a reply exists to resume. Typed "continue" counts only after
    * a resumable reply; in a new chat it is an ordinary request.
    */
-  private isContinuation(messages: ChatCompletionMessage[], continuation?: ChatContinuation): boolean {
+  private isContinuation(messages: ChatCompletionMessage[], continuation?: ChatContinuation): boolean 
+{
     if (messages.at(-1)?.role !== USER) return false
     // Host notices, such as a pause reason, can follow a reply, so the reply is the nearest one that carries meta.
     let reply: ChatCompletionMessage | undefined
-    for (let index = messages.length - 2; index >= 0; index -= 1) {
+    for (let index = messages.length - 2; index >= 0; index -= 1) 
+{
       const message = messages[index]
       if (message.role === USER) break
-      if (message.role === ASSISTANT && message.meta) {
+      if (message.role === ASSISTANT && message.meta) 
+{
         reply = message
         break
       }
@@ -1133,20 +1242,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
 
   /** The text of the latest user message, as the user typed it. */
-  private latestUserText(messages: ChatCompletionMessage[]): string | undefined {
+  private latestUserText(messages: ChatCompletionMessage[]): string | undefined 
+{
     const latest = messages.at(-1)
     if (latest?.role !== USER) return undefined
     return this.userMessageText(latest)
   }
 
   /** The request the latest message is about: a continuation is about the request it carries on from. */
-  private requestText(messages: ChatCompletionMessage[]): string | undefined {
+  private requestText(messages: ChatCompletionMessage[]): string | undefined 
+{
     if (messages.at(-1)?.role !== USER) return undefined
     const texts = messages.filter((message) => message.role === USER).map((message) => this.userMessageText(message) ?? "")
     return requestBehindContinuation(texts) || undefined
   }
 
-  private userMessageText(message: ChatCompletionMessage): string | undefined {
+  private userMessageText(message: ChatCompletionMessage): string | undefined 
+{
     const source = typeof message.prompt === "string" && message.prompt.trim() ? message.prompt : message.content
     const text = (typeof source === "string" ? source : normalizeText(source))
       .replace(/<br\s*\/?>/gi, "\n")
@@ -1162,7 +1274,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /** The tools registered for the reply in progress. Every reply records its own set; guidance names a tool only when it is on this reply's list (Rule 6). */
   private readonly _registeredTools = new RegisteredToolInventory()
   /** Options for the native TODO tools and evidence access. */
-  private todoToolOptions(): TodoToolOptions {
+  private todoToolOptions(): TodoToolOptions 
+{
     return {
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
@@ -1177,20 +1290,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * panel. A named provider that cannot be found is an error, never a
    * silent switch to another one.
    */
-  private async roleProvider(role: "Prompt Compiler", selection: RoleSelection): Promise<{ provider?: TwinnyProvider; error?: string }> {
+  private async roleProvider(role: "Prompt Compiler", selection: RoleSelection): Promise<{ provider?: TwinnyProvider; error?: string }> 
+{
     let provider: TwinnyProvider | undefined
-    if (selection.provider) {
+    if (selection.provider) 
+{
       const providers = Object.values(await new ProviderStore(this._extensionContext).getProviders())
       provider = resolveProviderEndpoint(findProviderBySelection(providers, selection.provider))
       if (!provider) return { error: `${role} provider "${selection.provider}" is not configured. Choose an existing provider ID or label, or clear the setting.` }
-    } else {
+    }
+ else 
+{
       provider = this.getIntentProvider()
       if (!provider) return { error: `${role} has no provider. Set the twinny.promptCompiler.provider setting.` }
     }
     return { provider: selection.model ? { ...provider, modelName: selection.model } : provider }
   }
 
-  private async roleResolution(role: "Prompt Compiler", selection: RoleSelection): Promise<RoleResolution> {
+  private async roleResolution(role: "Prompt Compiler", selection: RoleSelection): Promise<RoleResolution> 
+{
     const { provider, error } = await this.roleProvider(role, selection)
     if (!provider) return { ok: false, error: error ?? `${role} has no provider.` }
     return {
@@ -1199,12 +1317,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         provider: provider.provider,
         model: provider.modelName,
         label: provider.label,
-        infer: async ({ system, user, json }, { signal, trace }) => {
+        infer: async ({ system, user, json }, { signal, trace }) => 
+{
           const messages = [
             ...(system ? [{ role: SYSTEM, content: system }] : []),
             { role: USER, content: user }
           ] as ChatCompletionMessage[]
-          const send = async (responseFormat: boolean): Promise<RoleReply> => {
+          const send = async (responseFormat: boolean): Promise<RoleReply> => 
+{
             const reply = await readReply(resolveInferenceProvider(provider).chat({
               model: provider.modelName,
               messages,
@@ -1213,11 +1333,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             }, { signal, trace }))
             return { text: reply.content, reasoningChars: reply.reasoningChars, finishReason: reply.finishReason }
           }
-          try {
+          try 
+{
             return json
               ? await structuredReply(`${provider.provider}|${provider.modelName}|${provider.label}`, send, signal)
               : await send(false)
-          } catch (failure) {
+          }
+ catch (failure) 
+{
             if (isCancelled(failure)) throw failure
             throw new Error(`${role} (${provider.label}): ${describeProviderError(failure, provider)}`)
           }
@@ -1231,7 +1354,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Returns text for the composer only: nothing is sent, and TODOs and
    * local operation context is untouched.
    */
-  public async compilePrompt(request: PromptCompileRequest): Promise<PromptCompileResult> {
+  public async compilePrompt(request: PromptCompileRequest): Promise<PromptCompileResult> 
+{
     const settings = workspace.getConfiguration("twinny")
     const limit = promptCompilerMaxTurns(settings, 3)
     const history = request.history ?? []
@@ -1243,28 +1367,35 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       prompt: request.prompt,
       history: previousPromptHistory(history, limit)
     }, {
-      systemPrompt: async () => {
+      systemPrompt: async () => 
+{
         const resolved = await this._promptInstructions.resolve("intent")
         instructions = { mode: resolved.mode, source: resolved.source, hash: resolved.hash }
         logger.debug("[Prompt] prompt-compiler mode=" + resolved.mode + " order=" + [resolved.content.trim() ? "compiler-base" : "", "compiler-input", "compiler-protocol"].filter(Boolean).join(","))
         return [resolved.content.trim(), PROMPT_COMPILER_PROTOCOL].filter(Boolean).join("\n\n")
       },
       trace: isPromptCompilerTraceEnabled(settings)
-        ? async (record) => { await writePromptCompilerTrace(this.context, { ...record, history, maxTurns: limit, instructions }) }
+        ? async (record) => 
+{
+ await writePromptCompilerTrace(this.context, { ...record, history, maxTurns: limit, instructions }) 
+}
         : undefined
     })
   }
 
-  public cancelPromptCompile(requestId: string) {
+  public cancelPromptCompile(requestId: string) 
+{
     this._promptCompiler.cancel(requestId, "user")
   }
 
-  public async previewPromptInstructions(agentSelection: AgentSelection = "off") {
+  public async previewPromptInstructions(agentSelection: AgentSelection = "off") 
+{
     const [chatSnapshot, intent] = await Promise.all([this._context.systemPromptSnapshot(), this._promptInstructions.resolve("intent")])
     const chat = chatSnapshot.instructions
     const chatBase = chatSnapshot.prompt
     let agent: LoadedAgent | undefined
-    if (agentSelection !== "off" && agentSelection !== "default") {
+    if (agentSelection !== "off" && agentSelection !== "default") 
+{
       agent = await this._agents.load(agentSelection)
     }
     const enabled = agentSelection !== "off"
@@ -1293,7 +1424,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     requestedSelection?: AgentSelection,
     conversationId?: string,
     continuation?: ChatContinuation
-  ): Promise<string | undefined> {
+  ): Promise<string | undefined> 
+{
     if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
     this._activeConversationId = conversationId
     if (!conversationId) this._lastDeliveredPlanContext = undefined
@@ -1323,8 +1455,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       continuation: continuation ?? null
     })
     // Run even without a provider, so the webview receives a terminal and the user sees why nothing ran.
-    return this.operate(async () => {
-      if (!provider) {
+    return this.operate(async () => 
+{
+      if (!provider) 
+{
         logger.warn(`[Chat] message not started: no chat provider conversation=${conversationId ?? "-"}`)
         this._bridge.emit(EVENT_NAME.twinnyNotification, "No chat provider is configured. Choose one in Twinny settings, then send again.")
         return undefined
@@ -1340,29 +1474,37 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     requestedSelection?: AgentSelection,
     conversationId?: string,
     continuation?: ChatContinuation
-  ): Promise<string | undefined> {
+  ): Promise<string | undefined> 
+{
     this._editRecoveryNotes = await this.reconcileEditOperations()
     // Gathering context can take a while (a workspace search, the team's
     // policy); a conversation left meanwhile stops this reply too.
     this._preparing = true
     let view: WorkspaceView | undefined
-    try {
+    try 
+{
       this._requestAgentSelection = await this.currentAgentSelection(requestedSelection)
       this._activeAgent = undefined
       this._activeMcpTools = []
       this._missingMcpCapabilities = []
       this._agentToolDiagnostic = undefined
-      if (this._requestAgentSelection !== "off" && this._requestAgentSelection !== "default") {
-        try {
+      if (this._requestAgentSelection !== "off" && this._requestAgentSelection !== "default") 
+{
+        try 
+{
           this._activeAgent = await this._agents.load(this._requestAgentSelection)
-          if (this._activeAgent) {
+          if (this._activeAgent) 
+{
             const hash = createHash("sha256").update(JSON.stringify({ frontmatter: this._activeAgent.profile.frontmatter, instructions: this._activeAgent.profile.instructions })).digest("hex")
             logger.debug(`[Agent] profile id=${this._activeAgent.summary.id} path=${this._activeAgent.summary.path} sha256=${hash}`)
           }
-        } catch (error) {
+        }
+ catch (error) 
+{
           logger.warn(`Agent '${this._requestAgentSelection}' could not be loaded: ${error instanceof Error ? error.message : String(error)}`)
         }
-        if (!this._activeAgent) {
+        if (!this._activeAgent) 
+{
           await this.setAgentSelection("off")
           this._requestAgentSelection = "off"
           this._bridge.emit(EVENT_NAME.twinnyNotification, "The selected agent is missing, disabled, or invalid. Agent selection was reset to Agent off.")
@@ -1372,9 +1514,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (this._requestAgentSelection !== "off") await this.freshTeamPolicy()
       view = this.toolsView()
       const team = currentTeamPolicy()?.agent
-      if (view && mcpAllowed(team)) {
+      if (view && mcpAllowed(team)) 
+{
         const profile = this._activeAgent?.profile
-        const toolMcpNames = profile?.tools?.flatMap((tool) => {
+        const toolMcpNames = profile?.tools?.flatMap((tool) => 
+{
           const separator = tool.indexOf("/")
           const namespace = separator > 0 ? tool.slice(0, separator).toLowerCase() : ""
           return separator > 0 && !["twinny", "vscode", "workspace", "builtin"].includes(namespace)
@@ -1386,30 +1530,39 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         const includesWildcard = profile?.tools?.includes("*") ?? false
         const serverNames = profile && (profile.mcpServers.length > 0 || (hasToolRestriction && !includesWildcard)) ? explicitNames : undefined
         const serverSettings = this.config.get<Record<string, unknown>>("chatToolsMcpServers", {}) ?? {}
-        if (serverNames) {
-          for (const name of serverNames) {
+        if (serverNames) 
+{
+          for (const name of serverNames) 
+{
             const configured = serverSettings[name]
             if (!configured) this._missingMcpCapabilities.push(`${name} (not configured)`)
-            else if (typeof configured === "object" && configured !== null && Reflect.get(configured, "enabled") === false) {
+            else if (typeof configured === "object" && configured !== null && Reflect.get(configured, "enabled") === false) 
+{
               this._missingMcpCapabilities.push(`${name} (disabled)`)
             }
           }
         }
         await this._mcp.ready(serverNames)
         const availableMcpTools = this._mcp.toolsFor(serverNames)
-        if (serverNames) {
-          for (const name of serverNames) {
+        if (serverNames) 
+{
+          for (const name of serverNames) 
+{
             const configured = serverSettings[name]
-            if (configured && typeof configured === "object" && Reflect.get(configured, "enabled") !== false && !availableMcpTools.some((tool) => tool.server === name)) {
+            if (configured && typeof configured === "object" && Reflect.get(configured, "enabled") !== false && !availableMcpTools.some((tool) => tool.server === name)) 
+{
               this._missingMcpCapabilities.push(`${name} (unavailable or exposes no tools)`)
             }
           }
         }
         this._activeMcpTools = availableMcpTools
-      } else if (this._activeAgent) {
+      }
+ else if (this._activeAgent) 
+{
         const referenced = new Set([
           ...this._activeAgent.profile.mcpServers,
-          ...(this._activeAgent.profile.tools ?? []).flatMap((tool) => {
+          ...(this._activeAgent.profile.tools ?? []).flatMap((tool) => 
+{
             const separator = tool.indexOf("/")
             const namespace = separator > 0 ? tool.slice(0, separator).toLowerCase() : ""
             return separator > 0 && !["twinny", "vscode", "workspace", "builtin"].includes(namespace)
@@ -1419,27 +1572,32 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         ])
         this._missingMcpCapabilities = [...referenced].map((name) => `${name} (blocked by team policy or no workspace tools are available)`)
       }
-      if (this._missingMcpCapabilities.length) {
+      if (this._missingMcpCapabilities.length) 
+{
         this._bridge.emit(EVENT_NAME.twinnyNotification, `Agent MCP capabilities unavailable: ${this._missingMcpCapabilities.join(", ")}`)
       }
       // Native TODO tools are available to the current conversation; no provider-side planner runs.
       this._userRequestsTodo = true
       const continuing = this.isContinuation(messages, continuation)
       // A continuation resumes native TODO state; no provider-side planning or gate is involved.
-      if (continuing) {
+      if (continuing) 
+{
         const transcriptMessages = messages.reduce((count, message) => count + (message.toolTranscript?.length ?? 0), 0)
         logger.debug(`[Continue] resumes native TODO state operation=${conversationId ?? "-"} retainedToolMessages=${transcriptMessages}`)
       }
 
-      const dispatch = async (): Promise<string | undefined> => {
+      const dispatch = async (): Promise<string | undefined> => 
+{
         // A turn whose operation was cancelled while it waited for planning must not start.
         if (this._lifecycle.contextCancelled) return undefined
         this._replyText = this.requestText(messages) ?? ""
         this._evidencePreflight = await this.runEvidencePreflight(this.requestText(messages) ?? "")
         this._preparing = true
-        try {
+        try 
+{
           this._conversation = await buildChatTurn(messages, {
-            systemPrompt: async () => {
+            systemPrompt: async () => 
+{
               const snapshot = await this._context.systemPromptSnapshot()
               const base = snapshot.prompt
               const baseLayers = [snapshot.hasTeamPolicy ? "team-policy" : "", snapshot.instructions.content.trim() ? "chat-base" : ""].filter(Boolean)
@@ -1447,7 +1605,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
               // The active task is not part of this turn-start prompt: every request
               // of the turn adds it through planRequestContext, so a revision made
               // during the reply reaches the next request.
-              if (this._requestAgentSelection === "off") {
+              if (this._requestAgentSelection === "off") 
+{
                 logger.debug("[Prompt] chat mode=" + snapshot.instructions.mode + " agent=off order=" + [...baseLayers, "runtime-user-context", ...(view ? ["provider-tool-definitions"] : [])].join(","))
                 return base
               }
@@ -1461,7 +1620,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
               logger.debug("[Prompt] chat mode=" + snapshot.instructions.mode + " agent=" + agentId + " order=" + layers.join(","))
               return composeAgentPrompt(base, this._activeAgent?.profile.instructions ?? "", context, [...this._missingMcpCapabilities, ...(this._agentToolDiagnostic ? [this._agentToolDiagnostic] : [])])
             },
-            additionalContext: async (question, sources, history) => {
+            additionalContext: async (question, sources, history) => 
+{
               const context = await this._context.additionalContext(question, sources, mentions, history)
               // With tools, where the user is in the editor comes with the
               // question, so "this function" needs no tool call to place.
@@ -1469,7 +1629,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
               return hint ? `${hint}\n\n${context}` : context
             }
           }, { continuing })
-        } finally {
+        }
+ finally 
+{
           this._preparing = false
         }
         if (this._lifecycle.contextCancelled) return undefined
@@ -1477,16 +1639,20 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         return this.run(provider, "", view)
       }
       return await dispatch()
-    } finally {
+    }
+ finally 
+{
       this._preparing = false
     }
   }
 
   /** A code action (explain, refactor…) run over the editor selection. */
-  public async templateCompletion(template: string, context?: string) {
+  public async templateCompletion(template: string, context?: string) 
+{
     const provider = this.start()
     if (!provider) return ""
-    return this.operateText(async () => {
+    return this.operateText(async () => 
+{
       this._conversation = await this.buildTemplateConversation(template, context)
       return this.run(provider)
     })
@@ -1501,10 +1667,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     display: string,
     prompt: string,
     attached: ContextEntry[] = []
-  ): Promise<string> {
+  ): Promise<string> 
+{
     const provider = this.start()
     if (!provider) return ""
-    return this.operateText(async () => {
+    return this.operateText(async () => 
+{
       const code = formatContextEntries(attached)
       const content = (code ? `${prompt}\n\nAttached code:\n\n${code}` : prompt).trim()
       this._bridge.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
@@ -1513,7 +1681,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         content: display,
         prompt: content
       })
-      if (!this._conversation.length) {
+      if (!this._conversation.length) 
+{
         this._conversation = [
           { role: SYSTEM, content: await this._context.systemPrompt() }
         ]
@@ -1534,10 +1703,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   public async streamMessages(
     messages: ChatCompletionMessage[],
     prefix = ""
-  ): Promise<string> {
+  ): Promise<string> 
+{
     const provider = this.start()
     if (!provider) return ""
-    return this.operateText(() => {
+    return this.operateText(() => 
+{
       this._conversation = messages
       return this.run(provider, prefix)
     })
@@ -1546,15 +1717,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /** One-shot, no UI: used for conversation titles and commit messages. */
   public async generateSimpleCompletion(
     prompt: string
-  ): Promise<string | undefined> {
+  ): Promise<string | undefined> 
+{
     const provider = this.getProvider()
-    if (!provider) {
+    if (!provider) 
+{
       logger.error("No chat provider configured.")
       return undefined
     }
     const run = this._generations.start("completion")
     this._backgroundRuns.add(run)
-    try {
+    try 
+{
       const content = await readText(
         resolveInferenceProvider(provider).chat(
           {
@@ -1566,14 +1740,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         )
       )
       return stripThinking(content) || undefined
-    } catch (error) {
-      if (!isCancelled(error)) {
+    }
+ catch (error) 
+{
+      if (!isCancelled(error)) 
+{
         logger.error(
           `Simple completion failed: ${describeProviderError(error, provider)}`
         )
       }
       return undefined
-    } finally {
+    }
+ finally 
+{
       run.finish()
       this._backgroundRuns.delete(run)
     }
@@ -1584,7 +1763,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * from the last few turns, for the composer's grey text. A newer call
    * cancels the one before; any failure is just no guess.
    */
-  public async suggestDraft(draft: string, recent: ComposerTurn[]): Promise<string> {
+  public async suggestDraft(draft: string, recent: ComposerTurn[]): Promise<string> 
+{
     this._suggestion?.abort()
     const provider = this.getProvider()
     if (!provider || !draft.trim()) return ""
@@ -1592,7 +1772,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._backgroundRuns.add(run)
     this._suggestion = run
 
-    try {
+    try 
+{
       const reply = await readText(
         resolveInferenceProvider(provider).chat(
           {
@@ -1608,12 +1789,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       )
       if (run.signal.aborted) return ""
       return cleanModelSuggestion(draft, stripThinking(reply))
-    } catch (error) {
-      if (!isCancelled(error)) {
+    }
+ catch (error) 
+{
+      if (!isCancelled(error)) 
+{
         logger.debug(`Composer suggestion failed: ${describeProviderError(error, provider)}`)
       }
       return ""
-    } finally {
+    }
+ finally 
+{
       run.finish()
       this._backgroundRuns.delete(run)
       if (this._suggestion === run) this._suggestion = undefined
@@ -1632,7 +1818,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    */
   public refreshTeamPolicy?: () => Promise<void>
 
-  private async freshTeamPolicy() {
+  private async freshTeamPolicy() 
+{
     if (!this.refreshTeamPolicy || !currentTeamState()) return
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
@@ -1643,21 +1830,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The task this reply belongs to, once the user has paused or stopped its operation. */
-  private replyTask(): ReplyTask | undefined {
+  private replyTask(): ReplyTask | undefined 
+{
     const operationId = this._lifecycle.contextOperationId
     if (!operationId || this._interrupted !== operationId) return undefined
     return { operationId, state: "paused" }
   }
 
-  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined> {
+  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined> 
+{
     const base = this.start()
-    if (!base || base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true) {
+    if (!base || base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true) 
+{
       return base
     }
     if (!conversationId) return base
 
     const bound = this._conversationModelSelections.get(conversationId)
-    if (bound?.providerId === base.id) {
+    if (bound?.providerId === base.id) 
+{
       return { ...base, modelName: bound.modelName }
     }
 
@@ -1667,7 +1858,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       active.modelSelectionMode === "automatic" &&
       active.providerId === base.id &&
       active.modelName
-    ) {
+    ) 
+{
       this._conversationModelSelections.set(conversationId, {
         providerId: base.id,
         modelName: active.modelName
@@ -1675,7 +1867,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       return { ...base, modelName: active.modelName }
     }
 
-    try {
+    try 
+{
       const listed = await resolveInferenceProvider(base).models()
       const selected = selectLowestCopilotModel(
         listed.map((model) => ({
@@ -1689,7 +1882,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         })),
         65536
       )
-      if (!selected) {
+      if (!selected) 
+{
         throw new Error("No Copilot model has a known comparable cost and at least 65,536 usable prompt tokens.")
       }
       this._conversationModelSelections.set(conversationId, {
@@ -1697,7 +1891,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         modelName: selected.id
       })
       const savedActive = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
-      if (savedActive?.id === conversationId) {
+      if (savedActive?.id === conversationId) 
+{
         const updated = {
           ...savedActive,
           providerId: base.id,
@@ -1719,7 +1914,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       })
       this._bridge.emit(EVENT_NAME.twinnyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
       return { ...base, modelName: selected.id }
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = error instanceof Error ? error.message : String(error)
       logger.warn(`[Copilot] automatic lowest-cost model refresh failed conversation=${conversationId}: ${message}`)
       diagnosticEvent("transport", "copilot.sdk.auto_model.refresh_failed", {
@@ -1737,7 +1934,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Common preamble: clear the stop flag, tell the webview the language. */
-  private start(): TwinnyProvider | undefined {
+  private start(): TwinnyProvider | undefined 
+{
     // A new stop flag must not undo a stop of an operation still finishing.
     if (!this._lifecycle.active) this._generation.reset()
     this._bridge.emit(EVENT_NAME.twinnySendLanguage, getLanguage())
@@ -1749,17 +1947,20 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * continuation, and reviews. The webview keeps Stop until the operation's
    * terminal `twinnyStopGeneration` is emitted.
    */
-  private operate<T>(body: () => Promise<T>): Promise<T | undefined> {
+  private operate<T>(body: () => Promise<T>): Promise<T | undefined> 
+{
     return this._lifecycle.run(body)
   }
 
   /** As operate, for a body that yields text: a cancelled operation yields "". */
-  private async operateText(body: () => Promise<string>): Promise<string> {
+  private async operateText(body: () => Promise<string>): Promise<string> 
+{
     return (await this.operate(body)) ?? ""
   }
 
   /** A reconnected webview has lost its composer state; re-announce an open operation. */
-  public announceOperation() {
+  public announceOperation() 
+{
     this._lifecycle.reannounce()
   }
 
@@ -1767,20 +1968,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Agent selection, as the composer's picker left it (stored the way the webview
    * stores global values). Until it is first switched, `twinny.chatTools`.
    */
-  private agentMode(): boolean {
+  private agentMode(): boolean 
+{
     return !currentTeamPolicy()?.agent?.off && isAgentSelectionEnabled(this._requestAgentSelection)
   }
 
-  private async _managedCommandConfig(): Promise<ManagedCommandConfig> {
+  private async _managedCommandConfig(): Promise<ManagedCommandConfig> 
+{
     const reading = await this._managedConfigSource?.effective()
     return reading?.state === "effective" ? reading.reading.config : { ...DEFAULT_COMMAND_CONFIG }
   }
 
-  private async _managedCommandEngine(): Promise<ManagedExecutionEngine> {
+  private async _managedCommandEngine(): Promise<ManagedExecutionEngine> 
+{
     const config = await this._managedCommandConfig()
     if (!this._managedEngine) this._managedEngine = new ManagedExecutionEngine({ config })
-    if (!this._managedEngineWaitSubscription) {
-      this._managedEngineWaitSubscription = this._managedEngine.subscribe((event) => {
+    if (!this._managedEngineWaitSubscription) 
+{
+      this._managedEngineWaitSubscription = this._managedEngine.subscribe((event) => 
+{
         if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type)) return
         // Completion facts are not authority for resumption until evidence finalization
         // reports the terminal boundary through managedTerminalCommands.
@@ -1789,7 +1995,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return this._managedEngine
   }
 
-  private _managedCommandScope(): ManagedCommandScope {
+  private _managedCommandScope(): ManagedCommandScope 
+{
     const root = this.workspaceRoot() || os.tmpdir()
     return {
       projectId: PROJECT_FINGERPRINT,
@@ -1800,7 +2007,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private _managedEvidence(): CommandEvidenceAdapter | undefined {
+  private _managedEvidence(): CommandEvidenceAdapter | undefined 
+{
     if (this._managedEvidenceAdapter) return this._managedEvidenceAdapter
     const store = this._todoRepository?.projectEvidenceStore()
     if (!store) return undefined
@@ -1812,7 +2020,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return this._managedEvidenceAdapter
   }
 
-  private _managedAuthorization(): AuthorizationSnapshot {
+  private _managedAuthorization(): AuthorizationSnapshot 
+{
     const scope = this._managedCommandScope()
     return {
       ticketId: randomUUID(),
@@ -1823,14 +2032,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private _activeProviderIdentity(): { provider?: string; model?: string } {
+  private _activeProviderIdentity(): { provider?: string; model?: string } 
+{
     const provider = this.getProvider()
     return provider
       ? { provider: provider.provider, model: provider.modelName }
       : {}
   }
 
-  private async currentAgentSelection(requested?: AgentSelection): Promise<AgentSelection> {
+  private async currentAgentSelection(requested?: AgentSelection): Promise<AgentSelection> 
+{
     const state = this.context?.globalState
     const key = `${EVENT_NAME.twinnyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`
     const stored = state?.get<unknown>(key)
@@ -1839,35 +2050,42 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const profiles = startup === "lastUsed" ? await this._agents.list().catch(() => []) : []
     const available = new Set(profiles.filter((profile) => profile.valid && profile.enabled && profile.userInvocable).map((profile) => profile.id))
     const selection = resolveAgentSelection(requested, stored, resolveStartupAgentSelection(startup, lastUsed, available))
-    if (normalizeAgentSelection(stored) !== selection) {
+    if (normalizeAgentSelection(stored) !== selection) 
+{
       await state?.update(key, selection)
       this._bridge.emit(EVENT_NAME.twinnyGlobalContext, { key: AGENT_SELECTION_STORAGE_KEY, value: selection })
     }
     return selection
   }
 
-  private async setAgentSelection(selection: AgentSelection): Promise<void> {
+  private async setAgentSelection(selection: AgentSelection): Promise<void> 
+{
     const key = `${EVENT_NAME.twinnyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`
     await this.context?.globalState.update(key, selection)
     this._bridge.emit(EVENT_NAME.twinnyGlobalContext, { key: AGENT_SELECTION_STORAGE_KEY, value: selection })
   }
 
-  private async agentWorkspaceContext(view?: WorkspaceView): Promise<string> {
+  private async agentWorkspaceContext(view?: WorkspaceView): Promise<string> 
+{
     const folders = workspace.workspaceFolders?.slice(0, 1) ?? []
     if (!folders.length) return "No workspace folder is open."
     let filesByRoot: Uri[][]
-    try {
+    try 
+{
       filesByRoot = await Promise.all(folders.map((folder) => workspace.findFiles(
         new RelativePattern(folder, "**/*"),
         "**/{.git,node_modules,.venv,dist,build}/**,**/.env*,**/*.{pem,key,p12,pfx}",
         101
       )))
-    } catch (error) {
+    }
+ catch (error) 
+{
       const detail = error instanceof Error ? error.message : String(error)
       logger.warn(`Agent workspace inventory could not be generated: ${detail}`)
       return `Runtime workspace context (generated for this request): inventory unavailable: ${detail}`
     }
-    const entries = folders.map((folder, index) => {
+    const entries = folders.map((folder, index) => 
+{
       const base = folder.uri.path.replace(/\/$/, "")
       const files = filesByRoot[index] ?? []
       const relative = files
@@ -1888,7 +2106,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * when the user chose Always run for that exact command. Read for each
    * command, so either holds for the rest of the reply.
    */
-  private commandMode(setting: ChatCommandMode, command: string): "ask" | "allow" {
+  private commandMode(setting: ChatCommandMode, command: string): "ask" | "allow" 
+{
     // A team that asks for every command is asked for every command.
     if (currentTeamPolicy()?.agent?.commands) return "ask"
     const state = this.context?.globalState
@@ -1899,7 +2118,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The folder agent mode works in: the first workspace folder. */
-  protected workspaceRoot(): string | undefined {
+  protected workspaceRoot(): string | undefined 
+{
     return workspace.workspaceFolders?.[0]?.uri.fsPath
   }
 
@@ -1908,13 +2128,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * and a folder open. Made once per reply: its ignore rules are read at
    * the start and hold until the end.
    */
-  private toolsView(): WorkspaceView | undefined {
+  private toolsView(): WorkspaceView | undefined 
+{
     if (!this.agentMode()) return undefined
     return this.workspaceView()
   }
 
   /** The open workspace under the same ignore and blocked-path policy the tools use, whether or not tools are on. */
-  private workspaceView(): WorkspaceView | undefined {
+  private workspaceView(): WorkspaceView | undefined 
+{
     const root = this.workspaceRoot()
     if (!root) return undefined
     return new WorkspaceView(
@@ -1936,13 +2158,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Lets the user review and revoke the always grants for this host. Returns how many were revoked. */
-  public async revokeAlwaysAccess(): Promise<number> {
+  public async revokeAlwaysAccess(): Promise<number> 
+{
     const picked = await pickAlwaysGrantsToRevoke(this._accessStore.always())
     if (!picked?.length) return 0
     return this._accessStore.revoke((grant) => picked.includes(grant))
   }
 
-  public async revokeDestructiveProjectApprovals(): Promise<number> {
+  public async revokeDestructiveProjectApprovals(): Promise<number> 
+{
     const grants = this._destructiveApprovals.projectApprovals()
     if (!grants.length) return 0
     const picked = await window.showQuickPick(
@@ -1958,13 +2182,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Records the outgoing tool definitions as a trusted host observation, only when they change for the active TODO. */
-  public updateConfig() {
+  public updateConfig() 
+{
     super.updateConfig()
     forgetContextWindows()
     this._warnedCapacity.clear()
   }
 
-  private contextOptions() {
+  private contextOptions() 
+{
     return {
       setting: this.config.get(CHAT_CONTEXT_WINDOW_SETTING, "Auto"),
       fallback: this.config.get(CHAT_CONTEXT_FALLBACK_SETTING, FALLBACK_CONTEXT_TOKENS)
@@ -1972,7 +2198,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The size the composer's bar and footer show for a provider. */
-  public async contextWindowOf(provider: TwinnyProvider): Promise<ContextWindowStatus> {
+  public async contextWindowOf(provider: TwinnyProvider): Promise<ContextWindowStatus> 
+{
     const capacity = await this.contextCapacity(provider)
     return {
       tokens: capacity.tokens,
@@ -1986,14 +2213,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Memory only; answers the bar's timer without any model or network call. */
-  public contextUsageOf(conversationId: string | undefined): ContextUsage | null {
+  public contextUsageOf(conversationId: string | undefined): ContextUsage | null 
+{
     return this._contextUsage.read(conversationId) ?? null
   }
 
-  private async contextCapacity(provider: TwinnyProvider): Promise<ContextCapacity> {
+  private async contextCapacity(provider: TwinnyProvider): Promise<ContextCapacity> 
+{
     const capacity = await contextCapacityOf(provider, this.contextOptions())
     const key = `${provider.modelName}|${capacity.warning ?? ""}`
-    if (capacity.warning && !this._warnedCapacity.has(key)) {
+    if (capacity.warning && !this._warnedCapacity.has(key)) 
+{
       this._warnedCapacity.add(key)
       logger.warn(`Chat context · ${provider.modelName}: ${capacity.warning}`)
     }
@@ -2001,23 +2231,30 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
-  private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics) {
+  private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics) 
+{
     this.logContext(provider, entry)
     this._contextUsage.record(conversationId, usageForDisplay(entry))
   }
 
-  private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) {
+  private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) 
+{
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
     this._contextUsage.record(conversationId, { ...this._contextUsage.read(conversationId), tokens: promptTokens, counted: true })
   }
 
   /** The full request for the trace log, only when `twinny.toolTrace.fullRequests` is on. */
-  private fullRequestTrace(): ((step: number, payload: FullRequestPayload) => void) | undefined {
+  private fullRequestTrace(): ((step: number, payload: FullRequestPayload) => void) | undefined 
+{
     if (!isToolRequestTraceEnabled(workspace.getConfiguration("twinny"))) return undefined
-    return (step, payload) => {
-      try {
+    return (step, payload) => 
+{
+      try 
+{
         logger.trace(formatFullRequestTrace(step, payload))
-      } catch (error) {
+      }
+ catch (error) 
+{
         logger.warn(`[ToolTrace] full request not written: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
@@ -2025,12 +2262,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** Counts only; no prompt or tool content is logged. The projector's own counts are part of the line.
  */
-  private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) {
+  private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) 
+{
     logger.debug(formatContextLog(provider.modelName, entry))
   }
 
   /** Thresholds the provider-independent guard reads, and what it records. */
-  private repetitionOptions(): Pick<ToolLoopOptions, "repetition" | "onRepetition"> {
+  private repetitionOptions(): Pick<ToolLoopOptions, "repetition" | "onRepetition"> 
+{
     return {
       repetition: () => repetitionConfigFrom({
         enabled: this.config.get<boolean>("repetition.enabled", true),
@@ -2042,7 +2281,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         minRepeatedChars: this.config.get<number>("repetition.minRepeatedChars", 40),
         maxRecoveryAttempts: this.config.get<number>("repetition.maxRecoveryAttempts", 2)
       }),
-      onRepetition: (report) => {
+      onRepetition: (report) => 
+{
         logger.warn(
           `Repetition ${report.recovered ? "recovered" : "reported"} · attempt ${report.attempt} of ${report.maxAttempts} · ${report.detection?.channel ?? "generated output"} ${report.detection?.pattern ?? "pattern"} ×${report.detection?.repetitions ?? 0} · ${report.metrics?.unitsCompared ?? 0} incremental comparisons over a ${report.metrics?.windowChars ?? 0}-character window`
         )
@@ -2050,27 +2290,33 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private generationOptions() {
+  private generationOptions() 
+{
     return {
       generationLimits: () => generationLimitsFrom({
         durationSeconds: this.config.get<number>("chatInferenceMaxDurationSeconds", GENERATION_LIMIT_DEFAULTS.durationSeconds),
         noProgressSeconds: this.config.get<number>("chatInferenceNoProgressSeconds", GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
         outputTokens: this.config.get<number>("chatInferenceMaxOutputTokens", GENERATION_LIMIT_DEFAULTS.outputTokens)
       }),
-      onProgress: (progress: import("../inference").InferenceProgressSnapshot) => {
+      onProgress: (progress: import("../inference").InferenceProgressSnapshot) => 
+{
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
-        if (progress.toolCallPreparations?.length) {
-          for (const call of progress.toolCallPreparations) {
+        if (progress.toolCallPreparations?.length) 
+{
+          for (const call of progress.toolCallPreparations) 
+{
             this._steps.prepare(call.name, undefined, undefined, call.arguments, call.id)
           }
         }
-        if (progress.phase === "generating-tool-call") {
+        if (progress.phase === "generating-tool-call") 
+{
           const names = progress.toolCallNames?.length
             ? progress.toolCallNames
             : progress.toolCallName
               ? [progress.toolCallName]
               : []
-          for (const name of names) {
+          for (const name of names) 
+{
             this._steps.prepare(name, progress.toolCallTokens, progress.processingRate)
           }
         }
@@ -2095,7 +2341,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
           }
         )
       },
-      onGenerationStop: (stop: GenerationStopped) => {
+      onGenerationStop: (stop: GenerationStopped) => 
+{
         logger.warn(`Chat · inference stopped (${stop.reason}, limit ${stop.limit}).`)
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
         if (operationId) this._interrupted = operationId
@@ -2104,14 +2351,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]> {
+  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]> 
+{
     if (provider.reasoningEffortAuto === true) return undefined
     const selected = normalizeReasoningEffort(
       provider.provider,
       provider.reasoningEffort
     )
     if (selected) return selected
-    if (isOpenAICompatibleProvider(provider.provider)) {
+    if (isOpenAICompatibleProvider(provider.provider)) 
+{
       const probe = await serverProbeOf(provider)
       if (probe.reasoningEfforts?.includes("medium")) return "medium"
       return undefined
@@ -2121,7 +2370,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return provider.provider === API_PROVIDERS.OpenAI ? "low" : undefined
   }
 
-  private async recordRuntimeInventory(scope: TodoWriteRequest, itemId: string, tools: WorkspaceTools): Promise<void> {
+  private async recordRuntimeInventory(scope: TodoWriteRequest, itemId: string, tools: WorkspaceTools): Promise<void> 
+{
     const names = tools.tools.map((tool) => tool.name).sort()
     const signature = names.join("\n")
     const key = `${scope.projectFingerprint}\n${scope.conversationId}\n${itemId}`
@@ -2140,10 +2390,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The workspace for source reads, or none when its folder cannot be opened; its facts then read as unreadable, not as a failed reply. */
-  private readableWorkspaceView(): WorkspaceView | undefined {
-    try {
+  private readableWorkspaceView(): WorkspaceView | undefined 
+{
+    try 
+{
       return this.workspaceView()
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.debug(`[Evidence] source reader unavailable: ${String(error)}`)
       return undefined
     }
@@ -2154,13 +2408,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * repository has no boundary, and that does not make its evidence unverifiable: the paths below read
    * the source through the workspace view instead.
    */
-  private evidenceBoundary(): SourceValidityBoundary | undefined {
+  private evidenceBoundary(): SourceValidityBoundary | undefined 
+{
     const repository = this._todoRepository
     if (!repository) return undefined
     // Before the database is open there is no boundary to read through.
-    try {
+    try 
+{
       return repository.sourceValidity()
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }
@@ -2169,13 +2427,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Stage 4: the one place a reported source event reaches the index the repository owns. Reporting is not deciding:
    * the boundary stays the single decider, and an event for a file no record names is refused here.
    */
-  private recordSourceEvent(event: SourceEvent): void {
+  private recordSourceEvent(event: SourceEvent): void 
+{
     const repository = this._todoRepository
     if (!repository) return
-    try {
+    try 
+{
       const recorded = repository.dependencyIndex().noteEvent(event)
       if (recorded.event === undefined) logger.debug(`[Evidence] source event not recorded: ${redact(recorded.reason ?? "")}`)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.debug(`[Evidence] source event could not be recorded: ${String(error)}`)
     }
   }
@@ -2185,21 +2447,27 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * only when there is no repository to read through, so the text a criterion is judged against is the same
    * text validity was decided from.
    */
-  private currentSourceReader(): CurrentSource | undefined {
+  private currentSourceReader(): CurrentSource | undefined 
+{
     const boundary = this.evidenceBoundary()
     if (boundary) return boundary
     const view = this.readableWorkspaceView()
     if (!view) return undefined
-    return async (path) => {
-      try {
+    return async (path) => 
+{
+      try 
+{
         return await view.text(view.resolve(path, "file"))
-      } catch {
+      }
+ catch 
+{
         return undefined
       }
     }
   }
 
-  private awaitingDeliveryIntent(execution: ExecutionReconciliationController) {
+  private awaitingDeliveryIntent(execution: ExecutionReconciliationController) 
+{
     return this._awaitingDelivery?.execution === execution ? this._awaitingDelivery.intent : undefined
   }
 
@@ -2212,17 +2480,21 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     workflow: ExecutionReconciliationController,
     recovery?: EditRecoveryNotice,
     failure?: { error: unknown; provider: TwinnyProvider; unrecordedTool: boolean }
-  ): Promise<string | undefined> {
-    if (!this._todoRepository || this.cancelled || workflow.isCancelled()) {
+  ): Promise<string | undefined> 
+{
+    if (!this._todoRepository || this.cancelled || workflow.isCancelled()) 
+{
       if (this.cancelled) workflow.cancel()
       return undefined
     }
-    if (recovery && (!recovery.fileVerified || !recovery.diagnosticsVerified)) {
+    if (recovery && (!recovery.fileVerified || !recovery.diagnosticsVerified)) 
+{
       workflow.block(recovery.reason)
       return undefined
     }
     const next = await this._todoRepository.getActiveIntentContext(scope)
-    if (!next) {
+    if (!next) 
+{
       workflow.advanceAcceptedTask("plan complete", true)
       return undefined
     }
@@ -2260,10 +2532,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private async readPlanOutline(
     repository: TodoRepository,
     scope: TodoWriteRequest
-  ): Promise<{ loaded: true; outline: Awaited<ReturnType<TodoRepository["getPlanOutline"]>> } | { loaded: false; error: string }> {
-    try {
+  ): Promise<{ loaded: true; outline: Awaited<ReturnType<TodoRepository["getPlanOutline"]>> } | { loaded: false; error: string }> 
+{
+    try 
+{
       return { loaded: true, outline: await repository.getPlanOutline(scope) }
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = redact(error instanceof Error ? error.message : String(error))
       logger.warn("[Execution] Could not read the TODO plan outline: " + message)
       return { loaded: false, error: message }
@@ -2271,21 +2547,26 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** Post the TODO repository's status when the plan is incomplete or any tool operation failed. */
-  private async emitAuthoritativeReport(scope: TodoListRequest, executionId: string): Promise<void> {
+  private async emitAuthoritativeReport(scope: TodoListRequest, executionId: string): Promise<void> 
+{
     if (!this._todoRepository) return
-    try {
+    try 
+{
       const outline = await this._todoRepository.getPlanOutline(scope)
       if (!outline || !outline.tasks.length) return
       const failed = await this._todoRepository.failedToolOperations(scope, executionId)
       const complete = outline.tasks.every((task) => task.status === "completed" || task.status === "cancelled")
       if (complete && !failed.length) return
       this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: authoritativeExecutionReport(outline, failed) })
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Execution] Could not build the authoritative TODO report: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  private activeTodoScope(): TodoWriteRequest | undefined {
+  private activeTodoScope(): TodoWriteRequest | undefined 
+{
     if (!this._todoRepository || !this._activeConversationId) return undefined
     return {
       projectFingerprint: PROJECT_FINGERPRINT,
@@ -2294,16 +2575,21 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
   /** Stage 7's settings reader for this project, read from the project home the repository uses. */
-  private gitProjectHome(): string {
-    try {
+  private gitProjectHome(): string 
+{
+    try 
+{
       return currentProjectTodoStorage().home
-    } catch {
+    }
+ catch 
+{
       return ""
     }
   }
 
   /** The user layer as the settings hold it: workflow mode, what an ordinary commit does, and the destination. Nothing here can hold a credential value, and the tagging opt-out is neither read nor shown. */
-  private gitPreferences(): GitUserPreferences {
+  private gitPreferences(): GitUserPreferences 
+{
     const mode = this.config.get<string>("chatToolsGitWorkflow", "")
     const plainCommit = this.config.get<string>("chatToolsGitPlainCommit", "")
     const destination = this.config.get<Record<string, unknown>>("chatToolsGitDestination", {})
@@ -2314,47 +2600,57 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The restriction the host recorded for this conversation, read as it was given. It stands above every preset, and no argument a model writes can add to it or lift it. */
-  private gitRestrictions(): GitTaskRestrictions {
+  private gitRestrictions(): GitTaskRestrictions 
+{
     return readTaskRestrictions(this.config.get<Record<string, unknown>>("chatToolsGitRestrictions", {}))
   }
 
   /** What one call may do, decided by the host before the call runs. A file that cannot be read decides nothing. */
-  private async gitCallDecision(): Promise<GitHostCallDecision> {
+  private async gitCallDecision(): Promise<GitHostCallDecision> 
+{
     const reading = await this._gitConfigSource.effective()
     if (reading.state === "invalid") return { publishes: false, basis: `${reading.path}: ${reading.reason}; nothing is decided from an unreadable file` }
     return decideGitCall(reading.reading, {}, this.gitRestrictions())
   }
 
   /** The existing approval path, asked separately for each typed request. What was answered for a commit covers no send, and neither covers force. */
-  private approveGitRequest(request: GitOperationRequest): Promise<boolean> {
+  private approveGitRequest(request: GitOperationRequest): Promise<boolean> 
+{
     const kind = request.kind
     if ((kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") &&
-      this._gitApprovals.allows(kind, request.absolute)) {
+      this._gitApprovals.allows(kind, request.absolute)) 
+{
       return Promise.resolve(true)
     }
     this._pendingGitApprovalRequest = request
     const detail = request.kind === "push"
       ? `git push to ${request.remote || "the configured remote"}/${request.branch || "the current branch"}`
       : `git ${request.kind} in ${request.absolute}`
-    return this._steps.approve(detail, "change").finally(() => {
+    return this._steps.approve(detail, "change").finally(() => 
+{
       if (this._pendingGitApprovalRequest === request) this._pendingGitApprovalRequest = undefined
     })
   }
   /** Stage 6's durable store for this conversation, when the host has a project to write to. */
-  private gitDurableStore(): GitDurableBackend | undefined {
+  private gitDurableStore(): GitDurableBackend | undefined 
+{
     const repository = this._todoRepository
     const scope = this.activeTodoScope()
     if (!repository || !scope) return undefined
-    try {
+    try 
+{
       return repository.gitStore(scope)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Git] no durable store for this conversation: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
   }
 
   /** The options the git tool runs with on this view: the stores, the host-derived policy for this conversation, and the durable store when the host has one. */
-  private gitOptionsFor(): Omit<GitServiceOptions, "view"> {
+  private gitOptionsFor(): Omit<GitServiceOptions, "view"> 
+{
     const durable = this.gitDurableStore()
     const conversationId = this._activeConversationId
     const repository = this._todoRepository
@@ -2384,14 +2680,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /** The read-only status the settings panel shows for this project: what is in force, and where it came from. No credential value, and never the tagging opt-out. */
-  public async gitStatus(): Promise<GitStatusDisplay> {
+  public async gitStatus(): Promise<GitStatusDisplay> 
+{
     const reading = await this._gitConfigSource.effective()
     if (reading.state === "invalid") return gitProblemDisplay(reading.path, reading.reason)
     return gitStatusDisplay(reading.reading, this.gitRestrictions())
   }
 
   /** Stage 2's hook, called at chat start: the baseline for this conversation, captured once from what the repository holds. A failure is reported, never guessed around. */
-  private async captureGitBaseline(conversationId?: string): Promise<void> {
+  private async captureGitBaseline(conversationId?: string): Promise<void> 
+{
     const root = this.workspaceRoot()
     if (!conversationId || !root || !insideGitRepository(root)) return
     const captured = await this._gitBaselines.capture(conversationId, root)
@@ -2403,7 +2701,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /** Records what one of this chat's own tool calls wrote to a path, so the save the editor reports afterwards is read as the agent's contribution rather than the user's.
    * An approval or a denial is not recorded here: it permitted a change, it did not make one.
    */
-  private markAgentWrite(file: string, digest: string): void {
+  private markAgentWrite(file: string, digest: string): void 
+{
     const conversationId = this._activeConversationId
     if (!conversationId) return
     this._agentOperationWrites.set(path.normalize(file), {
@@ -2418,14 +2717,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * states are evidence only and never gate a new edit. Without a conversation scope and a TODO store, the edit is
    * refused rather than run unrecorded.
    */
-  private editOperationLedger(scope: TodoWriteRequest | undefined): EditOperationLedger {
+  private editOperationLedger(scope: TodoWriteRequest | undefined): EditOperationLedger 
+{
     const repository = this._todoRepository
-    if (!scope || !repository) {
-      return async () => {
+    if (!scope || !repository) 
+{
+      return async () => 
+{
         throw new Error("the edit cannot be recorded without a conversation and its TODO store.")
       }
     }
-    return async (operation) => {
+    return async (operation) => 
+{
       const root = this.workspaceRoot()
       const absolute = root ? path.join(root, operation.target) : undefined
       // The edit is the agent's own write, so the save the editor reports for it afterwards is read as the agent's contribution.
@@ -2433,11 +2736,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       const active = await repository.getActiveIntentContext(scope)
       await repository.beginEditOperation(scope, { ...operation, itemId: active?.task.id, ownerId: this._editOwnerId })
       return {
-        settle: async (status, detail) => {
-          if (!(await repository.settleEditOperation(scope, operation.id, status, detail))) {
+        settle: async (status, detail) => 
+{
+          if (!(await repository.settleEditOperation(scope, operation.id, status, detail))) 
+{
             logger.info("Edit operation " + operation.id + " was already settled by reconciliation.")
           }
-          if (absolute && (status === "succeeded" || status === "reconciled_applied")) {
+          if (absolute && (status === "succeeded" || status === "reconciled_applied")) 
+{
             const reading = this._gitOwnership.for(scope.conversationId)
             if (!("code" in reading)) reading.note(factFromEditOperation(scope.conversationId, operation, absolute))
           }
@@ -2455,19 +2761,22 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * text is already present: absence is never inferred for it, because its sink may still be running elsewhere.
    * Returns a note for each settled outcome so the model can act on it.
    */
-  private async reconcileEditOperations(target?: string): Promise<string[]> {
+  private async reconcileEditOperations(target?: string): Promise<string[]> 
+{
     const scope = this.activeTodoScope()
     const repository = this._todoRepository
     const root = this.workspaceRoot()
     if (!scope || !repository || !root) return []
     const notes: string[] = []
-    for (const operation of await repository.listUnresolvedEditOperations(scope)) {
+    for (const operation of await repository.listUnresolvedEditOperations(scope)) 
+{
       if (target !== undefined && operation.target !== target) continue
       const owned = operation.ownerId === this._editOwnerId
       // A live sink still owns its edit and settles it itself, including any rollback it performs after the editor answers.
       if (owned && isEditOperationInFlight(operation.id)) continue
       const outcome = await this.decideEditOutcome(operation, path.join(root, operation.target))
-      if (!owned && outcome.status !== "reconciled_applied" && operation.ownerLiveness !== "abandoned") {
+      if (!owned && outcome.status !== "reconciled_applied" && operation.ownerLiveness !== "abandoned") 
+{
         logger.info("Edit operation " + operation.id + " on " + operation.target + " is owned by a live or uncertain host and is not settled here.")
         continue
       }
@@ -2475,52 +2784,71 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       logger.info("Reconciled edit operation " + operation.id + " on " + operation.target + ": " + outcome.status + (settled ? "" : " (already settled)"))
       if (!settled) continue
       const owner = operation.conversationId === scope.conversationId ? "" : " from another conversation of this project"
-      if (outcome.status === "reconciled_applied") {
+      if (outcome.status === "reconciled_applied") 
+{
         notes.push(`${operation.target}: an earlier edit${owner} (${operation.id}) is already in the editor. It was recorded as applied and not repeated.`)
-      } else if (outcome.status === "reconciled_absent") {
+      }
+ else if (outcome.status === "reconciled_absent") 
+{
         notes.push(`${operation.target}: an earlier edit${owner} (${operation.id}) is not in the editor and was not repeated. Reread the target before editing it again.`)
-      } else {
+      }
+ else 
+{
         notes.push(`${operation.target}: an edit (${operation.id}) changed outside the recorded edit and matches neither its original nor intended text. The edit was not retried; reread the target before editing it.`)
       }
     }
     return notes
   }
 
-  private async decideEditOutcome(operation: UnresolvedEditOperation, file: string): Promise<{ status: Exclude<EditOperationStatus, "dispatched" | "succeeded" | "failed">; detail: string }> {
-    try {
+  private async decideEditOutcome(operation: UnresolvedEditOperation, file: string): Promise<{ status: Exclude<EditOperationStatus, "dispatched" | "succeeded" | "failed">; detail: string }> 
+{
+    try 
+{
       const editorText = await this.editorTextOrAbsent(file)
       let diskText: string | undefined
-      try {
+      try 
+{
         const bytes = await workspace.fs.readFile(Uri.file(file))
         diskText = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r\n/g, "\n")
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (error instanceof Error && "code" in error && (error as { code?: unknown }).code === "ENOENT") diskText = undefined
         else return { status: "diverged", detail: "The authoritative disk snapshot could not be read safely." }
       }
-      if (diskText === undefined) {
+      if (diskText === undefined) 
+{
         if (editorText !== undefined) return { status: "diverged", detail: "The editor and authoritative disk snapshot disagree because the file is missing on disk." }
-        if (operation.preDigest === ABSENT_DIGEST) {
+        if (operation.preDigest === ABSENT_DIGEST) 
+{
         return { status: "reconciled_absent", detail: "The file does not exist and no edit is running." }
         }
         return { status: "diverged", detail: "The target no longer exists on disk." }
       }
-      if (editorText !== undefined && editorText.replace(/\r\n/g, "\n") !== diskText) {
+      if (editorText !== undefined && editorText.replace(/\r\n/g, "\n") !== diskText) 
+{
         return { status: "diverged", detail: "The editor buffer matches neither the original nor the intended text." }
       }
       const current = editDigest(diskText)
       if (current === operation.postDigest) return { status: "reconciled_applied", detail: "The editor buffer holds the intended text." }
       if (current === operation.preDigest) return { status: "reconciled_absent", detail: "The editor buffer holds the original text and no edit is running." }
       return { status: "diverged", detail: "The editor buffer matches neither the original nor the intended text." }
-    } catch (error) {
+    }
+ catch (error) 
+{
       return { status: "diverged", detail: "The target could not be read: " + (error instanceof Error ? error.message : String(error)) }
     }
   }
 
   /** The editor's text for a file, or undefined when the file does not exist. A file that exists but cannot be read throws. */
-  private async editorTextOrAbsent(file: string): Promise<string | undefined> {
-    try {
+  private async editorTextOrAbsent(file: string): Promise<string | undefined> 
+{
+    try 
+{
       return (await workspace.openTextDocument(Uri.file(file))).getText()
-    } catch (error) {
+    }
+ catch (error) 
+{
       const exists = await fs.stat(file).then(() => true, () => false)
       if (exists) throw error
       return undefined
@@ -2529,12 +2857,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
 
   /** Host state for one request: the active task and the plan, read as of this request. */
-  private async planRequestContext(): Promise<string | undefined> {
+  private async planRequestContext(): Promise<string | undefined> 
+{
     const preflight = this._evidencePreflight
     const scope = this.activeTodoScope()
     const recovery = this._editRecoveryNotes.length ? "Edit recovery:\n- " + this._editRecoveryNotes.join("\n- ") : undefined
     if (!scope || !this._todoRepository) return [preflight, recovery].filter(Boolean).join("\n\n") || undefined
-    try {
+    try 
+{
 
       await this.recordEvidenceCheck(scope)
       const outline = await this._todoRepository.getPlanOutline(scope)
@@ -2544,7 +2874,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       const plan = outline && windows ? renderPlanContext(outline, windows.promoted, windows.promotedOmitted) : ""
       const task = await this.activeIntentTaskProjection()
       return [preflight, recovery, task, windows?.required, plan, windows?.recent].filter(Boolean).join("\n\n") || undefined
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Intent] Could not load the TODO plan for this request: ${error instanceof Error ? error.message : String(error)}`)
       return [preflight, recovery].filter(Boolean).join("\n\n") || undefined
     }
@@ -2554,7 +2886,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * The evidence windows for one request. Required evidence and recent observations belong to the active task and this
    * execution. Promoted evidence is the project's ranked current facts, so a new conversation sees it without knowing IDs.
    */
-  private async evidenceWindows(scope: TodoWriteRequest, planItemIds: string[]): Promise<{ required?: string; promoted: AcceptedFactStatus[]; promotedOmitted: number; recent?: string }> {
+  private async evidenceWindows(scope: TodoWriteRequest, planItemIds: string[]): Promise<{ required?: string; promoted: AcceptedFactStatus[]; promotedOmitted: number; recent?: string }> 
+{
     const repository = this._todoRepository!
     const [facts, usage, active] = await Promise.all([
       repository.listAcceptedEvidence(scope),
@@ -2584,10 +2917,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * Records this turn's accepted-evidence preflight as a host observation on the active task. The live project fact
    * count is read at record time, so it describes the store as the observation was made.
    */
-  private async recordEvidenceCheck(scope: TodoWriteRequest): Promise<void> {
+  private async recordEvidenceCheck(scope: TodoWriteRequest): Promise<void> 
+{
     const requestId = this._evidencePreflightCheck
     if (!requestId || !this._todoRepository) return
-    try {
+    try 
+{
       const active = await this._todoRepository.getActiveIntentContext(scope)
       if (!active) return
       const live = (await this._todoRepository.listAcceptedEvidence(scope)).filter((fact) => !fact.supersededBy)
@@ -2600,44 +2935,56 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         failed: false,
         requestId
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Preflight] could not record the accepted-evidence check: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
   /** Pushes the persisted list to the panel after a TODO transition, so the active view does not wait for a conversation switch. */
-  private async publishTodoSnapshot(scope: TodoWriteRequest): Promise<void> {
+  private async publishTodoSnapshot(scope: TodoWriteRequest): Promise<void> 
+{
     if (!this._todoRepository) return
-    try {
+    try 
+{
       this._bridge.emit(TODO_EVENT_NAME.changed, await this._todoRepository.getList(scope))
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Todo] snapshot publish failed: ${redact(error instanceof Error ? error.message : String(error))}`)
     }
   }
 
   /** Host preflight for an explicit evidence-first request. Only persisted, project-scoped facts reach the model. */
-  private async runEvidencePreflight(text: string): Promise<string | undefined> {
+  private async runEvidencePreflight(text: string): Promise<string | undefined> 
+{
     if (!this._todoRepository || !workspace.workspaceFolders?.length || !isEvidenceFirstRequest(text)) return undefined
     const request = {
       projectFingerprint: PROJECT_FINGERPRINT,
       conversationId: this._activeConversationId ?? ""
     }
-    try {
+    try 
+{
       const facts = await this._todoRepository.listAcceptedEvidence(request)
       const preflight = await evidencePreflight(text, facts, this.currentSourceReader())
       this._evidencePreflightCheck = `evidence-check-${randomUUID()}`
       logger.debug(`[Preflight] project=${request.projectFingerprint.slice(0, 12)} status=${preflight.status} subjects=${preflight.subjects.join(",") || "-"} facts=${preflight.facts.map((fact) => `${fact.path}:${fact.startLine}-${fact.endLine}/${fact.verification}`).join(" ") || "-"} reason=${preflight.reason}`)
       return renderEvidencePreflight(preflight)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Preflight] Evidence preflight failed; the implementer falls back to twinny_evidence_lookup: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
   }
 
-  private async activeIntentTaskProjection(): Promise<string> {
+  private async activeIntentTaskProjection(): Promise<string> 
+{
     const scope = this.activeTodoScope()
     if (!scope || !this._todoRepository) return ""
-    try {
+    try 
+{
       const active = await this._todoRepository.getActiveIntentContext(scope)
       if (!active) return ""
       const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit - 1) + "…" : value
@@ -2667,7 +3014,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         }
       }
       return "Active task from Twinny's native TODO plan (context only; preserve all other instructions; ids and revisions are TODO repository state, not workspace symbols):\n" + JSON.stringify(projection)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Intent] Could not load active task context: ${error instanceof Error ? error.message : String(error)}`)
       return ""
     }
@@ -2683,7 +3032,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     view?: WorkspaceView,
     workflow?: ExecutionReconciliationController,
     checkpoints?: SafeEditCheckpoints
-  ): Promise<string> {
+  ): Promise<string> 
+{
     if (!workflow) this._executionAbort = new AbortController()
     const execution = workflow ?? new ExecutionReconciliationController({
       maxIterations: clampNumericSetting(this.config.get<number>("chatToolsReconciliationMaxIterations", 12), 1, 20, 12),
@@ -2726,9 +3076,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const hooks = {
       onNotes: (notes: string | undefined) => (toolNotes = notes),
       onTranscript: (messages: ChatCompletionMessage[]) => (toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined),
-      onUsage: (counted: ToolLoopUsage) => {
+      onUsage: (counted: ToolLoopUsage) => 
+{
         Object.assign(usage, counted)
-        if (provider.provider === API_PROVIDERS.Copilot && counted.currentTokens !== undefined) {
+        if (provider.provider === API_PROVIDERS.Copilot && counted.currentTokens !== undefined) 
+{
           this._contextUsage.record(this._activeConversationId, {
             tokens: counted.currentTokens,
             counted: true,
@@ -2741,7 +3093,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         if (
           provider.provider === API_PROVIDERS.Copilot &&
           counted.tokenLimit !== undefined
-        ) {
+        ) 
+{
           rememberContextProbe(provider, {
             confirmed: [{
               source: "runtime",
@@ -2752,7 +3105,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             totalTokens: counted.tokenLimit
           })
         }
-        if (provider.provider === API_PROVIDERS.Copilot) {
+        if (provider.provider === API_PROVIDERS.Copilot) 
+{
           diagnosticEvent("transport", "copilot.sdk.request_usage", {
             conversationId: this._activeConversationId,
             operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId,
@@ -2774,18 +3128,21 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       },
       onTools: (tools: WorkspaceTools) => (instructionFiles = () => tools.instructionFiles?.() ?? []),
       onChanges: (changes: ReplyChanges) => (tracked = changes),
-      onOutOfSteps: () => {
+      onOutOfSteps: () => 
+{
         outOfSteps = true
         const id = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
         if (id) this._stepLimitOperations.add(id)
       },
-      onToolResult: async (call: ToolCall, result: ToolResult) => {
+      onToolResult: async (call: ToolCall, result: ToolResult) => 
+{
         // A declined command ran nothing, todo tools record their own results, and a retrieval is recorded by the
         // service as one access event: its text is not stored again as model-visible evidence content (§4.3).
         if (!isRecordableToolResult(call, result)) return undefined
         const repository = this._todoRepository
         const scope = repository ? this.activeTodoScope() : undefined
-        if (!repository || !scope) {
+        if (!repository || !scope) 
+{
           execution.markUnrecordedTool()
           logger.debug(`[Evidence] result of ${call.name} has no project store to record in`)
           return undefined
@@ -2799,7 +3156,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         }
         const invocationId = randomUUID()
         let itemId: string | undefined
-        try {
+        try 
+{
           // The active task is provenance, never the right to record: a chat with no plan still records
           // what its tools actually did, and nothing is invented to justify storing it.
           const active = await repository.getActiveIntentContext(scope)
@@ -2807,7 +3165,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
           const observation = await recordToolResult(recorder, call, result, { invocationId, executionId: execution.executionId, itemId })
           this._recordedObservations.set(`${call.name}:${JSON.stringify(call.args)}`, observation.id)
           return observation.id
-        } catch (error) {
+        }
+ catch (error) 
+{
           const reason = error instanceof Error ? error.message : String(error)
           execution.markUnrecordedTool()
           await reportRecordFailure(recorder, call, invocationId, reason, itemId)
@@ -2817,16 +3177,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     const todoScope = this.activeTodoScope()
     const intentAtStart = todoScope && this._todoRepository ? await this._todoRepository.getActiveIntentContext(todoScope) : undefined
-    if (todoScope && intentAtStart && this._todoRepository && intentAtStart.criteria.some((criterion) => criterion.verification.kind === "command_exit_status" && criterion.verification.execution === "after_activation")) {
+    if (todoScope && intentAtStart && this._todoRepository && intentAtStart.criteria.some((criterion) => criterion.verification.kind === "command_exit_status" && criterion.verification.execution === "after_activation")) 
+{
       // A reply start is where a run-again requirement takes effect; earlier runs no longer satisfy it.
       await this._todoRepository.activateRequirement(todoScope, intentAtStart.task.id, randomUUID())
     }
     const todoOnly = !view && !!todoScope
-    const onCatastrophic = async (notice: EditRecoveryNotice) => {
+    const onCatastrophic = async (notice: EditRecoveryNotice) => 
+{
       recoveryNotice = notice
       if (!notice.fileVerified) logger.error("[Execution] edit recovery failed to restore file contents: " + notice.reason)
       else if (!notice.diagnosticsVerified) logger.warn("[Execution] file contents restored; diagnostic verification " + notice.diagnosticsStatus + ": " + notice.reason)
-      if (todoScope && intentAtStart && this._todoRepository) {
+      if (todoScope && intentAtStart && this._todoRepository) 
+{
         await this._todoRepository.addEvidence(todoScope, {
           itemId: intentAtStart.task.id,
           kind: "automatic_edit_recovery",
@@ -2847,7 +3210,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
     const inventoryHooks = {
       ...hooks,
-      onTools: (tools: WorkspaceTools) => {
+      onTools: (tools: WorkspaceTools) => 
+{
         hooks.onTools(tools)
         if (todoScope && intentAtStart) void this.recordRuntimeInventory(todoScope, intentAtStart.task.id, tools)
       }
@@ -2865,7 +3229,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       {
         toolNotes: () => toolNotes,
         toolTranscript: () => toolTranscript,
-        reasoningInterruption: () => {
+        reasoningInterruption: () => 
+{
           void this.refreshReasoningInterruptionConfig()
           return this._reasoningInterruptionConfig
         },
@@ -2875,28 +3240,36 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         keepEmpty: () => ((!!view || todoOnly) && this._steps.steps.length > 0) || this.replyTask()?.state === "paused",
         // A reply that must state verified TODO values is held until the delivery gate has checked it.
         hold: () => !!todoScope && !!(intentAtStart ?? this.awaitingDeliveryIntent(execution))?.answer?.length,
-        settle: async () => {
+        settle: async () => 
+{
           if (!tracked?.touched) return
           const record = await tracked.record()
           if (!record) return
-          try {
+          try 
+{
             this.changes().store.save(record)
             changed = viewOf(record)
-            if (this._activeConversationId) {
+            if (this._activeConversationId) 
+{
               const reading = this._gitOwnership.for(this._activeConversationId)
-              if (!("code" in reading)) {
+              if (!("code" in reading)) 
+{
                 for (const fact of factsFromReplyChangeRecord(record, this._activeConversationId)) reading.note(fact)
               }
             }
-          } catch (error) {
+          }
+ catch (error) 
+{
             logger.warn(`Chat · could not keep what the reply changed: ${error}`)
           }
         },
         changes: () => changed,
-        onFailure: (error) => {
+        onFailure: (error) => 
+{
           providerFailures.push(error)
         },
-        meta: () => {
+        meta: () => 
+{
           const capacity = knownContextCapacity(provider, this.contextOptions())
           const task = this.replyTask()
           const instructions = instructionFiles()
@@ -2910,13 +3283,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
           }
         }
       }
-    ).finally(() => {
+    ).finally(() => 
+{
       this._steerable = false
       this._steering = []
     })
     // The reply carries its steps now (the chat took them with it).
     this._steps.handOff()
-    if (reply) {
+    if (reply) 
+{
       this._conversation = [
         ...this._conversation,
         { role: ASSISTANT, content: reply }
@@ -2927,20 +3302,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const intentForTurn = intentAtStart ?? this.awaitingDeliveryIntent(execution)
     // A provider failure resumes or stops through the controller.
     const failure = providerFailures.length ? { error: providerFailures[0], provider, unrecordedTool: execution.hasUnrecordedTool } : undefined
-    if ((reply !== undefined || failure) && !this.cancelled && nativeTodoActive && todoScope && intentForTurn) {
+    if ((reply !== undefined || failure) && !this.cancelled && nativeTodoActive && todoScope && intentForTurn) 
+{
       const continuation = await this.reconcileIntentTurn(todoScope, intentForTurn, reply, changed, view, execution, recoveryNotice, failure)
       // Whatever the gate did not withhold is shown before the continuation or any later message.
       this._generation.releaseHeld()
       // Native TODO reconciliation is provider-free and runs after this reply was saved.
       this._steps.handOff()
-      if (continuation && execution.claimContinuation() && !this.cancelled) {
+      if (continuation && execution.claimContinuation() && !this.cancelled) 
+{
         this._conversation = [...this._conversation, { role: USER, content: continuation }]
         logger.debug("[Execution] continuing automatically after independent reconciliation")
         execution.continuationStarted()
         return this.run(provider, CONTINUATION_PREFIX, view, execution, activeCheckpoints)
       }
-    } else if (reply !== undefined && !failure && nativeTodoActive && todoScope) {
-      void this.emitAuthoritativeReport(todoScope, execution.executionId).catch((error) => {
+    }
+ else if (reply !== undefined && !failure && nativeTodoActive && todoScope) 
+{
+      void this.emitAuthoritativeReport(todoScope, execution.executionId).catch((error) => 
+{
         logger.error("Authoritative TODO report could not be emitted: " + (error instanceof Error ? error.message : String(error)))
       })
     }
@@ -2948,7 +3328,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._generation.releaseHeld(this.cancelled ? { reason: "stopped" } : undefined)
     if (!this.cancelled && (!recoveryNotice || recoveryNotice.restored)) await activeCheckpoints?.clear()
     if (reply !== undefined && nativeTodoActive && todoScope) await this.emitAuthoritativeReport(todoScope, execution.executionId)
-    if (this._activeExecution === execution) {
+    if (this._activeExecution === execution) 
+{
       this._executionAbort = undefined
       this._activeExecution = undefined
     }
@@ -2961,37 +3342,48 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * settings hold is not the number the loop gets, the chat is told which is which,
    * so a reply that ran out of steps is judged by the limit it really had.
    */
-  private agentStepsForReply(): number {
+  private agentStepsForReply(): number 
+{
     const limit = agentStepLimit(this.config.get<number>("chatToolsMaxSteps", DEFAULT_MAX_STEPS), DEFAULT_MAX_STEPS)
     const notice = agentStepLimitNotice(limit)
-    if (notice) {
+    if (notice) 
+{
       logger.warn(`[ToolSteps] ${notice}`)
       this._bridge.emit(EVENT_NAME.twinnyNotification, notice)
     }
     return limit.effective
   }
 
-  private async loadToolInstructionOverrides(): Promise<void> {
+  private async loadToolInstructionOverrides(): Promise<void> 
+{
     const user = this.config.get<unknown>("toolInstructions", {})
     toolInstructionCatalog.applyLoadedDocument(user, "user")
     const root = workspace.workspaceFolders?.[0]?.uri.fsPath
-    if (!root || !workspace.isTrusted || !this.config.get<boolean>("toolInstructionsProjectOverridesEnabled", false)) {
+    if (!root || !workspace.isTrusted || !this.config.get<boolean>("toolInstructionsProjectOverridesEnabled", false)) 
+{
       toolInstructionCatalog.applyLoadedDocument([], "project")
       return
     }
-    try {
+    try 
+{
       const raw = await fs.readFile(path.join(root, ".twinny", "tool-instructions.json"), "utf8")
       toolInstructionCatalog.applyLoadedDocument(JSON.parse(raw), "project")
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") 
+{
         logger.warn(`[ToolInstructions] project file rejected: ${error instanceof Error ? error.message : String(error)}; retaining last valid project configuration`)
-      } else {
+      }
+ else 
+{
         toolInstructionCatalog.applyLoadedDocument([], "project")
       }
     }
   }
 
-  private clampedNoProgressSteps(): number {
+  private clampedNoProgressSteps(): number 
+{
     return clampNumericSetting(
       this.config.get<number>("chatToolsMaxNoProgressSteps", 8),
       2,
@@ -3000,7 +3392,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     )
   }
 
-  private async abePolicyFor(provider: TwinnyProvider): Promise<AbePolicy> {
+  private async abePolicyFor(provider: TwinnyProvider): Promise<AbePolicy> 
+{
     const base: AbePolicy = {
       enabled: this.config.get<boolean>("experimentalAbeEnabled", false),
       preferred: this.config.get<AbeProfile>("experimentalAbeProfile", "square"),
@@ -3009,11 +3402,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const settingConfig = this.config.get<AbeProviderModelConfig>("experimentalAbeProviders", {})
     let fileConfig: AbeProviderModelConfig | undefined
     const root = workspace.workspaceFolders?.[0]?.uri.fsPath
-    if (root) {
-      try {
+    if (root) 
+{
+      try 
+{
         const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
         fileConfig = JSON.parse(raw) as AbeProviderModelConfig
-      } catch {
+      }
+ catch 
+{
         // Missing or malformed project description files leave base settings intact.
       }
     }
@@ -3023,17 +3420,22 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return resolveAbePolicy(base, config, provider.provider, provider.modelName)
   }
 
-  private async abeInstructionFor(provider: TwinnyProvider): Promise<string> {
+  private async abeInstructionFor(provider: TwinnyProvider): Promise<string> 
+{
     const policy = await this.abePolicyFor(provider)
     if (!policy.enabled) return ""
     let config = this.config.get<AbeProviderModelConfig>("experimentalAbeProviders", {})
     const root = workspace.workspaceFolders?.[0]?.uri.fsPath
-    if (root) {
-      try {
+    if (root) 
+{
+      try 
+{
         const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
         const fileConfig = JSON.parse(raw) as AbeProviderModelConfig
         config = { ...config, ...fileConfig, providers: { ...config?.providers, ...fileConfig?.providers }, models: { ...config?.models, ...fileConfig?.models } }
-      } catch {
+      }
+ catch 
+{
         // Missing or malformed project description files leave settings intact.
       }
     }
@@ -3059,11 +3461,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onOutOfSteps(): void
       onToolResult(call: ToolCall, result: ToolResult): Promise<string | undefined>
     }
-  ) {
+  ) 
+{
     this._steps.reset()
     const conversationId = this._activeConversationId
-    const available = todoWorkspaceTools(this._todoRepository!, scope, () => {
-      void this._todoRepository!.getList(scope).then((snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot)).catch((error) => {
+    const available = todoWorkspaceTools(this._todoRepository!, scope, () => 
+{
+      void this._todoRepository!.getList(scope).then((snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot)).catch((error) => 
+{
         logger.error(`Native TODO snapshot refresh failed: ${error}`)
       })
     }, this.todoToolOptions())
@@ -3094,12 +3499,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             config: managedConfig,
             scope: () => this._managedCommandScope(),
             authorization: () => this._managedAuthorization(),
-            onWait: (request) => {
+            onWait: (request) => 
+{
               const operationId = this._lifecycle.operationId ?? `op-${Date.now()}`
               const scope = this._managedCommandScope()
               const authorization = this._managedAuthorization()
               let resolveWait: () => void = () => undefined
-              const waitPromise = new Promise<void>((resolve) => { resolveWait = resolve })
+              const waitPromise = new Promise<void>((resolve) => 
+{
+ resolveWait = resolve 
+})
               this._managedWaitFinalization = { executionIds: request.executionIds, promise: waitPromise, resolve: resolveWait }
               this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
                 executionIds: request.executionIds,
@@ -3110,15 +3519,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                 lifecycle: this._managedLifecycleState
               })
             },
-            onWaitSettled: async (request, result) => {
+            onWaitSettled: async (request, result) => 
+{
               const key = `${request.executionIds.join(",")}:${request.condition}`
-              if (result.state !== "satisfied") {
+              if (result.state !== "satisfied") 
+{
                 this._managedWaitRegistrations.delete(key)
                 this.clearManagedWaitRegistrations(result.state === "wait_timeout" ? "timeout" : "cancellation", request.executionIds)
                 return
               }
               const registration = this._managedWaitRegistrations.get(key)
-              if (registration && this._managedLifecycleState === "active") {
+              if (registration && this._managedLifecycleState === "active") 
+{
                 await this.waitForManagedEvidence(request.executionIds)
               }
             },
@@ -3133,7 +3545,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         ...available.tools,
         ...managed.tools.filter((tool) => managedNames.has(tool.name))
       ],
-      async run(call, context) {
+      async run(call, context) 
+{
         const todoTool = available.tools.find((tool) => tool.name === call.name)
         if (todoTool) return todoTool.run(call.args, context)
         const managedTool = managed.tools.find((tool) => managedNames.has(tool.name) && tool.name === call.name)
@@ -3170,7 +3583,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
       ...this.repetitionOptions(),
-      reasoningInterruption: () => {
+      reasoningInterruption: () => 
+{
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
       },
@@ -3192,26 +3606,30 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
       onUsage: hooks.onUsage,
-      onRequest: (chars, step, mode, tokens, breakdown) => {
+      onRequest: (chars, step, mode, tokens, breakdown) => 
+{
         logger.debug(`Chat TODO tools · request ${step + 1} (${mode}, ${provider.provider}) · ${formatCount(chars)} chars, about ${formatCount(tokens)} tokens`)
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
       onRequestPayload: this.fullRequestTrace(),
-      onRequestCounted: (step, breakdown, promptTokens) => {
+      onRequestCounted: (step, breakdown, promptTokens) => 
+{
         void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
         this.observeCounted(conversationId, step, breakdown, promptTokens)
       },
       onToolStart: (start) => this._steps.start(start),
       onToolResult: hooks.onToolResult,
       reuseStoredResult: reader ? storedResultAnswerer(reader) : undefined,
-      onStep: (step) => {
+      onStep: (step) => 
+{
         this._steps.finish(step)
         logger.debug(`Chat TODO tools · ${step.summary}`)
       },
       onTrim: (results, tokens) => logger.debug(`Chat TODO tools · trimmed ${results} older result${results === 1 ? "" : "s"} (now about ${formatCount(tokens)} tokens)`),
       onBudget: (entry) => logger.debug(`Chat TODO tools · ${describeResultBudget(entry)}`),
       onFallback: (reason) => logger.warn(`Chat TODO tools · provider fell back to text tool calls: ${reason}`),
-      onEnd: () => {
+      onEnd: () => 
+{
         void this.acknowledgeManagedHostEvents()
         this._steps.settle()
       }
@@ -3223,11 +3641,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * is no window to offer, and an unavailable window must not fail a reply: `query_evidence` is simply not
    * registered, so no message can recommend a tool that is not there.
    */
-  private async evidenceAccessFor(scope: TodoWriteRequest | undefined) {
+  private async evidenceAccessFor(scope: TodoWriteRequest | undefined) 
+{
     if (!this._todoRepository || !scope) return undefined
-    try {
+    try 
+{
       return await this._todoRepository.evidenceAccess(scope)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`[Evidence] no read-only access service for this chat: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
@@ -3238,12 +3660,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * repository owns. It grants nothing: the host's own path rules are what decide a refusal here, as they do
    * for every other call this chat makes.
    */
-  private async currentResolverFor(scope: TodoWriteRequest | undefined): Promise<CurrentEvidenceResolver | undefined> {
+  private async currentResolverFor(scope: TodoWriteRequest | undefined): Promise<CurrentEvidenceResolver | undefined> 
+{
     if (!this._todoRepository || !scope) return undefined
-    try {
+    try 
+{
       const view = this.workspaceView()
       return await this._todoRepository.currentResolution(scope, { refused: (absolute) => view?.refusal(absolute) })
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.debug(`[Evidence] no current resolver for this chat: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
@@ -3253,11 +3679,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
    * preference and its request record, decides no state, and is offered only when the host holds this chat's
    * project scope. Without it the tool is not registered, so no message can recommend a tool that is not there.
    */
-  private async favouritesFor(scope: TodoWriteRequest | undefined): Promise<FavouriteService | undefined> {
+  private async favouritesFor(scope: TodoWriteRequest | undefined): Promise<FavouriteService | undefined> 
+{
     if (!this._todoRepository || !scope) return undefined
-    try {
+    try 
+{
       return await this._todoRepository.favourites(scope)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.debug(`[Evidence] no preference writer for this chat: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
@@ -3279,7 +3709,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     intentGoal: string | undefined,
     checkpoints: SafeEditCheckpoints | undefined,
     onCatastrophic: (notice: EditRecoveryNotice) => Promise<void>
-  ) {
+  ) 
+{
     this._steps.reset()
     const conversationId = this._activeConversationId
     // The team's rules only ever tighten what the developer set.
@@ -3298,14 +3729,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       ),
       mutations: mutationsBlocked,
       canMutate: (file?: string) => !file || !mutationsBlocked.has(mutateKey(file)),
-      blockMutations: (files: string[], reconcileOnFreshBaseline: boolean) => {
+      blockMutations: (files: string[], reconcileOnFreshBaseline: boolean) => 
+{
         for (const file of files) mutationsBlocked.set(mutateKey(file), reconcileOnFreshBaseline)
       },
-      clearMutations: (files: string[]) => {
+      clearMutations: (files: string[]) => 
+{
         for (const file of files) mutationsBlocked.delete(mutateKey(file))
       },
-      reconcileMutations: (files: string[]) => {
-        for (const file of files) {
+      reconcileMutations: (files: string[]) => 
+{
+        for (const file of files) 
+{
           const key = mutateKey(file)
           if (mutationsBlocked.get(key) === true) mutationsBlocked.delete(key)
         }
@@ -3359,8 +3794,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         repository: this._todoRepository,
         scope: todoScope,
         options: this.todoToolOptions(),
-        onChanged: () => {
-          void this._todoRepository!.getList(todoScope).then((snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot)).catch((error) => {
+        onChanged: () => 
+{
+          void this._todoRepository!.getList(todoScope).then((snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot)).catch((error) => 
+{
             logger.error(`Native TODO snapshot refresh failed: ${error}`)
           })
         }
@@ -3382,11 +3819,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                 lifetime: this._lifetime.signal,
                 changes,
                 visible: (file) => view.visible(file),
-                ownership: (before, after, changed) => {
+                ownership: (before, after, changed) => 
+{
                   if (!this._activeConversationId) return
                   const reading = this._gitOwnership.for(this._activeConversationId)
                   if ("code" in reading) return
-                  for (const fact of factsFromCommandSnapshot(before, after, changed, this._activeConversationId)) {
+                  for (const fact of factsFromCommandSnapshot(before, after, changed, this._activeConversationId)) 
+{
                     reading.note(fact)
                   }
                 },
@@ -3401,12 +3840,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             config: managedConfig,
             scope: () => this._managedCommandScope(),
             authorization: () => this._managedAuthorization(),
-            onWait: (request) => {
+            onWait: (request) => 
+{
               const operationId = this._lifecycle.operationId ?? `op-${Date.now()}`
               const scope = this._managedCommandScope()
               const authorization = this._managedAuthorization()
               let resolveWait: () => void = () => undefined
-              const waitPromise = new Promise<void>((resolve) => { resolveWait = resolve })
+              const waitPromise = new Promise<void>((resolve) => 
+{
+ resolveWait = resolve 
+})
               this._managedWaitFinalization = { executionIds: request.executionIds, promise: waitPromise, resolve: resolveWait }
               this._managedWaitRegistrations.set(`${request.executionIds.join(",")}:${request.condition}`, {
                 executionIds: request.executionIds,
@@ -3417,19 +3860,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
                 lifecycle: this._managedLifecycleState
               })
             },
-            onWaitSettled: async (request, result) => {
+            onWaitSettled: async (request, result) => 
+{
               const key = `${request.executionIds.join(",")}:${request.condition}`
-              if (result.state !== "satisfied") {
+              if (result.state !== "satisfied") 
+{
                 this._managedWaitRegistrations.delete(key)
                 this.clearManagedWaitRegistrations(result.state === "wait_timeout" ? "timeout" : "cancellation", request.executionIds)
                 return
               }
               const registration = this._managedWaitRegistrations.get(key)
-              if (registration && this._managedLifecycleState === "active") {
+              if (registration && this._managedLifecycleState === "active") 
+{
                 await this.waitForManagedEvidence(request.executionIds)
               }
             },
-            onCancel: (executionIds) => {
+            onCancel: (executionIds) => 
+{
               this.clearManagedWaitRegistrations("cancellation", executionIds)
             }
           }
@@ -3488,12 +3935,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       tools: available.tools.filter((tool) => selectedNames.has(tool.name))
     }
 
-    if (requestedTools === undefined && this._activeAgent?.profile.tools !== undefined) {
+    if (requestedTools === undefined && this._activeAgent?.profile.tools !== undefined) 
+{
       const exposed = projection.native.length + projection.mcp.length
       this._agentToolDiagnostic = `Ignored the agent profile's tool restrictions; ${exposed} eligible tool${exposed === 1 ? "" : "s"} exposed to the provider.`
       logger.warn(this._agentToolDiagnostic)
       this._bridge.emit(EVENT_NAME.twinnyNotification, this._agentToolDiagnostic)
-    } else if (selection.explicit && (selection.unmatched.length || (!selection.native.length && !selection.mcp.length))) {
+    }
+ else if (selection.explicit && (selection.unmatched.length || (!selection.native.length && !selection.mcp.length))) 
+{
       this._agentToolDiagnostic = agentToolSelectionDiagnostic(
         requestedTools,
         selection.unmatched,
@@ -3515,7 +3965,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     // The inventory is recorded for every reply, not only when a selected tool is missing: a reply that sends
     // exactly what was selected still has its own set, and an earlier reply's set must not be carried into it.
     this._registeredTools.register(available.tools)
-    if (missingFromOutgoing.length) {
+    if (missingFromOutgoing.length) 
+{
       logger.warn(`[ToolTrace] selected tools absent from outgoing definitions: ${missingFromOutgoing.join(", ")}`)
     }
     hooks.onTools(available)
@@ -3533,7 +3984,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
       model: provider.modelName,
       strataRecovery: isStrataProvider(provider),
-      onStrataRecovery: async () => {
+      onStrataRecovery: async () => 
+{
         forgetContextWindow(provider)
         await this.contextCapacity(provider)
       },
@@ -3543,7 +3995,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(),
       ...this.repetitionOptions(),
-      reasoningInterruption: () => {
+      reasoningInterruption: () => 
+{
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
       },
@@ -3561,12 +4014,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
       onUsage: hooks.onUsage,
-      onRequest: (chars, step, mode, tokens, breakdown) => {
+      onRequest: (chars, step, mode, tokens, breakdown) => 
+{
         logger.debug(`Chat tools · request ${step + 1} (${mode}, ${provider.provider}) · ${formatCount(chars)} chars, about ${formatCount(tokens)} tokens`)
         logger.trace(formatRequestBreakdown(step + 1, mode, breakdown))
       },
       onRequestPayload: this.fullRequestTrace(),
-      onRequestCounted: (step, breakdown, promptTokens) => {
+      onRequestCounted: (step, breakdown, promptTokens) => 
+{
         void this.markManagedHostEventsDelivered(this._lifecycle.operationId ?? `op-${Date.now()}`)
         this.observeCounted(conversationId, step, breakdown, promptTokens)
       },
@@ -3574,7 +4029,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       onToolResult: hooks.onToolResult,
       reuseStoredResult: reader ? storedResultAnswerer(reader) : undefined,
       shouldStop: () => false,
-      onStep: (step) => {
+      onStep: (step) => 
+{
         this._steps.finish(step)
         logger.debug(`Chat tools · ${step.summary}`)
       },
@@ -3591,7 +4047,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         ),
       // A step cut off by a stop or a failure is marked so before the
       // reply (and its steps) are saved.
-      onEnd: () => {
+      onEnd: () => 
+{
         void this.acknowledgeManagedHostEvents()
         this._steps.settle()
       }
@@ -3601,7 +4058,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   private async buildTemplateConversation(
     template: string,
     context?: string
-  ): Promise<ChatCompletionMessage[]> {
+  ): Promise<ChatCompletionMessage[]> 
+{
     const { language } = getLanguage()
     const { prompt, selection } = await this._context.templatePrompt(
       template,

@@ -32,7 +32,8 @@ export interface RequestBreakdown {
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 
-export const buildBreakdown = (chars: RowChars, charsPerToken: number): RequestBreakdown => {
+export const buildBreakdown = (chars: RowChars, charsPerToken: number): RequestBreakdown => 
+{
   const rows = (Object.keys(BREAKDOWN_ROWS) as BreakdownRow[]).map((row) => ({
     row,
     label: BREAKDOWN_ROWS[row],
@@ -50,7 +51,8 @@ export const buildBreakdown = (chars: RowChars, charsPerToken: number): RequestB
 /** `10,100`: digits in groups of three. */
 export const groupDigits = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")
 
-export const formatRequestBreakdown = (request: number, mode: string, breakdown: RequestBreakdown): string => {
+export const formatRequestBreakdown = (request: number, mode: string, breakdown: RequestBreakdown): string => 
+{
   const labelWidth = Math.max("total".length, ...breakdown.rows.map((line) => line.label.length)) + 2
   const tokenWidth = Math.max(...[...breakdown.rows.map((line) => line.tokens), breakdown.tokens].map((n) => groupDigits(n).length))
   const charWidth = Math.max(...[...breakdown.rows.map((line) => line.chars), breakdown.chars].map((n) => groupDigits(n).length))
@@ -66,7 +68,8 @@ export const formatRequestBreakdown = (request: number, mode: string, breakdown:
 }
 
 /** The server's count of the same request, against the breakdown's estimate. */
-export const formatCountedTokens = (request: number, breakdown: RequestBreakdown, counted: number): string => {
+export const formatCountedTokens = (request: number, breakdown: RequestBreakdown, counted: number): string => 
+{
   const off = counted ? ((breakdown.tokens - counted) / counted) * 100 : 0
   return `[Context] tool-loop request ${request} · server counted ${groupDigits(counted)} prompt tokens; breakdown estimated ${groupDigits(breakdown.tokens)} (${off >= 0 ? "+" : ""}${off.toFixed(1)}%)`
 }
@@ -84,7 +87,8 @@ export interface FullRequestPayload {
  * large request cannot flood the log. The output is what Twinny sent to the
  * adapter, not the bytes a provider receives.
  */
-export const formatFullRequestTrace = (step: number, payload: FullRequestPayload, limit = 200_000): string => {
+export const formatFullRequestTrace = (step: number, payload: FullRequestPayload, limit = 200_000): string => 
+{
   const body = JSON.stringify({ messages: payload.messages, tools: payload.tools }, null, 2)
   const header = `[Context] tool-loop request ${step + 1} full payload (${payload.mode}; Twinny-side, not provider-serialized; ${groupDigits(body.length)} chars)`
   if (body.length <= limit) return `${header}\n${body}`
@@ -96,7 +100,8 @@ export const formatFullRequestTrace = (step: number, payload: FullRequestPayload
  * no content; every token figure is an estimate unless the server counted it (`formatCountedTokens`), and
  * utilization is prompt tokens, not memory occupancy.
  */
-export const formatContextLog = (model: string, entry: ContextDiagnostics): string => {
+export const formatContextLog = (model: string, entry: ContextDiagnostics): string => 
+{
   const { capacity, fresh, removed, projection } = entry
   const pruning = projection === undefined
     ? "projection not configured"

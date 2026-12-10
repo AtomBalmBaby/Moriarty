@@ -110,7 +110,8 @@ export const findFiles = (view: WorkspaceView, search?: WorkspaceSearchProvider)
   readOnly: true,
 
 
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader("find_files", raw)
     const pattern = a.text("pattern")
     const mode = a.text("mode")
@@ -121,11 +122,14 @@ export const findFiles = (view: WorkspaceView, search?: WorkspaceSearchProvider)
     const dirs = (await view.allDirs()).map((dir) => view.relative(dir))
     const matches = [...dirs.filter((rel) => regex.test(rel)).map((rel) => `${rel}/`), ...files].sort()
     const shown = matches.slice(0, MAX_FOUND_FILES)
-    if (!shown.length) {
+    if (!shown.length) 
+{
       const plainText = !glob.includes("/") && !/[/*?{}[\]]/.test(glob) && !/\.[a-z0-9]{1,10}$/i.test(glob)
-      if (search && mode !== "path" && plainText) {
+      if (search && mode !== "path" && plainText) 
+{
         const fallback = await search.search({ query: glob, mode: "auto", limit: MAX_FOUND_FILES }, view.root)
-        if (fallback.results.length) {
+        if (fallback.results.length) 
+{
           const entries = fallback.results.map((hit) => hit.category + ": " + hit.path + (hit.line ? ":" + hit.line + (hit.column ? ":" + hit.column : "") : "") + " [" + hit.source + "]" + (hit.symbol ? " " + (hit.kind ?? "symbol") + " " + hit.symbol : "") + " — " + hit.preview)
           return { output: "No file path matched. Automatic symbol/content fallback (discovery only):\n" + entries.join("\n"), summary: "searched symbols and source for '" + glob + "' · " + plural(fallback.total, "match") }
         }
@@ -148,8 +152,10 @@ export const findFiles = (view: WorkspaceView, search?: WorkspaceSearchProvider)
 })
 
 /** Whether `root` is in a git working tree: a `.git` in it or in a folder above. */
-export const insideGitRepository = (root: string): boolean => {
-  for (let dir = root; ; dir = path.dirname(dir)) {
+export const insideGitRepository = (root: string): boolean => 
+{
+  for (let dir = root; ; dir = path.dirname(dir)) 
+{
     if (fs.existsSync(path.join(dir, ".git"))) return true
     if (path.dirname(dir) === dir) return false
   }
@@ -163,11 +169,13 @@ export const insideGitRepository = (root: string): boolean => {
  * because commit, push and recovery belong to the stages that own staging and the transaction. One tool
  * name stays in the inventory.
  */
-export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"> = {}): Tool => {
+export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"> = {}): Tool => 
+{
   const service = createGitExecutionService({ ...options, view })
 
   /** A refusal as §14 shapes it: what was asked for, that nothing ran, and what the call can do instead. */
-  const refused = (refusal: GitRefusal | GitRunRefusal, operation: string): ToolResult => {
+  const refused = (refusal: GitRefusal | GitRunRefusal, operation: string): ToolResult => 
+{
     const shared = toolCodeOfGitRefusal(refusal.code)
     return {
       output: JSON.stringify({ ok: false, error: { code: refusal.code, executed: refusal.executed, message: refusal.summary, recovery: refusal.output } }),
@@ -177,14 +185,16 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     }
   }
 
-  const summaryOf = (reading: GitStatusReading | GitInspectReading): string => {
+  const summaryOf = (reading: GitStatusReading | GitInspectReading): string => 
+{
     if (reading.kind === "git_status")
       return `git \`status\` · ${plural(reading.staged.length, "staged file", "staged files")}, ${plural(reading.unstaged.length, "unstaged file", "unstaged files")}, ${plural(reading.untracked.length, "untracked file")}` + (reading.leftOut ? `; ${plural(reading.leftOut, "file")} left out` : "")
     return `git \`inspect\` · ${plural(reading.changes.length, "path")}` + (reading.clipped ? `, ${reading.clipped} characters kept for the recorded raw output` : "") + (reading.leftOut ? `; ${plural(reading.leftOut, "file")} left out` : "")
   }
 
   /** The structured reading as the model sees it: compact, with the whole bounded text left to the recorded raw output. */
-  const shaped = (reading: GitStatusReading | GitInspectReading, raw: ToolArguments): ToolResult => {
+  const shaped = (reading: GitStatusReading | GitInspectReading, raw: ToolArguments): ToolResult => 
+{
     const fields = reading as GitInspectReading & { retained?: string }
     const { retained, kind, ...visible } = fields
     const observationId = options.observations?.({ name: "git", args: raw })
@@ -195,7 +205,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     }
   }
   /** The reading a Stage 4 operation answers with, in the shape §7.3 gives it. */
-  const shapedStage4 = (reading: GitPreparedReading | GitCommitReading | GitPushReading | GitRecoveredReading | GitBranchReading, raw: ToolArguments, operation: string): ToolResult => {
+  const shapedStage4 = (reading: GitPreparedReading | GitCommitReading | GitPushReading | GitRecoveredReading | GitBranchReading, raw: ToolArguments, operation: string): ToolResult => 
+{
     const observationId = options.observations?.({ name: "git", args: raw })
     /* The send a commit call decided, when the settings decided one: named as its own operation, so a refusal says what it refused and the commit stays as it was. */
     const publish = reading.kind === "git_commit" ? (reading as GitCommitReading).publish : undefined
@@ -283,7 +294,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
   })
 
 
-  const typed = async (a: ArgumentReader, raw: ToolArguments, operation: string, context?: ToolContext): Promise<ToolResult> => {
+  const typed = async (a: ArgumentReader, raw: ToolArguments, operation: string, context?: ToolContext): Promise<ToolResult> => 
+{
     if (a.sent("args"))
       return refused(refuse("git_argument_conflict", "git refused: args and operation cannot be sent together", "Send one or the other: `args` for a read-only command line, `operation` for status or inspect."), operation)
     const wanted = operation.trim()
@@ -293,10 +305,12 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       return refused(refuse("git_operation_not_supported", `git refused: ${wanted} is not run by this stage`, "This stage reads, stages, commits and recovers; push belongs to the stage that owns a destination. Nothing here pushes."), operation)
     const given = a.structure("paths")
     const paths: string[] = []
-    if (given !== undefined) {
+    if (given !== undefined) 
+{
       if (!Array.isArray(given))
         return refused(refuse("git_argument_conflict", "git refused: paths must be a list of paths", `paths came as ${jsonType(given)}; send an array such as ["src/a.ts"].`), operation)
-      for (const entry of given) {
+      for (const entry of given) 
+{
         if (typeof entry !== "string")
           return refused(refuse("git_argument_conflict", "git refused: paths must name each path as text", `paths holds ${jsonType(entry)}; each entry must be a path as text.`), operation)
         paths.push(entry)
@@ -305,7 +319,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
     const named = a.text("repository")
     const message = a.text("message")
     const branchName = a.text("branch")
-    if (wanted === "create_branch" || wanted === "switch_branch") {
+    if (wanted === "create_branch" || wanted === "switch_branch") 
+{
       if (!branchName)
         return refused(refuse("git_argument_conflict", `git refused: ${wanted} needs a branch name`, "Send branch as the local branch name to create or switch to."), operation)
       const branch = wanted === "create_branch"
@@ -314,13 +329,16 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       if ("code" in branch) return refused(branch, wanted)
       return shapedStage4(branch, raw, wanted)
     }
-    if (wanted === "prepare_commit") {
+    if (wanted === "prepare_commit") 
+{
       const givenHunks = a.structure("hunks")
       const hunks: { path: string; patch: string }[] = []
-      if (givenHunks !== undefined) {
+      if (givenHunks !== undefined) 
+{
         if (!Array.isArray(givenHunks))
           return refused(refuse("git_argument_conflict", "git refused: hunks must be a list of path and patch", `hunks came as ${jsonType(givenHunks)}; send an array of { path, patch }.`), operation)
-        for (const entry of givenHunks) {
+        for (const entry of givenHunks) 
+{
           if (typeof entry !== "object" || entry === null || Array.isArray(entry))
             return refused(refuse("git_argument_conflict", "git refused: each hunk must name a path and carry its patch", `a hunk came as ${jsonType(entry)}.`), operation)
           const hunk = entry as Record<string, unknown>
@@ -349,7 +367,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       if ("code" in prepared) return refused(prepared, wanted)
       return shapedStage4(prepared, raw, wanted)
     }
-    if (wanted === "commit") {
+    if (wanted === "commit") 
+{
       const preparedId = a.text("operationId")
       if (!preparedId)
         return refused(refuse("git_commit_not_prepared", `git refused: ${wanted} needs the operation id a prepare_commit call gave`, "Answer for an operation this stage prepared; nothing here commits on its own."), operation)
@@ -367,7 +386,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       if ("code" in published) return shapedStage4({ ...settled, publish: { code: published.code, executed: published.executed, summary: published.summary, output: published.output } }, raw, wanted)
       return shapedStage4({ ...settled, publish: published }, raw, wanted)
     }
-    if (wanted === "recover") {
+    if (wanted === "recover") 
+{
       const preparedId = a.text("operationId")
       if (!preparedId)
         return refused(refuse("git_commit_not_prepared", `git refused: ${wanted} needs the operation id a prepare_commit call gave`, "Answer for an operation this stage prepared; nothing here commits on its own."), operation)
@@ -376,7 +396,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       return shapedStage4(settled, raw, wanted)
     }
 
-    if (wanted === "push") {
+    if (wanted === "push") 
+{
       // A send publishes the commit this stage already made; it names no paths and never makes a commit.
       if (paths.length > 0)
         return refused(refuse("git_argument_conflict", "git refused: a send names no paths", "A send publishes what was committed, to the destination the effective config names. Name the operation id, not paths."), operation)
@@ -408,7 +429,8 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
 
 
 
-    async run(raw, context) {
+    async run(raw, context) 
+{
       const a = argumentReader("git", raw)
       const operation = a.text("operation")
       if (operation !== undefined && operation.trim() !== "") return typed(a, raw, operation, context)
@@ -447,11 +469,14 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
 }
 
 /** The lines of each file a result points into, read once per call. */
-const lineReader = (view: WorkspaceView) => {
+const lineReader = (view: WorkspaceView) => 
+{
   const files = new Map<string, Promise<string[]>>()
-  return async (file: string, line: number): Promise<string> => {
+  return async (file: string, line: number): Promise<string> => 
+{
     let lines = files.get(file)
-    if (!lines) {
+    if (!lines) 
+{
       lines = view.text(file).then((text) => (text === undefined ? [] : linesOf(text)))
       files.set(file, lines)
     }
@@ -463,10 +488,12 @@ const lineReader = (view: WorkspaceView) => {
  * Places as `path:line: text`, the workspace's own first. A place outside
  * the workspace or in an ignored file is named, not read.
  */
-const locatedLines = async (view: WorkspaceView, locations: EditorLocation[]) => {
+const locatedLines = async (view: WorkspaceView, locations: EditorLocation[]) => 
+{
   const read = lineReader(view)
   const seen = new Set<string>()
-  const unique = locations.filter((l) => {
+  const unique = locations.filter((l) => 
+{
     const key = `${l.file}:${l.line}`
     return seen.has(key) ? false : (seen.add(key), true)
   })
@@ -480,14 +507,16 @@ const locatedLines = async (view: WorkspaceView, locations: EditorLocation[]) =>
 }
 
 /** A place the tools may not read, named so the model knows why it stops there. */
-const outsidePlace = (view: WorkspaceView, location: EditorLocation) => {
+const outsidePlace = (view: WorkspaceView, location: EditorLocation) => 
+{
   const relative = view.relative(location.file)
   const shown = relative.startsWith("..") || path.isAbsolute(relative) ? location.file : relative
   return `${shown}:${location.line}: (outside the workspace or ignored; it cannot be read)`
 }
 
 /** The position of `symbol` in `file`, for asking the language server. */
-const symbolAt = async (view: WorkspaceView, file: string | undefined, symbol: string | undefined, line?: number) => {
+const symbolAt = async (view: WorkspaceView, file: string | undefined, symbol: string | undefined, line?: number) => 
+{
   if (!file) throw new ToolInputError("A path is needed.")
   const wanted = symbol?.trim()
   if (!wanted) throw new ToolInputError("A symbol name is needed.")
@@ -506,7 +535,8 @@ export const diagnostics = (view: WorkspaceView, editor: EditorSink): Tool => ({
 
 
 
-  async run(raw) {
+  async run(raw) 
+{
       const a = argumentReader("diagnostics", raw)
       const file = a.text("path")
     const absolute = file ? view.resolve(file, "file") : undefined
@@ -533,7 +563,8 @@ export const findReferences = (view: WorkspaceView, editor: EditorSink): Tool =>
   readOnly: true,
 
 
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader("find_references", raw)
     const file = a.text("path")
     const symbol = a.text("symbol")
@@ -554,7 +585,8 @@ export const goToDefinition = (view: WorkspaceView, editor: EditorSink): Tool =>
   readOnly: true,
 
 
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader("go_to_definition", raw)
     const file = a.text("path")
     const symbol = a.text("symbol")
@@ -577,7 +609,8 @@ export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: A
 
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("rename_symbol", raw)
     const file = a.text("path")
     const symbol = a.text("symbol")
@@ -587,7 +620,8 @@ export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: A
     if (!newName) throw new ToolInputError("rename_symbol needs new_name.")
     const at = await symbolAt(view, file, symbol, line)
     const authorizeOutside = access
-      ? async (files: string[]) => {
+      ? async (files: string[]) => 
+{
           const verdict = await access.authorize(
             files.map((target): AccessTarget => ({ path: target, access: "write" })),
             "rename_symbol",
@@ -598,7 +632,8 @@ export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: A
       : undefined
     const outcome = await editor.rename(at.absolute, at.line, at.character, newName, authorizeOutside)
     view.forgetFiles()
-    if (!outcome.ok) {
+    if (!outcome.ok) 
+{
       return { output: outcome.message, summary: `\`${at.wanted}\` not renamed · ${outcome.message}`, failed: true }
     }
     const files = outcome.files?.length ?? 0
@@ -618,7 +653,8 @@ export const editorContext = (view: WorkspaceView, editor: EditorSink): Tool => 
 
 
 
-  async run() {
+  async run() 
+{
     const context = await editor.context()
     const active = context.activeFile && view.visibleExplicit(context.activeFile) ? view.relative(context.activeFile) : undefined
     const open = context.openFiles.filter((f) => view.visibleExplicit(f)).map((f) => view.relative(f)).filter((f) => f !== active)
@@ -645,7 +681,8 @@ export const deleteFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
 
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("delete_file", raw)
     const file = a.text("path")
     if (!file) throw new ToolInputError("delete_file needs a path.")
@@ -664,7 +701,8 @@ export const moveFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
 
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("move_file", raw)
     const from = a.text("from")
     const to = a.text("to")

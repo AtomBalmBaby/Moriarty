@@ -52,27 +52,32 @@ const exportOf = (
   inProgress?: ChatCompletionMessage | null
 ) => exportConversation(messages, { exportedAt: EXPORTED_AT, inProgress })
 
-const indexOfInOrder = (text: string, needles: string[]) => {
+const indexOfInOrder = (text: string, needles: string[]) => 
+{
   let cursor = 0
-  for (const needle of needles) {
+  for (const needle of needles) 
+{
     const found = text.indexOf(needle, cursor)
     assert.ok(found >= 0, `expected "${needle}" after position ${cursor}`)
     cursor = found + needle.length
   }
 }
 
-test("a long conversation exports every message in order, none left out", () => {
+test("a long conversation exports every message in order, none left out", () => 
+{
   const messages: ChatCompletionMessage[] = []
-  for (let turn = 1; turn <= 250; turn++) {
+  for (let turn = 1; turn <= 250; turn++) 
+{
     messages.push(user(`question ${turn}`))
     messages.push(assistant(`answer ${turn}`))
   }
   const text = exportOf(messages)
   assert.match(
     text,
-    /Exported from Twinny on 2024-01-02T03:04:05\.000Z: 500 messages, 0 automatic continuations/
+    /Exported from Moriarty on 2024-01-02T03:04:05\.000Z: 500 messages, 0 automatic continuations/
   )
-  for (let turn = 1; turn <= 250; turn++) {
+  for (let turn = 1; turn <= 250; turn++) 
+{
     assert.ok(text.includes(`question ${turn}\n`), `question ${turn} missing`)
     assert.ok(text.includes(`answer ${turn}`), `answer ${turn} missing`)
   }
@@ -82,10 +87,11 @@ test("a long conversation exports every message in order, none left out", () => 
     "question 2\n",
     "answer 250"
   ])
-  assert.ok(text.includes("## 500. twinny"))
+  assert.ok(text.includes("## 500. Moriarty"))
 })
 
-test("messages still streaming are appended last as in progress", () => {
+test("messages still streaming are appended last as in progress", () => 
+{
   const text = exportOf(
     [user("hi")],
     assistant("partial reply", {
@@ -94,7 +100,7 @@ test("messages still streaming are appended last as in progress", () => {
   )
   indexOfInOrder(text, [
     "## 1. You",
-    "## 2. twinny",
+    "## 2. Moriarty",
     "still running when exported",
     "partial reply"
   ])
@@ -102,12 +108,14 @@ test("messages still streaming are appended last as in progress", () => {
   assert.match(text, /2 messages/)
 })
 
-test("an empty inProgress reply says nothing was written yet", () => {
+test("an empty inProgress reply says nothing was written yet", () => 
+{
   const text = exportOf([user("hi")], assistant(""))
   assert.match(text, /_nothing written yet_/)
 })
 
-test("a reply withheld by delivery rejection is not exported as Completed, and keeps its reason", () => {
+test("a reply withheld by delivery rejection is not exported as Completed, and keeps its reason", () => 
+{
   const text = exportOf([
     user("where is run_command defined?"),
     assistant("", {
@@ -136,7 +144,8 @@ test("a reply withheld by delivery rejection is not exported as Completed, and k
   assert.match(text, /Reason: delivery gate rejected the reply/)
 })
 
-test("an unverified answer is exported with its label, and a checked answer is not", () => {
+test("an unverified answer is exported with its label, and a checked answer is not", () => 
+{
   const unverified = exportOf([
     user("where is run_command defined?"),
     assistant("runCommand is at lines 666 to 710", {
@@ -155,7 +164,8 @@ test("an unverified answer is exported with its label, and a checked answer is n
   assert.doesNotMatch(checked, /Unverified:/)
 })
 
-test("a stalled execution is exported as stalled, not as Completed", () => {
+test("a stalled execution is exported as stalled, not as Completed", () => 
+{
   const text = exportOf([
     user("where is run_command defined?"),
     assistant("partial", {
@@ -175,7 +185,8 @@ test("a stalled execution is exported as stalled, not as Completed", () => {
   assert.match(text, /watchdog: 2 consecutive turns/)
 })
 
-test("a reply followed by a stall message is exported as stalled, not as Completed", () => {
+test("a reply followed by a stall message is exported as stalled, not as Completed", () => 
+{
   const text = exportOf([
     user("add the TODO"),
     assistant("I updated the plan."),
@@ -190,12 +201,13 @@ test("a reply followed by a stall message is exported as stalled, not as Complet
       }
     } as Partial<ChatCompletionMessage>)
   ])
-  const replies = text.split("## 2. twinny")[1]?.split("## 3.")[0] ?? ""
+  const replies = text.split("## 2. Moriarty")[1]?.split("## 3.")[0] ?? ""
   assert.match(replies, /Status:\*\* Execution stalled/)
   assert.doesNotMatch(text, /Status:\*\* Completed/)
 })
 
-test("a reply whose generation ended in an engine failure is exported as Failed, not Completed", () => {
+test("a reply whose generation ended in an engine failure is exported as Failed, not Completed", () => 
+{
   const text = exportOf([
     user("check the stream"),
     assistant("half an answer", {
@@ -206,7 +218,8 @@ test("a reply whose generation ended in an engine failure is exported as Failed,
   assert.doesNotMatch(text, /Status:\*\* Completed/)
 })
 
-test("a generation that was cancelled before it finished is not exported as Completed", () => {
+test("a generation that was cancelled before it finished is not exported as Completed", () => 
+{
   const text = exportOf([
     user("check the stream"),
     assistant("half an answer", {
@@ -218,14 +231,16 @@ test("a generation that was cancelled before it finished is not exported as Comp
 })
 
 
-test("an empty chat exports only its header", () => {
+test("an empty chat exports only its header", () => 
+{
   const text = exportOf([])
-  assert.match(text, /^# Twinny chat/)
+  assert.match(text, /^# Moriarty chat/)
   assert.match(text, /0 messages, 0 automatic continuations/)
   assert.ok(!text.includes("## 1."))
 })
 
-test("automatic continuations are marked at each boundary, with the count", () => {
+test("automatic continuations are marked at each boundary, with the count", () => 
+{
   const reply = [
     "first part of the work",
     CONTINUATION_PREFIX.trimEnd(),
@@ -250,7 +265,8 @@ test("automatic continuations are marked at each boundary, with the count", () =
   ])
 })
 
-test("continuation prefixes in several assistant replies number across the whole chat", () => {
+test("continuation prefixes in several assistant replies number across the whole chat", () => 
+{
   const text = exportOf([
     user("one"),
     assistant(`alpha${CONTINUATION_PREFIX}beta`),
@@ -262,7 +278,8 @@ test("continuation prefixes in several assistant replies number across the whole
   assert.match(text, /2 automatic continuations/)
 })
 
-test("tool calls show their name, arguments, full output and success", () => {
+test("tool calls show their name, arguments, full output and success", () => 
+{
   const output = "line one of the file\nline two of the file"
   const text = exportOf([
     user("read it"),
@@ -289,7 +306,8 @@ test("tool calls show their name, arguments, full output and success", () => {
   assert.ok(!text.includes("Output unavailable"))
 })
 
-test("a failed tool call is marked failed and counted in the status", () => {
+test("a failed tool call is marked failed and counted in the status", () => 
+{
   const text = exportOf([
     user("run it"),
     assistant("Trying.", {
@@ -315,7 +333,8 @@ test("a failed tool call is marked failed and counted in the status", () => {
   assert.match(text, /2 tool steps failed\./)
 })
 
-test("TODO tool events are labelled as TODO activity and keep their arguments", () => {
+test("TODO tool events are labelled as TODO activity and keep their arguments", () => 
+{
   const text = exportOf([
     user("plan"),
     assistant("Planning.", {
@@ -334,7 +353,8 @@ test("TODO tool events are labelled as TODO activity and keep their arguments", 
   assert.ok(text.includes("title: Write tests"))
 })
 
-test("a tool step without saved output is marked unavailable, not silently dropped", () => {
+test("a tool step without saved output is marked unavailable, not silently dropped", () => 
+{
   const text = exportOf([
     user("x"),
     assistant("y", {
@@ -344,7 +364,8 @@ test("a tool step without saved output is marked unavailable, not silently dropp
   assert.match(text, /Output unavailable: it was not saved with this chat\./)
 })
 
-test("truncated arguments and output are marked as cut, with the amounts", () => {
+test("truncated arguments and output are marked as cut, with the amounts", () => 
+{
   const text = exportOf([
     user("x"),
     assistant("y", {
@@ -374,7 +395,8 @@ test("truncated arguments and output are marked as cut, with the amounts", () =>
   )
 })
 
-test("a skipped or still-running tool says so instead of claiming output", () => {
+test("a skipped or still-running tool says so instead of claiming output", () => 
+{
   const text = exportOf([
     user("x"),
     assistant("y", {
@@ -395,7 +417,8 @@ test("a skipped or still-running tool says so instead of claiming output", () =>
   )
 })
 
-test("tool steps appear at their place in the reply text, between the words around them", () => {
+test("tool steps appear at their place in the reply text, between the words around them", () => 
+{
   const text = exportOf([
     user("go"),
     assistant("Before the tool. After the tool.", {
@@ -416,7 +439,8 @@ test("tool steps appear at their place in the reply text, between the words arou
   ])
 })
 
-test("the user's line breaks and Markdown survive, with HTML tags turned back into Markdown", () => {
+test("the user's line breaks and Markdown survive, with HTML tags turned back into Markdown", () => 
+{
   assert.equal(htmlToMarkdown("line one\nline two"), "line one\nline two")
   assert.equal(htmlToMarkdown("<p>first</p><p>second</p>"), "first\n\nsecond")
   assert.equal(htmlToMarkdown("a<br>b"), "a\nb")
@@ -436,7 +460,8 @@ test("the user's line breaks and Markdown survive, with HTML tags turned back in
   assert.ok(!/<[a-z][^>]*>/i.test(htmlToMarkdown("<div>a</div><span>b</span>")))
 })
 
-test("a multiline Markdown user message is exported with its lines intact", () => {
+test("a multiline Markdown user message is exported with its lines intact", () => 
+{
   const message =
     "Please change this:\n\n- first item\n- second item\n\n```ts\nconst x = 1\n```"
   const text = exportOf([user(message), assistant("ok")])
@@ -446,7 +471,8 @@ test("a multiline Markdown user message is exported with its lines intact", () =
   )
 })
 
-test("user messages with image parts still export their text and count the images", () => {
+test("user messages with image parts still export their text and count the images", () => 
+{
   const text = exportOf([
     {
       role: "user",
@@ -459,12 +485,14 @@ test("user messages with image parts still export their text and count the image
   assert.ok(text.includes("look at this"))
 })
 
-test("late steps with nothing to add leave the reply unchanged", () => {
+test("late steps with nothing to add leave the reply unchanged", () => 
+{
   const reply = assistant("same")
   assert.equal(attachLateSteps(reply, []), reply)
 })
 
-test("a late review keeps the order of its reply among later messages", () => {
+test("a late review keeps the order of its reply among later messages", () => 
+{
   const merged = attachLateSteps(assistant("first reply"), [
     step({
       id: "review.1",
@@ -489,12 +517,14 @@ test("a late review keeps the order of its reply among later messages", () => {
   ])
 })
 
-test("the export is redacted before it reaches the clipboard or a file", async () => {
+test("the export is redacted before it reaches the clipboard or a file", async () => 
+{
   const seen: string[] = []
   const notices: string[] = []
   const deps: EntireChatExportDeps = {
     redact: (value) => value.replace(/sk-[A-Za-z0-9]+/g, "[REDACTED]"),
-    writeClipboard: async (value) => {
+    writeClipboard: async (value) => 
+{
       seen.push(value)
     },
     saveMarkdown: async () => undefined,
@@ -508,13 +538,15 @@ test("the export is redacted before it reaches the clipboard or a file", async (
   assert.deepEqual(notices, ["Entire chat copied to the clipboard."])
 })
 
-test("a clipboard failure is reported as an error, not silently ignored", async () => {
+test("a clipboard failure is reported as an error, not silently ignored", async () => 
+{
   const notices: { level: string; message: string }[] = []
   await deliverEntireChat(
     { action: "copy", markdown: "# chat" },
     {
       redact: (value) => value,
-      writeClipboard: async () => {
+      writeClipboard: async () => 
+{
         throw new Error("clipboard unavailable")
       },
       saveMarkdown: async () => undefined,
@@ -529,7 +561,8 @@ test("a clipboard failure is reported as an error, not silently ignored", async 
   ])
 })
 
-test("saving to a chosen file reports where it was written", async () => {
+test("saving to a chosen file reports where it was written", async () => 
+{
   const saved: string[] = []
   const notices: { level: string; message: string }[] = []
   await deliverEntireChat(
@@ -537,7 +570,8 @@ test("saving to a chosen file reports where it was written", async () => {
     {
       redact: (value) => value,
       writeClipboard: async () => undefined,
-      saveMarkdown: async (value) => {
+      saveMarkdown: async (value) => 
+{
         saved.push(value)
         return "/work/twinny-chat.md"
       },
@@ -550,7 +584,8 @@ test("saving to a chosen file reports where it was written", async () => {
   ])
 })
 
-test("cancelling the save dialog writes nothing and reports nothing", async () => {
+test("cancelling the save dialog writes nothing and reports nothing", async () => 
+{
   const notices: string[] = []
   await deliverEntireChat(
     { action: "save", markdown: "# chat" },
@@ -564,14 +599,16 @@ test("cancelling the save dialog writes nothing and reports nothing", async () =
   assert.deepEqual(notices, [])
 })
 
-test("a failed file write is reported as an error", async () => {
+test("a failed file write is reported as an error", async () => 
+{
   const notices: { level: string; message: string }[] = []
   await deliverEntireChat(
     { action: "save", markdown: "# chat" },
     {
       redact: (value) => value,
       writeClipboard: async () => undefined,
-      saveMarkdown: async () => {
+      saveMarkdown: async () => 
+{
         throw new Error("EACCES: permission denied")
       },
       notify: (level, message) => notices.push({ level, message })
@@ -585,17 +622,20 @@ test("a failed file write is reported as an error", async () => {
   ])
 })
 
-test("an empty export is refused with a message and never written", async () => {
+test("an empty export is refused with a message and never written", async () => 
+{
   const notices: { level: string; message: string }[] = []
   let wrote = false
   await deliverEntireChat(
     { action: "copy", markdown: "   " },
     {
       redact: (value) => value,
-      writeClipboard: async () => {
+      writeClipboard: async () => 
+{
         wrote = true
       },
-      saveMarkdown: async () => {
+      saveMarkdown: async () => 
+{
         wrote = true
         return undefined
       },
@@ -606,7 +646,8 @@ test("an empty export is refused with a message and never written", async () => 
   assert.deepEqual(notices, [{ level: "error", message: EMPTY_CHAT_MESSAGE }])
 })
 
-test("a tool's cut output and arguments carry their amounts into the export, not silent gaps", () => {
+test("a tool's cut output and arguments carry their amounts into the export, not silent gaps", () => 
+{
   const steps = new ToolSteps(() => undefined)
   const huge = "x".repeat(120_000)
   steps.start({ id: "0.0", name: "read_file", args: { path: "big.txt", content: huge } })
@@ -620,19 +661,22 @@ test("a tool's cut output and arguments carry their amounts into the export, not
 })
 
 
-test("a Markdown message is exported as written: its structure and fences survive", () => {
+test("a Markdown message is exported as written: its structure and fences survive", () => 
+{
   const markdown = "# Plan\n\n- **bold** and <u>under</u>\n\n```ts\nconst a = \"<b>\"\n```\n\n[docs](https://example.com)"
   const text = exportOf([{ role: "user", content: markdown, contentFormat: "markdown" }, assistant("ok")])
   assert.ok(text.includes(`## 1. You\n\n${markdown}\n\n---`), "the message body is the Markdown itself")
 })
 
-test("a Markdown message's literal HTML-looking text is not escaped or stripped on export", () => {
+test("a Markdown message's literal HTML-looking text is not escaped or stripped on export", () => 
+{
   const text = exportOf([{ role: "user", content: "Literal <script>alert(1)</script> text", contentFormat: "markdown" }])
   assert.ok(text.includes("Literal <script>alert(1)</script> text"))
   assert.ok(!text.includes("&lt;script"), "the text is not escaped twice")
 })
 
-test("an HTML message from before Markdown composing exports as Markdown, as it always did", () => {
+test("an HTML message from before Markdown composing exports as Markdown, as it always did", () => 
+{
   const text = exportOf([user("<p>Use <strong>bold</strong> <em>now</em></p><ul><li>a</li></ul>")])
   assert.ok(text.includes("Use **bold** *now*"), "inline formatting is converted")
   assert.ok(text.includes("- a"), "the list is converted")
@@ -646,9 +690,11 @@ const round = (id: string, text: string, extra: Partial<ReasoningRoundView> = {}
   ...extra
 })
 
-const assertInOrder = (text: string, needles: string[]) => {
+const assertInOrder = (text: string, needles: string[]) => 
+{
   let cursor = 0
-  for (const needle of needles) {
+  for (const needle of needles) 
+{
     const at = text.indexOf(needle, cursor)
     assert.ok(at >= 0, `"${needle}" must appear after the previous activity`)
     assert.strictEqual(text.split(needle).length - 1, 1, `"${needle}" must appear exactly once`)
@@ -669,7 +715,8 @@ const interleaved = (): ChatCompletionMessage =>
     ]
   })
 
-test("multiple reasoning rounds interleaved with tools export in the order they happened", () => {
+test("multiple reasoning rounds interleaved with tools export in the order they happened", () => 
+{
   const text = exportOf([user("find run_command"), interleaved()])
   assertInOrder(text, [
     "Plan: list the tools first.",
@@ -683,7 +730,8 @@ test("multiple reasoning rounds interleaved with tools export in the order they 
   ])
 })
 
-test("a failed tool call and the reasoning after it export in order, with the failure visible", () => {
+test("a failed tool call and the reasoning after it export in order, with the failure visible", () => 
+{
   const reply = assistant("Recovered answer.", {
     reasoningRounds: [
       round("r1", "Look up the task first.", { at: 0, order: 1 }),
@@ -702,7 +750,8 @@ test("a failed tool call and the reasoning after it export in order, with the fa
   ])
 })
 
-test("reasoning after an automatic continuation exports after the continuation boundary", () => {
+test("reasoning after an automatic continuation exports after the continuation boundary", () => 
+{
   const content = `first half${CONTINUATION_PREFIX}second half`
   const text = exportOf([
     user("long job"),
@@ -722,7 +771,8 @@ test("reasoning after an automatic continuation exports after the continuation b
   ])
 })
 
-test("an interrupted saved round is labelled interrupted, not completed", () => {
+test("an interrupted saved round is labelled interrupted, not completed", () => 
+{
   const text = exportOf([
     user("q"),
     assistant("partial", { reasoningRounds: [round("r1", "Cut off mid thought.", { complete: false, at: 0, order: 1 })] })
@@ -731,7 +781,8 @@ test("an interrupted saved round is labelled interrupted, not completed", () => 
   assert.ok(text.includes("Cut off mid thought."))
 })
 
-test("a reasoning round still streaming in Copy All is exported as in progress, after the saved messages", () => {
+test("a reasoning round still streaming in Copy All is exported as in progress, after the saved messages", () => 
+{
   const saved = assistant("Earlier answer.", {
     reasoningRounds: [round("r0", "Earlier thinking.", { at: 0, order: 1, durationMs: 500 })]
   })
@@ -748,7 +799,8 @@ test("a reasoning round still streaming in Copy All is exported as in progress, 
   assert.match(text, /Reasoning, in progress/)
 })
 
-test("a collapsed and an expanded reasoning block export the same Markdown, because collapse is view state only", () => {
+test("a collapsed and an expanded reasoning block export the same Markdown, because collapse is view state only", () => 
+{
   const build = () => [user("q"), interleaved()]
   const first = exportOf(build())
   const second = exportOf(build())
@@ -756,13 +808,15 @@ test("a collapsed and an expanded reasoning block export the same Markdown, beca
   assert.ok(first.includes("Confirm the result."), "the full reasoning text is exported whether or not it was shown")
 })
 
-test("a conversation reloaded from storage exports exactly as it did before the reload", () => {
+test("a conversation reloaded from storage exports exactly as it did before the reload", () => 
+{
   const before = exportOf([user("q"), interleaved()])
   const reloaded = JSON.parse(JSON.stringify([user("q"), interleaved()])) as ChatCompletionMessage[]
   assert.strictEqual(exportOf(reloaded), before)
 })
 
-test("literal asterisks, backticks, and fenced code survive export without malformed delimiters", () => {
+test("literal asterisks, backticks, and fenced code survive export without malformed delimiters", () => 
+{
   const code = "```ts\nconst pattern = \"**\" + '`'\n```"
   const reply = assistant(`Stray **here and an open \`tick.\n\n${code}\n\nDone with *emphasis*.`, {
     reasoningRounds: [round("r1", "Asterisk * and backtick ` in thought.", { at: 0, order: 1 })],
@@ -775,9 +829,11 @@ test("literal asterisks, backticks, and fenced code survive export without malfo
   assert.strictEqual((text.match(/```/g) ?? []).length % 2, 0, "every fence is closed")
 })
 
-test("every retained activity appears once per reply, with none dropped or repeated", () => {
+test("every retained activity appears once per reply, with none dropped or repeated", () => 
+{
   const text = exportOf([user("q"), interleaved(), user("next"), interleaved()])
-  for (const marker of ["Plan: list the tools first.", "Now search for the function.", "Confirm the result.", "twinny_evidence_lookup ran"]) {
+  for (const marker of ["Plan: list the tools first.", "Now search for the function.", "Confirm the result.", "twinny_evidence_lookup ran"]) 
+{
     assert.strictEqual(text.split(marker).length - 1, 2, `"${marker}" appears once per reply`)
   }
   const second = text.indexOf("next")
@@ -785,7 +841,8 @@ test("every retained activity appears once per reply, with none dropped or repea
   assert.ok(text.indexOf("Plan: list the tools first.", second) > second, "the second reply's reasoning follows its user message")
 })
 
-test("the export names the observation a step is an account of, and invents none", () => {
+test("the export names the observation a step is an account of, and invents none", () => 
+{
   const id = "9c0b1e2a-3d4e-4f50-8a6b-7c8d9e0f1a2b"
   const withId = exportOf([
     user("x"),

@@ -13,8 +13,8 @@
  */
 import { ChildProcess, execFile, spawn } from "child_process"
 import { randomUUID } from "crypto"
-import { StringDecoder } from "node:string_decoder"
 import { existsSync, readFileSync, statSync } from "fs"
+import { StringDecoder } from "node:string_decoder"
 import path from "path"
 import {
   commands,
@@ -101,7 +101,8 @@ const editOperationsInFlight = new Set<string>()
 export const isEditOperationInFlight = (id: string) => editOperationsInFlight.has(id)
 
 /** The document text an applied replacement leaves, with the editor's inclusive line range. */
-const replacedText = ({ startLine, endLine, text }: Replacement, before: string) => {
+const replacedText = ({ startLine, endLine, text }: Replacement, before: string) => 
+{
   const lines = before.replace(/\r\n/g, "\n").split("\n")
   return [...lines.slice(0, startLine), ...(text ? text.split("\n") : []), ...lines.slice(endLine + 1)].join("\n")
 }
@@ -110,11 +111,15 @@ const replacedText = ({ startLine, endLine, text }: Replacement, before: string)
 export const ABSENT_DIGEST = ABSENT_STATE_DIGEST
 
 /** Whether the target still holds the state the operation was recorded against; an unreadable target does not. */
-const holdsPrecondition = async (target: { file: string; preDigest: string }): Promise<boolean> => {
+const holdsPrecondition = async (target: { file: string; preDigest: string }): Promise<boolean> => 
+{
   if (target.preDigest === ABSENT_DIGEST) return !existsSync(target.file)
-  try {
+  try 
+{
     return editDigest((await workspace.openTextDocument(Uri.file(target.file))).getText()) === target.preDigest
-  } catch {
+  }
+ catch 
+{
     return false
   }
 }
@@ -157,13 +162,16 @@ export interface EditSafetyOptions {
 export const createSafeEditCheckpoints = (
   storageUri: Uri,
   options: { enabled?: boolean; maxBytes?: number } = {}
-): SafeEditCheckpoints => {
+): SafeEditCheckpoints => 
+{
   const metadataUri = Uri.joinPath(storageUri, "active-execution-edit-checkpoint.json")
-  const readSnapshot = async (file: string): Promise<string | null | undefined> => {
+  const readSnapshot = async (file: string): Promise<string | null | undefined> => 
+{
     const document = workspace.textDocuments.find((entry) => entry.uri.scheme === "file" && entry.uri.fsPath === file)
     let disk: string | null = null
     let diskBase64: string | undefined
-    if (existsSync(file)) {
+    if (existsSync(file)) 
+{
       const contents = readFileSync(file)
       if (contents.length > 1024 * 1024 || (contents.includes(0) && (!document || document.getText().includes("\0")))) return undefined
       disk = contents.toString("utf8")
@@ -178,45 +186,58 @@ export const createSafeEditCheckpoints = (
 
   return new SafeEditCheckpoints({
     read: readSnapshot,
-    restore: async (files: CheckpointFile[]) => {
+    restore: async (files: CheckpointFile[]) => 
+{
       const edit = new WorkspaceEdit()
       const restoreAfter: Array<{ uri: Uri; path: string; snapshot: { buffer: string | null; disk: string | null; diskBase64?: string; dirty: boolean } }> = []
-      for (const checkpoint of files) {
+      for (const checkpoint of files) 
+{
         const uri = Uri.file(checkpoint.path)
         const current = await readSnapshot(checkpoint.path)
         if (current === undefined) return false
-        if (checkpoint.before === null) {
+        if (checkpoint.before === null) 
+{
           if (current !== null) edit.deleteFile(uri, { ignoreIfNotExists: true })
           continue
         }
         let snapshot: { version: number; buffer: string | null; disk: string | null; diskBase64?: string; dirty: boolean }
-        try {
+        try 
+{
           snapshot = JSON.parse(checkpoint.before)
-        } catch {
+        }
+ catch 
+{
           return false
         }
         if ((snapshot.diskBase64 !== undefined && typeof snapshot.diskBase64 !== "string") || snapshot.version !== 1 || (snapshot.buffer !== null && typeof snapshot.buffer !== "string") || (snapshot.disk !== null && typeof snapshot.disk !== "string") || typeof snapshot.dirty !== "boolean") return false
         const text = snapshot.buffer ?? snapshot.disk
-        if (text === null) {
+        if (text === null) 
+{
           if (current !== null) edit.deleteFile(uri, { ignoreIfNotExists: true })
           restoreAfter.push({ uri, path: checkpoint.path, snapshot })
           continue
         }
-        if (current === null) {
+        if (current === null) 
+{
           edit.createFile(uri, { contents: Buffer.from(text, "utf8"), ignoreIfExists: false })
-        } else {
+        }
+ else 
+{
           const document = await workspace.openTextDocument(uri)
           edit.replace(uri, new Range(document.positionAt(0), document.positionAt(document.getText().length)), text)
         }
         restoreAfter.push({ uri, path: checkpoint.path, snapshot })
       }
       if (!(await workspace.applyEdit(edit))) return false
-      for (const { uri, path, snapshot } of restoreAfter) {
-        if (snapshot.disk === null) {
+      for (const { uri, path, snapshot } of restoreAfter) 
+{
+        if (snapshot.disk === null) 
+{
           if (existsSync(path)) await workspace.fs.delete(uri, { useTrash: false })
           continue
         }
-        if (snapshot.dirty) {
+        if (snapshot.dirty) 
+{
           await workspace.fs.writeFile(uri, snapshot.diskBase64 ? Buffer.from(snapshot.diskBase64, "base64") : Buffer.from(snapshot.disk, "utf8"))
           continue
         }
@@ -225,15 +246,18 @@ export const createSafeEditCheckpoints = (
       }
       return true
     },
-    persist: async (files) => {
+    persist: async (files) => 
+{
       const data = Buffer.from(JSON.stringify({ version: 1, files }), "utf8")
-      if (options.maxBytes !== undefined && data.length > options.maxBytes) {
+      if (options.maxBytes !== undefined && data.length > options.maxBytes) 
+{
         throw new Error("Safe edit recovery metadata exceeded its storage limit.")
       }
       await workspace.fs.createDirectory(storageUri)
       await workspace.fs.writeFile(metadataUri, data)
     },
-    clear: async () => {
+    clear: async () => 
+{
       await workspace.fs.createDirectory(storageUri)
       await workspace.fs.writeFile(metadataUri, Buffer.from(JSON.stringify({ version: 1, files: [] }), "utf8"))
     }
@@ -273,19 +297,25 @@ export const openDocumentVersion = (file: string): number | undefined =>
   workspace.textDocuments.find((document) => document.uri.scheme === "file" && document.uri.fsPath === file)?.version
 
 /** The saved file as the index sees it: read back from disk, decoded as UTF-8 with the byte-order mark stripped. Undefined when it cannot be read. */
-const savedFileText = (file: string): string | undefined => {
-  try {
+const savedFileText = (file: string): string | undefined => 
+{
+  try 
+{
     const text = readFileSync(file).toString("utf8")
     return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
 /** Apply a workspace edit and save what it touched, so later reads and searches of the disk agree. */
-const applyAndSave = async (edit: WorkspaceEdit): Promise<boolean> => {
+const applyAndSave = async (edit: WorkspaceEdit): Promise<boolean> => 
+{
   if (!(await workspace.applyEdit(edit))) return false
-  for (const [uri] of edit.entries()) {
+  for (const [uri] of edit.entries()) 
+{
     const document = workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())
     if (document?.isDirty) await document.save()
   }
@@ -301,12 +331,16 @@ const refreshed = async (
   safety: EditSafetyOptions,
   changes: readonly IndexChange[],
   outcome: EditOutcome
-): Promise<EditOutcome> => {
+): Promise<EditOutcome> => 
+{
   if (!safety.refreshIndex) return outcome
   let indexRefresh: IndexRefreshOutcome
-  try {
+  try 
+{
     indexRefresh = await safety.refreshIndex(changes)
-  } catch (error) {
+  }
+ catch (error) 
+{
     indexRefresh = { status: "failed", reason: error instanceof Error ? error.message : String(error) }
   }
   if (indexRefresh.status === "failed")
@@ -315,7 +349,8 @@ const refreshed = async (
 }
 
 const gitSays = (cwd: string, args: string[]) =>
-  new Promise<boolean>((resolve) => {
+  new Promise<boolean>((resolve) => 
+{
     execFile("git", args, { cwd, timeout: 5000 }, (error) => resolve(!error))
   })
 
@@ -325,14 +360,16 @@ const gitSays = (cwd: string, args: string[]) =>
  * at the file and so cannot say whether it changed.
  */
 const gitTag = (cwd: string, file: string) =>
-  new Promise<string>((resolve) => {
+  new Promise<string>((resolve) => 
+{
     execFile("git", ["ls-files", "-v", "--", file], { cwd, timeout: 5000 }, (error, stdout) =>
       resolve(error ? "" : stdout.charAt(0))
     )
   })
 
 /** Whether git could give the file back exactly as it is: tracked, unchanged since the last commit, nothing unsaved. */
-const recoverableFromGit = async (file: string): Promise<boolean> => {
+const recoverableFromGit = async (file: string): Promise<boolean> => 
+{
   if (workspace.textDocuments.some((d) => d.uri.scheme === "file" && d.uri.fsPath === file && d.isDirty)) return false
   const cwd = path.dirname(file)
   return (
@@ -357,7 +394,8 @@ const diagnosticObserver = (uri: Uri) =>
       currentVersion: () => workspace.textDocuments.find((document) => document.uri.toString() === uri.toString())?.version,
       errors: () => errorsIn(uri).map((diagnostic) => diagnostic.message),
       onChange: (listener) =>
-        languages.onDidChangeDiagnostics((event) => {
+        languages.onDidChangeDiagnostics((event) => 
+{
           if (event.uris.some((changed) => changed.toString() === uri.toString())) listener()
         })
     },
@@ -381,8 +419,10 @@ const withNewErrors = async (
   changed: { start: number; end: number } | undefined,
   change: () => Promise<ChatEditOutcome>,
   onApplied?: () => Promise<void>
-): Promise<EditOutcome & { recoveryBaseline?: string[]; diagnosticCheckAvailable?: boolean; diagnosticsObserved?: boolean; diagnosticFailure?: DiagnosticObservation }> => {
-  const applyChange = async () => {
+): Promise<EditOutcome & { recoveryBaseline?: string[]; diagnosticCheckAvailable?: boolean; diagnosticsObserved?: boolean; diagnosticFailure?: DiagnosticObservation }> => 
+{
+  const applyChange = async () => 
+{
     const outcome = await change()
     if (editedBuffer(outcome)) await onApplied?.()
     return outcome
@@ -395,21 +435,27 @@ const withNewErrors = async (
   let baseline: string[] | undefined
   let baselineVersion: number | undefined
   let baselineFailure: DiagnosticObservation | undefined
-  if (known && open) {
+  if (known && open) 
+{
     const baselineObserver = diagnosticObserver(uri)
     const observed = await baselineObserver.wait(open.version, false)
     baselineObserver.dispose()
     if ("status" in observed) baselineFailure = observed
-    else { baseline = observed.errors; baselineVersion = observed.version }
+    else 
+{
+ baseline = observed.errors; baselineVersion = observed.version 
+}
   }
   const watcher = diagnosticObserver(uri)
   const outcome = await change()
-  if (!editedBuffer(outcome)) {
+  if (!editedBuffer(outcome)) 
+{
     watcher.dispose()
     return outcome
   }
   await onApplied?.()
-  if (!outcome.ok) {
+  if (!outcome.ok) 
+{
     watcher.dispose()
     return outcome
   }
@@ -418,7 +464,8 @@ const withNewErrors = async (
     ? await watcher.wait(document.version, true)
     : { status: "unavailable" as const, errors: [], reason: "The edited document is no longer open in the editor." }
   watcher.dispose()
-  if ("status" in after) {
+  if ("status" in after) 
+{
     return {
       ...outcome,
       message: `${outcome.message}\nThe editor reported no diagnostics for ${view.relative(file)} after the edit, so its errors were not checked: ${after.reason}`,
@@ -428,7 +475,8 @@ const withNewErrors = async (
       diagnosticFailure: after
     }
   }
-  if (known && baselineVersion !== undefined && after.version <= baselineVersion) {
+  if (known && baselineVersion !== undefined && after.version <= baselineVersion) 
+{
     return {
       ...outcome,
       recoveryBaseline: baseline,
@@ -443,8 +491,10 @@ const withNewErrors = async (
     }
   }
   const before = [...(baseline ?? [])]
-  const fresh = errorsIn(uri).filter((diagnostic) => {
-    if (!known || !baseline) {
+  const fresh = errorsIn(uri).filter((diagnostic) => 
+{
+    if (!known || !baseline) 
+{
       const line = diagnostic.range.start.line
       return !changed || (line >= changed.start && line <= changed.end)
     }
@@ -453,7 +503,8 @@ const withNewErrors = async (
     before.splice(seen, 1)
     return false
   })
-  if (!fresh.length) {
+  if (!fresh.length) 
+{
     return {
       ...outcome,
       recoveryBaseline: baseline,
@@ -505,19 +556,22 @@ export const editorEdits = (
   changes?: Pick<ReplyChanges, "touch" | "hold">,
   safety: EditSafetyOptions = {},
   visibility: EditorVisibility = "background"
-): EditSink & FileOpsSink => {
+): EditSink & FileOpsSink => 
+{
   const isProtected = (file: string) => isProtectedPath(view.relative(file)) || isProtectedPath(view.realRelative(file))
   const modeFor = (file: string): ChatEditMode => (isProtected(file) ? "review" : mode)
   const held = <T>(work: () => Promise<T>): Promise<T> => changes?.hold(work()) ?? work()
   const mutationsBlocked = safety.mutations ?? new Map<string, boolean>()
   safety.mutations = mutationsBlocked
   const resourceKey = (file: string) => path.resolve(file)
-  const blocked = (file?: string): EditOutcome | undefined => {
+  const blocked = (file?: string): EditOutcome | undefined => 
+{
     if (!file) return safety.canMutate?.() === false
       ? { ok: false, message: "Mutation blocked after an unsafe recovery state." }
       : undefined
     const key = resourceKey(file)
-    if (mutationsBlocked.has(key) || safety.canMutate?.(key) === false) {
+    if (mutationsBlocked.has(key) || safety.canMutate?.(key) === false) 
+{
       return {
         ok: false,
         message: mutationsBlocked.get(key)
@@ -536,7 +590,8 @@ export const editorEdits = (
    * The reason outside changes are refused, unless this call approved them; undefined when all may change.
    * Checked before any file is read or copied. With `spend`, the approval is claimed right before the change.
    */
-  const outsideRefusal = (requests: WriteRequest[], write?: OperationAuthorization, spend = false): string | undefined => {
+  const outsideRefusal = (requests: WriteRequest[], write?: OperationAuthorization, spend = false): string | undefined => 
+{
     if (requests.length === 0) return undefined
     const approved = spend
       ? claimWrites(write, requests, currentAccessHostKey())
@@ -544,7 +599,8 @@ export const editorEdits = (
     if (mode === "apply" && approved) return undefined
     return `${requests.map((request) => view.relative(request.absolute)).join(", ")} is outside the workspace and the change was not approved.`
   }
-  const checkedOutcome = async (file: string, outcome: EditOutcome & { recoveryBaseline?: string[]; diagnosticCheckAvailable?: boolean; diagnosticsObserved?: boolean; diagnosticFailure?: DiagnosticObservation }): Promise<EditOutcome> => {
+  const checkedOutcome = async (file: string, outcome: EditOutcome & { recoveryBaseline?: string[]; diagnosticCheckAvailable?: boolean; diagnosticsObserved?: boolean; diagnosticFailure?: DiagnosticObservation }): Promise<EditOutcome> => 
+{
     if (!outcome.ok || outcome.pending) return outcome
     // Diagnostics are actionable observations, not evidence that a file write
     // was incorrect or that it should be rolled back. Commit the successful
@@ -558,16 +614,20 @@ export const editorEdits = (
   const runCommand: EditCommandRunner = safety.runEditCommand ?? ((command, ...args) => commands.executeCommand(command, ...args))
   type PendingEdit = { id: string; ticket?: EditOperationTicket; file: string; preDigest: string }
   /** Records an apply before the editor is asked for it; the edit is refused if the record cannot be written. */
-  const beginEdit = async (file: string, before: string | undefined, after: string): Promise<PendingEdit | { refused: string }> => {
+  const beginEdit = async (file: string, before: string | undefined, after: string): Promise<PendingEdit | { refused: string }> => 
+{
     const id = randomUUID()
     const preDigest = before === undefined ? ABSENT_DIGEST : editDigest(before)
     editOperationsInFlight.add(id)
-    try {
+    try 
+{
       const ticket = await safety.recordEditOperation?.({
         id, target: view.relative(file), mode: "apply", preDigest, postDigest: editDigest(after)
       })
       return { id, ticket, file, preDigest }
-    } catch (error) {
+    }
+ catch (error) 
+{
       editOperationsInFlight.delete(id)
       return { refused: "Not changed: " + (error instanceof Error ? error.message : String(error)) }
     }
@@ -577,53 +637,69 @@ export const editorEdits = (
    * original state. A missing answer, a rejected command, or a rollback that did not restore the original stays
    * dispatched for reconciliation.
    */
-  const settleEdit = async (pending: PendingEdit | undefined, command: EditOutcome | undefined, checked: EditOutcome) => {
+  const settleEdit = async (pending: PendingEdit | undefined, command: EditOutcome | undefined, checked: EditOutcome) => 
+{
     if (!pending?.ticket) return
-    if (checked.postSave === "conflicted" || checked.postSave === "unresolved" || checked.requestedEdits === "conflicted" || checked.requestedEdits === "unresolved") {
+    if (checked.postSave === "conflicted" || checked.postSave === "unresolved" || checked.requestedEdits === "conflicted" || checked.requestedEdits === "unresolved") 
+{
       await pending.ticket.settle("diverged", checked.message)
-    } else if (checked.ok && !checked.pending) await pending.ticket.settle("succeeded", checked.message)
+    }
+ else if (checked.ok && !checked.pending) await pending.ticket.settle("succeeded", checked.message)
     else if (command?.ok && (await holdsPrecondition(pending))) await pending.ticket.settle("reconciled_absent", checked.message)
     else if (command && !command.ok && (await holdsPrecondition(pending))) await pending.ticket.settle("failed", command.message)
   }
   return {
     mode,
-    async read(file) {
+    async read(file) 
+{
       return (await workspace.openTextDocument(Uri.file(file))).getText()
     },
-    async editLines(file, request, save, write) {
+    async editLines(file, request, save, write) 
+{
       nativeEditDebugSnapshot("native_edit_lines_enter", file, { save, visibility }, visibility)
       const denied = blocked(file)
       if (denied) return { ...denied, error: lineEditFailure("permission_denied", denied.message) }
       const refused = outsideRefusal(outsideWrites("edit", [file]), write)
       if (refused) return { ok: false, message: `Not changed: ${refused}`, error: lineEditFailure("permission_denied", "The document is outside the workspace.") }
-      if (!save && visibility !== "visible") {
+      if (!save && visibility !== "visible") 
+{
         const error = lineEditFailure("permission_denied", UNSAVED_REQUIRES_VISIBLE)
         return { ok: false, message: error.message, error }
       }
       let document
-      try {
+      try 
+{
         document = await workspace.openTextDocument(Uri.file(file))
-      } catch (error) {
+      }
+ catch (error) 
+{
         const message = error instanceof Error ? error.message : String(error)
         return { ok: false, message, error: lineEditFailure("document_unavailable", message) }
       }
       let patches
-      try {
+      try 
+{
         patches = await planLineEdits(document.getText(), request)
-      } catch (error) {
-        if (error instanceof LineEditError) {
-          if (error.detail.code === "stale_hash" || error.detail.code === "hash_mismatch") {
+      }
+ catch (error) 
+{
+        if (error instanceof LineEditError) 
+{
+          if (error.detail.code === "stale_hash" || error.detail.code === "hash_mismatch") 
+{
             const text = document.getText()
             const totalLines = linesOf(text).length
             const lines = request.edits
               ? (Array.isArray(request.edits) ? request.edits : []) as Array<Record<string, unknown>>
               : []
-            const named = lines.flatMap((edit) => {
+            const named = lines.flatMap((edit) => 
+{
               const line = typeof edit.line === "number" ? edit.line : typeof edit.start_line === "number" ? edit.start_line : undefined
               return line === undefined ? [] : [{ startLine: Math.max(1, line - 3), endLine: Math.min(Math.max(1, totalLines), line + 3) }]
             })
             const refreshedRanges = named.length
-              ? named.sort((a, b) => a.startLine - b.startLine).reduce<typeof named>((merged, range) => {
+              ? named.sort((a, b) => a.startLine - b.startLine).reduce<typeof named>((merged, range) => 
+{
                   const last = merged[merged.length - 1]
                   if (last && range.startLine <= last.endLine + 1) last.endLine = Math.max(last.endLine, range.endLine)
                   else merged.push({ ...range })
@@ -655,7 +731,8 @@ export const editorEdits = (
       }
       if (modeFor(file) === "review" && !(await approve(
         "edit lines in " + view.relative(file) + " (SHA-256 " + request.expected_hash + ")\n" + JSON.stringify(request.edits, null, 2), "change"
-      ))) {
+      ))) 
+{
         const error = lineEditFailure("permission_denied", "The user declined the line edits; nothing was changed.")
         return { ok: false, message: error.message, error }
       }
@@ -666,35 +743,45 @@ export const editorEdits = (
       const changed = { start: document.positionAt(span.start).line, end: document.positionAt(span.end).line + span.added }
       const before = document.getText()
       const pending = await beginEdit(file, before, patchedText(before, patches))
-      if ("refused" in pending) {
+      if ("refused" in pending) 
+{
         const error = lineEditFailure("application_failed", pending.refused)
         return { ok: false, message: error.message, error }
       }
       let command: EditOutcome | undefined
       let checked: EditOutcome
-      try {
+      try 
+{
         nativeEditDebugSnapshot("diagnostic_acquisition_before", file, { requestedSave: save, visibility }, visibility)
-        const outcome = await withNewErrors(view, file, "apply", changed, () => held(async () => {
+        const outcome = await withNewErrors(view, file, "apply", changed, () => held(async () => 
+{
           await changes?.touch(file)
           return (await runCommand<ChatEditOutcome>(
             TWINNY_COMMAND_NAME.chatFileEdit, { file, lineEdits: request, save, visibility }, "apply", write
           )) ?? { ok: false, message: "Not changed: the editor did not answer.", error: lineEditFailure("application_failed", "The editor did not answer.") }
-        }), async () => { await safety.checkpoints?.markChanged([file]) })
+        }), async () => 
+{
+ await safety.checkpoints?.markChanged([file]) 
+})
         command = outcome
         checked = await checkedOutcome(file, outcome)
         nativeEditDebugSnapshot("diagnostic_acquisition_after", file, { outcomeOk: outcome.ok, checkedOk: checked.ok, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
         // The saved file is what the index sees, including a checkpoint that restored it.
         if (command.ok && !command.pending && command.persisted !== false) checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
         await settleEdit(pending, command, checked)
-      } finally {
+      }
+ finally 
+{
         editOperationsInFlight.delete(pending.id)
       }
-      if (!checked.ok) {
+      if (!checked.ok) 
+{
         nativeEditDebugSnapshot("final_tool_completion", file, { ok: false, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
         return checked
       }
       const hash = await contentHash(document.getText())
-      if (hash !== checked.contentHash) {
+      if (hash !== checked.contentHash) 
+{
         const error = lineEditFailure("application_failed", "The document changed while diagnostics were checked. Reread it before another edit.", hash)
         return { ok: false, message: error.message, error }
       }
@@ -703,7 +790,8 @@ export const editorEdits = (
       nativeEditDebugSnapshot("final_tool_completion", file, { ok: true, contentHash: hash, postSave: checked.postSave, requestedEdits: checked.requestedEdits, message: checked.message }, visibility)
       return { ...checked, contentHash: hash }
     },
-    async edit(file, replacement, write) {
+    async edit(file, replacement, write) 
+{
       const denied = blocked(file)
       if (denied) return denied
       const refused = outsideRefusal(outsideWrites("edit", [file]), write)
@@ -712,16 +800,19 @@ export const editorEdits = (
       let pending: PendingEdit | undefined
       let command: EditOutcome | undefined
       let checked: EditOutcome
-      try {
+      try 
+{
         const before = (await workspace.openTextDocument(Uri.file(file))).getText()
         // What the agent proposed to write stays its own contribution; being approved or accepted does not make the user the author.
-        if (modeFor(file) === "apply") {
+        if (modeFor(file) === "apply") 
+{
           const begun = await beginEdit(file, before, replacedText(replacement, before))
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
         }
         const outcome = await withNewErrors(view, file, modeFor(file), changedLines(replacement), () =>
-          held(async () => {
+          held(async () => 
+{
             if (modeFor(file) === "apply") await changes?.touch(file)
             return (await runCommand<ChatEditOutcome>(
               TWINNY_COMMAND_NAME.chatFileEdit,
@@ -730,32 +821,41 @@ export const editorEdits = (
               write
             )) ?? { ok: false, message: "Not changed: the editor did not answer." }
           }),
-          async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
+          async () => 
+{
+ if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) 
+}
         )
         command = outcome
         checked = await checkedOutcome(file, outcome)
         if (modeFor(file) === "apply" && command.ok && !command.pending) checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
         await settleEdit(pending, command, checked)
-      } finally {
+      }
+ finally 
+{
         if (pending) editOperationsInFlight.delete(pending.id)
       }
       return checked
     },
-    async create(file, content, write, invocationId) {
+    async create(file, content, write, invocationId) 
+{
       nativeEditDebugSnapshot("native_create_enter", file, { mode: modeFor(file), length: content.length, existing: existsSync(file) }, visibility)
       const denied = blocked(file)
       if (denied) return denied
       const refused = outsideRefusal(outsideWrites("create", [file]), write)
       if (refused) return { ok: false, message: `Not created: ${refused}` }
-      if (existsSync(file)) {
-        if (statSync(file).isDirectory()) {
+      if (existsSync(file)) 
+{
+        if (statSync(file).isDirectory()) 
+{
           return { ok: false, message: `Not created: ${view.relative(file)} is a directory.` }
         }
         nativeEditDebugSnapshot("create_existing_acquisition_before", file, { mode: modeFor(file) }, visibility)
         const document = await workspace.openTextDocument(Uri.file(file))
         nativeEditDebugSnapshot("create_existing_acquisition_after", file, { mode: modeFor(file), documentVersion: document.version, dirty: document.isDirty }, visibility)
         const before = document.getText()
-        if (before === content) {
+        if (before === content) 
+{
           nativeEditDebugSnapshot("create_existing_noop", file, { mode: modeFor(file) }, visibility)
           const hash = await contentHash(before)
           return {
@@ -777,14 +877,16 @@ export const editorEdits = (
         }
         if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
         let pending: PendingEdit | undefined
-        if (modeFor(file) === "apply") {
+        if (modeFor(file) === "apply") 
+{
           const begun = await beginEdit(file, before, content)
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
         }
         nativeEditDebugSnapshot("create_existing_replacement_before", file, { mode: modeFor(file) }, visibility)
         const outcome = await withNewErrors(view, file, modeFor(file), { start: 0, end: document.lineCount - 1 }, () =>
-          held(async () => {
+          held(async () => 
+{
             if (modeFor(file) === "apply") await changes?.touch(file)
             return (await runCommand<ChatEditOutcome>(
               TWINNY_COMMAND_NAME.chatFileEdit,
@@ -799,11 +901,15 @@ export const editorEdits = (
               write
             )) ?? { ok: false, message: "Not changed: the editor did not answer." }
           }),
-          async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
+          async () => 
+{
+ if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) 
+}
         )
         let checked = await checkedOutcome(file, outcome)
         nativeEditDebugSnapshot("create_existing_replacement_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
-        if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
+        if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) 
+{
           checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
         }
         await settleEdit(pending, outcome, checked)
@@ -820,8 +926,10 @@ export const editorEdits = (
       }
       if (modeFor(file) === "apply") await safety.checkpoints?.capture([file])
       let pending: PendingEdit | undefined
-      try {
-        if (modeFor(file) === "apply") {
+      try 
+{
+        if (modeFor(file) === "apply") 
+{
           const begun = await beginEdit(file, undefined, content)
           if ("refused" in begun) return { ok: false, message: begun.refused }
           pending = begun
@@ -829,7 +937,8 @@ export const editorEdits = (
         nativeEditDebugSnapshot("create_initial_creation_before", file, { mode: modeFor(file) }, visibility)
         nativeEditDebugSnapshot("create_diagnostic_acquisition_before", file, { mode: modeFor(file) }, visibility)
         const outcome = await withNewErrors(view, file, modeFor(file), undefined, () =>
-          held(async () => {
+          held(async () => 
+{
             if (modeFor(file) === "apply") await changes?.touch(file)
             return (await runCommand<ChatEditOutcome>(
               TWINNY_COMMAND_NAME.chatFileCreate,
@@ -840,16 +949,21 @@ export const editorEdits = (
               invocationId
             )) ?? { ok: false, message: "Not created: the editor did not answer." }
           }),
-          async () => { if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) }
+          async () => 
+{
+ if (modeFor(file) === "apply") await safety.checkpoints?.markChanged([file]) 
+}
         )
         let checked = await checkedOutcome(file, outcome)
         nativeEditDebugSnapshot("create_diagnostic_acquisition_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
         nativeEditDebugSnapshot("create_initial_creation_after", file, { mode: modeFor(file), outcomeOk: outcome.ok, postSave: checked.postSave, createStatus: checked.createStatus, message: checked.message }, visibility)
-        if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) {
+        if (modeFor(file) === "apply" && outcome.ok && !outcome.pending) 
+{
           // The saved file is what the index sees, and the hash the model is given is read back from it.
           checked = await refreshed(view, safety, [{ path: file, kind: "write" }], checked)
           const saved = savedFileText(file)
-          if (saved !== undefined) {
+          if (saved !== undefined) 
+{
             const finalHash = await contentHash(saved)
             const intendedHash = await contentHash(content)
             const transformed = saved !== content
@@ -872,7 +986,9 @@ export const editorEdits = (
               createStatus: transformed ? "created_and_transformed" : "created",
               operationId: invocationId
             }
-          } else {
+          }
+ else 
+{
             checked = {
               ...checked,
               contentHash: undefined,
@@ -889,18 +1005,24 @@ export const editorEdits = (
             }
           }
         }
-        if (pending?.ticket && checked.createStatus === "unresolved" && checked.ok) {
+        if (pending?.ticket && checked.createStatus === "unresolved" && checked.ok) 
+{
           await pending.ticket.settle("succeeded", checked.message)
-        } else {
+        }
+ else 
+{
           await settleEdit(pending, outcome, checked)
         }
         nativeEditDebugSnapshot("create_final_verification", file, { ok: checked.ok, postSave: checked.postSave, createStatus: checked.createStatus, persisted: checked.persisted, contentHash: checked.contentHash, message: checked.message }, visibility)
         return checked
-      } finally {
+      }
+ finally 
+{
         if (pending) editOperationsInFlight.delete(pending.id)
       }
     },
-    async remove(file, write) {
+    async remove(file, write) 
+{
       const relative = view.relative(file)
       const denied = blocked(file)
       if (denied) return denied
@@ -931,15 +1053,18 @@ export const editorEdits = (
             ),
             approvalReason: undefined
           }
-      if (!decision.authorized) {
+      if (!decision.authorized) 
+{
         const detail = decision.approvalReason
           ? `delete ${relative}\n${decision.approvalReason}`
           : `delete ${relative}${lost ? "\n(git has no copy of it as it is now)" : ""}`
-        if (!(await approve(detail, "change", { operation: "remove", resource: file, forceApproval: !!independentReason }))) {
+        if (!(await approve(detail, "change", { operation: "remove", resource: file, forceApproval: !!independentReason }))) 
+{
         return { ok: false, message: "The user chose not to delete it." }
         }
       }
-      return held(async () => {
+      return held(async () => 
+{
         const claimed = outsideRefusal(removal, write, true)
         if (claimed) return { ok: false, message: `Not deleted: ${claimed}` }
         await safety.checkpoints?.capture([file])
@@ -950,25 +1075,30 @@ export const editorEdits = (
         if (applied) await safety.checkpoints?.markChanged([file])
         if (!applied) return { ok: false, message: `The editor refused to delete ${relative}.` }
         const checked = await refreshed(view, safety, [{ path: file, kind: "delete" }], { ok: true, message: `Deleted ${relative}.` })
-        if (checked.ok) {
-          if (decision.authorized && decision.automaticDeletion) {
+        if (checked.ok) 
+{
+          if (decision.authorized && decision.automaticDeletion) 
+{
             await safety.recordSuccessfulAutomaticDeletion?.(file)
           }
         }
         return checked
       })
     },
-    async move(from, to, write) {
+    async move(from, to, write) 
+{
       const denied = blocked(from)
       if (denied) return denied
       const relocation = outsideWrites("move", [from, to])
       const refused = outsideRefusal(relocation, write)
       if (refused) return { ok: false, message: `Not moved: ${refused}` }
       const [source, target] = [view.relative(from), view.relative(to)]
-      if ((mode === "review" || isProtected(from) || isProtected(to)) && !(await approve(`move ${source} → ${target}`, "change", { operation: "move", resource: `${from}→${to}` }))) {
+      if ((mode === "review" || isProtected(from) || isProtected(to)) && !(await approve(`move ${source} → ${target}`, "change", { operation: "move", resource: `${from}→${to}` }))) 
+{
         return { ok: false, message: "The user chose not to move it." }
       }
-      return held(async () => {
+      return held(async () => 
+{
         const claimed = outsideRefusal(relocation, write, true)
         if (claimed) return { ok: false, message: `Not moved: ${claimed}` }
         safety.markAgentWrite?.(to, editDigest(savedFileText(from) ?? ""))
@@ -1008,9 +1138,11 @@ const SEVERITY: Record<DiagnosticSeverity, EditorDiagnostic["severity"]> = {
  * quiet after it reports, or a short wait when it has nothing new.
  */
 const settledDiagnostics = (uri: Uri, quietMs = DIAGNOSTICS_QUIET_MS) =>
-  new Promise<void>((resolve) => {
+  new Promise<void>((resolve) => 
+{
     let quiet: NodeJS.Timeout | undefined
-    const finish = () => {
+    const finish = () => 
+{
       clearTimeout(first)
       clearTimeout(quiet)
       clearTimeout(longest)
@@ -1019,7 +1151,8 @@ const settledDiagnostics = (uri: Uri, quietMs = DIAGNOSTICS_QUIET_MS) =>
     }
     const first = setTimeout(finish, DIAGNOSTICS_WAIT_MS)
     const longest = setTimeout(finish, DIAGNOSTICS_MAX_MS)
-    const listener = languages.onDidChangeDiagnostics((event) => {
+    const listener = languages.onDidChangeDiagnostics((event) => 
+{
       if (!event.uris.some((changed) => changed.toString() === uri.toString())) return
       clearTimeout(first)
       clearTimeout(quiet)
@@ -1028,7 +1161,8 @@ const settledDiagnostics = (uri: Uri, quietMs = DIAGNOSTICS_QUIET_MS) =>
   })
 
 const toLocations = (found: Array<Location | LocationLink> | undefined): EditorLocation[] =>
-  (found ?? []).slice(0, MAX_PLACES).map((item) => {
+  (found ?? []).slice(0, MAX_PLACES).map((item) => 
+{
     const [uri, range] =
       "targetUri" in item ? [item.targetUri, item.targetSelectionRange ?? item.targetRange] : [item.uri, item.range]
     return { file: uri.fsPath, line: range.start.line + 1 }
@@ -1051,8 +1185,10 @@ export const editorKnowledge = (
   replyChanges?: Pick<ReplyChanges, "touch" | "hold">,
   safety: EditSafetyOptions = {}
 ): EditorSink => ({
-  async diagnostics(file) {
-    if (file) {
+  async diagnostics(file) 
+{
+    if (file) 
+{
       const uri = Uri.file(file)
       const settled = settledDiagnostics(uri)
       await workspace.openTextDocument(uri)
@@ -1066,7 +1202,8 @@ export const editorKnowledge = (
       .flatMap(([uri, found]) => found.map((d) => toDiagnostic(uri, d)))
       .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1))
   },
-  async references(file, line, character) {
+  async references(file, line, character) 
+{
     return toLocations(
       await commands.executeCommand<Location[]>(
         "vscode.executeReferenceProvider",
@@ -1075,7 +1212,8 @@ export const editorKnowledge = (
       )
     )
   },
-  async definition(file, line, character) {
+  async definition(file, line, character) 
+{
     return toLocations(
       await commands.executeCommand<Array<Location | LocationLink>>(
         "vscode.executeDefinitionProvider",
@@ -1084,23 +1222,28 @@ export const editorKnowledge = (
       )
     )
   },
-  async rename(file, line, character, newName, authorizeOutside) {
+  async rename(file, line, character, newName, authorizeOutside) 
+{
     if (safety.canMutate?.(file) === false) return { ok: false, message: "Mutation blocked for " + view.relative(file) + " until the recovery problem is reconciled." }
     let edit: WorkspaceEdit | undefined
-    try {
+    try 
+{
       edit = await commands.executeCommand<WorkspaceEdit>(
         "vscode.executeDocumentRenameProvider",
         Uri.file(file),
         new Position(line, character),
         newName
       )
-    } catch (error) {
+    }
+ catch (error) 
+{
       return {
         ok: false,
         message: `The language server could not rename it: ${error instanceof Error ? error.message : error}`
       }
     }
-    if (!edit || !edit.size) {
+    if (!edit || !edit.size) 
+{
       return {
         ok: false,
         message: "The language server has no rename here; read the uses and edit them with edit_lines instead."
@@ -1112,7 +1255,8 @@ export const editorKnowledge = (
     const beyond = edit
       .entries()
       .find(([uri]) => uri.scheme !== "file" || (view.inWorkspace(uri.fsPath) && !view.visible(uri.fsPath)))
-    if (beyond) {
+    if (beyond) 
+{
       return {
         ok: false,
         message: `Not renamed: it would change ${beyond[0].fsPath}, which is ignored or not a file on disk.`
@@ -1122,7 +1266,8 @@ export const editorKnowledge = (
       .entries()
       .map(([uri]) => uri.fsPath)
       .filter((target) => !view.inWorkspace(target))
-    if (outside.length) {
+    if (outside.length) 
+{
       const refusal = authorizeOutside
         ? await authorizeOutside(outside)
         : `Not renamed: it would change ${outside[0]}, which is outside the workspace.`
@@ -1133,19 +1278,22 @@ export const editorKnowledge = (
     if (
       (mode === "review" || files.some(isProtectedPath)) &&
       !(await approve(`rename to ${newName}: ${changes} changes in ${files.join(", ")}`, "change", { operation: "rename", resource: files.join(",") }))
-    ) {
+    ) 
+{
       return { ok: false, message: "The user chose not to rename it." }
     }
     const absoluteFiles = edit.entries().map(([uri]) => uri.fsPath)
     let renameFailure: string | undefined
     let attempted = false
-    const rename = async () => {
+    const rename = async () => 
+{
       await safety.checkpoints?.capture(absoluteFiles)
       for (const [uri] of edit!.entries()) await replyChanges?.touch(uri.fsPath)
       // From here the files may hold whatever the rename did to them, so the index is told about all of them.
       attempted = true
       const applied = await applyAndSave(edit!)
-      if (!applied) {
+      if (!applied) 
+{
         return false
       }
       await safety.checkpoints?.commit(absoluteFiles)
@@ -1164,14 +1312,16 @@ export const editorKnowledge = (
     const caught = await refreshed(view, safety, absoluteFiles.map((absolute): IndexChange => ({ path: absolute, kind: "write" })), outcome)
     if (!done) return caught
     const fileHashes: Record<string, string> = {}
-    for (const absolute of absoluteFiles) {
+    for (const absolute of absoluteFiles) 
+{
       const saved = savedFileText(absolute)
       if (saved === undefined) continue
       fileHashes[view.relative(absolute)] = await contentHash(saved)
     }
     return { ...caught, fileHashes }
   },
-  async context() {
+  async context() 
+{
     const editor = window.activeTextEditor
     const selection = editor && !editor.selection.isEmpty ? editor.selection : undefined
     const text = selection ? editor!.document.getText(new Range(selection.start, selection.end)) : ""
@@ -1199,7 +1349,8 @@ export const editorKnowledge = (
  * "this function" and "here" need no tool call to resolve. Nothing when
  * the file is one the tools may not read.
  */
-export const editorHint = (view: WorkspaceView): string => {
+export const editorHint = (view: WorkspaceView): string => 
+{
   const editor = window.activeTextEditor
   if (!editor || editor.document.uri.scheme !== "file" || !view.visible(editor.document.uri.fsPath)) return ""
   const file = view.relative(editor.document.uri.fsPath)
@@ -1228,7 +1379,8 @@ const CWD_SETTLE_MS = 2000
 
 
 /** A terminal to run in: ours, alive, and not in the middle of something; `fresh` when it was just opened at `cwd`. */
-const toolsTerminal = (cwd: string): { terminal: Terminal; fresh: boolean } => {
+const toolsTerminal = (cwd: string): { terminal: Terminal; fresh: boolean } => 
+{
   const existing = window.terminals.find(
     (terminal) => terminal.name === TOOLS_TERMINAL && terminal.exitStatus === undefined && !busy.has(terminal)
   )
@@ -1241,16 +1393,20 @@ const toolsTerminal = (cwd: string): { terminal: Terminal; fresh: boolean } => {
 }
 
 /** The terminal's shell integration, waiting briefly for a new terminal's shell to report it. */
-const integrationOf = (terminal: Terminal): Promise<TerminalShellIntegration | undefined> => {
+const integrationOf = (terminal: Terminal): Promise<TerminalShellIntegration | undefined> => 
+{
   if (withoutIntegration.has(terminal)) return Promise.resolve(undefined)
   if (terminal.shellIntegration) return Promise.resolve(terminal.shellIntegration)
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
+  return new Promise((resolve) => 
+{
+    const timer = setTimeout(() => 
+{
       listener.dispose()
       withoutIntegration.add(terminal)
       resolve(undefined)
     }, INTEGRATION_WAIT_MS)
-    const listener = window.onDidChangeTerminalShellIntegration((event) => {
+    const listener = window.onDidChangeTerminalShellIntegration((event) => 
+{
       if (event.terminal !== terminal) return
       clearTimeout(timer)
       listener.dispose()
@@ -1270,12 +1426,15 @@ const execute = (
   onOutput?: (output: string) => void,
   /** Shell integration delivers one merged transcript; it is recorded as that, never split into streams it cannot prove. */
   capture?: CommandCapture
-) => {
+) => 
+{
   const execution = run()
   busy.add(terminal)
   let output = ""
-  const reading = (async () => {
-    for await (const chunk of execution.read()) {
+  const reading = (async () => 
+{
+    for await (const chunk of execution.read()) 
+{
       capture?.record("terminal", Buffer.from(String(chunk), "utf8"))
       output = (output + chunk).slice(-MAX_CAPTURE_CHARS)
       onOutput?.(output)
@@ -1283,37 +1442,43 @@ const execute = (
   })().catch((error) => logger.warn(`Chat command output: ${error}`))
 
   let settle: (ended: Ended) => void = () => undefined
-  const ended = new Promise<Ended>((resolve) => {
+  const ended = new Promise<Ended>((resolve) => 
+{
     settle = resolve
   })
   // These two listeners outlive the wait: a command left running frees
   // its terminal only when it really ends.
-  const release = () => {
+  const release = () => 
+{
     finished.dispose()
     closed.dispose()
     busy.delete(terminal)
     lastEnded.set(terminal, Date.now())
   }
-  const finished = window.onDidEndTerminalShellExecution((event) => {
+  const finished = window.onDidEndTerminalShellExecution((event) => 
+{
     if (event.execution !== execution) return
     release()
     settle({ exitCode: event.exitCode })
   })
   // `exit` and friends end the shell itself, and with it any end event.
-  const closed = window.onDidCloseTerminal((gone) => {
+  const closed = window.onDidCloseTerminal((gone) => 
+{
     if (gone !== terminal) return
     release()
     settle({ exitCode: gone.exitStatus?.code })
   })
   const timer = setTimeout(() => settle("timeout"), timeoutMs)
-  const stop = () => {
+  const stop = () => 
+{
     // The user stopped the reply: the command is interrupted as Ctrl+C would.
     terminal.sendText("\x03", false)
     settle("stopped")
   }
   if (signal?.aborted) stop()
   else signal?.addEventListener("abort", stop, { once: true })
-  void ended.then(() => {
+  void ended.then(() => 
+{
     clearTimeout(timer)
     signal?.removeEventListener("abort", stop)
   })
@@ -1323,7 +1488,8 @@ const execute = (
 /** Presence of the API is not proof that the shell emits usable execution events. */
 const verifiedIntegration = new WeakSet<Terminal>()
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const verifyIntegration = async (terminal: Terminal, integration: TerminalShellIntegration, signal?: AbortSignal) => {
+const verifyIntegration = async (terminal: Terminal, integration: TerminalShellIntegration, signal?: AbortSignal) => 
+{
   if (verifiedIntegration.has(terminal)) return true
   if (signal?.aborted) return false
   // This has no user side effects. Never retry a user's command after an
@@ -1332,7 +1498,8 @@ const verifyIntegration = async (terminal: Terminal, integration: TerminalShellI
   const probe = execute(terminal, () => integration.executeCommand(`echo ${marker}`), INTEGRATION_WAIT_MS, signal)
   const ended = await probe.ended
   await Promise.race([probe.reading, new Promise((resolve) => setTimeout(resolve, 300))])
-  if (typeof ended === "object" && ended.exitCode === 0 && probe.output().includes(marker)) {
+  if (typeof ended === "object" && ended.exitCode === 0 && probe.output().includes(marker)) 
+{
     verifiedIntegration.add(terminal)
     return true
   }
@@ -1352,12 +1519,14 @@ const runInTerminal = async (
   onOutput?: (output: string) => void,
   /** The transcript this path can prove is the merged one; the capture names what the transport actually gave. */
   capture?: CommandCapture
-): Promise<CommandOutcome> => {
+): Promise<CommandOutcome> => 
+{
   // Commands are promised the workspace root, and an earlier one may have
   // left the shell elsewhere. Unless the shell is new, or has sat idle
   // and says it is at the root, it is sent there first.
   const idle = Date.now() - (lastEnded.get(terminal) ?? 0) > CWD_SETTLE_MS
-  if (!fresh && !(idle && integration.cwd?.fsPath === cwd)) {
+  if (!fresh && !(idle && integration.cwd?.fsPath === cwd)) 
+{
     await execute(terminal, () => integration.executeCommand("cd", [cwd]), 5000, signal).ended
   }
   const run = execute(terminal, () => integration.executeCommand(command), COMMAND_TIMEOUT_MS, signal, onOutput, capture)
@@ -1365,9 +1534,18 @@ const runInTerminal = async (
   // The last chunk can land just after the end event.
   await Promise.race([run.reading, new Promise((resolve) => setTimeout(resolve, 300))])
   const tail = tailOutput(stripAnsi(run.output()), OUTPUT_TAIL)
-  if (ended === "timeout") { capture?.transition("timed_out"); capture?.settle({ terminationReason: "timeout" }) }
-  else if (ended === "stopped") { capture?.transition("cancelled"); capture?.settle({ terminationReason: "cancel" }) }
-  else { capture?.settle({ ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }), terminationReason: ended.exitCode === undefined ? "lost" : "exit" }) }
+  if (ended === "timeout") 
+{
+ capture?.transition("timed_out"); capture?.settle({ terminationReason: "timeout" }) 
+}
+  else if (ended === "stopped") 
+{
+ capture?.transition("cancelled"); capture?.settle({ terminationReason: "cancel" }) 
+}
+  else 
+{
+ capture?.settle({ ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }), terminationReason: ended.exitCode === undefined ? "lost" : "exit" }) 
+}
   const facts = capture?.facts()
   const seen = facts ? { capture: facts } : {}
   if (ended === "timeout") return { ran: true, output: tail, timedOut: "running", ...seen }
@@ -1392,18 +1570,28 @@ const KILL_AFTER_MS = 2000
  * running is still in the group); on Windows, where killing the shell
  * leaves its children running, `taskkill /T` down the tree.
  */
-const killTree = (child: ChildProcess, group: boolean, signal: NodeJS.Signals = "SIGTERM") => {
-  try {
-    if (process.platform === "win32" && child.pid) {
-      execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, (error) => {
+const killTree = (child: ChildProcess, group: boolean, signal: NodeJS.Signals = "SIGTERM") => 
+{
+  try 
+{
+    if (process.platform === "win32" && child.pid) 
+{
+      execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, (error) => 
+{
         if (error) child.kill()
       })
-    } else if (group && child.pid) {
+    }
+ else if (group && child.pid) 
+{
       process.kill(-child.pid, signal)
-    } else {
+    }
+ else 
+{
       child.kill(signal)
     }
-  } catch {
+  }
+ catch 
+{
     // Nothing left in the group, or it is not ours to signal.
     if (child.exitCode === null) child.kill(signal)
   }
@@ -1426,7 +1614,8 @@ const runInBackground = (
   /** Each pipe is recorded on its own, in arrival order; the display stays the rolling tail it always was. */
   capture?: CommandCapture
 ): Promise<CommandOutcome> =>
-  new Promise((resolve) => {
+  new Promise((resolve) => 
+{
     const group = process.platform !== "win32"
     const child = spawn(command, {
       cwd,
@@ -1445,7 +1634,8 @@ const runInBackground = (
     let exitCode: number | undefined
     let deathSignal: string | undefined
     const timers: ReturnType<typeof setTimeout>[] = []
-    const take = (stream: CommandStream, bytes: Buffer, text: string) => {
+    const take = (stream: CommandStream, bytes: Buffer, text: string) => 
+{
       capture?.record(stream, bytes)
       output = (output + text).slice(-MAX_CAPTURE_CHARS)
       onOutput?.(output)
@@ -1455,7 +1645,8 @@ const runInBackground = (
     child.stdout?.on("data", (bytes: Buffer) => take("stdout", bytes, decoders.stdout.write(bytes)))
     child.stderr?.on("data", (bytes: Buffer) => take("stderr", bytes, decoders.stderr.write(bytes)))
     const recorded = () => (capture && !spawnFailed ? { capture: capture.facts() } : {})
-    const finish = () => {
+    const finish = () => 
+{
       if (settled) return
       settled = true
       timers.forEach(clearTimeout)
@@ -1464,7 +1655,8 @@ const runInBackground = (
       if (leftovers || ended) killTree(child, group, "SIGKILL")
       const note = leftovers && !ended ? "\n(it left processes running in the background; they were ended with it)" : ""
       const tail = tailOutput(stripAnsi(output), OUTPUT_TAIL) + note
-      if (!spawnFailed && capture) {
+      if (!spawnFailed && capture) 
+{
         if (byTimeout) capture.settle({ terminationReason: "timeout" })
         else if (ended === "stopped") capture.settle({ terminationReason: "cancel" })
         else capture.settle({ ...(exitCode === undefined ? {} : { exitCode }), ...(deathSignal === undefined ? {} : { signal: deathSignal }), terminationReason: exitCode === undefined ? (deathSignal === undefined ? "lost" : "signal") : "exit" })
@@ -1472,7 +1664,8 @@ const runInBackground = (
       const seen = recorded()
       resolve(ended ? { ran: true, output: tail, timedOut: ended, ...seen } : { ran: true, output: tail, exitCode, ...seen })
     }
-    function stop() {
+    function stop() 
+{
       if (ended || settled) return
       ended = "stopped"
       killTree(child, group)
@@ -1481,27 +1674,31 @@ const runInBackground = (
       timers.push(setTimeout(() => killTree(child, group, "SIGKILL"), KILL_AFTER_MS))
       timers.push(setTimeout(finish, KILL_AFTER_MS + EXIT_GRACE_MS))
     }
-    timers.push(setTimeout(() => {
+    timers.push(setTimeout(() => 
+{
       byTimeout = true
       stop()
     }, timeoutMs))
     if (signal?.aborted) stop()
     else signal?.addEventListener("abort", stop, { once: true })
-    child.on("error", (error) => {
+    child.on("error", (error) => 
+{
       // Nothing ran, so no exit code is claimed for it.
       spawnFailed = true
       output += `\n${error.message}`
       capture?.notExecuted("failed_to_start", "spawn_error")
       finish()
     })
-    child.on("exit", (code, termSignal) => {
+    child.on("exit", (code, termSignal) => 
+{
       exitCode = code ?? undefined
       // A death by signal is recorded as the control event it was, never as an exit code the shell did not report.
       if (termSignal !== null && termSignal !== undefined) deathSignal = String(termSignal)
       // The shell is done; its output follows within a moment unless
       // something it started still holds the pipes.
       timers.push(
-        setTimeout(() => {
+        setTimeout(() => 
+{
           leftovers = true
           finish()
         }, EXIT_GRACE_MS)
@@ -1545,22 +1742,27 @@ export const terminalCommands = (
     hostDelivery?: () => CompletedDelivery | undefined
   } = {}
 ): CommandSink => ({
-  get mode() {
+  get mode() 
+{
     return mode("")
   },
-  async run(command, signal) {
+  async run(command, signal) 
+{
     // One call is one execution identity: what it printed is recorded against it, and a call refused
     // before anything started stays an attempt that ran nothing.
     const executionId = randomUUID()
     const capture = new CommandCapture({ command, cwd, executionId, hostKey: currentAccessHostKey(), maxCaptureBytes: MAX_CAPTURE_CHARS, captureMode: "not_applicable" })
-    if (mode(command) === "ask") {
-      if (!(await approve(command))) {
+    if (mode(command) === "ask") 
+{
+      if (!(await approve(command))) 
+{
         logger.info(`Chat command skipped: ${command}`)
         capture.notExecuted("unknown")
         return { ran: false, output: "", capture: capture.facts() }
       }
     }
-    if (signal?.aborted) {
+    if (signal?.aborted) 
+{
       capture.notExecuted("cancelled")
       return { ran: false, output: "", capture: capture.facts() }
     }
@@ -1577,16 +1779,20 @@ export const terminalCommands = (
     options.lifetime?.addEventListener("abort", follow, { once: true })
     if (options.lifetime?.aborted) follow()
     let stoppedByUser = false
-    options.onStart?.(() => {
+    options.onStart?.(() => 
+{
       stoppedByUser = true
       own.abort()
     })
     // The tree before it runs, so what it changed can be undone with the reply.
     const before = options.changes ? await snapshotTree(cwd) : undefined
-    try {
+    try 
+{
       capture.launch(executionId)
-      const outcome = await (async () => {
-        if (options.place !== "terminal") {
+      const outcome = await (async () => 
+{
+        if (options.place !== "terminal") 
+{
           capture.setTransport("pipes")
           return runInBackground(command, cwd, own.signal, onOutput, options.timeoutMs, capture)
         }
@@ -1594,7 +1800,8 @@ export const terminalCommands = (
         terminal.show(true)
         const integration = await integrationOf(terminal)
         // Experiment D negative control: trust API presence without the readiness probe.
-        if (integration) {
+        if (integration) 
+{
           capture.setTransport("terminal_merged")
           return runInTerminal(terminal, integration, command, cwd, fresh, own.signal, onOutput, capture)
         }
@@ -1605,11 +1812,14 @@ export const terminalCommands = (
       })()
       const recorded = { executionId, capture: capture.facts() }
       return stoppedByUser && outcome.timedOut === "stopped" ? { ...outcome, ...recorded, stoppedByUser: true } : { ...outcome, ...recorded }
-    } finally {
+    }
+ finally 
+{
       current = false
       signal?.removeEventListener("abort", follow)
       options.lifetime?.removeEventListener("abort", follow)
-      if (before && options.changes) {
+      if (before && options.changes) 
+{
         await options.changes.hold(keepCommandChanges(before, cwd, command, options.changes, options.visible, options.ownership))
       }
     }
@@ -1640,9 +1850,14 @@ export const managedTerminalCommands = (
     onTerminalFinalized?: (record: EngineExecutionRecord) => void | Promise<void>
   } = {}
 ): CommandSink => ({
-  get mode() { return mode("") },
-  async run(command, signal, runOptions) {
-    if (mode(command) === "ask" && !(await approve(command))) {
+  get mode() 
+{
+ return mode("") 
+},
+  async run(command, signal, runOptions) 
+{
+    if (mode(command) === "ask" && !(await approve(command))) 
+{
       return { ran: false, output: "" }
     }
     if (signal?.aborted) return { ran: false, output: "" }
@@ -1659,10 +1874,12 @@ export const managedTerminalCommands = (
     let unsubscribeEvidence: (() => void) | undefined
     const terminalTypes = new Set(["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"])
 
-    const finalizeTerminal = (record: EngineExecutionRecord): Promise<EvidenceExecutionRecord | undefined> => {
+    const finalizeTerminal = (record: EngineExecutionRecord): Promise<EvidenceExecutionRecord | undefined> => 
+{
       const existing = finalizations.get(record.executionId)
       if (existing) return existing
-      const promise = (async () => {
+      const promise = (async () => 
+{
         const page = await managedEngine.readOutput(record.executionId)
         const capturedBytes = {
           stdout: Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).length,
@@ -1681,10 +1898,13 @@ export const managedTerminalCommands = (
           },
           capturedComplete: record.capturedComplete
         })
-        if (evidenceRecord) {
+        if (evidenceRecord) 
+{
           const host = options.hostDelivery?.()
-          if (host) {
-            try {
+          if (host) 
+{
+            try 
+{
               await host.notify({
                 executionId: record.executionId,
                 sessionId: record.sessionId,
@@ -1696,7 +1916,9 @@ export const managedTerminalCommands = (
                 signal: record.signal,
                 terminationReason: record.terminationReason
               }, evidenceRecord)
-            } catch (error) {
+            }
+ catch (error) 
+{
               logger.error(`Managed command completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
             }
           }
@@ -1709,10 +1931,14 @@ export const managedTerminalCommands = (
       return promise
     }
 
-    if (evidence) {
-      unsubscribeEvidence = managedEngine.subscribe((event) => {
-        if (!executionIdentity.id) {
-          if (terminalTypes.has(event.type)) {
+    if (evidence) 
+{
+      unsubscribeEvidence = managedEngine.subscribe((event) => 
+{
+        if (!executionIdentity.id) 
+{
+          if (terminalTypes.has(event.type)) 
+{
             const events = lifecycleEvents.get(event.executionId) ?? []
             events.push(event)
             lifecycleEvents.set(event.executionId, events)
@@ -1721,7 +1947,8 @@ export const managedTerminalCommands = (
         }
         if (event.executionId !== executionIdentity.id) return
         void evidence.recordLifecycle(event)
-        if (terminalTypes.has(event.type)) {
+        if (terminalTypes.has(event.type)) 
+{
           void managedEngine.status(event.executionId).then(finalizeTerminal)
         }
       })
@@ -1733,7 +1960,8 @@ export const managedTerminalCommands = (
     const invocationId = `inv-${randomUUID()}` as ExecutionRequest["invocationId"]
     const callAbort = new AbortController()
     let stoppedByUser = false
-    const stop = () => {
+    const stop = () => 
+{
       if (stoppedByUser) return
       stoppedByUser = true
       callAbort.abort("the user stopped the running command")
@@ -1743,7 +1971,8 @@ export const managedTerminalCommands = (
     options.lifetime?.addEventListener("abort", stop, { once: true })
 
     let execution: EngineExecutionRecord | import("../../common/managed-command-contract").ClaimTicketDelivery
-    try {
+    try 
+{
       execution = await managedEngine.start({
         invocationId,
         scope: currentScope,
@@ -1757,8 +1986,11 @@ export const managedTerminalCommands = (
         authorization: ticket,
         signal: callAbort.signal
       })
-    } catch (error) {
-      if (error instanceof ManagedCommandPolicyRejection) {
+    }
+ catch (error) 
+{
+      if (error instanceof ManagedCommandPolicyRejection) 
+{
         return {
           ran: true,
           output: "",
@@ -1769,7 +2001,8 @@ export const managedTerminalCommands = (
           }
         }
       }
-      if (error instanceof ManagedSessionBusyError) {
+      if (error instanceof ManagedSessionBusyError) 
+{
         return {
           ran: true,
           busy: {
@@ -1781,12 +2014,15 @@ export const managedTerminalCommands = (
       }
       throw error
     }
-    if (!("state" in execution)) {
+    if (!("state" in execution)) 
+{
       executionIdentity.id = execution.executionId
-      if (evidence) {
+      if (evidence) 
+{
         const record = await managedEngine.status(execution.executionId)
         await evidence.recordStarted(record)
-        for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+        for (const missed of lifecycleEvents.get(execution.executionId) ?? []) 
+{
           void evidence.recordLifecycle(missed)
           if (terminalTypes.has(missed.type)) void finalizeTerminal(record)
         }
@@ -1802,15 +2038,18 @@ export const managedTerminalCommands = (
       }
     }
     executionIdentity.id = execution.executionId
-    if (evidence) {
+    if (evidence) 
+{
       await evidence.recordStarted(execution)
-      for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+      for (const missed of lifecycleEvents.get(execution.executionId) ?? []) 
+{
         void evidence.recordLifecycle(missed)
         if (terminalTypes.has(missed.type)) void managedEngine.status(execution.executionId).then(finalizeTerminal)
       }
     }
     let settled = execution
-    if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) {
+    if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) 
+{
       await managedEngine.wait({
         invocationId: settled.invocationId,
         scope: settled.scope,
@@ -1820,13 +2059,15 @@ export const managedTerminalCommands = (
       })
       settled = await managedEngine.status(settled.executionId)
     }
-    if (before && options.changes) {
+    if (before && options.changes) 
+{
       await options.changes.hold(keepCommandChanges(before, managedCwd, command, options.changes, options.visible, options.ownership))
     }
     const page = await managedEngine.readOutput(settled.executionId)
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
-    if (evidence && runOptions?.mode !== "background") {
+    if (evidence && runOptions?.mode !== "background") 
+{
       await finalizeTerminal(settled)
     }
     const timedOut = settled.state === "timed_out"
@@ -1859,13 +2100,15 @@ const keepCommandChanges = async (
   changes: Pick<ReplyChanges, "touchWith">,
   visible: (file: string) => boolean = () => true,
   ownership?: (before: TreeSnapshot, after: TreeSnapshot, changed: TreeChange[]) => void
-) => {
+) => 
+{
   const started = Date.now()
   const after = await snapshotTree(cwd)
   if (!after) return
   const changed = await changesBetween(before, after)
   const took = Date.now() - started
-  if (!changed) {
+  if (!changed) 
+{
     logger.warn(`Chat command changed more than ${MAX_COMMAND_CHANGES} files; they are not listed for undo: ${command}`)
     return
   }
@@ -1882,7 +2125,8 @@ export const normalCommand = (command: string) => command.trim().replace(/\s+/g,
 
 /** `search_code` over the embeddings index, with the chat's own threshold. */
 export const indexSearch = (search: WorkspaceSearch, threshold: () => number | undefined): CodeSearch => ({
-  async search(query) {
+  async search(query) 
+{
     const result = await search.searchDetailed(query, {
       limit: SEARCH_HITS,
       threshold: threshold() || DEFAULT_RERANK_THRESHOLD,

@@ -41,19 +41,23 @@ const guardedStream = <T>(
   capability: InferenceCapability,
   options?: InferenceOptions,
   model?: string
-): AsyncIterable<T> => {
-  if (!run || !provider.capabilities().includes(capability)) {
+): AsyncIterable<T> => 
+{
+  if (!run || !provider.capabilities().includes(capability)) 
+{
     throw unsupportedCapability(provider.id, capability)
   }
   const trace = createInferenceTrace(options?.trace)
   const cancellation = new AbortController()
-  const forwardCancellation = () => {
+  const forwardCancellation = () => 
+{
     if (!cancellation.signal.aborted) cancellation.abort(options?.signal?.reason ?? new DOMException("The request was cancelled.", "AbortError"))
   }
   if (options?.signal?.aborted) forwardCancellation()
   else options?.signal?.addEventListener("abort", forwardCancellation, { once: true })
   const tracedOptions = { ...options, trace, signal: cancellation.signal }
-  return (async function* () {
+  return (async function* () 
+{
     const finish = startInferenceRequest(trace, {
       provider: trace.provider ?? provider.id,
       endpoint: trace.endpoint ?? "sdk-managed",
@@ -62,8 +66,10 @@ const guardedStream = <T>(
     }, options?.signal)
     let state = "completed"
     let repetition: RepetitionDetected | undefined
-    try {
-      if (options?.signal?.aborted) {
+    try 
+{
+      if (options?.signal?.aborted) 
+{
         inferenceEvent("request.cancelled_before_dispatch", {
           operation_id: trace.operationId,
           request_id: trace.requestId,
@@ -74,16 +80,19 @@ const guardedStream = <T>(
         state = "cancelled"
         throw options.signal.reason ?? new DOMException("The request was cancelled.", "AbortError")
       }
-      if (capability === "chat") {
+      if (capability === "chat") 
+{
         const detector = new IncrementalRepetitionDetector(options?.repetition ?? DEFAULT_REPETITION_CONFIG)
-        for await (const chunk of abortable(run(tracedOptions), options?.signal)) {
+        for await (const chunk of abortable(run(tracedOptions), options?.signal)) 
+{
           const record = chunk as unknown as { content?: string; reasoning?: string; toolCalls?: Array<{ arguments?: string }>; toolCallPreparations?: Array<{ arguments?: string }> }
           const found =
             (record.content ? detector.feed("text", record.content) : undefined) ??
             (record.reasoning ? detector.feed("reasoning", record.reasoning) : undefined) ??
             (record.toolCalls ?? []).map((call) => call.arguments ? detector.feed("tool-arguments", call.arguments) : undefined).find(Boolean) ??
             (record.toolCallPreparations ?? []).map((call) => call.arguments ? detector.feed("tool-arguments", call.arguments) : undefined).find(Boolean)
-          if (found) {
+          if (found) 
+{
             const metrics = detector.metrics()
             repetition = new RepetitionDetected(found, metrics)
             inferenceEvent("request.repetition_detected", {
@@ -125,16 +134,22 @@ const guardedStream = <T>(
           // Nothing pathological is passed on: the tool call it belongs to would be incomplete.
           yield chunk
         }
-      } else {
+      }
+ else 
+{
         yield* abortable(run(tracedOptions), options?.signal)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       // A repetition is the model's own output, not a provider fault and not
       // a user stop: it ends as a failure the caller can tell apart.
       state = repetition ? "failed" : options?.signal?.aborted ? "cancelled" : "failed"
       finish(state, error)
       throw toInferenceError(error)
-    } finally {
+    }
+ finally 
+{
       if (state === "completed" && options?.signal?.aborted) state = "cancelled"
       finish(state)
       options?.signal?.removeEventListener("abort", forwardCancellation)
@@ -148,8 +163,10 @@ const guardedPromise = async <T>(
   run: ((options: InferenceOptions) => Promise<T>) | undefined,
   options?: InferenceOptions,
   model?: string
-): Promise<T> => {
-  if (!run || (what !== "models" && !provider.capabilities().includes(what))) {
+): Promise<T> => 
+{
+  if (!run || (what !== "models" && !provider.capabilities().includes(what))) 
+{
     throw unsupportedCapability(provider.id, what)
   }
   const trace = createInferenceTrace(options?.trace)
@@ -160,8 +177,10 @@ const guardedPromise = async <T>(
     capability: what
   }, options?.signal)
   let state = "completed"
-  try {
-    if (options?.signal?.aborted) {
+  try 
+{
+    if (options?.signal?.aborted) 
+{
       inferenceEvent("request.cancelled_before_dispatch", {
         operation_id: trace.operationId,
         request_id: trace.requestId,
@@ -172,11 +191,15 @@ const guardedPromise = async <T>(
       throw options.signal.reason ?? new DOMException("The request was cancelled.", "AbortError")
     }
     return await run({ ...options, trace })
-  } catch (error) {
+  }
+ catch (error) 
+{
     state = options?.signal?.aborted ? "cancelled" : "failed"
     finish(state, error)
     throw toInferenceError(error)
-  } finally {
+  }
+ finally 
+{
     finish(state)
   }
 }
@@ -213,38 +236,47 @@ export const guard = (provider: InferenceProvider): InferenceClient => ({
     )
 })
 
-export class ProviderRegistry {
+export class ProviderRegistry 
+{
   private readonly _adapters = new Map<string, InferenceAdapter>()
 
   /** Serve these provider kinds with this adapter; a later call replaces. */
-  public register(providerIds: string | string[], adapter: InferenceAdapter): this {
-    for (const id of Array.isArray(providerIds) ? providerIds : [providerIds]) {
+  public register(providerIds: string | string[], adapter: InferenceAdapter): this 
+{
+    for (const id of Array.isArray(providerIds) ? providerIds : [providerIds]) 
+{
       this._adapters.set(id, adapter)
     }
     return this
   }
 
-  public unregister(providerId: string): this {
+  public unregister(providerId: string): this 
+{
     this._adapters.delete(providerId)
     return this
   }
 
-  public get(providerId: string): InferenceAdapter | undefined {
+  public get(providerId: string): InferenceAdapter | undefined 
+{
     return this._adapters.get(providerId)
   }
 
-  public has(providerId: string): boolean {
+  public has(providerId: string): boolean 
+{
     return this._adapters.has(providerId)
   }
 
-  public providerIds(): string[] {
+  public providerIds(): string[] 
+{
     return [...this._adapters.keys()]
   }
 
   /** The client for a configured provider. Throws when nothing serves its kind. */
-  public resolve(config: TwinnyProvider): InferenceClient {
+  public resolve(config: TwinnyProvider): InferenceClient 
+{
     const adapter = this._adapters.get(config.provider)
-    if (!adapter) {
+    if (!adapter) 
+{
       throw new InferenceError(
         "provider-unavailable",
         `No inference adapter is registered for provider "${config.provider}".`
@@ -304,12 +336,16 @@ export const hostedAdapter: InferenceAdapter = {
 
 /** A Twinny gateway: the same jobs, carried over the remote protocol. */
 /** The open workspace's name, when VS Code is around; the gateway's routing rules match on it. */
-const workspaceName = (): string | undefined => {
-  try {
+const workspaceName = (): string | undefined => 
+{
+  try 
+{
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const vscode = require("vscode") as typeof import("vscode")
     return vscode.workspace.workspaceFolders?.[0]?.name
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -338,14 +374,18 @@ export const providerRegistry = new ProviderRegistry()
   .register(API_PROVIDERS.Copilot, copilotAdapter)
 
 /** The `twinny.secretShield` setting, when VS Code is around. */
-const secretShieldMode = (): SecretShieldMode => {
-  try {
+const secretShieldMode = (): SecretShieldMode => 
+{
+  try 
+{
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const vscode = require("vscode") as typeof import("vscode")
     return vscode.workspace
       .getConfiguration("twinny")
       .get<SecretShieldMode>("secretShield", "offMachine")
-  } catch {
+  }
+ catch 
+{
     return "offMachine"
   }
 }
@@ -355,7 +395,8 @@ const secretShieldMode = (): SecretShieldMode => {
  * through the secret shield; the gateway resolves through the registry
  * directly and is not affected.
  */
-export const resolveInferenceProvider = (config: TwinnyProvider): InferenceClient => {
+export const resolveInferenceProvider = (config: TwinnyProvider): InferenceClient => 
+{
   const client = providerRegistry.resolve(config)
   return shouldShield(config, secretShieldMode()) ? shieldClient(client, config) : client
 }

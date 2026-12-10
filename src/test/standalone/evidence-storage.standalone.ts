@@ -34,11 +34,15 @@ interface ScratchProject {
   scope: { projectFingerprint: string; conversationId: string; writer: string }
 }
 
-const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => {
+const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => 
+{
   const database = new BetterSqlite(file, { fileMustExist: true })
-  try {
+  try 
+{
     return action(database)
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
@@ -58,7 +62,8 @@ const storedBytesOf = (file: string, blobId: string): Buffer =>
   (withSqlite(file, (database) => database.prepare("SELECT inline_bytes FROM evidence_blobs WHERE id = ?").get(blobId)) as { inline_bytes: Buffer }).inline_bytes
 
 /** A capture as the host would build one for bytes that arrived on separate streams. */
-const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; bytes: Buffer }[], extra: Partial<CapturedResult> = {}): CapturedResult => {
+const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; bytes: Buffer }[], extra: Partial<CapturedResult> = {}): CapturedResult => 
+{
   const received = entries.reduce((sum, entry) => sum + entry.bytes.length, 0)
   const arrivedAt = new Date().toISOString()
   return {
@@ -79,7 +84,8 @@ const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; byt
   }
 }
 
-const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => {
+const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -88,22 +94,27 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
   const conversation = prefix.replace(/[^a-z]/g, "")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: conversation, writer: conversation }
-  try {
+  try 
+{
     await repository.initialize()
     // The project row exists once the repository has read its list; that is the production path.
     await repository.getList(scope)
     await run({
       directory, root, databasePath, projectId: projectOf(databasePath), repository, store: new ProjectEvidenceStore(new SqliteFile(databasePath), createPolicySource(root), root), scope
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
 
 
-test("a complete tool result is stored before display fitting and the delivered copy is smaller than the stored bytes", async () => {
-  await withProject("stage1-fits-after-storing-", async (project) => {
+test("a complete tool result is stored before display fitting and the delivered copy is smaller than the stored bytes", async () => 
+{
+  await withProject("stage1-fits-after-storing-", async (project) => 
+{
     const text = new Array(2_000).fill("const line = 1").join("\n")
     fs.writeFileSync(path.join(project.root, "src", "big.ts"), text)
     const tools = workspaceTools(project.root)
@@ -126,8 +137,10 @@ test("a complete tool result is stored before display fitting and the delivered 
   })
 })
 
-test("a failed call records its typed arguments, status, timing and structured error, and nothing claims it executed", async () => {
-  await withProject("stage1-refused-attempt-", async (project) => {
+test("a failed call records its typed arguments, status, timing and structured error, and nothing claims it executed", async () => 
+{
+  await withProject("stage1-refused-attempt-", async (project) => 
+{
     const call: ToolCall = { name: "edit_lines", args: { path: "src/a.ts", expected_hash: "xxh64:0000000000000000" } }
     const refused: ToolErrorDetail = { code: "stale_hash", message: "the file is not the version the call named", executed: false, current_hash: "xxh64:1111111111111111" }
     const result = { output: "the call was refused before anything ran", summary: "refused", failed: true, error: refused }
@@ -154,8 +167,10 @@ test("a failed call records its typed arguments, status, timing and structured e
   })
 })
 
-test("a refused command records an attempt with executed false and no exit code", async () => {
-  await withProject("stage1-refused-command-", async (project) => {
+test("a refused command records an attempt with executed false and no exit code", async () => 
+{
+  await withProject("stage1-refused-command-", async (project) => 
+{
     const call: ToolCall = { name: "run_command", args: { command: "rm -rf src" } }
     const refused: ToolErrorDetail = { code: "permission_denied", message: "the command was not approved", executed: false }
     const outcome = await project.store.record(capturedOf("command-refused", [], { toolName: "run_command", args: call.args, executed: false, status: "unknown", error: refused, exitCode: undefined, terminationReason: undefined }), { projectId: project.projectId })
@@ -171,8 +186,10 @@ test("a refused command records an attempt with executed false and no exit code"
   })
 })
 
-test("synthetic independent stdout and stderr streams round-trip separately in BLOB storage", async () => {
-  await withProject("stage1-separate-streams-", async (project) => {
+test("synthetic independent stdout and stderr streams round-trip separately in BLOB storage", async () => 
+{
+  await withProject("stage1-separate-streams-", async (project) => 
+{
     const stdout = Buffer.from("printed on fd 1\nwith a trailing newline\n", "utf8")
     const stderr = Buffer.from("warning on fd 2\n", "utf8")
     const outcome = await project.store.record(capturedOf("two-streams", [{ stream: "stdout", bytes: stdout }, { stream: "stderr", bytes: stderr }]), { projectId: project.projectId })
@@ -188,8 +205,10 @@ test("synthetic independent stdout and stderr streams round-trip separately in B
   })
 })
 
-test("a synthetic merged terminal stream remains one truthfully named stream", async () => {
-  await withProject("stage1-merged-terminal-", async (project) => {
+test("a synthetic merged terminal stream remains one truthfully named stream", async () => 
+{
+  await withProject("stage1-merged-terminal-", async (project) => 
+{
     const merged = Buffer.from("both sides in one transcript\n", "utf8")
     const outcome = await project.store.record(capturedOf("pty-run", [{ stream: "terminal", bytes: merged }], { captureMode: "pty" }), { projectId: project.projectId })
     assert.equal(outcome.captureMode, "pty")
@@ -199,8 +218,10 @@ test("a synthetic merged terminal stream remains one truthfully named stream", a
   })
 })
 
-test("invalid UTF-8 and binary bytes round-trip losslessly, or are recorded as excluded by policy", async () => {
-  await withProject("stage1-binary-bytes-", async (project) => {
+test("invalid UTF-8 and binary bytes round-trip losslessly, or are recorded as excluded by policy", async () => 
+{
+  await withProject("stage1-binary-bytes-", async (project) => 
+{
     const raw = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x0a, 0xc3, 0x28])
     const outcome = await project.store.record(capturedOf("binary", [{ stream: "stdout", bytes: raw }]), { projectId: project.projectId })
     const stream = outcome.streams[0]
@@ -223,8 +244,10 @@ test("invalid UTF-8 and binary bytes round-trip losslessly, or are recorded as e
   })
 })
 
-test("a result larger than maxBlobBytes is recorded incomplete with the exact coverage gap and no phantom blob ID", async () => {
-  await withProject("stage1-blob-cap-", async (project) => {
+test("a result larger than maxBlobBytes is recorded incomplete with the exact coverage gap and no phantom blob ID", async () => 
+{
+  await withProject("stage1-blob-cap-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxBlobBytes: 1_000 } } }))
     const big = Buffer.from("x".repeat(2_400), "utf8")
     const outcome = await project.store.record(capturedOf("over-blob-cap", [{ stream: "stdout", bytes: big }]), { projectId: project.projectId })
@@ -242,8 +265,10 @@ test("a result larger than maxBlobBytes is recorded incomplete with the exact co
   })
 })
 
-test("project storage exhaustion is visible: a capped write reports partial, and evicted only on an actual eviction", async () => {
-  await withProject("stage1-project-cap-", async (project) => {
+test("project storage exhaustion is visible: a capped write reports partial, and evicted only on an actual eviction", async () => 
+{
+  await withProject("stage1-project-cap-", async (project) => 
+{
     const config = path.join(project.root, ".twinny", "config.json")
     fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const first = Buffer.from("a".repeat(600), "utf8")
@@ -269,8 +294,10 @@ test("project storage exhaustion is visible: a capped write reports partial, and
   })
 })
 
-test("project config cache identity tracks content through rapid rewrites, replacements, disappearance and recreation", async () => {
-  await withProject("stage1-config-cache-", async (project) => {
+test("project config cache identity tracks content through rapid rewrites, replacements, disappearance and recreation", async () => 
+{
+  await withProject("stage1-config-cache-", async (project) => 
+{
     const config = path.join(project.root, ".twinny", "config.json")
     fs.rmSync(config, { force: true })
     const source = createDocumentSource(project.root)
@@ -323,12 +350,15 @@ test("project config cache identity tracks content through rapid rewrites, repla
   })
 })
 
-test("project config.json defaults, overrides, reload, invalid JSON, invalid values and unrelated keys are reported on scratch projects", async () => {
-  await withProject("stage1-config-", async (project) => {
+test("project config.json defaults, overrides, reload, invalid JSON, invalid values and unrelated keys are reported on scratch projects", async () => 
+{
+  await withProject("stage1-config-", async (project) => 
+{
     const config = path.join(project.root, ".twinny", "config.json")
     const defaults = await readEvidenceStoragePolicy(project.root)
     assert.equal(defaults.state, "effective")
-    if (defaults.state === "effective") {
+    if (defaults.state === "effective") 
+{
       assert.equal(defaults.reading.source, "defaults")
       assert.deepEqual(defaults.reading.policy, { maxProjectBytes: 64_000_000, maxBlobBytes: 2_000_000, evictionOrder: "oldest_unfavourited_first", redactionMode: "presentation_only", enabled: true })
     }
@@ -336,7 +366,8 @@ test("project config.json defaults, overrides, reload, invalid JSON, invalid val
     const source = createPolicySource(project.root)
     const override = await source.effective()
     assert.equal(override.state, "effective")
-    if (override.state === "effective") {
+    if (override.state === "effective") 
+{
       assert.equal(override.reading.policy.maxProjectBytes, 4_096)
       assert.equal(override.reading.policy.maxBlobBytes, 512)
       assert.deepEqual(override.reading.otherKeys, ["unrelated"], "the reader reports what it does not use")
@@ -370,8 +401,10 @@ test("project config.json defaults, overrides, reload, invalid JSON, invalid val
   })
 })
 
-test("a crash between a streamed chunk and the final status leaves a recoverable pending record that a reopen reconciles to lost or unknown, never to success", async () => {
-  await withProject("stage1-crash-pending-", async (project) => {
+test("a crash between a streamed chunk and the final status leaves a recoverable pending record that a reopen reconciles to lost or unknown, never to success", async () => 
+{
+  await withProject("stage1-crash-pending-", async (project) => 
+{
     const arrived = Buffer.from("half of what it printed before the crash\n", "utf8")
     const pending = await project.store.beginPending(capturedOf("crashed-run", [{ stream: "stdout", bytes: arrived }], { status: "running", finishedAt: undefined, terminationReason: undefined }), { projectId: project.projectId })
     assert.equal(pending.state, "pending")
@@ -394,10 +427,15 @@ test("a crash between a streamed chunk and the final status leaves a recoverable
   })
 })
 
-test("replay of the same request id returns the prior observation with its outcome, with no second row and no rerun", async () => {
-  await withProject("stage1-replay-", async (project) => {
+test("replay of the same request id returns the prior observation with its outcome, with no second row and no rerun", async () => 
+{
+  await withProject("stage1-replay-", async (project) => 
+{
     const runs = { count: 0 }
-    const countingSink: CommandSink = { mode: "allow", run: async () => { runs.count += 1; return { ran: true, output: "once", exitCode: 0 } } }
+    const countingSink: CommandSink = { mode: "allow", run: async () => 
+{
+ runs.count += 1; return { ran: true, output: "once", exitCode: 0 } 
+} }
     const tools = workspaceTools(project.root, [], { commands: countingSink })
     const call: ToolCall = { name: "run_command", args: { command: "node --version" } }
     const first = await tools.run(call)
@@ -412,8 +450,10 @@ test("replay of the same request id returns the prior observation with its outco
   })
 })
 
-test("observations, outcomes, blobs, chunks, lines and dependencies survive deletion of a task, a list and a conversation", async () => {
-  await withProject("stage1-survives-deletion-", async (project) => {
+test("observations, outcomes, blobs, chunks, lines and dependencies survive deletion of a task, a list and a conversation", async () => 
+{
+  await withProject("stage1-survives-deletion-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "parser.ts"), "export function parse() {}\n")
     const plan = {
       planId: "plan-survival", version: 1 as const, revision: 1, goal: "Keep the record", constraints: [],
@@ -422,7 +462,8 @@ test("observations, outcomes, blobs, chunks, lines and dependencies survive dele
     const [item] = (await project.repository.synchronizeIntentPlan(project.scope, plan, { objective: plan.goal, prompt: "Read the parser", plan })).items
     const stored = await project.repository.recordToolObservation(project.scope, { itemId: item.id, toolName: "read_file", arguments: { path: "src/parser.ts" }, output: "read it", evidenceOutput: "export function parse() {}\n", failed: false, requestId: "survival-record", sources: [{ path: "src/parser.ts", role: "read", observedVersion: "disk" }] })
     const derived = await project.repository.recordToolObservation(project.scope, { toolName: "grep", arguments: { pattern: "parse" }, output: "one hit", evidenceOutput: "{\"results\":[{\"path\":\"src/parser.ts\",\"line\":1,\"preview\":\"export function parse\"}]}", failed: false, requestId: "survival-derived", sources: [{ path: "src/parser.ts", role: "read", observedVersion: "disk" }] })
-    withSqlite(project.databasePath, (database) => {
+    withSqlite(project.databasePath, (database) => 
+{
       database.prepare("PRAGMA foreign_keys = ON").run()
       const list = database.prepare("SELECT id FROM todo_lists WHERE conversation_id = ?").get(project.scope.conversationId) as { id: string }
       database.prepare("INSERT INTO evidence_dependencies(derived_observation_id, source_observation_id, kind, established_at) VALUES (?, ?, 'accepted_fact', ?)").run(derived.id, stored.id, new Date().toISOString())
@@ -442,8 +483,10 @@ test("observations, outcomes, blobs, chunks, lines and dependencies survive dele
   })
 })
 
-test("a huge single line is stored whole with its line index bounded", async () => {
-  await withProject("stage1-huge-line-", async (project) => {
+test("a huge single line is stored whole with its line index bounded", async () => 
+{
+  await withProject("stage1-huge-line-", async (project) => 
+{
     const line = "z".repeat(20_000)
     const outcome = await project.store.record(capturedOf("huge-line", [{ stream: "stdout", bytes: Buffer.from(`${line}\n`, "utf8") }]), { projectId: project.projectId })
     assert.equal(outcome.streams[0].storedBytes, line.length + 1, "the whole line is stored, not a fragment of it")
@@ -457,8 +500,10 @@ test("a huge single line is stored whole with its line index bounded", async () 
   })
 })
 
-test("two different files with the same content share one blob and keep two observations", async () => {
-  await withProject("stage1-shared-blob-", async (project) => {
+test("two different files with the same content share one blob and keep two observations", async () => 
+{
+  await withProject("stage1-shared-blob-", async (project) => 
+{
     const text = "same content in two places\n"
     const first = await project.store.record(capturedOf("read-a", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "read_file", args: { path: "src/a.ts" } }), { projectId: project.projectId })
     const second = await project.store.record(capturedOf("read-b", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "read_file", args: { path: "src/b.ts" } }), { projectId: project.projectId })
@@ -472,8 +517,10 @@ test("two different files with the same content share one blob and keep two obse
   })
 })
 
-test("registered provider credentials are excluded under presentation-only policy", async () => {
-  await withProject("stage1-provider-credential-", async (project) => {
+test("registered provider credentials are excluded under presentation-only policy", async () => 
+{
+  await withProject("stage1-provider-credential-", async (project) => 
+{
     const credential = "provider-live-token-AbCdEfGh123456789"
     registerProviderCredential(credential)
     const config = path.join(project.root, ".twinny", "config.json")
@@ -490,8 +537,10 @@ test("registered provider credentials are excluded under presentation-only polic
   })
 })
 
-test("redaction that would change bytes is not presented as lossless", async () => {
-  await withProject("stage1-redaction-view-", async (project) => {
+test("redaction that would change bytes is not presented as lossless", async () => 
+{
+  await withProject("stage1-redaction-view-", async (project) => 
+{
     const original = Buffer.from("apiKey: \"sk-ant-abcdefghijklmnopqrstuvwx\",", "utf8")
     const view = Buffer.from("apiKey: \"[REDACTED]\",", "utf8")
     assert.equal(redactEvidence(view.toString("utf8")), view.toString("utf8"))
@@ -504,7 +553,8 @@ test("redaction that would change bytes is not presented as lossless", async () 
   })
 })
 
-test("cross-project access is denied and a foreign UUID does not say which project it belongs to", async () => {
+test("cross-project access is denied and a foreign UUID does not say which project it belongs to", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage1-cross-project-"))
   const rootA = path.join(directory, "a")
   const rootB = path.join(directory, "b")
@@ -515,7 +565,8 @@ test("cross-project access is denied and a foreign UUID does not say which proje
   const scopeA = { projectFingerprint: workspaceProjectFingerprint([`file://${rootA}`]), conversationId: "chat-a", writer: "chat-a" }
   const repositoryB = new TodoRepository(databaseB, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [rootB])
   const scopeB = { projectFingerprint: workspaceProjectFingerprint([`file://${rootB}`]), conversationId: "chat-b", writer: "chat-b" }
-  try {
+  try 
+{
     await repositoryA.initialize()
     await repositoryB.initialize()
     await repositoryB.getList(scopeB)
@@ -527,14 +578,17 @@ test("cross-project access is denied and a foreign UUID does not say which proje
     const denied = new ProjectEvidenceStore(new SqliteFile(databaseB), createPolicySource(rootB), rootB)
     assert.equal((await denied.pending(stored.id, { projectId: projectB })), undefined, "a lookup that is denied names no restricted candidate")
     assert.notEqual(projectB, projectOf(databaseA))
-  } finally {
+  }
+ finally 
+{
     repositoryA.close()
     repositoryB.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
   })
 
-test("a storage write failure is reported as storage_error, never as a successful record", async () => {
+test("a storage write failure is reported as storage_error, never as a successful record", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage1-write-fault-"))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, ".twinny"), { recursive: true })
@@ -542,7 +596,8 @@ test("a storage write failure is reported as storage_error, never as a successfu
   const blocked = path.join(directory, "byte-folder-is-a-file")
   fs.writeFileSync(blocked, "this path is a file, not the byte folder")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
-  try {
+  try 
+{
     await repository.initialize()
     const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "fault-chat", writer: "fault-chat" }
     await repository.getList(scope)
@@ -566,14 +621,18 @@ test("a storage write failure is reported as storage_error, never as a successfu
     assert.deepEqual(reconciled.settled, [], "the record that failed is not settled to a success")
     assert.equal(reconciled.byteObjectsUnverified.length, 0, "no pointer is left claiming bytes that are not there")
     assert.deepEqual(reconciled.orphanFiles, [], "the faulted path is not a byte folder, so nothing is deleted")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("a partial delivery for a successful tool stays successful, and an unsuccessful tool stays unsuccessful even when its output was captured completely", async () => {
-  await withProject("stage1-delivery-states-", async (project) => {
+test("a partial delivery for a successful tool stays successful, and an unsuccessful tool stays unsuccessful even when its output was captured completely", async () => 
+{
+  await withProject("stage1-delivery-states-", async (project) => 
+{
     const bytes = Buffer.from("the whole output, delivered in pieces\n", "utf8")
     const succeeded = await project.store.record(capturedOf("partial-delivery", [{ stream: "payload", bytes }], { toolName: "read_file", status: "exited", exitCode: undefined, terminationReason: undefined, captureMode: "not_applicable" }), { projectId: project.projectId, display: { output: "the fitted copy", arguments: { path: "src/a.ts" }, failed: false } })
     assert.equal(succeeded.status, "exited", "delivery being partial does not make the run a failure")
@@ -589,8 +648,10 @@ test("a partial delivery for a successful tool stays successful, and an unsucces
   })
 })
 
-test("zero matches from a search is a success, and no storage state claims bytes it does not hold", async () => {
-  await withProject("stage1-zero-matches-", async (project) => {
+test("zero matches from a search is a success, and no storage state claims bytes it does not hold", async () => 
+{
+  await withProject("stage1-zero-matches-", async (project) => 
+{
     const empty = Buffer.from("", "utf8")
     const outcome = await project.store.record(capturedOf("no-matches", [{ stream: "payload", bytes: empty }], { toolName: "grep", status: "exited", exitCode: 0, captureMode: "not_applicable" }), { projectId: project.projectId })
     assert.equal(outcome.status, "exited", "zero matches is a successful run")

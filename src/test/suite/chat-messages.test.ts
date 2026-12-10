@@ -18,8 +18,10 @@ const provider = {
   type: "chat"
 }
 
-suite("Chat messages", () => {
-  test("routes local servers through the OpenAI-compatible client", () => {
+suite("Chat messages", () => 
+{
+  test("routes local servers through the OpenAI-compatible client", () => 
+{
     assert.strictEqual(getFluencyProvider(provider), "openai-compatible")
     assert.strictEqual(
       getFluencyProvider({ ...provider, provider: API_PROVIDERS.Anthropic }),
@@ -27,11 +29,13 @@ suite("Chat messages", () => {
     )
   })
 
-  test("streams unless the catalogue says the model cannot", () => {
+  test("streams unless the catalogue says the model cannot", () => 
+{
     assert.strictEqual(supportsStreaming(provider), true)
   })
 
-  test("local OpenAI-compatible providers keep the system prompt while unrelated providers do not", () => {
+  test("local OpenAI-compatible providers keep the system prompt while unrelated providers do not", () => 
+{
     const messages: ChatCompletionMessage[] = [
       { role: "system", content: "s" },
       { role: "user", content: "u" }
@@ -51,7 +55,8 @@ suite("Chat messages", () => {
     assert.strictEqual(buildBlockingRequest(provider, userOnly).messages[0].role, "user")
   })
 
-  test("text-only parts go to the provider as a plain string; images keep their parts", () => {
+  test("text-only parts go to the provider as a plain string; images keep their parts", () => 
+{
     const plain = { role: "user", content: [{ type: "text", text: "Hi" }] } as ChatCompletionMessage
     const withImage = {
       role: "user",
@@ -68,7 +73,8 @@ suite("Chat messages", () => {
     assert.strictEqual(blocking.messages[0].content, "Hi")
   })
 
-  test("sends no twinny-only fields to the provider", async () => {
+  test("sends no twinny-only fields to the provider", async () => 
+{
     const turn = await buildChatTurn(
       [
         { role: "user", content: "Explain", id: "m-1", prompt: "Explain this code" },
@@ -79,7 +85,8 @@ suite("Chat messages", () => {
     )
     const request = buildStreamingRequest(provider, turn)
     assert.ok(!("id" in request))
-    for (const message of request.messages) {
+    for (const message of request.messages) 
+{
       assert.deepStrictEqual(Object.keys(message).sort(), ["content", "role"])
     }
   })

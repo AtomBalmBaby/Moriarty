@@ -14,7 +14,8 @@ import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 const enabled = (accepted: AbePolicy["accepted"] = ["square"], preferred: AbePolicy["preferred"] = accepted[0]): AbePolicy =>
   ({ enabled: true, preferred, accepted })
 
-test("ordinary JSON is unchanged with ABE disabled", () => {
+test("ordinary JSON is unchanged with ABE disabled", () => 
+{
   const source = "{\"path\":\"src/a.ts\",\"line\":1,\"flag\":true}"
   const parsed = parseAbeDocument(source)
   assert.equal("error" in parsed, false)
@@ -22,27 +23,32 @@ test("ordinary JSON is unchanged with ABE disabled", () => {
   assert.equal("error" in parseStrictJson(source), false)
 })
 
-test("all delimiter profiles and mixed JSON values round-trip exactly", () => {
+test("all delimiter profiles and mixed JSON values round-trip exactly", () => 
+{
   const payload = "  \"quotes\" \\\\ regex /\\d+/; \n{\"nested\":true}\n"
-  for (const profile of ["square", "angle", "corner", "guillemet"] as const) {
+  for (const profile of ["square", "angle", "corner", "guillemet"] as const) 
+{
     const policy = enabled([profile])
     const encoded = encodeAbeString(payload, policy)
     assert.equal(encoded.startsWith(ABE_PAIRS[profile][0]), true)
     const source = `{"path":"src/a.ts","content":${encoded},"plain":"ordinary"}`
     const parsed = parseAbeDocument(source, policy)
     assert.equal("error" in parsed, false)
-    if (!("error" in parsed)) {
+    if (!("error" in parsed)) 
+{
       assert.deepEqual(parsed.value, { path: "src/a.ts", content: payload, plain: "ordinary" })
     }
   }
 })
 
-test("mixed ordinary and ABE values decode without reinterpreting payload brackets", () => {
+test("mixed ordinary and ABE values decode without reinterpreting payload brackets", () => 
+{
   const policy = enabled()
   const source = "{\"name\":\"replace_text\",\"arguments\":{\"path\":\"x.ts\",\"old_text\":\"a {\\\"b\\\": 1}\",\"content\":⟦b = /[{}]+/;\nconst s = \"x\";\n⟧}}"
   const parsed = parseAbeDocument(source, policy)
   assert.equal("error" in parsed, false)
-  if (!("error" in parsed)) {
+  if (!("error" in parsed)) 
+{
     const value = parsed.value as Record<string, unknown>
     const args = (value.arguments as Record<string, unknown>)
     assert.equal(args.old_text, "a {\"b\": 1}")
@@ -50,7 +56,8 @@ test("mixed ordinary and ABE values decode without reinterpreting payload bracke
   }
 })
 
-test("collision payloads are encoded with ordinary JSON fallback", () => {
+test("collision payloads are encoded with ordinary JSON fallback", () => 
+{
   const policy = enabled(["square", "angle"])
   const payload = "has ⟧ ⟫ 「 」 « » and also \\ and \""
   assert.equal(encodeAbeString(payload, policy), JSON.stringify(payload))
@@ -59,7 +66,8 @@ test("collision payloads are encoded with ordinary JSON fallback", () => {
   if (!("error" in parsed)) assert.equal((parsed.value as { content: string }).content, payload)
 })
 
-test("malformed ABE and duplicate keys return actionable errors", () => {
+test("malformed ABE and duplicate keys return actionable errors", () => 
+{
   const policy = enabled()
   const missing = parseAbeDocument("{\"content\":⟦unterminated}", policy)
   assert.equal("error" in missing, true)
@@ -69,11 +77,13 @@ test("malformed ABE and duplicate keys return actionable errors", () => {
   if ("error" in dup) assert.match(dup.error, /Duplicate JSON object key/)
 })
 
-test("streaming UTF-8 and delimiter fragments assemble to one complete object", () => {
+test("streaming UTF-8 and delimiter fragments assemble to one complete object", () => 
+{
   const policy = enabled(["square", "angle"])
   const payload = "const name = \"雪\";\nconst re = /[a-z]+/;\n"
   const text = `{"name":"create_file","arguments":{"path":"unicode.ts","content":⟦${payload}⟧}}`
-  for (let i = 1; i < text.length; i++) {
+  for (let i = 1; i < text.length; i++) 
+{
     const a = text.slice(0, i)
     const b = text.slice(i)
     assert.equal(abeObjectEnd(a + b, 0, policy), text.length)
@@ -83,9 +93,11 @@ test("streaming UTF-8 and delimiter fragments assemble to one complete object", 
   assert.equal(found?.call?.name, "create_file")
 })
 
-test("decoded create_file content produces exact intended file changes", async () => {
+test("decoded create_file content produces exact intended file changes", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-edit-"))
-  try {
+  try 
+{
     const intended = "export const q = \"雪\";\nconst re = /\\d+/;\n"
     const policy = enabled()
     const encoded = encodeAbeString(intended, policy)
@@ -98,7 +110,8 @@ test("decoded create_file content produces exact intended file changes", async (
       mode: "apply",
       read: async (file) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined,
       edit: async () => ({ ok: true, message: "edited" }),
-      create: async (file, content) => {
+      create: async (file, content) => 
+{
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, content)
         return { ok: true, message: "created", persisted: true, finalText: content }
@@ -107,12 +120,15 @@ test("decoded create_file content produces exact intended file changes", async (
     const result = await workspaceTools(root, [], { edits: sink, git: false, instructions: false }).run({ name: "create_file", args: args as Record<string, string> })
     assert.notEqual(result.failed, true, result.output)
     assert.equal(fs.readFileSync(path.join(root, "src", "example.ts"), "utf8"), intended)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("encoder obeys disabled mode and preferred profiles are added to the accepted decoder allowlist", () => {
+test("encoder obeys disabled mode and preferred profiles are added to the accepted decoder allowlist", () => 
+{
   const payload = "literal « and ⟦ remain exact"
   assert.equal(encodeAbeString(payload, { enabled: false, preferred: "abe-ceiling", accepted: ["square"] }), JSON.stringify(payload))
 
@@ -128,7 +144,8 @@ test("encoder obeys disabled mode and preferred profiles are added to the accept
   assert.equal(encodeAbeString("hello", resolved).startsWith("⟮"), true)
 })
 
-test("encoding diagnostics distinguish JSON, ABE and mixed string values", () => {
+test("encoding diagnostics distinguish JSON, ABE and mixed string values", () => 
+{
   const policy = enabled(["abe-ceiling", "jrs-square"])
   const jsonOnly = parseAbeDocument("{\"path\":\"x.ts\",\"content\":\"hello\"}", policy)
   assert.equal("error" in jsonOnly ? "" : jsonOnly.encoding, "json")
@@ -143,7 +160,8 @@ test("encoding diagnostics distinguish JSON, ABE and mixed string values", () =>
   assert.equal("error" in mixed ? "" : mixed.profiles[0], "jrs-square")
 })
 
-test("provider-bound tool prompt adds ABE once only when enabled", () => {
+test("provider-bound tool prompt adds ABE once only when enabled", () => 
+{
   const policy = enabled(["abe-ceiling"], "abe-ceiling")
   const instruction = abeEncodingInstructions(policy)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-schema-"))
@@ -156,7 +174,8 @@ test("provider-bound tool prompt adds ABE once only when enabled", () => {
     editLines: async () => ({ ok: true, message: "applied", contentHash: "xxh64:0000000000000000", persisted: true })
   }
   const editTool = workspaceTools(root, [], { edits: editSink, git: false, instructions: false }).tools.find((tool) => tool.name === "edit_lines")
-  if (editTool) {
+  if (editTool) 
+{
     const native = toolDefinition(editTool)
     assert.deepEqual((native.parameters as { required: string[] }).required, ["expected_hash", "edits"])
   }
@@ -181,9 +200,11 @@ test("provider-bound tool prompt adds ABE once only when enabled", () => {
   assert.equal(disabledPrompt.includes("Atom Balm Escape"), false)
 })
 
-test("fragmented native ABE arguments dispatch exact edit_lines replace_text results", async () => {
+test("fragmented native ABE arguments dispatch exact edit_lines replace_text results", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-native-"))
-  try {
+  try 
+{
     const original = "const first = \"hello\";\n" +
       "const pattern = /\\\\d+\\\\s+\"quoted\"/;\n"
     fs.writeFileSync(path.join(root, "source.ts"), original)
@@ -199,9 +220,11 @@ test("fragmented native ABE arguments dispatch exact edit_lines replace_text res
     const client = {
       id: "fragmented-abe-mock",
       capabilities: () => ["chat" as const],
-      chat(request: ChatRequest) {
+      chat(request: ChatRequest) 
+{
         requests.push(request)
-        return (async function* (): AsyncGenerator<ChatChunk> {
+        return (async function* (): AsyncGenerator<ChatChunk> 
+{
           yield { content: "", toolCalls: [{ id: "call-1", name: "edit_lines", arguments: first }] }
           yield { content: "", toolCalls: [{ id: "call-1", name: "", arguments: second }], finishReason: "stop" }
         })()
@@ -214,7 +237,8 @@ test("fragmented native ABE arguments dispatch exact edit_lines replace_text res
       read: async (file) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined,
       edit: async () => ({ ok: true, message: "edited" }),
       create: async () => ({ ok: true, message: "created", persisted: true }),
-      async editLines(file, request, save) {
+      async editLines(file, request, save) 
+{
         const patches = await planLineEdits(textBefore, request)
         textBefore = patchedText(textBefore, patches)
         fs.writeFileSync(file, textBefore)
@@ -231,14 +255,17 @@ test("fragmented native ABE arguments dispatch exact edit_lines replace_text res
       maxSteps: 2,
       stepLines: false
     }).chat({ model: "qwen3.8", messages: [{ role: "user", content: "Replace the pattern." }] })
-    for await (const chunk of stream) {
+    for await (const chunk of stream) 
+{
       // Consume the tool loop result.
       void chunk
     }
     const expected = "const first = \"hello\";\n" + replacement + "\n"
     assert.equal(fs.readFileSync(path.join(root, "source.ts"), "utf8"), expected)
     assert.match(requests[0].messages[0].content as string, /When Atom Balm Escape/)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

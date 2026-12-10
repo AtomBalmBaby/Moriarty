@@ -18,7 +18,8 @@ export const PROMPT_COMPILER_PROTOCOL =
 
 export const DEFAULT_PROMPT_COMPILER_TIMEOUT_MS = 120_000
 
-export const parsePromptCompilerResponse = (output: string | undefined): { prompt?: string; error?: string } => {
+export const parsePromptCompilerResponse = (output: string | undefined): { prompt?: string; error?: string } => 
+{
   const { value, error } = extractJsonObject(output)
   if (!value) return { error: error ?? "The provider response was not valid JSON." }
   const unexpected = Object.keys(value).filter((key) => key !== "prompt")
@@ -68,16 +69,20 @@ interface ActiveCompilation {
  * text: it never sends a message or plans TODOs.
  * At most one compilation runs; a newer one cancels the older.
  */
-export class PromptCompiler {
+export class PromptCompiler 
+{
   private readonly _active = new Map<string, ActiveCompilation>()
 
-  constructor(private readonly _deps: PromptCompilerDeps) {}
+  constructor(private readonly _deps: PromptCompilerDeps) 
+{}
 
-  public get activeRequestIds(): string[] {
+  public get activeRequestIds(): string[] 
+{
     return [...this._active.keys()]
   }
 
-  public async compile(input: PromptCompileInput, options: PromptCompileOptions): Promise<PromptCompileResult> {
+  public async compile(input: PromptCompileInput, options: PromptCompileOptions): Promise<PromptCompileResult> 
+{
     const { requestId } = input
     if (!this._deps.enabled()) return { requestId, status: "disabled" }
     const draft = input.prompt.trim()
@@ -93,11 +98,13 @@ export class PromptCompiler {
       ok: false,
       error: error instanceof Error ? error.message : String(error)
     }))
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted) 
+{
       this._active.delete(requestId)
       return { requestId, status: "cancelled" }
     }
-    if (!resolution.ok) {
+    if (!resolution.ok) 
+{
       this._active.delete(requestId)
       logger.warn("[PromptCompiler] provider unavailable: " + resolution.error)
       return { requestId, status: "failed", error: resolution.error }
@@ -115,30 +122,37 @@ export class PromptCompiler {
     const timeoutMs = this._deps.timeoutMs ?? DEFAULT_PROMPT_COMPILER_TIMEOUT_MS
     const clear = abortAfter(controller, timeoutMs, `Prompt Compiler timed out after ${Math.round(timeoutMs / 1000)} seconds.`)
     let state = "completed"
-    try {
+    try 
+{
       const system = (await options.systemPrompt()).trim()
       const user = input.history ? `${input.history}\n\nCurrent draft:\n${draft}` : draft
       const response = replyText(await endpoint.infer({ system, user }, { signal: controller.signal, trace }))
       if (controller.signal.aborted) throw controller.signal.reason ?? new Error("aborted")
-      if (options.trace) {
+      if (options.trace) 
+{
         await options.trace({ requestId, operationId: trace.operationId, provider: endpoint.provider, model: endpoint.model, system, user, response })
           .catch((error) => logger.warn("[PromptCompiler] trace could not be written: " + String(error)))
       }
       const parsed = parsePromptCompilerResponse(response)
-      if (!parsed.prompt) {
+      if (!parsed.prompt) 
+{
         state = "invalid-response"
         logger.warn("[PromptCompiler] " + parsed.error)
         return { requestId, status: "failed", error: "Prompt Compiler returned an unusable response: " + parsed.error }
       }
       return { requestId, status: "compiled", prompt: parsed.prompt }
-    } catch (error) {
+    }
+ catch (error) 
+{
       const reason = controller.signal.reason
-      if (reason instanceof RoleTimeoutError) {
+      if (reason instanceof RoleTimeoutError) 
+{
         state = "timeout"
         logger.warn("[PromptCompiler] " + reason.message)
         return { requestId, status: "failed", error: reason.message }
       }
-      if (controller.signal.aborted || isAbortError(error)) {
+      if (controller.signal.aborted || isAbortError(error)) 
+{
         state = "cancelled"
         return { requestId, status: "cancelled" }
       }
@@ -146,7 +160,9 @@ export class PromptCompiler {
       const message = redact(this._deps.describeError?.(error) ?? (error instanceof Error ? error.message : String(error)))
       logger.warn("[PromptCompiler] provider failure: " + message)
       return { requestId, status: "failed", error: message.startsWith("Prompt Compiler") ? message : "Prompt Compiler failed: " + message }
-    } finally {
+    }
+ finally 
+{
       clear()
       this._active.delete(requestId)
       finishInferenceOperation(trace, state, {
@@ -158,7 +174,8 @@ export class PromptCompiler {
   }
 
   /** Cancels one compilation; `true` when it was still running. */
-  public cancel(requestId: string, initiator: "user" | "host" | "superseded" = "user"): boolean {
+  public cancel(requestId: string, initiator: "user" | "host" | "superseded" = "user"): boolean 
+{
     const active = this._active.get(requestId)
     if (!active) return false
     active.initiator = initiator
@@ -167,7 +184,8 @@ export class PromptCompiler {
     return true
   }
 
-  public cancelAll(initiator: "user" | "host" = "host") {
+  public cancelAll(initiator: "user" | "host" = "host") 
+{
     for (const id of [...this._active.keys()]) this.cancel(id, initiator)
   }
 }

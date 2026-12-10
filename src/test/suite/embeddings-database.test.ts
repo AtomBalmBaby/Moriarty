@@ -16,23 +16,30 @@ const row = (file: string, content: string, seed: number, part = 0, startLine = 
   vector: [seed, 1 - seed, 0.5]
 })
 
-const withDb = async (run: (db: EmbeddingDatabase) => Promise<void>) => {
+const withDb = async (run: (db: EmbeddingDatabase) => Promise<void>) => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-db-"))
   const db = new EmbeddingDatabase(dir)
-  try {
+  try 
+{
     await db.connect()
     await run(db)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
-suite("Embeddings: database", () => {
-  test("keyword search builds the missing index instead of failing", async function () {
+suite("Embeddings: database", () => 
+{
+  test("keyword search builds the missing index instead of failing", async function () 
+{
     this.timeout(30000)
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-db-"))
     const db = new EmbeddingDatabase(dir)
-    try {
+    try 
+{
       await db.connect()
       // An index run that died before finishWrites: rows, no keyword index.
       await db.replaceFiles([], [
@@ -44,14 +51,18 @@ suite("Embeddings: database", () => {
       // And the repair sticks: the next search needs no rebuild.
       const again = await db.textSearch(keywordQuery("unrelated"), 5)
       assert.deepStrictEqual(again.map((hit) => hit.file), ["src/b.ts"])
-    } finally {
+    }
+ finally 
+{
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  test("keyword search finds identifiers by their words, plurals and file names", async function () {
+  test("keyword search finds identifiers by their words, plurals and file names", async function () 
+{
     this.timeout(30000)
-    await withDb(async (db) => {
+    await withDb(async (db) => 
+{
       await db.replaceFiles([], [
         row("src/extension/status-bar.ts", "const statusBar = window.createStatusBarItem()", 0.1),
         row("src/main/csp.ts", "export const policy = `default-src 'self'`", 0.5),
@@ -68,9 +79,11 @@ suite("Embeddings: database", () => {
     })
   })
 
-  test("a chunk stored in several windows is one candidate", async function () {
+  test("a chunk stored in several windows is one candidate", async function () 
+{
     this.timeout(30000)
-    await withDb(async (db) => {
+    await withDb(async (db) => 
+{
       await db.replaceFiles([], [
         row("src/a.ts", "first half of a long chunk", 0.1, 0),
         row("src/a.ts", "first half of a long chunk", 0.2, 1),

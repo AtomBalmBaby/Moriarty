@@ -85,7 +85,8 @@ export interface ResolvedSource {
 export type ResolvedTarget = ResolvedSource | { ok: false; detail: ToolErrorDetail }
 
 /** A fingerprint as it may be written: the configured algorithm, or bare hex for it. */
-export const normalizeFingerprint = (value: unknown): string | undefined => {
+export const normalizeFingerprint = (value: unknown): string | undefined => 
+{
   if (typeof value !== "string") return undefined
   const text = value.trim().toLowerCase()
   if (!text) return undefined
@@ -132,12 +133,15 @@ const refuse = (tool: string, code: ToolErrorDetail["code"], message: string, ex
  * The candidate paths a hash-only call may be pointed at, inside what the caller may see,
  * and whether that set is the whole eligible one.
  */
-const candidatesOf = async (options: SourceResolverOptions, hash: string): Promise<{ paths: string[]; cost: ResolutionCost; coverageReason?: string }> => {
+const candidatesOf = async (options: SourceResolverOptions, hash: string): Promise<{ paths: string[]; cost: ResolutionCost; coverageReason?: string }> => 
+{
   const seen = new Set<string>()
   const paths: string[] = []
-  const add = (absolute: string) => {
+  const add = (absolute: string) => 
+{
     const target = path.resolve(absolute)
-    if (!seen.has(target) && options.view.visible(target)) {
+    if (!seen.has(target) && options.view.visible(target)) 
+{
       seen.add(target)
       paths.push(target)
     }
@@ -148,7 +152,8 @@ const candidatesOf = async (options: SourceResolverOptions, hash: string): Promi
   for (const open of buffers) add(open)
 
   const shown = paths.map((absolute) => options.view.relative(absolute))
-  if (!options.index) {
+  if (!options.index) 
+{
     for (const file of await options.view.files()) add(file)
     return {
       paths,
@@ -177,10 +182,12 @@ const candidatesOf = async (options: SourceResolverOptions, hash: string): Promi
 
   for (const unknown of coverage.unknownPaths ?? []) add(unknown)
 
-  if (coverage.complete && coverage.fresh) {
+  if (coverage.complete && coverage.fresh) 
+{
     return { paths, cost: { ...cost, proven: true, candidates: paths.length } }
   }
-  if ((coverage.unknownPaths?.length ?? 0) > 0 && !(coverage.unexamined ?? 0)) {
+  if ((coverage.unknownPaths?.length ?? 0) > 0 && !(coverage.unexamined ?? 0)) 
+{
     return { paths, cost: { ...cost, proven: true, candidates: paths.length } }
   }
   return {
@@ -199,7 +206,8 @@ const candidatesOf = async (options: SourceResolverOptions, hash: string): Promi
  * The file this call is about. A `path` is verified against its own content; a
  * fingerprint that names exactly one current, allowed file resolves to it.
  */
-export const resolveSourceTarget = async (options: SourceResolverOptions, request: ResolveRequest): Promise<ResolvedTarget> => {
+export const resolveSourceTarget = async (options: SourceResolverOptions, request: ResolveRequest): Promise<ResolvedTarget> => 
+{
   const started = Date.now()
   const hash = normalizeFingerprint(request.args.expected_hash)
   const named = typeof request.args.path === "string" ? request.args.path.trim() : ""
@@ -215,21 +223,29 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
     })
 
   /** Whether content still carries the fingerprint the call was sent with, whatever algorithm it names. */
-  const sameFingerprint = async (text: string): Promise<boolean> => {
-    try {
+  const sameFingerprint = async (text: string): Promise<boolean> => 
+{
+    try 
+{
       return await verifyContentFingerprint(text, hash!)
-    } catch {
+    }
+ catch 
+{
       // A fingerprint the checker cannot read is not a content assertion at all.
       return false
     }
   }
 
   // The call named a file: that file is the target, and its content must still be what the call says.
-  if (named) {
+  if (named) 
+{
     let absolute: string
-    try {
+    try 
+{
       absolute = options.view.resolve(named, "file")
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = error instanceof Error ? error.message : String(error)
       return refuse(request.tool, /outside|ignored|blocked|protected|permission|rules/i.test(message) ? "permission_denied" : "document_unavailable", message, {
         required_argument: "path",
@@ -242,7 +258,8 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
         required_argument: "path",
         recovery: "Name a readable file, or open a smaller text file."
       })
-    if (hash) {
+    if (hash) 
+{
       if (!(await sameFingerprint(text)))
         return refuse(request.tool, "stale_hash", `${options.view.relative(absolute)} is not the content this call was sent with; nothing was changed.`, {
           required_argument: "path",
@@ -258,8 +275,10 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const found = await candidatesOf(options, hash!)
   const verified: string[] = []
   let scanned = 0
-  for (const absolute of found.paths) {
-    if (request.kind === "write") {
+  for (const absolute of found.paths) 
+{
+    if (request.kind === "write") 
+{
       const relative = options.view.relative(absolute)
       if (relative === ".gitignore" || relative === ".git/info/exclude" ||
           options.view.blocked(relative) || options.view.ignored(relative)) continue
@@ -267,7 +286,8 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
     const text = await options.view.text(absolute)
     if (text === undefined) continue
     scanned += 1
-    if (await sameFingerprint(text)) {
+    if (await sameFingerprint(text)) 
+{
       verified.push(absolute)
       if (options.cache && hash) options.cache.set(hash, [...(options.cache.get(hash) ?? []), absolute])
     }
@@ -313,7 +333,8 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
   const relative = options.view.relative(absolute)
   const targets: AccessTarget[] = [{ path: relative, access: request.kind, ...(request.operation ? { operation: request.operation } : {}) }]
   let write: OperationAuthorization | undefined
-  if (options.view.isExternal(absolute)) {
+  if (options.view.isExternal(absolute)) 
+{
     if (!options.authorize)
       return refuse(request.tool, "permission_denied", `${relative} is outside the workspace and access to it was not granted.`, {
         required_argument: "path",
@@ -336,7 +357,8 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
 }
 
 /** What one resolution cost, recorded as the host measures it. */
-const report = (request: ResolveRequest, cost: ResolutionCost): ResolutionCost => {
+const report = (request: ResolveRequest, cost: ResolutionCost): ResolutionCost => 
+{
   diagnosticEvent("toolcalls", "tool.source.resolution", {}, {
     toolName: request.tool,
     by: request.args.path ? "path" : "fingerprint",

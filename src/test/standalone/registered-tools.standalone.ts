@@ -21,7 +21,8 @@ const named = (names: readonly string[]) => names.map((name) => ({ name }))
 const lookupAnswer = async (tools: ReturnType<typeof workspaceTools>, file: string) =>
   JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: file } })).output) as Record<string, unknown>
 
-test("a reply records the tools it actually sends; a later reply replaces that inventory even when nothing was missing", async () => {
+test("a reply records the tools it actually sends; a later reply replaces that inventory even when nothing was missing", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "registered-tools-"))
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
   fs.writeFileSync(path.join(root, "src", "known.ts"), "one\ntwo\nthree\n")
@@ -35,7 +36,8 @@ test("a reply records the tools it actually sends; a later reply replaces that i
   const inventory = new RegisteredToolInventory()
   const tools = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => inventory.tools } } })
 
-  try {
+  try 
+{
     const firstSet = inventory.register(named(["read_file", "query_evidence"]))
     assert.deepEqual(firstSet, ["read_file", "query_evidence"], "the reply records its own outgoing set")
 
@@ -75,7 +77,9 @@ test("a reply records the tools it actually sends; a later reply replaces that i
     inventory.register(named(["read_file", "query_evidence"]))
     const third = await lookupAnswer(tools, "src/known.ts")
     assert.equal(third.retrievable_through, "query_evidence")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }

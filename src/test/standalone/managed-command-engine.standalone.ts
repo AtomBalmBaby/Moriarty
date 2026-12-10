@@ -17,7 +17,10 @@ import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
-function asRecord(result: ExecutionStartOutcome): import("../../common/managed-command-contract").EngineExecutionRecord { return result as unknown as import("../../common/managed-command-contract").EngineExecutionRecord }
+function asRecord(result: ExecutionStartOutcome): import("../../common/managed-command-contract").EngineExecutionRecord 
+{
+ return result as unknown as import("../../common/managed-command-contract").EngineExecutionRecord 
+}
 
 const config: ManagedCommandConfig = {
   defaultSessionMode: "single",
@@ -41,7 +44,8 @@ const config: ManagedCommandConfig = {
   pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
 }
 
-function fixtures(cwd: string) {
+function fixtures(cwd: string) 
+{
   const scope: ManagedCommandScope = {
     projectId: "project",
     conversationId: "conversation",
@@ -59,37 +63,51 @@ function fixtures(cwd: string) {
   return { scope, authorization }
 }
 
-function readLinuxProcessStartTicks(pid: number): number | undefined {
-  try {
+function readLinuxProcessStartTicks(pid: number): number | undefined 
+{
+  try 
+{
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
     const close = stat.lastIndexOf(")")
     if (close < 0) return undefined
     const fields = stat.slice(close + 2).trim().split(/\s+/)
     const ticks = Number(fields[19])
     return Number.isFinite(ticks) ? ticks : undefined
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
-function barrier(): { promise: Promise<void>; resolve: () => void } {
+function barrier(): { promise: Promise<void>; resolve: () => void } 
+{
   let resolve!: () => void
-  const promise = new Promise<void>(done => { resolve = done })
+  const promise = new Promise<void>(done => 
+{
+ resolve = done 
+})
   return { promise, resolve }
 }
 
-class BarrierCancelTransport implements ChildProcessTransport {
+class BarrierCancelTransport implements ChildProcessTransport 
+{
   readonly pid = 123456
   readonly cancelEntered = barrier()
   readonly cancelRelease = barrier()
   private dispatchResolve?: (completion: TransportCompletion) => void
 
-  dispatch(request: TransportDispatchRequest): Promise<TransportCompletion> {
+  dispatch(request: TransportDispatchRequest): Promise<TransportCompletion> 
+{
     void request
-    return new Promise(resolve => { this.dispatchResolve = resolve })
+    return new Promise(resolve => 
+{
+ this.dispatchResolve = resolve 
+})
   }
 
-  async cancelActive(): Promise<TransportCompletion> {
+  async cancelActive(): Promise<TransportCompletion> 
+{
     this.cancelEntered.resolve()
     await this.cancelRelease.promise
     return {
@@ -105,10 +123,15 @@ class BarrierCancelTransport implements ChildProcessTransport {
     }
   }
 
-  async reset(): Promise<void> {}
-  async close(): Promise<"verified" | "unresolved"> { return "verified" }
+  async reset(): Promise<void> 
+{}
+  async close(): Promise<"verified" | "unresolved"> 
+{
+ return "verified" 
+}
 
-  settleLost(): void {
+  settleLost(): void 
+{
     this.dispatchResolve?.({
       terminationReason: "lost",
       cwd: "/tmp",
@@ -123,7 +146,8 @@ class BarrierCancelTransport implements ChildProcessTransport {
   }
 }
 
-test("persistent shell retains cwd and export and captures stdout stderr independently", async () => {
+test("persistent shell retains cwd and export and captures stdout stderr independently", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-engine-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
@@ -137,7 +161,8 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
     executionTimeoutMs: 3000,
     authorization
   })
-  try {
+  try 
+{
     const cd = asRecord(await engine.start(request(`cd ${shellQuote(cwd)} && export MI_MANAGED=kept`)))
     assert.equal(cd.state, "exited")
     assert.equal(cd.exitCode, 0)
@@ -157,19 +182,23 @@ test("persistent shell retains cwd and export and captures stdout stderr indepen
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
     assert.equal(stdout, "kept")
     assert.equal(stderr, "err")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("persistent shell preserves variables exports functions cwd and explicit exit", async () => {
+test("persistent shell preserves variables exports functions cwd and explicit exit", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-state-"))
   const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-state-other-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const first = asRecord(await engine.start({
       invocationId: "inv-state-1" as ExecutionRequest["invocationId"],
       scope,
@@ -217,7 +246,9 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
       authorization
     }))
     assert.equal(reused.state, "exited")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
@@ -225,11 +256,13 @@ test("persistent shell preserves variables exports functions cwd and explicit ex
   }
 })
 
-test("practical Unicode pipeline multiline no-output and stderr workload reuses session", async () => {
+test("practical Unicode pipeline multiline no-output and stderr workload reuses session", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-practical-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const first = asRecord(await engine.start({
       invocationId: "inv-practical-1" as ExecutionRequest["invocationId"],
       scope,
@@ -267,17 +300,21 @@ test("practical Unicode pipeline multiline no-output and stderr workload reuses 
     stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
     assert.equal(stdout, "")
     assert.equal(stderr, "")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("concurrent repeated close retains unresolved obligations until verified recovery", async () => {
+test("concurrent repeated close retains unresolved obligations until verified recovery", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-repeated-close-"))
   const transport = new LinuxPersistentShellTransport("session-repeated-close" as never, cwd, undefined)
-  try {
+  try 
+{
     void transport.dispatch({
       executionId: "execution-repeated-close" as never,
       sessionId: "session-repeated-close" as never,
@@ -308,16 +345,20 @@ test("concurrent repeated close retains unresolved obligations until verified re
     Object.defineProperty(fakeHelper, "exitCode", { value: 0, writable: true })
     const recovered = await transport.close()
     assert.equal(recovered, "verified")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("ordinary settlement removes FIFO tracking and files", async () => {
+test("ordinary settlement removes FIFO tracking and files", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-fifo-tracking-"))
   const transport = new LinuxPersistentShellTransport("session-fifo-tracking" as never, cwd, undefined)
-  try {
+  try 
+{
     const completion = await transport.dispatch({
       executionId: "execution-fifo-tracking" as never,
       sessionId: "session-fifo-tracking" as never,
@@ -332,19 +373,24 @@ test("ordinary settlement removes FIFO tracking and files", async () => {
     assert.equal(internals.captureFifoPaths.size, 0)
     assert.equal(fs.existsSync(`${completion.stdoutFile}.fifo`), false)
     assert.equal(fs.existsSync(`${completion.stderrFile}.fifo`), false)
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("100 sequential commands preserve identity and exact output", async () => {
+test("100 sequential commands preserve identity and exact output", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-100-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     let sessionId: string | undefined
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 100; i++) 
+{
       const result = asRecord(await engine.start({
         invocationId: `inv-100-${i}` as ExecutionRequest["invocationId"],
         scope,
@@ -358,7 +404,8 @@ test("100 sequential commands preserve identity and exact output", async () => {
       }))
       if (result.state !== "exited" && result.state !== "cancelled" &&
           result.state !== "timed_out" && result.state !== "failed_to_start" &&
-          result.state !== "lost" && result.state !== "unknown") {
+          result.state !== "lost" && result.state !== "unknown") 
+{
         await engine.wait({
           invocationId: `inv-100-wait-${i}` as ExecutionRequest["invocationId"],
           scope,
@@ -379,18 +426,22 @@ test("100 sequential commands preserve identity and exact output", async () => {
     const transport = engine.sessions.transport(sessionId as never)
     const closeOutcome = await transport?.close()
     assert.equal(closeOutcome, "verified")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("close verifies foreground and shell cleanup before reporting lost", async () => {
+test("close verifies foreground and shell cleanup before reporting lost", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-close-cleanup-"))
   const transport = new LinuxPersistentShellTransport("session-close-cleanup" as never, cwd, undefined)
   const started = barrier()
-  try {
+  try 
+{
     const original = transport.dispatch({
       executionId: "execution-close-cleanup" as never,
       sessionId: "session-close-cleanup" as never,
@@ -400,7 +451,8 @@ test("close verifies foreground and shell cleanup before reporting lost", async 
       stderrFile: path.join(cwd, "close.err"),
       timeoutMs: 30000,
       maxBytes: 1024,
-      onOutput: (_stream, bytes) => {
+      onOutput: (_stream, bytes) => 
+{
         if (Buffer.from(bytes).toString().includes("close-start")) started.resolve()
       }
     })
@@ -412,17 +464,21 @@ test("close verifies foreground and shell cleanup before reporting lost", async 
     assert.equal(completion.reuseEstablished, false)
     assert.equal(fs.existsSync(path.join(cwd, "close.out.fifo")), false)
     assert.equal(fs.existsSync(path.join(cwd, "close.err.fifo")), false)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("explicit foreground cancellation reaches READY boundary and reuses shell state", async () => {
+test("explicit foreground cancellation reaches READY boundary and reuses shell state", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-cancel-"))
   const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-cancel-other-"))
   const transport = new LinuxPersistentShellTransport("session-foreground-cancel" as never, cwd, undefined)
   const started = barrier()
-  try {
+  try 
+{
     const first = transport.dispatch({
       executionId: "execution-foreground-cancel" as never,
       sessionId: "session-foreground-cancel" as never,
@@ -432,7 +488,8 @@ test("explicit foreground cancellation reaches READY boundary and reuses shell s
       stderrFile: path.join(cwd, "foreground-cancel.err"),
       timeoutMs: 30000,
       maxBytes: 1024,
-      onOutput: (_stream, bytes) => {
+      onOutput: (_stream, bytes) => 
+{
         if (Buffer.from(bytes).toString().includes("foreground-start")) started.resolve()
       }
     })
@@ -459,19 +516,23 @@ test("explicit foreground cancellation reaches READY boundary and reuses shell s
     assert.equal(reused.reuseEstablished, true)
     assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), `${other}|yes|reused`)
     assert.equal(fs.readFileSync(reused.stderrFile, "utf8"), "")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
     fs.rmSync(other, { recursive: true, force: true })
   }
 })
 
-test("foreground descendant ignoring SIGTERM is identity-verified terminated", async () => {
+test("foreground descendant ignoring SIGTERM is identity-verified terminated", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ignore-term-foreground-"))
   const transport = new LinuxPersistentShellTransport("session-ignore-term-foreground" as never, cwd, undefined)
   const started = barrier()
   let descendantPid = 0
-  try {
+  try 
+{
     const original = transport.dispatch({
       executionId: "execution-ignore-term-foreground" as never,
       sessionId: "session-ignore-term-foreground" as never,
@@ -481,10 +542,12 @@ test("foreground descendant ignoring SIGTERM is identity-verified terminated", a
       stderrFile: path.join(cwd, "ignore.err"),
       timeoutMs: 30000,
       maxBytes: 1024,
-      onOutput: (_stream, bytes) => {
+      onOutput: (_stream, bytes) => 
+{
         const text = Buffer.from(bytes).toString()
         const match = text.match(/ignore-start (\d+)/)
-        if (match) {
+        if (match) 
+{
           descendantPid = Number(match[1])
           started.resolve()
         }
@@ -511,18 +574,22 @@ test("foreground descendant ignoring SIGTERM is identity-verified terminated", a
     })
     assert.equal(reused.terminationReason, "exit")
     assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), "reused")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("background descendant ignoring SIGTERM is identity-verified by close", async () => {
+test("background descendant ignoring SIGTERM is identity-verified by close", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ignore-term-background-"))
   const transport = new LinuxPersistentShellTransport("session-ignore-term-background" as never, cwd, undefined)
   const started = barrier()
   let descendantPid = 0
-  try {
+  try 
+{
     void transport.dispatch({
       executionId: "execution-ignore-term-background" as never,
       sessionId: "session-ignore-term-background" as never,
@@ -532,10 +599,12 @@ test("background descendant ignoring SIGTERM is identity-verified by close", asy
       stderrFile: path.join(cwd, "background-ignore.err"),
       timeoutMs: 30000,
       maxBytes: 1024,
-      onOutput: (_stream, bytes) => {
+      onOutput: (_stream, bytes) => 
+{
         const text = Buffer.from(bytes).toString()
         const match = text.match(/background-ignore-start (\d+)/)
-        if (match) {
+        if (match) 
+{
           descendantPid = Number(match[1])
           started.resolve()
         }
@@ -547,16 +616,20 @@ test("background descendant ignoring SIGTERM is identity-verified by close", asy
     await transport.close()
     const startAfter = readLinuxProcessStartTicks(descendantPid)
     assert.ok(startAfter !== startBefore)
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("transport captures independent streams and exact exit status in a real shell", async () => {
+test("transport captures independent streams and exact exit status in a real shell", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-direct-"))
   const transport = new LinuxPersistentShellTransport("session-direct" as never, cwd, undefined)
-  try {
+  try 
+{
     await transport.dispatch({
       executionId: "execution-direct" as never,
       sessionId: "session-direct" as never,
@@ -580,17 +653,21 @@ test("transport captures independent streams and exact exit status in a real she
     assert.equal(result.exitCode, 7)
     assert.equal(fs.readFileSync(path.join(cwd, "direct2.out"), "utf8"), "kept")
     assert.equal(fs.readFileSync(path.join(cwd, "direct2.err"), "utf8"), "direct-error")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("timeout, cancellation and wait timeout are distinct from shell exit", async () => {
+test("timeout, cancellation and wait timeout are distinct from shell exit", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-wait-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const timeout = asRecord(await engine.start({
       invocationId: "inv-timeout" as ExecutionRequest["invocationId"],
       scope,
@@ -611,22 +688,27 @@ test("timeout, cancellation and wait timeout are distinct from shell exit", asyn
     assert.equal(wait.state, "satisfied")
     const settled = await engine.status(timeout.executionId)
     assert.equal(settled.state, "timed_out")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("foreground timeout reaches READY boundary and reuses shell cwd export state", async () => {
+test("foreground timeout reaches READY boundary and reuses shell cwd export state", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-timeout-"))
   const other = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-foreground-timeout-other-"))
   fs.mkdirSync(other, { recursive: true })
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
   const started = barrier()
-  try {
-    const unsub = engine.subscribe(event => {
+  try 
+{
+    const unsub = engine.subscribe(event => 
+{
       if (event.type === "output" && event.chunk?.bytes &&
           Buffer.from(event.chunk.bytes).toString().includes("timeout-start")) started.resolve()
     })
@@ -671,7 +753,9 @@ test("foreground timeout reaches READY boundary and reuses shell cwd export stat
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
     assert.equal(stdout, `${other}|yes|reused`)
     assert.equal(stderr, "")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
@@ -679,10 +763,12 @@ test("foreground timeout reaches READY boundary and reuses shell cwd export stat
   }
 })
 
-test("output pagination advances only returned byte ranges and handles limits", async () => {
+test("output pagination advances only returned byte ranges and handles limits", async () => 
+{
   const engine = new ManagedExecutionEngine({ config })
   const { scope, authorization } = fixtures(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-page-")))
-  try {
+  try 
+{
     const result = asRecord(await engine.start({
       invocationId: "inv-page" as ExecutionRequest["invocationId"],
       scope,
@@ -698,17 +784,21 @@ test("output pagination advances only returned byte ranges and handles limits", 
     assert.equal(first.chunks.length >= 1, true)
     const second = await engine.readOutput(result.executionId, first.nextCursor, 1)
     assert.equal(second.nextCursor.stdout >= first.nextCursor.stdout, true)
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
   }
 })
 
-test("terminal lifecycle events are emitted once despite completion and cancel races", async () => {
+test("terminal lifecycle events are emitted once despite completion and cancel races", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-lifecycle-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const events: ExecutionLifecycleEvent[] = []
     const unsub = engine.subscribe(event => events.push(event))
     const execution = asRecord(await engine.start({
@@ -728,18 +818,22 @@ test("terminal lifecycle events are emitted once despite completion and cancel r
     const terminal = events.filter(event =>
       ["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(event.type))
     assert.equal(terminal.length <= 1, true)
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("wait supports one any all and wait-registration races", async () => {
+test("wait supports one any all and wait-registration races", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-waits-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const sessionA = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const sessionB = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const a = asRecord(await engine.start({
@@ -764,19 +858,23 @@ test("wait supports one any all and wait-registration races", async () => {
       executionIds: [a.executionId, b.executionId], condition: "all", hostWaitTimeoutMs: 1000
     })
     assert.equal(all.state, "satisfied")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("binary invalid UTF-8 large output empty streams and capture limits are isolated", async () => {
+test("binary invalid UTF-8 large output empty streams and capture limits are isolated", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-capture-"))
   const { scope, authorization } = fixtures(cwd)
   const smallConfig = { ...config, maxOutputCaptureBytesPerExecution: 64 }
   const engine = new ManagedExecutionEngine({ config: smallConfig })
-  try {
+  try 
+{
     const result = asRecord(await engine.start({
       invocationId: "inv-capture" as ExecutionRequest["invocationId"],
       scope,
@@ -790,17 +888,21 @@ test("binary invalid UTF-8 large output empty streams and capture limits are iso
     assert.equal(result.captureLimitReached, false)
     assert.equal(result.capturedBytes.stdout >= 3, true)
     assert.equal(result.capturedBytes.stderr >= 11, true)
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("public cancellation lifecycle shares one result and permits later reuse", async () => {
+test("public cancellation lifecycle shares one result and permits later reuse", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-public-cancel-race-"))
   const transport = new LinuxPersistentShellTransport("session-public-cancel-race" as never, cwd, undefined)
-  try {
+  try 
+{
     const original = transport.dispatch({
       executionId: "execution-public-cancel-race" as never,
       sessionId: "session-public-cancel-race" as never,
@@ -818,7 +920,8 @@ test("public cancellation lifecycle shares one result and permits later reuse", 
       killOwnedDescendants(): Promise<"verified" | "unresolved">
     }
     const realKillOwnedDescendants = internals.killOwnedDescendants.bind(transport)
-    internals.killOwnedDescendants = async () => {
+    internals.killOwnedDescendants = async () => 
+{
       cleanupCalls++
       cleanupEntered.resolve()
       await cleanupRelease.promise
@@ -859,16 +962,20 @@ test("public cancellation lifecycle shares one result and permits later reuse", 
     assert.equal(reused.terminationReason, "exit")
     assert.equal(fs.readFileSync(reused.stdoutFile, "utf8"), "reused")
     assert.equal(cleanupCalls, 1)
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("public close awaits cancellation authoritative result", async () => {
+test("public close awaits cancellation authoritative result", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-public-close-race-"))
   const transport = new LinuxPersistentShellTransport("session-public-close-race" as never, cwd, undefined)
-  try {
+  try 
+{
     const original = transport.dispatch({
       executionId: "execution-public-close-race" as never,
       sessionId: "session-public-close-race" as never,
@@ -885,7 +992,8 @@ test("public close awaits cancellation authoritative result", async () => {
       killOwnedDescendants(): Promise<"verified" | "unresolved">
     }
     const realKillOwnedDescendants = internals.killOwnedDescendants.bind(transport)
-    internals.killOwnedDescendants = async () => {
+    internals.killOwnedDescendants = async () => 
+{
       cleanupEntered.resolve()
       await cleanupRelease.promise
       return realKillOwnedDescendants()
@@ -899,15 +1007,19 @@ test("public close awaits cancellation authoritative result", async () => {
     await closePromise
     assert.equal(cancelled.terminationReason, "cancel")
     assert.strictEqual(cancelled, originalCompletion)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("cancel settlement waits for persistent-shell READY boundary", async () => {
+test("cancel settlement waits for persistent-shell READY boundary", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ready-boundary-"))
   const transport = new LinuxPersistentShellTransport("session-ready-boundary" as never, cwd, undefined)
-  try {
+  try 
+{
     void transport.dispatch({
       executionId: "execution-ready-boundary" as never,
       sessionId: "session-ready-boundary" as never,
@@ -934,7 +1046,10 @@ test("cancel settlement waits for persistent-shell READY boundary", async () => 
     const pending = internals.pending
     assert.ok(pending)
     let resolveReuseBoundary!: (established: boolean) => void
-    pending.reuseBoundaryPromise = new Promise<boolean>(resolve => { resolveReuseBoundary = resolve })
+    pending.reuseBoundaryPromise = new Promise<boolean>(resolve => 
+{
+ resolveReuseBoundary = resolve 
+})
     pending.resolveReuseBoundary = resolveReuseBoundary
     pending.reuseEstablished = false
     pending.readyReceived = false
@@ -952,7 +1067,8 @@ test("cancel settlement waits for persistent-shell READY boundary", async () => 
       cleanupState: "verified"
     }
     let settled = false
-    const cancellation = transport.cancelActive("cancel").then(completion => {
+    const cancellation = transport.cancelActive("cancel").then(completion => 
+{
       settled = true
       return completion
     })
@@ -962,16 +1078,20 @@ test("cancel settlement waits for persistent-shell READY boundary", async () => 
     internals.onControl(Buffer.from(`MI1 READY ${pending.nonce}\n`))
     const completion = await cancellation
     assert.equal(completion.terminationReason, "cancel")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("competing cancellation and shell exit await one authoritative completion", async () => {
+test("competing cancellation and shell exit await one authoritative completion", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-authoritative-race-"))
   const transport = new LinuxPersistentShellTransport("session-authoritative-race" as never, cwd, undefined)
-  try {
+  try 
+{
     void transport.dispatch({
       executionId: "execution-authoritative-race" as never,
       sessionId: "session-authoritative-race" as never,
@@ -1026,13 +1146,16 @@ test("competing cancellation and shell exit await one authoritative completion",
     assert.equal(firstCompletion.terminationReason, "cancel")
     assert.equal(secondCompletion.terminationReason, "cancel")
     assert.strictEqual(firstCompletion, secondCompletion)
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("owned process wait reports absent reused and deadline outcomes explicitly", async () => {
+test("owned process wait reports absent reused and deadline outcomes explicitly", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-process-outcomes-"))
   const transport = new LinuxPersistentShellTransport("session-process-outcomes" as never, cwd, undefined)
   const internals = transport as unknown as {
@@ -1045,13 +1168,15 @@ test("owned process wait reports absent reused and deadline outcomes explicitly"
     waitForOwnedProcesses(pids: readonly number[], timeoutMs: number): Promise<string>
     verifyOwnedProcesses(pids: readonly number[]): string
   }
-  try {
+  try 
+{
     const absent = await internals.waitForOwnedProcesses([999999999], 20)
     assert.equal(absent, "verified")
 
     const shellObservation = internals.observeProcessIdentity(transport.pid)
     assert.equal(shellObservation.kind, "present")
-    if (shellObservation.kind === "present") {
+    if (shellObservation.kind === "present") 
+{
       internals.ownedProcessStartTicks.set(transport.pid, shellObservation.startTicks!)
     }
     const deadline = await internals.waitForOwnedProcesses([transport.pid], 20)
@@ -1068,19 +1193,23 @@ test("owned process wait reports absent reused and deadline outcomes explicitly"
     internals.observeProcessIdentity = () => ({ kind: "malformed" })
     assert.equal(internals.verifyOwnedProcesses([123456789]), "malformed")
     internals.observeProcessIdentity = originalObserve
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("reuse boundary requires DONE and READY before deadline", async () => {
+test("reuse boundary requires DONE and READY before deadline", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-reuse-boundary-order-"))
   const transport = new LinuxPersistentShellTransport("session-reuse-boundary-order" as never, cwd, undefined)
   const wait = (transport as unknown as {
     waitForReuseBoundary(pending: unknown, timeoutMs: number): Promise<boolean>
   }).waitForReuseBoundary.bind(transport)
-  try {
+  try 
+{
     const readyOnly = makeReusePending()
     readyOnly.reuseEstablished = true
     assert.equal(await wait(readyOnly, 20), false)
@@ -1108,7 +1237,9 @@ test("reuse boundary requires DONE and READY before deadline", async () => {
     doneBeforeReady.reuseEstablished = true
     doneBeforeReady.resolveReuseBoundary(true)
     assert.equal(await doneFirstWait, true)
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
@@ -1118,33 +1249,45 @@ test("reuse boundary requires DONE and READY before deadline", async () => {
     completion?: TransportCompletion
     reuseBoundaryPromise: Promise<boolean>
     resolveReuseBoundary: (established: boolean) => void
-  } {
+  } 
+{
     let resolveReuseBoundary!: (established: boolean) => void
-    const reuseBoundaryPromise = new Promise<boolean>(resolve => { resolveReuseBoundary = resolve })
+    const reuseBoundaryPromise = new Promise<boolean>(resolve => 
+{
+ resolveReuseBoundary = resolve 
+})
     return { reuseEstablished: false, reuseBoundaryPromise, resolveReuseBoundary }
   }
 })
 
-test("capture helper verification rejects nonzero signal and forced deadline termination", async () => {
+test("capture helper verification rejects nonzero signal and forced deadline termination", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-helper-verification-"))
   const transport = new LinuxPersistentShellTransport("session-helper-verification" as never, cwd, undefined)
   const verify = (transport as unknown as {
     waitForCaptureHelpers(processes: readonly unknown[], timeoutMs: number): Promise<boolean>
   }).waitForCaptureHelpers.bind(transport)
-  try {
+  try 
+{
     assert.equal(await verify([{ exitCode: 0, signalCode: null }], 20), true)
     assert.equal(await verify([{ exitCode: 23, signalCode: null }], 20), false)
     assert.equal(await verify([{ exitCode: null, signalCode: "SIGKILL" }], 20), false)
     let nonzeroSiblingKilled = false
     assert.equal(await verify([
       { exitCode: 23, signalCode: null },
-      { exitCode: null, signalCode: null, pid: 123457, kill: () => { nonzeroSiblingKilled = true; return true } }
+      { exitCode: null, signalCode: null, pid: 123457, kill: () => 
+{
+ nonzeroSiblingKilled = true; return true 
+} }
     ], 20), false)
     assert.equal(nonzeroSiblingKilled, true)
     let signalSiblingKilled = false
     assert.equal(await verify([
       { exitCode: null, signalCode: "SIGTERM" },
-      { exitCode: null, signalCode: null, pid: 123458, kill: () => { signalSiblingKilled = true; return true } }
+      { exitCode: null, signalCode: null, pid: 123458, kill: () => 
+{
+ signalSiblingKilled = true; return true 
+} }
     ], 20), false)
     assert.equal(signalSiblingKilled, true)
     assert.equal(await verify([
@@ -1154,8 +1297,14 @@ test("capture helper verification rejects nonzero signal and forced deadline ter
     let firstDeadlineKilled = false
     let secondDeadlineKilled = false
     assert.equal(await verify([
-      { exitCode: null, signalCode: null, pid: 123459, kill: () => { firstDeadlineKilled = true; return true } },
-      { exitCode: null, signalCode: null, pid: 123460, kill: () => { secondDeadlineKilled = true; return true } }
+      { exitCode: null, signalCode: null, pid: 123459, kill: () => 
+{
+ firstDeadlineKilled = true; return true 
+} },
+      { exitCode: null, signalCode: null, pid: 123460, kill: () => 
+{
+ secondDeadlineKilled = true; return true 
+} }
     ], 20), false)
     assert.equal(firstDeadlineKilled, true)
     assert.equal(secondDeadlineKilled, true)
@@ -1165,16 +1314,20 @@ test("capture helper verification rejects nonzero signal and forced deadline ter
       pid: 123456,
       kill: () => true
     }], 20), false)
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("READY drains fast stdout stderr and exact streams remain exact", async () => {
+test("READY drains fast stdout stderr and exact streams remain exact", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-ready-"))
   const transport = new LinuxPersistentShellTransport("session-ready" as never, cwd, undefined)
-  try {
+  try 
+{
     const completion = await transport.dispatch({
       executionId: "execution-ready" as never,
       sessionId: "session-ready" as never,
@@ -1188,18 +1341,22 @@ test("READY drains fast stdout stderr and exact streams remain exact", async () 
     assert.equal(completion.capturedComplete, "complete")
     assert.equal(fs.readFileSync(completion.stdoutFile, "utf8"), "fast-out")
     assert.equal(fs.readFileSync(completion.stderrFile, "utf8"), "fast-err")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("capture is disk-bounded and reports truncation", async () => {
+test("capture is disk-bounded and reports truncation", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-bounded-"))
   const { scope, authorization } = fixtures(cwd)
   const smallConfig = { ...config, maxOutputCaptureBytesPerExecution: 128 }
   const engine = new ManagedExecutionEngine({ config: smallConfig })
-  try {
+  try 
+{
     const result = asRecord(await engine.start({
       invocationId: "inv-bounded" as ExecutionRequest["invocationId"],
       scope,
@@ -1224,17 +1381,21 @@ test("capture is disk-bounded and reports truncation", async () => {
     const stdout = path.join(captureDir, `${settled.executionId}.stdout`)
     assert.equal(fs.statSync(stdout).size <= 128, true)
     assert.equal(fs.statSync(stdout).size, 128)
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("delayed inherited descendant output is not claimed complete", async () => {
+test("delayed inherited descendant output is not claimed complete", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-descendant-"))
   const transport = new LinuxPersistentShellTransport("session-descendant" as never, cwd, undefined)
-  try {
+  try 
+{
     const completion = await transport.dispatch({
       executionId: "execution-descendant" as never,
       sessionId: "session-descendant" as never,
@@ -1246,17 +1407,21 @@ test("delayed inherited descendant output is not claimed complete", async () => 
       maxBytes: 1024
     })
     assert.equal(completion.capturedComplete, "partial")
-  } finally {
+  }
+ finally 
+{
     await transport.close()
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("session cancellation coordinator returns affected executions", async () => {
+test("session cancellation coordinator returns affected executions", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-manager-cancel-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const session = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const execution = asRecord(await engine.start({
       invocationId: "inv-manager-cancel" as ExecutionRequest["invocationId"],
@@ -1273,18 +1438,22 @@ test("session cancellation coordinator returns affected executions", async () =>
     assert.equal(cancelled.length, 1)
     assert.equal(cancelled[0].executionId, execution.executionId)
     assert.equal(cancelled[0].state, "cancelled")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("protocol spoofing ordinary MI1 output cannot settle execution", async () => {
+test("protocol spoofing ordinary MI1 output cannot settle execution", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-spoof-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const result = asRecord(await engine.start({
       invocationId: "inv-spoof" as ExecutionRequest["invocationId"],
       scope,
@@ -1296,14 +1465,17 @@ test("protocol spoofing ordinary MI1 output cannot settle execution", async () =
       authorization
     }))
     assert.equal(result.state, "exited")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("cancelSession cannot resurrect a session closed during cancellation", async () => {
+test("cancelSession cannot resurrect a session closed during cancellation", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-close-race-"))
   const { scope, authorization } = fixtures(cwd)
   const transport = new BarrierCancelTransport()
@@ -1312,7 +1484,8 @@ test("cancelSession cannot resurrect a session closed during cancellation", asyn
     transportFactory: () => transport
   })
   const engine = new ManagedExecutionEngine({ config, sessions })
-  try {
+  try 
+{
     const execution = asRecord(await engine.start({
       invocationId: "inv-cancel-close-race" as ExecutionRequest["invocationId"],
       scope,
@@ -1331,12 +1504,15 @@ test("cancelSession cannot resurrect a session closed during cancellation", asyn
     const session = await engine.sessions.get(execution.sessionId)
     assert.equal(session?.state, "closed")
     assert.equal(session?.activeExecutionId, undefined)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("cancelSession cannot overwrite reset replacement or cancel a newer execution", async () => {
+test("cancelSession cannot overwrite reset replacement or cancel a newer execution", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-reset-race-"))
   const { scope, authorization } = fixtures(cwd)
   const oldTransport = new BarrierCancelTransport()
@@ -1347,7 +1523,8 @@ test("cancelSession cannot overwrite reset replacement or cancel a newer executi
     transportFactory: () => factoryCalls++ === 0 ? oldTransport : replacement
   })
   const engine = new ManagedExecutionEngine({ config, sessions })
-  try {
+  try 
+{
     const oldExecution = asRecord(await engine.start({
       invocationId: "inv-cancel-reset-old" as ExecutionRequest["invocationId"],
       scope,
@@ -1379,12 +1556,15 @@ test("cancelSession cannot overwrite reset replacement or cancel a newer executi
     assert.equal((await engine.status(newer.executionId)).state, "running")
     assert.equal(session?.state, "running")
     assert.equal(session?.activeExecutionId, newer.executionId)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("cancelSession cannot overwrite failed session state", async () => {
+test("cancelSession cannot overwrite failed session state", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-failed-race-"))
   const { scope, authorization } = fixtures(cwd)
   const transport = new BarrierCancelTransport()
@@ -1393,7 +1573,8 @@ test("cancelSession cannot overwrite failed session state", async () => {
     transportFactory: () => transport
   })
   const engine = new ManagedExecutionEngine({ config, sessions })
-  try {
+  try 
+{
     const execution = asRecord(await engine.start({
       invocationId: "inv-cancel-failed-race" as ExecutionRequest["invocationId"],
       scope,
@@ -1412,16 +1593,20 @@ test("cancelSession cannot overwrite failed session state", async () => {
     const session = await engine.sessions.get(execution.sessionId)
     assert.equal(session?.state, "failed")
     assert.equal(session?.activeExecutionId, undefined)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("an occupied implicit session yields an independent temporary session instead of refusing", async () => {
+test("an occupied implicit session yields an independent temporary session instead of refusing", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-default-recovery-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const busy = asRecord(await engine.start({
       invocationId: "inv-occupied" as ExecutionRequest["invocationId"], scope,
       cwd,
@@ -1437,17 +1622,21 @@ test("an occupied implicit session yields an independent temporary session inste
     assert.notEqual(independent.sessionId, busy.sessionId)
     assert.equal((await engine.status(independent.executionId)).state, "exited")
     await engine.cancel(busy.executionId)
-  } finally {
+  }
+ finally 
+{
     for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("an explicit occupied session reports structured identity through ManagedSessionBusyError", async () => {
+test("an explicit occupied session reports structured identity through ManagedSessionBusyError", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-explicit-busy-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const busy = asRecord(await engine.start({
       invocationId: "inv-explicit-busy" as ExecutionRequest["invocationId"], scope,
       command: "sleep 30", mode: "foreground", toolCallWaitMs: 0,
@@ -1465,17 +1654,21 @@ test("an explicit occupied session reports structured identity through ManagedSe
         error.executionId === busy.executionId
     )
     await engine.cancel(busy.executionId)
-  } finally {
+  }
+ finally 
+{
     for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("cancelSession cancels only its owned active execution and leaves another session alive", async () => {
+test("cancelSession cancels only its owned active execution and leaves another session alive", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-cancel-session-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const a = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const b = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const ea = asRecord(await engine.start({
@@ -1489,18 +1682,22 @@ test("cancelSession cancels only its owned active execution and leaves another s
     await engine.cancelSession(a.sessionId)
     assert.equal((await engine.status(ea.executionId)).state, "cancelled")
     assert.equal((await engine.status(eb.executionId)).state, "exited")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("distinct sessions run concurrently and cancellation is isolated", async () => {
+test("distinct sessions run concurrently and cancellation is isolated", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-concurrency-"))
   const { scope, authorization } = fixtures(cwd)
   const engine = new ManagedExecutionEngine({ config })
-  try {
+  try 
+{
     const sessionA = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     const sessionB = await engine.sessions.create({ scope, cwd, allowExperimentalConcurrency: true })
     assert.notEqual(sessionA.sessionId, sessionB.sessionId)
@@ -1515,13 +1712,16 @@ test("distinct sessions run concurrently and cancellation is isolated", async ()
     await engine.cancel(a.executionId)
     assert.equal((await engine.status(a.executionId)).state, "cancelled")
     assert.equal((await engine.status(b.executionId)).state, "exited")
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-function shellQuote(value: string): string {
+function shellQuote(value: string): string 
+{
   return `'${value.replace(/'/g, "'\"'\"'")}'`
 }

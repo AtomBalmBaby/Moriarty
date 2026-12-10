@@ -29,7 +29,8 @@ const config: ManagedCommandConfig = {
   synchronousWait: { allowanceMs: 1000, enforce: false },
   pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
 }
-test("ordered batch assigns independent identities and stopOnFailure cancels remaining work", async () => {
+test("ordered batch assigns independent identities and stopOnFailure cancels remaining work", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-batch-"))
   const scope: ManagedCommandScope = {
     projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd]
@@ -39,7 +40,8 @@ test("ordered batch assigns independent identities and stopOnFailure cancels rem
   }
   const engine = new ManagedExecutionEngine({ config })
   const batches = new BatchCoordinator(engine)
-  try {
+  try 
+{
     const batchId = "batch-test" as BatchId
     const result = await batches.execute({
       invocationId: "inv-batch" as BatchRequest["invocationId"],
@@ -57,7 +59,9 @@ test("ordered batch assigns independent identities and stopOnFailure cancels rem
     assert.equal(result.executions[0].exitCode, 0)
     assert.equal(result.executions[1].exitCode, 9)
     assert.notEqual(result.executions[0].executionId, result.executions[1].executionId)
-  } finally {
+  }
+ finally 
+{
     const sessions = await engine.sessions.list(scope)
     for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })

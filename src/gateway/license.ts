@@ -36,7 +36,8 @@ export interface LicenseSummary extends Entitlements {
   unseated: string[]
 }
 
-export class LicenseStore {
+export class LicenseStore 
+{
   private _license: LicenseInput | undefined
   private _mtimeMs = -1
   private _checkedAt = 0
@@ -45,30 +46,36 @@ export class LicenseStore {
     public readonly file: string,
     private readonly _trustedKeys: readonly string[] = TRUSTED_LICENSE_KEYS,
     private readonly _minRefreshMs = 1_000
-  ) {}
+  ) 
+{}
 
   /** Loads the file; a missing file is the free plan. */
-  public static open(file: string, trustedKeys?: readonly string[], minRefreshMs?: number): LicenseStore {
+  public static open(file: string, trustedKeys?: readonly string[], minRefreshMs?: number): LicenseStore 
+{
     const store = new LicenseStore(file, trustedKeys, minRefreshMs)
     store.reload()
     return store
   }
 
   /** Whether a licence file exists at all, valid or not. */
-  public get installed(): boolean {
+  public get installed(): boolean 
+{
     return this._license !== undefined
   }
 
-  public claims(): LicenseClaims | undefined {
+  public claims(): LicenseClaims | undefined 
+{
     return this._license?.claims
   }
 
-  public current(now = new Date()): Entitlements {
+  public current(now = new Date()): Entitlements 
+{
     return entitlementsFor(this._license, now)
   }
 
   /** Verifies a token against the trusted keys and, if it passes, keeps it. */
-  public install(token: string): Entitlements {
+  public install(token: string): Entitlements 
+{
     const verified = verifyLicenseToken(token, this._trustedKeys)
     writePrivateFile(this.file, `${verified.token}\n`)
     this.reload()
@@ -76,11 +83,16 @@ export class LicenseStore {
   }
 
   /** Deletes the licence file. Returns whether there was one. */
-  public remove(): boolean {
-    try {
+  public remove(): boolean 
+{
+    try 
+{
       fs.unlinkSync(this.file)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this.reload()
         return false
       }
@@ -91,25 +103,34 @@ export class LicenseStore {
   }
 
   /** Rereads the file when it changed on disk, at most every `minRefreshMs`. */
-  public refresh(now = Date.now()): void {
+  public refresh(now = Date.now()): void 
+{
     if (now - this._checkedAt < this._minRefreshMs) return
     this._checkedAt = now
     let mtimeMs = -1
-    try {
+    try 
+{
       mtimeMs = fs.statSync(this.file).mtimeMs
-    } catch {
+    }
+ catch 
+{
       // Gone: free plan.
     }
     if (mtimeMs !== this._mtimeMs) this.reload()
   }
 
-  public reload(): void {
+  public reload(): void 
+{
     let text: string
-    try {
+    try 
+{
       text = fs.readFileSync(this.file, "utf8")
       this._mtimeMs = fs.statSync(this.file).mtimeMs
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._license = undefined
         this._mtimeMs = -1
         return
@@ -117,10 +138,13 @@ export class LicenseStore {
       this._license = { invalid: `cannot read ${this.file}: ${messageOf(error)}` }
       return
     }
-    try {
+    try 
+{
       const verified = verifyLicenseToken(text.trim(), this._trustedKeys)
       this._license = { claims: verified.claims }
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._license = {
         invalid: error instanceof LicenseError ? `${error.message} [${error.code}]` : messageOf(error)
       }
@@ -130,18 +154,21 @@ export class LicenseStore {
   /* ---- joining the licence to the keys ---------------------------------- */
 
   /** Why one more key may not be made now, or nothing. */
-  public refuseNewKey(active: KeyRecord[], now = new Date()): string | undefined {
+  public refuseNewKey(active: KeyRecord[], now = new Date()): string | undefined 
+{
     return seatRefusal(this.current(now), active.length)
   }
 
   /** Whether a key holds a seat; the message to refuse it with when not. */
-  public seat(record: KeyRecord, active: KeyRecord[], now = new Date()): string | undefined {
+  public seat(record: KeyRecord, active: KeyRecord[], now = new Date()): string | undefined 
+{
     const entitlements = this.current(now)
     if (active.length <= entitlements.seats) return undefined
     return seatedKeyIds(active, entitlements.seats).has(record.id) ? undefined : unseatedRefusal(entitlements)
   }
 
-  public summary(active: KeyRecord[], now = new Date()): LicenseSummary {
+  public summary(active: KeyRecord[], now = new Date()): LicenseSummary 
+{
     const entitlements = this.current(now)
     const seated = seatedKeyIds(active, entitlements.seats)
     const unseated = [...active]
@@ -153,9 +180,11 @@ export class LicenseStore {
 }
 
 /** One line for the startup banner and the CLI. */
-export const describePlan = (summary: LicenseSummary): string => {
+export const describePlan = (summary: LicenseSummary): string => 
+{
   const seats = `${summary.used} of ${summary.seats} seat${summary.seats === 1 ? "" : "s"} used`
-  switch (summary.status) {
+  switch (summary.status) 
+{
     case "free":
       return `Free plan, ${seats}`
     case "licensed":

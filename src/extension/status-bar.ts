@@ -14,19 +14,22 @@ import {
 const ICON_IDLE = "$(code)"
 const ICON_BUSY = "$(loading~spin)"
 
-const formatBytes = (size: number) => {
+const formatBytes = (size: number) => 
+{
   if (size < 1024) return `${size} B`
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
   return `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const formatDuration = (milliseconds: number | undefined) => {
+const formatDuration = (milliseconds: number | undefined) => 
+{
   if (milliseconds === undefined) return "not recorded"
   if (milliseconds < 1000) return `${milliseconds} ms`
   return `${(milliseconds / 1000).toFixed(1)} s`
 }
 
-const formatSyncTime = (value: string) => {
+const formatSyncTime = (value: string) => 
+{
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString(undefined, {
@@ -41,7 +44,8 @@ const formatSyncTime = (value: string) => {
 /**
  * Twinny's existing status item reflects FIM settings and the workspace index.
  */
-export class TwinnyStatusBar {
+export class TwinnyStatusBar 
+{
   private readonly _subscription: { dispose(): void }
   private readonly _indexSubscription?: { dispose(): void }
   private _refreshTimer?: ReturnType<typeof setTimeout>
@@ -55,15 +59,19 @@ export class TwinnyStatusBar {
     private readonly _context: Pick<ExtensionContext, "globalState">,
     private readonly _generations: GenerationTracker,
     private readonly _workspaceIndex?: WorkspaceIntelligenceIndex
-  ) {
-    this._item.name = "Twinny"
-    this._subscription = _generations.onDidChange((state) => {
+  ) 
+{
+    this._item.name = "Moriarty"
+    this._subscription = _generations.onDidChange((state) => 
+{
       if (state.busy) this.showBusy()
       else this.refresh()
     })
-    this._indexSubscription = _workspaceIndex?.onDidChange(() => {
+    this._indexSubscription = _workspaceIndex?.onDidChange(() => 
+{
       if (this._refreshTimer) return
-      this._refreshTimer = setTimeout(() => {
+      this._refreshTimer = setTimeout(() => 
+{
         this._refreshTimer = undefined
         if (this._generations.state.busy) this.showBusy()
         else this.refresh()
@@ -71,7 +79,8 @@ export class TwinnyStatusBar {
     })
   }
 
-  private indexLines(state: WorkspaceIndexState | undefined): string[] {
+  private indexLines(state: WorkspaceIndexState | undefined): string[] 
+{
     if (!state) return ["Workspace index: not initialized"]
     const folders = (workspace.workspaceFolders ?? []).map((folder) => folder.name).join(", ") || "no workspace folder"
     const pending = state.filesPending ? ` · ${state.filesPending} pending` : ""
@@ -90,7 +99,8 @@ export class TwinnyStatusBar {
     ]
   }
 
-  private indexIcon(): string {
+  private indexIcon(): string 
+{
     const status = this._workspaceIndex?.snapshot.status
     if (status === "scanning" || status === "indexing") return " $(sync~spin)"
     if (status === "paused") return " $(debug-pause)"
@@ -98,39 +108,48 @@ export class TwinnyStatusBar {
     return ""
   }
 
-  private render(text: string, tooltip: string, command?: string) {
-    if (this._renderedText !== text) {
+  private render(text: string, tooltip: string, command?: string) 
+{
+    if (this._renderedText !== text) 
+{
       this._item.text = text
       this._renderedText = text
     }
-    if (this._renderedTooltip !== tooltip) {
+    if (this._renderedTooltip !== tooltip) 
+{
       this._item.tooltip = tooltip
       this._renderedTooltip = tooltip
     }
-    if (this._renderedCommand !== command) {
+    if (this._renderedCommand !== command) 
+{
       this._item.command = command
       this._renderedCommand = command
     }
-    if (!this._visible) {
+    if (!this._visible) 
+{
       this._item.show()
       this._visible = true
     }
   }
 
-  private showBusy() {
+  private showBusy() 
+{
     this.render(
       `${ICON_BUSY}${this.indexIcon()}`,
-      ["Twinny is generating — click to stop", ...this.indexLines(this._workspaceIndex?.snapshot)].join("\n")
+      ["Moriarty is generating — click to stop", ...this.indexLines(this._workspaceIndex?.snapshot)].join("\n")
     )
   }
 
   /** Re-read FIM settings and index metrics; no-op while generation state owns the item. */
-  public refresh() {
+  public refresh() 
+{
     if (this._generations.state.busy) return
 
     const config = workspace.getConfiguration("twinny")
-    if (!config.get<boolean>("enabled", true)) {
-      if (this._visible) {
+    if (!config.get<boolean>("enabled", true)) 
+{
+      if (this._visible) 
+{
         this._item.hide()
         this._visible = false
       }
@@ -144,8 +163,8 @@ export class TwinnyStatusBar {
 
     const lines = [
       provider
-        ? `Twinny · ${provider.modelName} (${provider.label})`
-        : "Twinny · no FIM provider selected",
+        ? `Moriarty · ${provider.modelName} (${provider.label})`
+        : "Moriarty · no FIM provider selected",
       autoSuggest
         ? "Auto-suggest is on"
         : "Auto-suggest is off — trigger completions manually with Alt+\\",
@@ -159,7 +178,8 @@ export class TwinnyStatusBar {
     )
   }
 
-  public dispose() {
+  public dispose() 
+{
     if (this._refreshTimer) clearTimeout(this._refreshTimer)
     this._subscription.dispose()
     this._indexSubscription?.dispose()

@@ -38,14 +38,16 @@ export const MAX_PEOPLE = 500
  * checked like key names, and deduplicated; anything malformed is refused
  * with a reason a person can act on.
  */
-export const parseAccess = (value: unknown): PluginAccess => {
+export const parseAccess = (value: unknown): PluginAccess => 
+{
   if (!isRecord(value)) throw new Error("Send { everyone, people }.")
   if (value.everyone !== undefined && typeof value.everyone !== "boolean")
     throw new Error("everyone is true or false.")
   if (value.people !== undefined && !Array.isArray(value.people))
     throw new Error("people is a list of key names.")
   const names = new Set<string>()
-  for (const entry of (value.people ?? []) as unknown[]) {
+  for (const entry of (value.people ?? []) as unknown[]) 
+{
     const name = typeof entry === "string" ? entry.trim() : ""
     if (!KEY_NAME_PATTERN.test(name)) throw new Error(`"${String(entry)}" is not a key name.`)
     names.add(name)

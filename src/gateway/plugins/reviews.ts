@@ -111,11 +111,15 @@ const parseThread = (entries: unknown[]): ReviewTurn[] =>
       : []
   )
 
-const parseReviewsFile = (text: string, file: string): ReviewsFile => {
+const parseReviewsFile = (text: string, file: string): ReviewsFile => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(
       `${file} is not valid JSON: ${messageOf(error)}`
     )
@@ -123,7 +127,8 @@ const parseReviewsFile = (text: string, file: string): ReviewsFile => {
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.reviews))
     throw new Error(`${file} is not a twinny-server reviews file.`)
   const reviews: ReviewRecord[] = []
-  for (const entry of parsed.reviews) {
+  for (const entry of parsed.reviews) 
+{
     if (
       !isRecord(entry) ||
       typeof entry.repoId !== "string" ||
@@ -157,19 +162,23 @@ const parseReviewsFile = (text: string, file: string): ReviewsFile => {
   return { version: 1, reviews }
 }
 
-export class ReviewStore {
+export class ReviewStore 
+{
   private _reviews: ReviewRecord[] = []
 
-  constructor(public readonly file: string) {}
+  constructor(public readonly file: string) 
+{}
 
-  public static open(file: string): ReviewStore {
+  public static open(file: string): ReviewStore 
+{
     const store = new ReviewStore(file)
     store.reload()
     return store
   }
 
   /** The newest review of a pull, whichever commit it was for. */
-  public latest(repoId: string, number: number): ReviewRecord | undefined {
+  public latest(repoId: string, number: number): ReviewRecord | undefined 
+{
     const mine = this._reviews.filter(
       (review) => review.repoId === repoId && review.number === number
     )
@@ -177,7 +186,8 @@ export class ReviewStore {
   }
 
   /** Whether the pull's current commit has a finished review. */
-  public hasCurrent(pull: PullSummary, repoId: string): boolean {
+  public hasCurrent(pull: PullSummary, repoId: string): boolean 
+{
     return this._reviews.some(
       (review) =>
         review.repoId === repoId &&
@@ -187,7 +197,8 @@ export class ReviewStore {
     )
   }
 
-  public brief(repoId: string, pull: PullSummary): ReviewBrief | undefined {
+  public brief(repoId: string, pull: PullSummary): ReviewBrief | undefined 
+{
     const review = this.latest(repoId, pull.number)
     return (
       review && {
@@ -201,7 +212,8 @@ export class ReviewStore {
   }
 
   /** Keeps a review, replacing any earlier one of the same pull and commit. */
-  public put(review: ReviewRecord): void {
+  public put(review: ReviewRecord): void 
+{
     this._reviews = this._reviews.filter(
       (entry) =>
         !(
@@ -216,20 +228,26 @@ export class ReviewStore {
     this.save()
   }
 
-  public forgetRepo(repoId: string): void {
+  public forgetRepo(repoId: string): void 
+{
     const before = this._reviews.length
     this._reviews = this._reviews.filter((review) => review.repoId !== repoId)
     if (this._reviews.length !== before) this.save()
   }
 
-  public reload(): void {
-    try {
+  public reload(): void 
+{
+    try 
+{
       this._reviews = parseReviewsFile(
         fs.readFileSync(this.file, "utf8"),
         this.file
       ).reviews
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._reviews = []
         return
       }
@@ -237,7 +255,8 @@ export class ReviewStore {
     }
   }
 
-  private save(): void {
+  private save(): void 
+{
     const content: ReviewsFile = { version: 1, reviews: this._reviews }
     writePrivateJson(this.file, content)
   }
@@ -265,7 +284,8 @@ Be specific and brief. Do not repeat the diff back. Do not praise.`
 export const reviewMessages = (
   detail: PullDetail,
   noun: string
-): ChatMessage[] => {
+): ChatMessage[] => 
+{
   const { pull } = detail
   const description = detail.body.trim()
   const head = [
@@ -287,16 +307,20 @@ export const reviewMessages = (
   let budget = REVIEW_PROMPT_BUDGET - head.length
   const parts: string[] = []
   let left = detail.moreFiles
-  for (const file of detail.files) {
+  for (const file of detail.files) 
+{
     const title = `### ${file.status} ${file.previousPath ? `${file.previousPath} → ` : ""}${file.path} (+${file.additions} −${file.deletions})`
     const patch = file.patch ? `\`\`\`diff\n${file.patch}\n\`\`\`` : "(no diff available)"
     const cost = title.length + patch.length + 2
-    if (cost > budget) {
+    if (cost > budget) 
+{
       // A patch that does not fit is named, so the reviewer knows it exists.
-      if (title.length + 40 <= budget) {
+      if (title.length + 40 <= budget) 
+{
         parts.push(`${title}\n(diff left out: too large for this review)`)
         budget -= title.length + 40
-      } else left++
+      }
+ else left++
       continue
     }
     parts.push(`${title}\n${patch}`)
@@ -330,7 +354,8 @@ export interface ReviewJob {
 }
 
 /** Runs reviews through the gateway's models, one at a time. */
-export class Reviewer {
+export class Reviewer 
+{
   private readonly _running = new Set<string>()
   private _busy = false
 
@@ -338,30 +363,37 @@ export class Reviewer {
     private readonly _store: ReviewStore,
     private readonly _inference: PluginInference | undefined,
     private readonly _now: () => number = Date.now
-  ) {}
+  ) 
+{}
 
-  public get available(): boolean {
+  public get available(): boolean 
+{
     return this._inference !== undefined
   }
 
-  public aliases(): string[] {
+  public aliases(): string[] 
+{
     return this._inference?.chatAliases() ?? []
   }
 
-  public isReviewing(repoId: string, number: number): boolean {
+  public isReviewing(repoId: string, number: number): boolean 
+{
     return this._running.has(`${repoId}#${number}`)
   }
 
   /** Whether a background review may start now: nothing else running, developers idle. */
-  public idle(): boolean {
+  public idle(): boolean 
+{
     return !this._busy && (this._inference?.active() ?? 1) === 0
   }
 
-  public get busy(): boolean {
+  public get busy(): boolean 
+{
     return this._busy
   }
 
-  public async review(job: ReviewJob, signal: AbortSignal): Promise<ReviewRecord> {
+  public async review(job: ReviewJob, signal: AbortSignal): Promise<ReviewRecord> 
+{
     const inference = this._inference
     if (!inference)
       throw new PluginError(
@@ -394,7 +426,8 @@ export class Reviewer {
       alias: job.alias,
       requestedBy: job.requestedBy
     }
-    try {
+    try 
+{
       const detail = await job.detail()
       const { text, thought, cut } = await this.generate(
         inference,
@@ -425,7 +458,9 @@ export class Reviewer {
       }
       this._store.put(review)
       return review
-    } catch (error) {
+    }
+ catch (error) 
+{
       const review: ReviewRecord = {
         ...base,
         createdAt: new Date(this._now()).toISOString(),
@@ -436,7 +471,9 @@ export class Reviewer {
       }
       this._store.put(review)
       return review
-    } finally {
+    }
+ finally 
+{
       this._running.delete(key)
       this._busy = false
     }
@@ -448,7 +485,8 @@ export class Reviewer {
    * keeps the exchange on the review. Throws when the question cannot be
    * taken; a model failure is an error too, and leaves the thread as it was.
    */
-  public async ask(job: ReviewJob, question: string, signal: AbortSignal): Promise<ReviewRecord> {
+  public async ask(job: ReviewJob, question: string, signal: AbortSignal): Promise<ReviewRecord> 
+{
     const inference = this._inference
     if (!inference)
       throw new PluginError("This gateway offers plugins no models, so nothing can answer.", 503)
@@ -469,7 +507,8 @@ export class Reviewer {
     this._running.add(`${key}:ask`)
     this._busy = true
     const started = this._now()
-    try {
+    try 
+{
       const detail = await job.detail()
       const earlier = (review.thread ?? []).slice(-THREAD_CONTEXT_TURNS)
       const messages: ChatMessage[] = [
@@ -511,7 +550,9 @@ export class Reviewer {
       }
       this._store.put(updated)
       return updated
-    } finally {
+    }
+ finally 
+{
       this._running.delete(`${key}:ask`)
       this._busy = false
     }
@@ -525,7 +566,8 @@ export class Reviewer {
     maxTokens: number,
     signal: AbortSignal,
     workspace: string
-  ): Promise<{ text: string; thought: number; cut: boolean }> {
+  ): Promise<{ text: string; thought: number; cut: boolean }> 
+{
     let text = ""
     let thought = 0
     let cut = false

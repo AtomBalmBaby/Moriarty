@@ -72,7 +72,8 @@ export interface GitIdentityInput {
 }
 
 /** A person as a name. Spaces inside it are part of the name; angle brackets would break the trailer. */
-const trimName = (value: unknown): string | undefined => {
+const trimName = (value: unknown): string | undefined => 
+{
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   if (trimmed.length === 0 || /[<>]/.test(trimmed)) return undefined
@@ -81,7 +82,8 @@ const trimName = (value: unknown): string | undefined => {
 }
 
 /** An address as a person gave it. It is attribution data, and it is never a credential. */
-const trimAddress = (value: unknown): string | undefined => {
+const trimAddress = (value: unknown): string | undefined => 
+{
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   if (trimmed.length === 0 || /\s/.test(trimmed)) return undefined
@@ -92,23 +94,30 @@ const trimAddress = (value: unknown): string | undefined => {
 const envName = (reference: ConfigValue): string | undefined => ("env" in reference ? reference.env : undefined)
 
 /** Resolves the identities a commit would use, at execution time, from the layers the design names. */
-export const resolveGitIdentity = (input: GitIdentityInput): GitIdentityAnswer => {
+export const resolveGitIdentity = (input: GitIdentityInput): GitIdentityAnswer => 
+{
   const config = input.config
   const environment = input.environment ?? process.env
   const problems: string[] = []
   const reference = config.identity.email
   let emailSource: IdentitySource = reference === undefined ? "none" : input.origin === "user" ? "user preference" : "project config"
   let address: string | undefined
-  if (reference !== undefined) {
+  if (reference !== undefined) 
+{
     const resolved = resolveConfigValue(reference, environment)
     if (resolved === undefined) problems.push(`git.identity.email references ${envName(reference)}, which is not set`)
     else address = trimAddress(resolved)
-  } else {
+  }
+ else 
+{
     const fromEnvironment = trimAddress(environment[MORIARTY_EMAIL_ENVIRONMENT_VARIABLE])
-    if (fromEnvironment !== undefined) {
+    if (fromEnvironment !== undefined) 
+{
       address = fromEnvironment
       emailSource = "environment variable"
-    } else {
+    }
+ else 
+{
       address = MORIARTY_DEFAULT_EMAIL
       emailSource = "none"
     }
@@ -116,7 +125,8 @@ export const resolveGitIdentity = (input: GitIdentityInput): GitIdentityAnswer =
 
   const human = humanIdentity(config.identity.human, input, environment, problems)
 
-  if (config.identity.tagging && address === undefined) {
+  if (config.identity.tagging && address === undefined) 
+{
     const named = reference === undefined ? MORIARTY_EMAIL_ENVIRONMENT_VARIABLE : envName(reference) ?? MORIARTY_EMAIL_ENVIRONMENT_VARIABLE
     return {
       state: "refused",
@@ -141,24 +151,29 @@ export const resolveGitIdentity = (input: GitIdentityInput): GitIdentityAnswer =
 }
 
 /** The documented order: project human config, then Git config, then an explicit host instruction. */
-const humanIdentity = (configured: GitHumanConfig | undefined, input: GitIdentityInput, environment: Record<string, string | undefined>, problems: string[]): GitIdentity | undefined => {
-  if (configured !== undefined) {
+const humanIdentity = (configured: GitHumanConfig | undefined, input: GitIdentityInput, environment: Record<string, string | undefined>, problems: string[]): GitIdentity | undefined => 
+{
+  if (configured !== undefined) 
+{
     const name = trimName(configured.name)
     const email = trimAddress(resolveConfigValue(configured.email, environment))
-    if (name === undefined || email === undefined) {
+    if (name === undefined || email === undefined) 
+{
       problems.push(`git.identity.human names ${JSON.stringify(configured.name)} and ${JSON.stringify(configured.email)}, which is not a person and an address`)
       return undefined
     }
     return { name, email }
   }
   const gitConfig = input.gitConfig
-  if (gitConfig !== undefined) {
+  if (gitConfig !== undefined) 
+{
     const name = trimName(gitConfig["user.name"])
     const email = trimAddress(gitConfig["user.email"])
     if (name !== undefined && email !== undefined) return { name, email }
   }
   const instruction = input.hostInstruction
-  if (instruction !== undefined) {
+  if (instruction !== undefined) 
+{
     const name = trimName(instruction.name)
     const email = trimAddress(instruction.email)
     if (name !== undefined && email !== undefined) return { name, email }
@@ -167,7 +182,8 @@ const humanIdentity = (configured: GitHumanConfig | undefined, input: GitIdentit
   return undefined
 }
 
-const humanSource = (configured: GitHumanConfig | undefined, input: GitIdentityInput): IdentitySource => {
+const humanSource = (configured: GitHumanConfig | undefined, input: GitIdentityInput): IdentitySource => 
+{
   if (configured !== undefined) return "project config"
   const gitConfig = input.gitConfig
   if (gitConfig !== undefined && trimName(gitConfig["user.name"]) !== undefined && trimAddress(gitConfig["user.email"]) !== undefined) return "git config"
@@ -181,11 +197,13 @@ export const formatCoAuthorTrailer = (identity: GitIdentity): string => `Co-auth
  * One trailer per human identity, de-duplicated case-insensitively. Moriarty is never a co-author of a
  * commit it already authors, and a tagging-disabled commit carries no Moriarty trailer at all.
  */
-export const coAuthorTrailers = (identities: GitIdentity[], moriartyAuthors: boolean, tagging: boolean): string[] => {
+export const coAuthorTrailers = (identities: GitIdentity[], moriartyAuthors: boolean, tagging: boolean): string[] => 
+{
   if (!tagging) return []
   const seen = new Set<string>()
   const trailers: string[] = []
-  for (const identity of identities) {
+  for (const identity of identities) 
+{
     const key = `${identity.name.toLowerCase()}|${identity.email.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -196,7 +214,8 @@ export const coAuthorTrailers = (identities: GitIdentity[], moriartyAuthors: boo
 }
 
 /** What a diagnostic may print: who is named and which layer said so, never a resolved credential. */
-export const describeGitIdentity = (answer: GitIdentityAnswer): string => {
+export const describeGitIdentity = (answer: GitIdentityAnswer): string => 
+{
   if (answer.state === "refused") return `${answer.refusal.summary}: ${answer.refusal.output}`
   const resolution = answer.resolution
   const parts = [`tagging=${resolution.tagging}`, `moriarty=${resolution.moriarty === undefined ? "not used" : `${MORIARTY_IDENTITY_NAME} (email from ${resolution.sources.moriartyEmail})`}`, `human=${resolution.human === undefined ? "none" : `${resolution.human.name} (email from ${resolution.sources.human})`}`]
@@ -242,7 +261,8 @@ export type GitAttributionAnswer =
   | { state: "refused"; refusal: GitAttributionRefusal }
 
 /** The normal configured identity, as git itself would use it. Not a Moriarty name, and not a model name. */
-const configuredIdentity = (gitConfig?: Record<string, string>): GitIdentity | undefined => {
+const configuredIdentity = (gitConfig?: Record<string, string>): GitIdentity | undefined => 
+{
   if (gitConfig === undefined) return undefined
   const name = trimName(gitConfig["user.name"])
   const email = trimAddress(gitConfig["user.email"])
@@ -255,7 +275,8 @@ const configuredIdentity = (gitConfig?: Record<string, string>): GitIdentity | u
  * the change, the project's own human config, `git config user.name`/`user.email`, or an explicit host
  * instruction. A mixed scope is not guessed around - it needs a split or an explicit authorship.
  */
-export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttributionAnswer => {
+export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttributionAnswer => 
+{
   const answer = resolveGitIdentity({
     config: input.config,
     ...(input.origin === undefined ? {} : { origin: input.origin }),
@@ -268,7 +289,8 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
   const normal = configuredIdentity(input.gitConfig)
 
   // §9.5: the opt-out names Moriarty nowhere and adds no trailer, so the commit is signed with the normal identity.
-  if (!resolution.tagging) {
+  if (!resolution.tagging) 
+{
     if (normal === undefined)
       return { state: "refused", refusal: { code: "git_identity_not_configured", executed: false, summary: "Commit refused: no normal Git identity is configured", output: "With git.identity.tagging off the commit uses `git config user.name` and `user.email`; neither is set here. Nothing was committed." } }
     return {
@@ -298,7 +320,8 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
     !establishedAgent
   const explicit = input.explicitChoice === true || (input.hostInstruction !== undefined && resolution.human !== undefined)
 
-  if (entirelyAgent) {
+  if (entirelyAgent) 
+{
     return {
       state: "resolved",
       attribution: {
@@ -311,7 +334,8 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
     }
   }
 
-  if (mixedOwnership) {
+  if (mixedOwnership) 
+{
     const human = resolution.human ?? normal
     if (human === undefined)
       return { state: "refused", refusal: { code: "git_authorship_not_proven", executed: false, summary: "Commit refused: the configured user identity is missing", output: "Mixed or uncertain prepared scope needs the configured user as author. Configure git identity human/user.name and user.email; nothing here invents one." } }

@@ -22,17 +22,22 @@ import type { FrameSample, RenderReport } from "../harness/conversation-render-h
 const BROWSER = process.env.TWINNY_BROWSER || "google-chrome"
 const PORT = Number(process.env.TWINNY_RENDER_PORT || 9443)
 
-const browserAvailable = (): boolean => {
-  try {
+const browserAvailable = (): boolean => 
+{
+  try 
+{
     execFileSync(BROWSER, ["--headless=new", "--disable-gpu", "--no-sandbox", "--dump-dom", "about:blank"],
       { timeout: 20000, stdio: "pipe" })
     return true
-  } catch {
+  }
+ catch 
+{
     return false
   }
 }
 
-const buildPage = (outDir: string): string => {
+const buildPage = (outDir: string): string => 
+{
   execFileSync("npx", ["esbuild", "--bundle", "--format=iife", "--platform=browser",
     `--outfile=${path.join(outDir, "harness.js")}`,
     path.resolve(__dirname, "../../../src/test/harness/conversation-render-harness.tsx")],
@@ -47,49 +52,62 @@ const buildPage = (outDir: string): string => {
 
 interface CdpResponse { id?: number; result?: { result?: { value?: unknown } } }
 
-const openPage = async (pageUrl: string): Promise<{ webSocketDebuggerUrl: string }> => {
-  for (let attempt = 0; attempt < 40; attempt++) {
-    try {
+const openPage = async (pageUrl: string): Promise<{ webSocketDebuggerUrl: string }> => 
+{
+  for (let attempt = 0; attempt < 40; attempt++) 
+{
+    try 
+{
       const response = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(pageUrl)}`, { method: "PUT" })
       return await response.json() as { webSocketDebuggerUrl: string }
-    } catch {
+    }
+ catch 
+{
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
   }
   throw new Error("the browser did not answer on the debugging port")
 }
 
-const readReport = async (pageUrl: string): Promise<RenderReport> => {
+const readReport = async (pageUrl: string): Promise<RenderReport> => 
+{
   const target = await openPage(pageUrl)
   const socket = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise<void>((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => 
+{
     socket.addEventListener("open", () => resolve())
     socket.addEventListener("error", () => reject(new Error("could not reach the browser")))
   })
 
   let nextId = 0
   const waiting = new Map<number, (response: CdpResponse) => void>()
-  socket.addEventListener("message", (event) => {
+  socket.addEventListener("message", (event) => 
+{
     const message = JSON.parse(String(event.data)) as CdpResponse
-    if (message.id && waiting.has(message.id)) {
+    if (message.id && waiting.has(message.id)) 
+{
       waiting.get(message.id)!(message)
       waiting.delete(message.id)
     }
   })
 
-  const call = (method: string, params: object) => new Promise<CdpResponse>((resolve) => {
+  const call = (method: string, params: object) => new Promise<CdpResponse>((resolve) => 
+{
     const id = ++nextId
     waiting.set(id, resolve)
     socket.send(JSON.stringify({ id, method, params }))
   })
 
-  const evaluate = async (expression: string) => {
+  const evaluate = async (expression: string) => 
+{
     const response = await call("Runtime.evaluate", { expression, returnByValue: true })
     return response.result?.result?.value
   }
 
-  try {
-    for (let attempt = 0; attempt < 60; attempt++) {
+  try 
+{
+    for (let attempt = 0; attempt < 60; attempt++) 
+{
       if (await evaluate("window.__reportReady === true")) break
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
@@ -98,7 +116,9 @@ const readReport = async (pageUrl: string): Promise<RenderReport> => {
     const report = await evaluate("window.__report")
     if (!report) throw new Error("the page reported nothing")
     return report as RenderReport
-  } finally {
+  }
+ finally 
+{
     socket.close()
   }
 }
@@ -111,13 +131,15 @@ const applied = (samples: FrameSample[]): FrameSample[] => samples.filter((sampl
 const summary = (report: RenderReport): string =>
   report.samples.map((sample) => [String(sample.frame).padStart(3), sample.scenario.slice(0, 24).padEnd(25), "top=" + String(sample.scrollTop).padStart(4), "vh=" + String(sample.clientHeight).padStart(3), "sh=" + String(sample.scrollHeight).padStart(5), "statusBot=" + String(sample.statusBottom).padStart(3), "panelH=" + String(sample.panelClientHeight).padStart(3), sample.authorityMoved ? "MOVED" : "     ", sample.writeTookEffect ? "ok  " : "FAIL", (sample.decisionOrigin || "-").padEnd(21), sample.following ? "follow" : "reading"].join(" ")).join("\n")
 
-test("the rendered view is moved by one authority, and only when it must", { skip: !browserAvailable() }, async () => {
+test("the rendered view is moved by one authority, and only when it must", { skip: !browserAvailable() }, async () => 
+{
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-render-"))
   const url = `file://${buildPage(outDir)}`
   const browser = spawn(BROWSER, ["--headless=new", "--disable-gpu", "--no-sandbox",
     `--remote-debugging-port=${PORT}`, `--user-data-dir=${path.join(outDir, "profile")}`], { stdio: "pipe" })
 
-  try {
+  try 
+{
     const report = await readReport(url)
     if (process.env.TWINNY_RENDER_DEBUG) console.log(summary(report))
     if (process.env.TWINNY_RENDER_DEBUG) console.log(JSON.stringify(report.decisions.map((d) => [d.path, d.origin, d.following, d.positionBefore, d.target, d.applied]), null, 1))
@@ -148,13 +170,16 @@ test("the rendered view is moved by one authority, and only when it must", { ski
     const streaming = byScenario(report, "sustained streaming advances")
     assert.ok(streaming.length >= 3)
     assert.ok(applied(streaming).length >= 1, "streaming content never advanced the view")
-    for (const sample of streaming) {
+    for (const sample of streaming) 
+{
       assert.ok(sample.frameDecisions <= 1, `frame ${sample.frame} made ${sample.frameDecisions} decisions`)
       assert.ok(sample.writeTookEffect, `frame ${sample.frame}: the written position did not hold`)
     }
     const moving = applied(streaming)
-    for (let i = 1; i < streaming.length; i++) {
-      if (streaming[i].scrollTop < streaming[i - 1].scrollTop) {
+    for (let i = 1; i < streaming.length; i++) 
+{
+      if (streaming[i].scrollTop < streaming[i - 1].scrollTop) 
+{
         assert.ok(!applied([streaming[i]]).length, `frame ${streaming[i].frame} moved the view backward`)
       }
     }
@@ -167,7 +192,8 @@ test("the rendered view is moved by one authority, and only when it must", { ski
     assert.equal(panelReader[0].readerMoved, true)
     assert.ok(panelReader[0].panelScrollHeight > panelReader[0].panelClientHeight,
       "the panel never overflowed its height, so internal following cannot be observed")
-    for (const sample of panelReader.slice(1)) {
+    for (const sample of panelReader.slice(1)) 
+{
       assert.equal(sample.panelScrollTop, panelReader[0].panelScrollTop,
         `frame ${sample.frame}: the panel moved past the reader's place`)
     }
@@ -182,7 +208,8 @@ test("the rendered view is moved by one authority, and only when it must", { ski
     assert.ok(reading.length >= 2)
     assert.equal(reading[0].readerMoved, true)
     assert.equal(reading[0].following, false, "the reader's scroll was read as the authority's own movement")
-    for (const sample of reading.slice(1)) {
+    for (const sample of reading.slice(1)) 
+{
       assert.equal(sample.following, false, "streaming resumed following while the reader was reading back")
       assert.ok(!sample.authorityMoved, `frame ${sample.frame} pulled the view back to the live status`)
       assert.equal(sample.scrollTop, reading[0].scrollTop, "the reader's place was not kept")
@@ -204,7 +231,8 @@ test("the rendered view is moved by one authority, and only when it must", { ski
       "the resize decision used the old viewport")
 
     // Every conversation decision came from the authority.
-    for (const decision of report.decisions) {
+    for (const decision of report.decisions) 
+{
       if (decision.path !== "conversation") continue
       assert.ok(["conversation-measurement", "operation-anchor", "jump-to-latest", "viewport-resize"].includes(decision.origin),
         `a conversation decision came from ${decision.origin}`)
@@ -214,10 +242,15 @@ test("the rendered view is moved by one authority, and only when it must", { ski
     const allApplied = report.decisions.filter((decision) => decision.path === "conversation" && decision.applied)
     assert.ok(allApplied.every((decision) => decision.target >= decision.positionBefore),
       "a decision moved the view backward")
-  } finally {
-    if (browser.pid) {
-      await new Promise<void>((resolve) => {
-        if (browser.exitCode !== null) {
+  }
+ finally 
+{
+    if (browser.pid) 
+{
+      await new Promise<void>((resolve) => 
+{
+        if (browser.exitCode !== null) 
+{
           resolve()
           return
         }

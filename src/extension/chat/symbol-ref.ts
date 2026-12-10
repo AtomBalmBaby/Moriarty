@@ -18,7 +18,8 @@ export const encodeSymbolRef = (ref: SymbolRef): string =>
 
 export const isSymbolRef = (id: string): boolean => id.startsWith(PREFIX)
 
-export const decodeSymbolRef = (id: string): SymbolRef | undefined => {
+export const decodeSymbolRef = (id: string): SymbolRef | undefined => 
+{
   if (!isSymbolRef(id)) return undefined
   const match = /^symbol:(\d+):([^:]*):(.+)$/.exec(id)
   if (!match) return undefined

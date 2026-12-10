@@ -75,8 +75,10 @@ export interface PeerRegistryOptions {
 }
 
 /** Thrown into a job when the peer serving it went away. The pool retries once on another peer when nothing was streamed yet. */
-export class PeerLostError extends InferenceError {
-  constructor(label: string, reason: string) {
+export class PeerLostError extends InferenceError 
+{
+  constructor(label: string, reason: string) 
+{
     super("provider-unavailable", `The teammate serving this request (${label}) went offline: ${reason}`)
     this.name = "PeerLostError"
   }
@@ -88,13 +90,15 @@ type JobItem =
   | { error: InferenceError }
 
 /** One job's stream of chunks, filled by frames and read by the pool. */
-class JobChannel {
+class JobChannel 
+{
   private readonly _items: JobItem[] = []
   private _wake?: () => void
   public ended = false
   public chunks = 0
 
-  public push(item: JobItem) {
+  public push(item: JobItem) 
+{
     if (this.ended) return
     if ("chunk" in item) this.chunks++
     else this.ended = true
@@ -102,9 +106,12 @@ class JobChannel {
     this._wake?.()
   }
 
-  public async next(): Promise<JobItem> {
-    while (!this._items.length) {
-      await new Promise<void>((resolve) => {
+  public async next(): Promise<JobItem> 
+{
+    while (!this._items.length) 
+{
+      await new Promise<void>((resolve) => 
+{
         this._wake = resolve
       })
       this._wake = undefined
@@ -144,17 +151,20 @@ interface Peer {
 let nextPeerId = 1
 let nextJobId = 1
 
-export class PeerRegistry extends EventEmitter {
+export class PeerRegistry extends EventEmitter 
+{
   private readonly _peers = new Map<string, Peer>()
   private _ticker?: ReturnType<typeof setInterval>
   private _stopping = false
 
-  constructor(private readonly _options: PeerRegistryOptions) {
+  constructor(private readonly _options: PeerRegistryOptions) 
+{
     super()
   }
 
   /** Starts the ping/verify ticker. Idempotent. */
-  public start(): void {
+  public start(): void 
+{
     if (this._ticker) return
     this._ticker = setInterval(() => this.tick(), this._options.pingIntervalMs ?? PEER_PING_INTERVAL_MS)
     this._ticker.unref?.()
@@ -164,35 +174,42 @@ export class PeerRegistry extends EventEmitter {
    * Stops admitting peers, waits up to `graceMs` for their jobs to
    * finish, then closes every connection with 1001.
    */
-  public async stop(graceMs = 0): Promise<void> {
+  public async stop(graceMs = 0): Promise<void> 
+{
     this._stopping = true
     if (this._ticker) clearInterval(this._ticker)
     this._ticker = undefined
     const deadline = Date.now() + graceMs
-    while (this.inflight() > 0 && Date.now() < deadline) {
+    while (this.inflight() > 0 && Date.now() < deadline) 
+{
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
-    for (const peer of [...this._peers.values()]) {
+    for (const peer of [...this._peers.values()]) 
+{
       this.close(peer, PEER_CLOSE.stopping, "The gateway is stopping.")
     }
   }
 
-  public get size(): number {
+  public get size(): number 
+{
     return this._peers.size
   }
 
   /** Peers that have said hello. */
-  public online(): number {
+  public online(): number 
+{
     return this._peers.size
   }
 
-  public inflight(): number {
+  public inflight(): number 
+{
     let total = 0
     for (const peer of this._peers.values()) total += peer.jobs.size
     return total
   }
 
-  public snapshot(): PeerSnapshot[] {
+  public snapshot(): PeerSnapshot[] 
+{
     return [...this._peers.values()]
       .map((peer) => ({
         id: peer.id,
@@ -212,19 +229,23 @@ export class PeerRegistry extends EventEmitter {
   }
 
   /** Every model some connected peer offers. */
-  public models(): string[] {
+  public models(): string[] 
+{
     const all = new Set<string>()
     for (const peer of this._peers.values()) for (const model of peer.models) all.add(model)
     return [...all].sort()
   }
 
   /** Takes a freshly upgraded socket; the peer is listed once it says hello. */
-  public attach(socket: WebSocketConnection, key: string): void {
-    if (this._stopping) {
+  public attach(socket: WebSocketConnection, key: string): void 
+{
+    if (this._stopping) 
+{
       socket.close(PEER_CLOSE.stopping, "The gateway is stopping.")
       return
     }
-    if (!this._options.configured()) {
+    if (!this._options.configured()) 
+{
       socket.close(PEER_CLOSE.notConfigured, "This gateway has no team pool configured.")
       return
     }
@@ -246,21 +267,28 @@ export class PeerRegistry extends EventEmitter {
       closed: false
     }
     let greeted = false
-    peer.helloTimer = setTimeout(() => {
+    peer.helloTimer = setTimeout(() => 
+{
       if (!greeted) this.close(peer, PEER_CLOSE.protocol, "No hello within the time allowed.")
     }, this._options.helloTimeoutMs ?? HELLO_TIMEOUT_MS)
     peer.helloTimer.unref?.()
 
-    socket.on("message", (text) => {
+    socket.on("message", (text) => 
+{
       let frame: PeerToGatewayFrame
-      try {
+      try 
+{
         frame = parsePeerFrame(text)
-      } catch (error) {
+      }
+ catch (error) 
+{
         this.close(peer, PEER_CLOSE.protocol, error instanceof PeerProtocolError ? error.message : "Malformed frame.")
         return
       }
-      if (!greeted) {
-        if (frame.type !== "hello") {
+      if (!greeted) 
+{
+        if (frame.type !== "hello") 
+{
           this.close(peer, PEER_CLOSE.protocol, "The first frame must be hello.")
           return
         }
@@ -291,7 +319,8 @@ export class PeerRegistry extends EventEmitter {
    * had it a free slot. `needsTools` leaves out sharers from before tool
    * conversations, which would refuse the job.
    */
-  public pick(model: string, exclude: string[] = [], needsTools = false): { peer?: PeerSnapshot; offered: number; busy: boolean } {
+  public pick(model: string, exclude: string[] = [], needsTools = false): { peer?: PeerSnapshot; offered: number; busy: boolean } 
+{
     const now = Date.now()
     const offering = [...this._peers.values()].filter(
       (peer) => peer.models.has(model) && !exclude.includes(peer.id) && !peer.closed && (!needsTools || peer.tools)
@@ -315,18 +344,23 @@ export class PeerRegistry extends EventEmitter {
     capability: "fim" | "chat",
     request: FimRequest | ChatRequest,
     signal?: AbortSignal
-  ): AsyncIterable<FimChunk | ChatChunk> {
+  ): AsyncIterable<FimChunk | ChatChunk> 
+{
     const job = this.begin(peerId, capability, request)
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const registry = this
     return {
-      [Symbol.asyncIterator]: async function* () {
+      [Symbol.asyncIterator]: async function* () 
+{
         const onAbort = () => registry.cancel(peerId, job.id)
         signal?.addEventListener("abort", onAbort, { once: true })
-        try {
-          for (;;) {
+        try 
+{
+          for (;;) 
+{
             const item = await job.channel.next()
-            if ("chunk" in item) {
+            if ("chunk" in item) 
+{
               yield item.chunk
               continue
             }
@@ -334,7 +368,9 @@ export class PeerRegistry extends EventEmitter {
             if (item.usage) yield capability === "fim" ? { text: "", usage: item.usage } : { content: "", usage: item.usage }
             return
           }
-        } finally {
+        }
+ finally 
+{
           signal?.removeEventListener("abort", onAbort)
           registry.cancel(peerId, job.id)
         }
@@ -343,30 +379,37 @@ export class PeerRegistry extends EventEmitter {
   }
 
   /** Runs an embeddings job on a peer; resolves with the response from its done frame. */
-  public async embed(peerId: string, request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+  public async embed(peerId: string, request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> 
+{
     const job = this.begin(peerId, "embeddings", request)
     const onAbort = () => this.cancel(peerId, job.id)
     signal?.addEventListener("abort", onAbort, { once: true })
-    try {
-      for (;;) {
+    try 
+{
+      for (;;) 
+{
         const item = await job.channel.next()
         if ("chunk" in item) continue
         if ("error" in item) throw item.error
         if (!item.response) throw new InferenceError("inference-failure", "The teammate's machine answered without an embedding.")
         return item.usage ? { ...item.response, usage: item.usage } : item.response
       }
-    } finally {
+    }
+ finally 
+{
       signal?.removeEventListener("abort", onAbort)
       this.cancel(peerId, job.id)
     }
   }
 
   /** How many chunks a job has produced so far; the pool's retry rule. */
-  public chunksOf(peerId: string, jobId: string): number {
+  public chunksOf(peerId: string, jobId: string): number 
+{
     return this._peers.get(peerId)?.jobs.get(jobId)?.channel.chunks ?? 0
   }
 
-  public disconnect(peerId: string, code: number = PEER_CLOSE.disconnected, reason = "Disconnected by an admin."): boolean {
+  public disconnect(peerId: string, code: number = PEER_CLOSE.disconnected, reason = "Disconnected by an admin."): boolean 
+{
     const peer = this._peers.get(peerId)
     if (!peer) return false
     this.close(peer, code, reason)
@@ -374,27 +417,33 @@ export class PeerRegistry extends EventEmitter {
   }
 
   /** Closes every peer with one code: the pool was removed from the configuration, say. */
-  public disconnectAll(code: number, reason: string): void {
+  public disconnectAll(code: number, reason: string): void 
+{
     for (const peer of [...this._peers.values()]) this.close(peer, code, reason)
   }
 
   /** Tells every peer the pool's wants changed (a config save). */
-  public refreshWanted(): void {
+  public refreshWanted(): void 
+{
     const wanted = this._options.wanted()
-    for (const peer of this._peers.values()) {
+    for (const peer of this._peers.values()) 
+{
       this.send(peer, { type: "welcome", protocol: PEER_PROTOCOL_VERSION, wanted, slots: peer.slots })
     }
   }
 
   /* ------------------------------------------------------------------------ */
 
-  private begin(peerId: string, capability: InferenceCapability, request: FimRequest | ChatRequest | EmbeddingRequest): Job {
+  private begin(peerId: string, capability: InferenceCapability, request: FimRequest | ChatRequest | EmbeddingRequest): Job 
+{
     const peer = this._peers.get(peerId)
     if (!peer || peer.closed) throw new PeerLostError(peerId, "not connected")
-    if (!peer.models.has(request.model)) {
+    if (!peer.models.has(request.model)) 
+{
       throw new InferenceError("model-unavailable", `${peerLabel(peer.key, peer.machine)} no longer offers ${request.model}.`)
     }
-    if (peer.jobs.size >= peer.slots) {
+    if (peer.jobs.size >= peer.slots) 
+{
       throw new InferenceError("rate-limited", `${peerLabel(peer.key, peer.machine)} is running ${peer.slots} request(s) already.`)
     }
     const job: Job = { id: `j${nextJobId++}`, channel: new JobChannel(), capability, model: request.model }
@@ -405,20 +454,24 @@ export class PeerRegistry extends EventEmitter {
   }
 
   /** Ends a job from the gateway's side; a no-op once it finished. */
-  private cancel(peerId: string, jobId: string) {
+  private cancel(peerId: string, jobId: string) 
+{
     const peer = this._peers.get(peerId)
     const job = peer?.jobs.get(jobId)
     if (!peer || !job) return
     peer.jobs.delete(jobId)
-    if (!job.channel.ended) {
+    if (!job.channel.ended) 
+{
       job.channel.push({ error: new InferenceError("cancelled", "The request was cancelled.") })
       this.send(peer, { type: "cancel", id: jobId })
     }
     this.changed()
   }
 
-  private onFrame(peer: Peer, frame: PeerToGatewayFrame) {
-    switch (frame.type) {
+  private onFrame(peer: Peer, frame: PeerToGatewayFrame) 
+{
+    switch (frame.type) 
+{
       case "hello":
         this.close(peer, PEER_CLOSE.protocol, "hello was already sent.")
         return
@@ -451,7 +504,8 @@ export class PeerRegistry extends EventEmitter {
         peer.jobs.delete(frame.id)
         peer.failed++
         const error = new InferenceError(frame.error.kind, frame.error.message)
-        if (error.kind === "provider-unavailable") {
+        if (error.kind === "provider-unavailable") 
+{
           peer.degradedUntil = Date.now() + PEER_DEGRADED_MS
           this._options.log.warn({ event: "peer.degraded", key: peer.key, peer: peerLabel(peer.key, peer.machine), kind: error.kind })
         }
@@ -462,41 +516,50 @@ export class PeerRegistry extends EventEmitter {
     }
   }
 
-  private onClosed(peer: Peer, code: number, reason: string) {
+  private onClosed(peer: Peer, code: number, reason: string) 
+{
     if (peer.helloTimer) clearTimeout(peer.helloTimer)
     const listed = this._peers.delete(peer.id)
     peer.closed = true
     const label = peerLabel(peer.key, peer.machine || "?")
-    for (const job of peer.jobs.values()) {
+    for (const job of peer.jobs.values()) 
+{
       job.channel.push({ error: new PeerLostError(label, reason || `closed with ${code}`) })
     }
     peer.jobs.clear()
-    if (listed) {
+    if (listed) 
+{
       this._options.log.info({ event: "peer.disconnected", key: peer.key, peer: label, code, reason })
       this.changed()
     }
   }
 
-  private close(peer: Peer, code: number, reason: string) {
+  private close(peer: Peer, code: number, reason: string) 
+{
     if (peer.closed) return
     peer.socket.close(code, reason)
     // The close handshake may never complete (a dead peer); the socket's
     // own close fires `onClosed` either way, at the latest when it is destroyed.
   }
 
-  private send(peer: Peer, frame: GatewayToPeerFrame) {
+  private send(peer: Peer, frame: GatewayToPeerFrame) 
+{
     if (peer.closed) return
     void peer.socket.send(encodePeerFrame(frame))
   }
 
   /** Every interval: verify each key, then ping; a peer that never answered the last ping is gone. */
-  private tick() {
-    for (const peer of [...this._peers.values()]) {
-      if (!this._options.keyActive(peer.key)) {
+  private tick() 
+{
+    for (const peer of [...this._peers.values()]) 
+{
+      if (!this._options.keyActive(peer.key)) 
+{
         this.close(peer, PEER_CLOSE.revoked, "This key was revoked.")
         continue
       }
-      if (peer.awaitingPong) {
+      if (peer.awaitingPong) 
+{
         this.close(peer, PEER_CLOSE.protocol, "No pong within the time allowed.")
         peer.socket.destroy(PEER_CLOSE.protocol, "No pong within the time allowed.")
         continue
@@ -504,13 +567,15 @@ export class PeerRegistry extends EventEmitter {
       peer.awaitingPong = true
       this.send(peer, { type: "ping" })
     }
-    if (!this._peers.size && this._ticker) {
+    if (!this._peers.size && this._ticker) 
+{
       clearInterval(this._ticker)
       this._ticker = undefined
     }
   }
 
-  private changed() {
+  private changed() 
+{
     this.emit("change", this.snapshot())
   }
 }

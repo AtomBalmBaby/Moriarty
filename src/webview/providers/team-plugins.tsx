@@ -12,7 +12,8 @@ import styles from "../styles/providers.module.css"
  * admin shared with this developer, each opening on its own page, or the
  * whole admin page for an admin. Shown only when there is something to open.
  */
-export const TeamPluginsCard = () => {
+export const TeamPluginsCard = () => 
+{
   const { data: status } = useServerState(TEAM_PLUGINS_EVENT_NAME.get)
   const [opening, setOpening] = useState<string | null>(null)
   const [error, setError] = useState("")
@@ -20,14 +21,20 @@ export const TeamPluginsCard = () => {
   // Only when there is something to open: a card with nothing to click is noise.
   if (!status?.available || (!status.admin && !status.plugins.length && !status.error)) return null
 
-  const open = async (pluginId?: string) => {
+  const open = async (pluginId?: string) => 
+{
     setOpening(pluginId ?? "")
     setError("")
-    try {
+    try 
+{
       await bridge.request(TEAM_PLUGINS_EVENT_NAME.open, pluginId)
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(messageOf(err))
-    } finally {
+    }
+ finally 
+{
       setOpening(null)
     }
   }

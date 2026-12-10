@@ -15,20 +15,23 @@ import { ProviderManager } from "../providers/manager"
 
 import { P2pRuntime } from "./runtime"
 
-export class P2pBridge implements Disposable {
+export class P2pBridge implements Disposable 
+{
   private readonly _subscriptions: Disposable[]
 
   constructor(
     private readonly _runtime: P2pRuntime,
     private readonly _bridge: ExtensionBridge,
     private readonly _providers: ProviderManager
-  ) {
+  ) 
+{
     _bridge.handleAll({
       [P2P_EVENT_NAME.getDevices]: () => _runtime.statuses(),
       [P2P_EVENT_NAME.pairDevice]: ({ code, name }) => this.pair(code, name),
       [P2P_EVENT_NAME.refreshDevice]: (id) => _runtime.refresh(id),
       [P2P_EVENT_NAME.removeDevice]: (id) => void this.remove(id),
-      [P2P_EVENT_NAME.getHost]: () => {
+      [P2P_EVENT_NAME.getHost]: () => 
+{
         void _runtime.host.checkOllama()
         return _runtime.host.status()
       },
@@ -48,15 +51,20 @@ export class P2pBridge implements Disposable {
     ]
   }
 
-  public dispose() {
+  public dispose() 
+{
     for (const subscription of this._subscriptions) subscription.dispose()
   }
 
-  private async pair(code: string, name?: string): Promise<P2pPairResult> {
-    try {
+  private async pair(code: string, name?: string): Promise<P2pPairResult> 
+{
+    try 
+{
       const device = await this._runtime.pair(code, name)
       return { success: true, device }
-    } catch (error) {
+    }
+ catch (error) 
+{
       return {
         success: false,
         error: messageOf(error)
@@ -64,7 +72,8 @@ export class P2pBridge implements Disposable {
     }
   }
 
-  private async remove(id: string) {
+  private async remove(id: string) 
+{
     await this._runtime.remove(id)
     await this._providers.removeProvidersForDevice(id)
   }

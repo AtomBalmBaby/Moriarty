@@ -11,7 +11,8 @@ export const when = (iso: string): string => iso.replace("T", " ").slice(0, 16)
 export const whenExact = (iso: string): string => iso.replace("T", " ").slice(0, 19)
 
 /** "12s ago", "4 min ago", "3 h ago", "2 d ago", then the date. */
-export const timeAgo = (iso: string, now: number = Date.now()): string => {
+export const timeAgo = (iso: string, now: number = Date.now()): string => 
+{
   const s = Math.round((now - Date.parse(iso)) / 1000)
   if (!Number.isFinite(s)) return "–"
   if (s < 0) return "just now"
@@ -26,7 +27,8 @@ export const timeAgo = (iso: string, now: number = Date.now()): string => {
 }
 
 /** "in 4 min", "in 30s", or "expired". */
-export const timeUntil = (iso: string, now: number = Date.now()): string => {
+export const timeUntil = (iso: string, now: number = Date.now()): string => 
+{
   const s = Math.round((Date.parse(iso) - now) / 1000)
   if (!Number.isFinite(s)) return "–"
   if (s <= 0) return "expired"

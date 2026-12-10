@@ -102,7 +102,8 @@ export interface SourceReader {
 }
 
 /** The boundary a consumer reads through: the one the repository owns, or one built from the host's own source. One authoritative read is shared per path, so a file is not read twice. */
-export const sourceReaderFor = (source?: CurrentSource): SourceReader => {
+export const sourceReaderFor = (source?: CurrentSource): SourceReader => 
+{
   const boundary = source instanceof SourceValidityBoundary ? source : new SourceValidityBoundary({ readText: source })
   const cache = new Map<string, SourceRead>()
   return {
@@ -119,7 +120,8 @@ export const sourceReaderFor = (source?: CurrentSource): SourceReader => {
  */
 export type AcceptedResolution = "unique" | "ambiguous" | "historical" | "none"
 
-export const resolveAcceptedFacts = (statuses: AcceptedFactStatus[]): AcceptedResolution => {
+export const resolveAcceptedFacts = (statuses: AcceptedFactStatus[]): AcceptedResolution => 
+{
   const live = statuses.filter((status) => !status.fact.supersededBy)
   const locations = new Set(live.map(({ fact }) => `${fact.path}:${fact.startLine}-${fact.endLine}`))
   if (locations.size === 0) return "none"
@@ -136,9 +138,11 @@ export const resolveAcceptedFacts = (statuses: AcceptedFactStatus[]): AcceptedRe
 export const assessAcceptedFacts = async (
   facts: AcceptedFact[],
   source?: CurrentSource
-): Promise<AcceptedFactStatus[]> => {
+): Promise<AcceptedFactStatus[]> => 
+{
   const reader = source === undefined ? undefined : sourceReaderFor(source)
-  return Promise.all(facts.map(async (fact): Promise<AcceptedFactStatus> => {
+  return Promise.all(facts.map(async (fact): Promise<AcceptedFactStatus> => 
+{
     // The boundary decides the state and, from what the index recorded for it, the class. One read answers both.
     const classified = reader?.classify ? await reader.classify(recordedReference(fact), contextForFact(fact)) : undefined
     const reference = classified ?? (reader ? await reader.check(recordedReference(fact)) : decidedReference(fact))
@@ -154,14 +158,16 @@ const contextForFact = (fact: AcceptedFact): ClassificationContext => ({ observa
 const recordedReference = (fact: AcceptedFact): RecordedSourceReference => ({ path: fact.path, role: "read", contentHash: fact.sourceHash, observedVersion: fact.observedVersion ?? "disk", ...(fact.editorVersion === undefined ? {} : { editorVersion: fact.editorVersion }) })
 
 /** With no source supplied, the state the repository's own boundary decided for that reference stands. */
-const decidedReference = (fact: AcceptedFact): CheckedSourceReference => {
+const decidedReference = (fact: AcceptedFact): CheckedSourceReference => 
+{
   const validity = fact.validity ?? "unverifiable"
   const observedVersion = fact.observedVersion ?? "disk"
   return { ...recordedReference(fact), checkedAgainst: observedVersion, persistedSource: observedVersion === "disk", validity, decidedBy: "source-boundary", reason: validity === "unverifiable" ? `${fact.path} was not read by a boundary that could resolve it` : "the state the repository's boundary decided for the fact's own reference" }
 }
 
 /** The fact-level explanation, in the words callers already show. */
-const factReason = (fact: AcceptedFact, reference: CheckedSourceReference): string | undefined => {
+const factReason = (fact: AcceptedFact, reference: CheckedSourceReference): string | undefined => 
+{
   if (fact.supersededBy) return `superseded by accepted fact ${fact.supersededBy}`
   if (reference.validity === "stale") return `${fact.path} changed after this fact was accepted`
   if (reference.validity === "invalid") return `${fact.path} no longer exists, so the accepted fact names a file that is gone`
@@ -186,7 +192,8 @@ export const selectAcceptedFacts = async (
   facts: AcceptedFact[],
   readCurrent: CurrentSource,
   budget: number
-): Promise<{ selected: AcceptedFactStatus[]; omitted: number }> => {
+): Promise<{ selected: AcceptedFactStatus[]; omitted: number }> => 
+{
   const live = facts.filter((fact) => !fact.supersededBy)
   const subjects = [...new Set(codeIdentifiers(request.text))]
   const planItems = new Set(request.planItemIds)
@@ -245,7 +252,8 @@ export const evidencePreflight = async (
   text: string,
   facts: AcceptedFact[],
   source?: CurrentSource
-): Promise<EvidencePreflight> => {
+): Promise<EvidencePreflight> => 
+{
   const subjects = [...new Set(codeIdentifiers(text))].slice(0, 12)
   const matched = facts.filter((fact) => !fact.supersededBy && (subjects.some((subject) => factMatchesSymbol(fact, subject)) || text.includes(fact.path)))
   if (!matched.length) return { status: "missing", reason: "no live accepted fact names this request's symbols or paths", subjects, facts: [] }
@@ -267,11 +275,13 @@ export const evidencePreflight = async (
   }))
   const resolution = resolveAcceptedFacts(statuses)
   const validity = aggregateValidity(statuses.map((status) => status.reference))
-  if (resolution === "ambiguous") {
+  if (resolution === "ambiguous") 
+{
     const locations = new Set(matched.map((fact) => `${fact.path}:${fact.startLine}-${fact.endLine}`)).size
     return { validity, status: "ambiguous", reason: `${locations} accepted source locations match; the request does not select one`, subjects, facts: projected }
   }
-  if (resolution === "unique" && statuses.some((status) => status.freshness === "current")) {
+  if (resolution === "unique" && statuses.some((status) => status.freshness === "current")) 
+{
     return { validity, status: "fresh", reason: "the accepted source fingerprint matches the current source", subjects, facts: projected }
   }
   const unreadable = statuses.find((status) => status.freshness === "unverifiable")
@@ -320,7 +330,8 @@ export const evidenceLookupArguments = (lookup: { symbol?: string; path?: string
 })
 
 /** The arguments and output of the host's project-wide accepted-evidence lookup, built from the live facts it found. */
-export const evidenceCheckRecord = (live: AcceptedFact[]): { arguments: Record<string, string>; output: string } => {
+export const evidenceCheckRecord = (live: AcceptedFact[]): { arguments: Record<string, string>; output: string } => 
+{
   const resolution = live.length ? "found" : "none"
   return {
     arguments: {
@@ -342,7 +353,8 @@ const PROHIBITION_SCOPE = "Covers file operations Twinny controls (create_file, 
  * criterion names: a mutation of another operation is not its evidence. Sufficiency is the outcome, and a failed
  * mutation changed nothing, so only a successful one counts. Which task recorded the mutation is provenance only.
  */
-const mutationOutcome = (verification: Extract<CriterionVerification, { kind: "workspace_mutation" }>, records: RetainedObservationEvidence[]): CriterionOutcome => {
+const mutationOutcome = (verification: Extract<CriterionVerification, { kind: "workspace_mutation" }>, records: RetainedObservationEvidence[]): CriterionOutcome => 
+{
   const allowed = verification.operation ? OPERATION_TOOLS[verification.operation] : MUTATING_TOOLS
   const mutations = records.filter((record) => allowed.includes(record.toolName))
   const succeeded = mutations.filter((record) => !record.failed)
@@ -362,13 +374,16 @@ const commandOutcome = (
   verification: Extract<CriterionVerification, { kind: "command_exit_status" }>,
   records: RetainedObservationEvidence[],
   activation: RequirementActivation | undefined
-): CriterionOutcome => {
+): CriterionOutcome => 
+{
   const digest = commandDigest(verification.command)
   const latest = records.filter((record) => record.toolName === "run_command" && record.arguments.command_sha256 === digest).at(-1)
-  if (verification.execution === "after_activation") {
+  if (verification.execution === "after_activation") 
+{
     if (!activation) return reconciled("unknown", [], [`the requirement to run ${verification.command} is not activated for this task yet; it is activated when a reply starts`])
     const eligible = latest !== undefined && latest.listRevision !== undefined && latest.listRevision > activation.listRevision
-    if (!eligible) {
+    if (!eligible) 
+{
       const predates = latest ? `the latest run of ${verification.command} (observation ${latest.observationId}) predates` : `no run of ${verification.command} has been recorded since`
       return reconciled("unknown", [], [`${predates} the requirement activation at ${new Date(activation.activatedAt).toISOString()}; run it again to satisfy the requirement`])
     }
@@ -376,10 +391,12 @@ const commandOutcome = (
   if (!latest) return reconciled("unknown", [], ["no recorded run of " + verification.command])
   if (latest.failed || latest.exitCode === undefined) return reconciled("unknown", [], ["the latest run of " + verification.command + " did not complete"])
   const historical = verification.scope === "historical"
-  if (!historical) {
+  if (!historical) 
+{
     const position = records.findIndex((record) => record.observationId === latest.observationId)
     const later = records.slice(position + 1).filter((record) => !record.failed && MUTATING_TOOLS.includes(record.toolName))
-    if (later.length) {
+    if (later.length) 
+{
       return reconciled("unknown", [], [`the workspace changed after the latest run of ${verification.command} (observation ${later[0].observationId}); run it again to test the current revision`])
     }
   }
@@ -395,10 +412,12 @@ const commandOutcome = (
  * successful mutation Twinny executed violates it. Failed mutations did not change anything, and a plan with
  * no recorded operations gives the host nothing to test against.
  */
-const prohibitionOutcome = (records: RetainedObservationEvidence[]): CriterionOutcome => {
+const prohibitionOutcome = (records: RetainedObservationEvidence[]): CriterionOutcome => 
+{
   if (!records.length) return reconciled("unknown", [], ["no trusted operation record in this plan to test the prohibition against"])
   const violations = records.filter((record) => !record.failed && MUTATING_TOOLS.includes(record.toolName))
-  if (violations.length) {
+  if (violations.length) 
+{
     return {
       ...reconciled("disproven", violations.map((record) => record.observationId), violations.map((record) => `${record.toolName} succeeded in observation ${record.observationId}, which the criterion prohibits`)),
       scope: PROHIBITION_SCOPE
@@ -438,10 +457,12 @@ type SourceAuthentication =
  * Whether every numbered line of a retained read equals the authenticated line it names. A matching whole-document hash
  * shows which file was read; this shows that the captured lines really came from it.
  */
-const readMatchesText = (content: string, text: string): boolean => {
+const readMatchesText = (content: string, text: string): boolean => 
+{
   const lines = text.split("\n")
   const numbered = content.split("\n").map((line) => NUMBERED_SOURCE_LINE.exec(line)).filter((match): match is RegExpExecArray => match !== null)
-  return numbered.length > 0 && numbered.every(([, line, captured]) => {
+  return numbered.length > 0 && numbered.every(([, line, captured]) => 
+{
     const expected = lines[Number(line) - 1]
     return expected !== undefined && expected.replace(/\r$/, "") === (captured ?? "").replace(/\r$/, "")
   })
@@ -461,9 +482,11 @@ const authenticateSource = async (
   records: RetainedObservationEvidence[],
   accepted: AcceptedFact[],
   current: SourceReader
-): Promise<SourceAuthentication> => {
+): Promise<SourceAuthentication> => 
+{
   const reads: Array<{ record: RetainedObservationEvidence; hash: string }> = []
-  for (const record of records) {
+  for (const record of records) 
+{
     if (record.failed || !record.retained || record.toolName !== "read_file" || record.content === undefined) continue
     const hash = record.sources.find((source) => samePath(source.path, path) && source.contentHash)?.contentHash
     if (hash) reads.push({ record, hash })
@@ -474,22 +497,27 @@ const authenticateSource = async (
   if (text === undefined) return { status: "unreadable" }
   const matchedReads: Array<{ record: RetainedObservationEvidence; hash: string }> = []
   const staleObservationIds: string[] = []
-  for (const read of reads) {
+  for (const read of reads) 
+{
     const state = await current.check({ path, role: "read", contentHash: read.hash, observedVersion: originOf(read.record, path) })
-    if (state.validity === "valid") {
+    if (state.validity === "valid") 
+{
       if (readMatchesText(read.record.content ?? "", text)) matchedReads.push(read)
       continue
     }
-    if (state.validity === "stale") {
+    if (state.validity === "stale") 
+{
       staleObservationIds.push(read.record.observationId)
       continue
     }
     return { status: "unreadable" }
   }
   const matchedFacts: AcceptedFact[] = []
-  for (const fact of facts) {
+  for (const fact of facts) 
+{
     const state = await current.check(recordedReference(fact))
-    if (state.validity === "valid") {
+    if (state.validity === "valid") 
+{
       matchedFacts.push(fact)
       continue
     }
@@ -507,14 +535,16 @@ const authenticateSource = async (
  * Whether the authenticated reads of a path together show every line of the current document. Only then does a missing
  * declaration prove absence; a partial read can show that a name is not in its window, but not that it is not in the file.
  */
-const coversWholeFile = (auth: AuthenticatedSource, path: string): boolean => {
+const coversWholeFile = (auth: AuthenticatedSource, path: string): boolean => 
+{
   const ranges = auth.reads
     .flatMap((record) => record.sources)
     .filter((source): source is typeof source & { startLine: number; endLine: number } =>
       samePath(source.path, path) && source.startLine !== undefined && source.endLine !== undefined)
     .sort((left, right) => left.startLine - right.startLine)
   let reached = 0
-  for (const range of ranges) {
+  for (const range of ranges) 
+{
     if (range.startLine > reached + 1) break
     reached = Math.max(reached, range.endLine)
   }
@@ -530,7 +560,8 @@ const shownBy = (auth: AuthenticatedSource, path: string, line: number): string[
 
 /** The one retained read that shows every line from start through end of the path. A fact cites one read, so a span split across reads has none. */
 const readShowingRange = (auth: AuthenticatedSource, path: string, start: number, end: number): string | undefined =>
-  auth.reads.find((record) => {
+  auth.reads.find((record) => 
+{
     for (let line = start; line <= end; line++) if (!showsLine(record, path, line)) return false
     return true
   })?.observationId
@@ -540,9 +571,12 @@ const readShowingRange = (auth: AuthenticatedSource, path: string, start: number
  * A registration fact needs exactly one registration of its tool with the same object span. A legacy single-line registration
  * fact holds only where its line is the registration's name, and so cannot prove a range.
  */
-const factHolds = (fact: AcceptedFact, analysis: SourceAnalysis, needsRange: boolean): boolean => {
-  if (fact.registeredTool !== undefined) {
-    return analysis.registrations.some((registration) => {
+const factHolds = (fact: AcceptedFact, analysis: SourceAnalysis, needsRange: boolean): boolean => 
+{
+  if (fact.registeredTool !== undefined) 
+{
+    return analysis.registrations.some((registration) => 
+{
       if (registration.toolName !== fact.registeredTool || registration.implementation.status !== "declared") return false
       const declaration = registration.implementation.declaration
       return declaration.name === fact.symbol && declaration.startLine === fact.startLine && declaration.endLine === fact.endLine
@@ -559,7 +593,8 @@ const factHolds = (fact: AcceptedFact, analysis: SourceAnalysis, needsRange: boo
  * Analysable paths a path-less source criterion may be grounded in: paths of retained source reads and of accepted facts
  * for the identity. Being a candidate proves nothing; each one must still satisfy the criterion.
  */
-const candidatePaths = (records: RetainedObservationEvidence[], accepted: AcceptedFact[], identity: SourceIdentity | undefined, symbol: string): string[] => {
+const candidatePaths = (records: RetainedObservationEvidence[], accepted: AcceptedFact[], identity: SourceIdentity | undefined, symbol: string): string[] => 
+{
   const paths = [...new Set([
     ...records.filter((record) => !record.failed && record.retained && record.toolName === "read_file")
       .flatMap((record) => record.sources.filter((source) => source.contentHash).map((source) => source.path)),
@@ -583,7 +618,8 @@ const NATIVE_RESOLUTIONS = ["unique", "ambiguous", "historical", "none"]
  * lookups are never project lookups. The host check derives found or none from its live count. The native lookup reports
  * the resolution of the facts it matched, so a lookup that matched no facts is always none.
  */
-const projectLookupRecord = (record: RetainedObservationEvidence): boolean => {
+const projectLookupRecord = (record: RetainedObservationEvidence): boolean => 
+{
   if (record.failed || record.arguments.scope !== "project") return false
   const count = Number(record.arguments.factCount)
   if (!Number.isInteger(count) || count < 0) return false
@@ -596,7 +632,8 @@ const projectLookupRecord = (record: RetainedObservationEvidence): boolean => {
  * The latest completed project-scoped lookup. Completing a lookup proves only that it ran: a lookup that matched no facts
  * completes it just as a lookup that matched some, and a symbol or path narrows which facts it returns, not whether it ran.
  */
-const completedProjectLookup = (records: RetainedObservationEvidence[]): RetainedObservationEvidence | undefined => {
+const completedProjectLookup = (records: RetainedObservationEvidence[]): RetainedObservationEvidence | undefined => 
+{
   const valid = records.filter(projectLookupRecord)
   return valid[valid.length - 1]
 }
@@ -605,7 +642,8 @@ const completedProjectLookup = (records: RetainedObservationEvidence[]): Retaine
  * The latest host check of every live accepted fact in the project. Only it can prove absence: a lookup narrowed by a symbol
  * or path cannot establish that no fact exists anywhere.
  */
-const absenceCheck = (records: RetainedObservationEvidence[]): RetainedObservationEvidence | undefined => {
+const absenceCheck = (records: RetainedObservationEvidence[]): RetainedObservationEvidence | undefined => 
+{
   const valid = records.filter((record) => record.toolName === EVIDENCE_CHECK_TOOL && record.arguments.symbol === undefined && record.arguments.path === undefined && projectLookupRecord(record))
   return valid[valid.length - 1]
 }
@@ -615,7 +653,8 @@ const absenceCheck = (records: RetainedObservationEvidence[]): RetainedObservati
  * registered tool, or a registration-only fact's tool name. An implementation name matches only an alias fact's own declaration
  * symbol, never a registration-only fact, so a tool name cannot prove a declaration. Neither is inferred from spelling.
  */
-export const factNamedBy = (identity: SourceIdentity | undefined, name: string, fact: AcceptedFact): boolean => {
+export const factNamedBy = (identity: SourceIdentity | undefined, name: string, fact: AcceptedFact): boolean => 
+{
   if (identity === undefined) return fact.registeredTool === name || fact.symbol === name
   return identity === "registered_tool"
     ? fact.registeredTool === name || (fact.registeredTool === undefined && fact.symbol === name)
@@ -631,10 +670,12 @@ const acceptedFactOutcome = async (
   records: RetainedObservationEvidence[],
   accepted: AcceptedFact[],
   current: SourceReader
-): Promise<CriterionOutcome> => {
+): Promise<CriterionOutcome> => 
+{
   const matching = accepted.filter((fact) => !fact.supersededBy && factNamedBy(subject.identity, subject.symbol, fact) && (subject.path === undefined || samePath(fact.path, subject.path)))
   const live: AcceptedFact[] = []
-  for (const path of new Set(matching.map((fact) => fact.path))) {
+  for (const path of new Set(matching.map((fact) => fact.path))) 
+{
     const auth = await authenticateSource(path, records, accepted, current)
     if (auth.status !== "authenticated") continue
     live.push(...matching.filter((fact) => fact.path === path && auth.facts.includes(fact) && factHolds(fact, auth.analysis, false)))
@@ -642,9 +683,11 @@ const acceptedFactOutcome = async (
   const livePaths = new Set(live.map((fact) => fact.path))
   if (livePaths.size > 1) return reconciled("unknown", [], [`${subject.symbol} is recorded at ${livePaths.size} locations; the criterion must name the file`], "invalid_identity")
   if (live.length) return { ...reconciled("proven", [live[0].observationId], []), reuse: "accepted" }
-  if (subject.path === undefined) {
+  if (subject.path === undefined) 
+{
     const located: CriterionOutcome[] = []
-    for (const path of candidatePaths(records, accepted, subject.identity, subject.symbol)) {
+    for (const path of candidatePaths(records, accepted, subject.identity, subject.symbol)) 
+{
       const outcome = await sourceContractOutcome({ kind: "source_location", identity: subject.identity, symbol: subject.symbol, path }, records, accepted, current)
       if (outcome.outcome === "proven") located.push(outcome)
     }
@@ -652,7 +695,8 @@ const acceptedFactOutcome = async (
     if (located.length > 1) return reconciled("unknown", located.flatMap((outcome) => outcome.supportingObservationIds), [`${subject.symbol} is declared in ${located.length} files; the criterion must name the file`], "invalid_identity")
   }
   const check = absenceCheck(records)
-  if (check?.arguments.resolution === "none" && !accepted.some((fact) => fact.acceptedAt > check.observedAt)) {
+  if (check?.arguments.resolution === "none" && !accepted.some((fact) => fact.acceptedAt > check.observedAt)) 
+{
     return reconciled("disproven", [check.observationId], [`no accepted fact for ${subject.symbol} existed at the project-wide check`], "contradicted_evidence")
   }
   return reconciled("unknown", [], [matching.length
@@ -668,7 +712,8 @@ const authenticatedObservations = (auth: AuthenticatedSource): string[] =>
   [...new Set([...auth.reads.map((read) => read.observationId), ...auth.facts.map((fact) => fact.observationId)])]
 
 /** Nothing retained for the path matches the current document, so the criterion can only be answered by reading it. */
-const unobservedOutcome = (subject: SourceSubject, records: RetainedObservationEvidence[]): CriterionOutcome => {
+const unobservedOutcome = (subject: SourceSubject, records: RetainedObservationEvidence[]): CriterionOutcome => 
+{
   const evicted = records.filter((record) => !record.failed && !record.retained && record.toolName === "read_file" && samePath(record.arguments.path ?? "", subject.path))
   const missing = evicted.map((record) => `the read of ${subject.path} in observation ${record.observationId} was evicted from retained storage; read it again`)
   return reconciled("unknown", [], missing.length ? missing : [`no retained successful read shows ${subject.symbol} in ${subject.path}`], "missing_evidence")
@@ -679,15 +724,19 @@ const unobservedOutcome = (subject: SourceSubject, records: RetainedObservationE
  * evidence; no declaration with the same name is consulted, so a tool name is never reinterpreted as a symbol. When the
  * read also shows the declaration the registration invokes, the verified relationship is recorded as a link fact.
  */
-const registeredToolOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => {
+const registeredToolOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => 
+{
   const { path, symbol } = subject
   const matches = auth.analysis.registrations.filter((registration) => registration.toolName === symbol)
-  if (matches.length > 1) {
+  if (matches.length > 1) 
+{
     return reconciled("unknown", [], [`${symbol} is registered ${matches.length} times in ${path}, at lines ${matches.map((match) => match.nameLine).join(", ")}; the criterion cannot tell which registration it means`], "invalid_identity")
   }
-  if (!matches.length) {
+  if (!matches.length) 
+{
     const dynamic = auth.analysis.dynamicRegistrations[0]
-    if (dynamic) {
+    if (dynamic) 
+{
       return reconciled("unknown", [], [`${path} builds tool registrations with a computed name (line ${dynamic.line}: ${dynamic.reason}), so the verifier cannot establish that ${symbol} is absent`], "unsupported_operation")
     }
     if (!coversWholeFile(auth, path)) return absenceNotEstablished(symbol, path, auth)
@@ -699,18 +748,22 @@ const registeredToolOutcome = (subject: SourceSubject, auth: AuthenticatedSource
   const endShown = shownBy(auth, path, registration.endLine)
   const spanShown = startShown.length > 0 && endShown.length > 0
   const spanRead = spanShown ? readShowingRange(auth, path, registration.startLine, registration.endLine) : undefined
-  if (needsRange && !spanRead) {
+  if (needsRange && !spanRead) 
+{
     return reconciled("unknown", [], [`the registration of ${symbol} in ${path} spans lines ${registration.startLine}-${registration.endLine}, which no single retained read that matches the current file shows; read lines ${registration.startLine}-${registration.endLine} in one read`], "missing_evidence")
   }
-  if (!needsRange && !nameShown.length) {
+  if (!needsRange && !nameShown.length) 
+{
     return reconciled("unknown", [], [`${symbol} is registered at line ${registration.nameLine} of ${path}, which no retained read that matches the current file shows; read through line ${registration.nameLine}`], "missing_evidence")
   }
   const observed = [...new Set([...nameShown, ...startShown, ...endShown])]
   const { implementation } = registration
-  if (implementation.status === "declared" && nameShown.length && endShown.length) {
+  if (implementation.status === "declared" && nameShown.length && endShown.length) 
+{
     const { declaration } = implementation
     const declarationRead = readShowingRange(auth, path, declaration.startLine, declaration.endLine)
-    if (declarationRead) {
+    if (declarationRead) 
+{
       return {
         ...reconciled("proven", observed, []),
         facts: [{ symbol: declaration.name, registeredTool: symbol, path, startLine: declaration.startLine, endLine: declaration.endLine, observationId: declarationRead, sourceHash: auth.sourceHash }]
@@ -726,18 +779,22 @@ const registeredToolOutcome = (subject: SourceSubject, auth: AuthenticatedSource
  * An implementation symbol is proven only by a declaration that exists in the authenticated file. A registered tool name is
  * not a declaration, and an identifier that merely appears in a registration is never accepted as one.
  */
-const implementationOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => {
+const implementationOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => 
+{
   const { path, symbol } = subject
   const { analysis } = auth
   const declared = analysis.declarations.filter((declaration) => declaration.name === symbol)
-  if (declared.length > 1) {
+  if (declared.length > 1) 
+{
     return reconciled("unknown", [], [`${symbol} is declared ${declared.length} times in ${path}, at lines ${declared.map((declaration) => `${declaration.startLine}-${declaration.endLine}`).join(", ")}; the criterion cannot tell which declaration it means`], "invalid_identity")
   }
   const [declaration] = declared
-  if (declaration) {
+  if (declaration) 
+{
     const startShown = shownBy(auth, path, declaration.startLine)
     const endShown = shownBy(auth, path, declaration.endLine)
-    if (!startShown.length || (needsRange && !endShown.length)) {
+    if (!startShown.length || (needsRange && !endShown.length)) 
+{
       const through = needsRange ? declaration.endLine : declaration.startLine
       return reconciled("unknown", [], [`${symbol} is declared at lines ${declaration.startLine}-${declaration.endLine} of ${path}, which no retained read that matches the current file shows; read through line ${through}`], "missing_evidence")
     }
@@ -754,10 +811,12 @@ const implementationOutcome = (subject: SourceSubject, auth: AuthenticatedSource
     return { ...reconciled("proven", [...new Set([...startShown, ...endShown])], []), facts }
   }
   const [registration] = analysis.registrations.filter((candidate) => candidate.toolName === symbol)
-  if (registration) {
+  if (registration) 
+{
     return reconciled("unknown", [], [`${symbol} is the registered tool name at line ${registration.nameLine} of ${path}, not a declaration, so identity implementation_symbol cannot prove it; ${describeImplementation(registration.implementation)}. Corrective: restate the criterion for ${symbol} without identity, which proves the registration-to-implementation link from the registration and implementation lines, or with identity registered_tool for the registration alone.`], "invalid_identity")
   }
-  if (analysis.opaqueNames.includes(symbol)) {
+  if (analysis.opaqueNames.includes(symbol)) 
+{
     return reconciled("unknown", [], [`${symbol} is bound by a re-export, CommonJS export, or shorthand property in ${path}, which the verifier does not resolve`], "unsupported_operation")
   }
   if (!coversWholeFile(auth, path)) return absenceNotEstablished(symbol, path, auth)
@@ -769,24 +828,28 @@ const implementationOutcome = (subject: SourceSubject, auth: AuthenticatedSource
  * matches a retained read or accepted fact. Each identity type has its own structural rule, so a registration and a
  * declaration are never interchangeable. A range needs both boundary lines shown by a fresh read.
  */
-const implementationRegistrationOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => {
+const implementationRegistrationOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => 
+{
   const { path, symbol } = subject
   const registrations = auth.analysis.registrations.filter((registration) => registration.toolName === symbol)
   if (registrations.length > 1) return registeredToolOutcome(subject, auth, needsRange)
   const [registration] = registrations
   const { implementation } = registration
-  if (implementation.status === "unresolved") {
+  if (implementation.status === "unresolved") 
+{
     return reconciled("unknown", [], [`${symbol} is registered at line ${registration.nameLine} of ${path}, but ${describeImplementation(implementation)}`], "unsupported_operation")
   }
   const nameShown = shownBy(auth, path, registration.nameLine).length > 0
   const registrationEndShown = shownBy(auth, path, registration.endLine).length > 0
-  if (!nameShown || !registrationEndShown) {
+  if (!nameShown || !registrationEndShown) 
+{
     return reconciled("unknown", [], [`${symbol} is registered at lines ${registration.nameLine}-${registration.endLine} of ${path}, which no retained read that matches the current file shows; read through line ${registration.endLine}`], "missing_evidence")
   }
   if (implementation.status === "declared") return implementationOutcome({ ...subject, symbol: implementation.declaration.name }, auth, needsRange)
   const startShown = shownBy(auth, path, implementation.startLine)
   const endShown = shownBy(auth, path, implementation.endLine)
-  if (!startShown.length || (needsRange && !endShown.length)) {
+  if (!startShown.length || (needsRange && !endShown.length)) 
+{
     return reconciled("unknown", [], [`${symbol} is implemented inline at lines ${implementation.startLine}-${implementation.endLine} of ${path}, which no retained read that matches the current file shows; read through line ${needsRange ? implementation.endLine : implementation.startLine}`], "missing_evidence")
   }
   return reconciled("proven", [...new Set([...startShown, ...endShown])], [])
@@ -797,7 +860,8 @@ const implementationRegistrationOutcome = (subject: SourceSubject, auth: Authent
  * declares, and a name with no registration resolves as a declaration. When neither structural form is found but a read
  * names the target, the finding remains unresolved because structural evidence is required.
  */
-const targetOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => {
+const targetOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsRange: boolean): CriterionOutcome => 
+{
   const { path, symbol } = subject
   const hasRegistration = auth.analysis.registrations.some((registration) => registration.toolName === symbol)
   const outcome = hasRegistration
@@ -807,7 +871,8 @@ const targetOutcome = (subject: SourceSubject, auth: AuthenticatedSource, needsR
   return reconciled("unknown", authenticatedObservations(auth), [`${path} names ${symbol}, but no registration or declaration of it is structurally recognised`], "unsupported_operation")
 }
 
-const mentionedIn = (reads: RetainedObservationEvidence[], symbol: string): boolean => {
+const mentionedIn = (reads: RetainedObservationEvidence[], symbol: string): boolean => 
+{
   const word = new RegExp(`(^|[^A-Za-z0-9_])${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9_])`)
   return reads.some((record) => word.test(record.content ?? ""))
 }
@@ -817,20 +882,25 @@ const sourceContractOutcome = async (
   records: RetainedObservationEvidence[],
   accepted: AcceptedFact[],
   current: SourceReader
-): Promise<CriterionOutcome> => {
+): Promise<CriterionOutcome> => 
+{
   const needsRange = subject.kind === "source_range"
   const auth = await authenticateSource(subject.path, records, accepted, current)
   if (auth.status === "unobserved") return unobservedOutcome(subject, records)
   if (auth.status === "unreadable") return reconciled("unknown", [], [`cannot read the current ${subject.path} to check ${subject.symbol}`], "missing_evidence")
-  if (auth.status === "changed") {
+  if (auth.status === "changed") 
+{
     const observed = auth.observationIds.length ? ` after observation ${auth.observationIds.join(", ")} was read` : " since its accepted facts were recorded"
     return reconciled("unknown", [], [`${subject.path} changed${observed}; read it again`], "stale_evidence")
   }
-  if (auth.status === "unanalysed") {
-    if (subject.identity === undefined && mentionedIn(auth.reads, subject.symbol)) {
+  if (auth.status === "unanalysed") 
+{
+    if (subject.identity === undefined && mentionedIn(auth.reads, subject.symbol)) 
+{
       return reconciled("unknown", auth.reads.map((record) => record.observationId), [`${subject.path} is not in a language the structural analyser reads, but an authenticated read names ${subject.symbol}`], "unsupported_operation")
     }
-    if (subject.identity === undefined) {
+    if (subject.identity === undefined) 
+{
       return reconciled("unknown", [], [`${subject.path} is not in a language the structural analyser reads, and no authenticated read of it names ${subject.symbol}`], "missing_evidence")
     }
     return reconciled("unknown", [], [auth.reason], "unsupported_operation")
@@ -855,16 +925,19 @@ const sourceOutcome = async (
   records: RetainedObservationEvidence[],
   accepted: AcceptedFact[],
   current: SourceReader
-): Promise<CriterionOutcome> => {
+): Promise<CriterionOutcome> => 
+{
   if (subject.path !== undefined) return sourceContractOutcome({ ...subject, path: subject.path }, records, accepted, current)
   const proven: CriterionOutcome[] = []
   const blocking: CriterionOutcome[] = []
   const missing: string[] = []
   let stale = false
-  for (const path of candidatePaths(records, accepted, subject.identity, subject.symbol)) {
+  for (const path of candidatePaths(records, accepted, subject.identity, subject.symbol)) 
+{
     const outcome = await sourceContractOutcome({ ...subject, path }, records, accepted, current)
     if (outcome.outcome === "proven") proven.push(outcome)
-    else {
+    else 
+{
       missing.push(...outcome.missing)
       stale ||= outcome.failureReason === "stale_evidence"
       if (outcome.failureReason === "invalid_identity" || outcome.failureReason === "unsupported_operation") blocking.push(outcome)
@@ -895,13 +968,16 @@ const typedOutcome = async (
   accepted: AcceptedFact[],
   current: SourceReader,
   activation: RequirementActivation | undefined
-): Promise<CriterionOutcome> => {
+): Promise<CriterionOutcome> => 
+{
   const capability = capabilityOf(verification.kind)
   if (!capability) return reconciled("unknown", [], [`the verifier does not implement ${verification.kind}; the plan criterion must be corrected`], "unsupported_operation")
-  if ("identity" in verification && verification.identity !== undefined && !capability.identities.includes(verification.identity)) {
+  if ("identity" in verification && verification.identity !== undefined && !capability.identities.includes(verification.identity)) 
+{
     return reconciled("unknown", [], [`${verification.kind} cannot be proven for identity ${String(verification.identity)}; the plan criterion must be corrected`], "invalid_identity")
   }
-  switch (verification.kind) {
+  switch (verification.kind) 
+{
     case "execution_invariant":
       return prohibitionOutcome(records)
     case "workspace_mutation":

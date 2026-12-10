@@ -40,13 +40,16 @@ export type RoleResolution =
 export type RoleResolver = () => RoleResolution | Promise<RoleResolution>
 
 /** Rejects once `ms` elapse, aborting `controller` with the same error. */
-export const abortAfter = (controller: AbortController, ms: number, message: string) => {
+export const abortAfter = (controller: AbortController, ms: number, message: string) => 
+{
   const timeout = setTimeout(() => controller.abort(new RoleTimeoutError(message)), ms)
   return () => clearTimeout(timeout)
 }
 
-export class RoleTimeoutError extends Error {
-  constructor(message: string) {
+export class RoleTimeoutError extends Error 
+{
+  constructor(message: string) 
+{
     super(message)
     this.name = "RoleTimeoutError"
   }
@@ -76,7 +79,8 @@ const CONTROL_TOKEN = /<\|[a-z_]+\|>/gi
  * final answer is reasoning only, and yields nothing. Reasoning blocks are
  * removed, and control tokens with them.
  */
-export const visibleModelText = (output: string): string => {
+export const visibleModelText = (output: string): string => 
+{
   const final = output.match(/<\|channel\|>final<\|message\|>([\s\S]*)$/i)
   if (!final && /<\|channel\|>/i.test(output)) return ""
   const answer = final ? final[1] : output
@@ -88,26 +92,36 @@ export const visibleModelText = (output: string): string => {
 }
 
 /** The index of the brace closing the one at `start`, string-aware; -1 when the object never closes. */
-const closingBrace = (text: string, start: number): number => {
+const closingBrace = (text: string, start: number): number => 
+{
   let depth = 0
   let inString = false
-  for (let index = start; index < text.length; index++) {
+  for (let index = start; index < text.length; index++) 
+{
     const char = text[index]
-    if (inString) {
+    if (inString) 
+{
       if (char === "\\") index++
       else if (char === "\"") inString = false
-    } else if (char === "\"") {
+    }
+ else if (char === "\"") 
+{
       inString = true
-    } else if (char === "{") {
+    }
+ else if (char === "{") 
+{
       depth++
-    } else if (char === "}" && --depth === 0) {
+    }
+ else if (char === "}" && --depth === 0) 
+{
       return index
     }
   }
   return -1
 }
 
-const syntaxOffset = (error: unknown) => {
+const syntaxOffset = (error: unknown) => 
+{
   const match = /position (\d+)/.exec(error instanceof Error ? error.message : String(error))
   return match ? Number(match[1]) : undefined
 }
@@ -118,7 +132,8 @@ const syntaxOffset = (error: unknown) => {
  * a cut-off one, and a syntax error from a valid object of the wrong shape.
  * Nothing is repaired: a truncated object is reported, never completed.
  */
-export const extractJsonObject = (output: string | undefined): JsonExtraction => {
+export const extractJsonObject = (output: string | undefined): JsonExtraction => 
+{
   if (!output?.trim()) return { failure: "empty", error: "The provider returned an empty response." }
   const text = visibleModelText(output)
   if (!text) return { failure: "reasoning-only", error: "The provider returned reasoning but no answer." }
@@ -129,11 +144,14 @@ export const extractJsonObject = (output: string | undefined): JsonExtraction =>
   const end = closingBrace(candidate, start)
   if (end === -1) return { failure: "truncated", error: "The provider response ended before its JSON object was complete." }
   const slice = candidate.slice(start, end + 1)
-  try {
+  try 
+{
     const parsed: unknown = JSON.parse(slice)
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { value: parsed as Record<string, unknown> }
     return { failure: "not-object", error: "The provider response must be a JSON object." }
-  } catch (error) {
+  }
+ catch (error) 
+{
     const offset = syntaxOffset(error)
     return {
       failure: "syntax",
@@ -156,11 +174,15 @@ export const structuredReply = async (
   key: string,
   call: (json: boolean) => Promise<RoleReply>,
   signal: AbortSignal
-): Promise<RoleReply> => {
+): Promise<RoleReply> => 
+{
   if (refusedJsonMode.has(key)) return call(false)
-  try {
+  try 
+{
     return await call(true)
-  } catch (error) {
+  }
+ catch (error) 
+{
     const message = error instanceof Error ? error.message : String(error)
     if (signal.aborted || !JSON_MODE_REFUSAL.test(message)) throw error
     refusedJsonMode.add(key)

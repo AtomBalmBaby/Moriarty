@@ -14,7 +14,8 @@ const HOME = "/home/testuser"
 const SECRET = "s3cret-ssh-command-value"
 
 /** Resolves one configuration the test supplied. A reference that cannot be read is a failure, not an answer. */
-const resolve = async (auth: gitAuth.GitAuthConfig, environment: Record<string, string> = {}, remote?: string): Promise<gitAuth.GitProcessCredentials> => {
+const resolve = async (auth: gitAuth.GitAuthConfig, environment: Record<string, string> = {}, remote?: string): Promise<gitAuth.GitProcessCredentials> => 
+{
   const answer = await gitAuth.resolveGitCredentials({ auth, environment, home: HOME, remote })
   assert.ok(!("code" in answer), JSON.stringify(answer))
   return answer as gitAuth.GitProcessCredentials
@@ -22,7 +23,8 @@ const resolve = async (auth: gitAuth.GitAuthConfig, environment: Record<string, 
 
 const dedicated = (sshIdentityFile: string, env: Record<string, { env: string }> = {}): gitAuth.GitAuthConfig => ({ mode: "dedicated", sshIdentityFile, env })
 
-test("a dedicated identity offers only the key the project names, as one argument", async () => {
+test("a dedicated identity offers only the key the project names, as one argument", async () => 
+{
   const resolved = await resolve(dedicated("~/.ssh/moriarty_key"))
   assert.equal(resolved.environment.GIT_SSH_COMMAND, `ssh -o IdentitiesOnly=yes -i '${HOME}/.ssh/moriarty_key'`, "IdentitiesOnly is what keeps an unrelated agent key out of the attempt")
 
@@ -39,7 +41,8 @@ test("a dedicated identity offers only the key the project names, as one argumen
   assert.equal(resolved.environment.GIT_TERMINAL_PROMPT, "0", "nothing is ever typed at a Git process")
 })
 
-test("what the project already configured for this remote keeps its options and its port", async () => {
+test("what the project already configured for this remote keeps its options and its port", async () => 
+{
   const configured = "ssh -p 2222 -o ProxyJump=bastion"
   const resolved = await resolve(dedicated("~/.ssh/moriarty_key", { GIT_SSH_COMMAND: { env: "MORIARTY_SSH_COMMAND" } }), { MORIARTY_SSH_COMMAND: configured })
   assert.equal(resolved.environment.GIT_SSH_COMMAND, `${configured} -o IdentitiesOnly=yes -i '${HOME}/.ssh/moriarty_key'`, "the configured command is added to, not replaced")
@@ -59,7 +62,8 @@ test("what the project already configured for this remote keeps its options and 
   assert.equal(gitAuth.dedicatedSshCommand(`${HOME}/.ssh/moriarty_key`, undefined, "ssh://git@host:2222/path").includes("-p 2222"), true)
 })
 
-test("the other modes are not rewritten by a dedicated identity", async () => {
+test("the other modes are not rewritten by a dedicated identity", async () => 
+{
   const inherited = await resolve({ mode: "inherit", env: { GIT_SSH_COMMAND: { env: "MORIARTY_SSH_COMMAND" } } }, { MORIARTY_SSH_COMMAND: "ssh -p 2222" })
   assert.equal(inherited.environment.GIT_SSH_COMMAND, "ssh -p 2222", "inherit hands the referenced value over as it was")
 
@@ -84,7 +88,8 @@ test("the other modes are not rewritten by a dedicated identity", async () => {
   if ("code" in missing) assert.equal(missing.code, "git_auth_environment_missing")
 })
 
-test("a dedicated report still names references and paths, never what a reference holds", async () => {
+test("a dedicated report still names references and paths, never what a reference holds", async () => 
+{
   const resolved = await resolve(dedicated("~/.ssh/moriarty key", { GIT_SSH_COMMAND: { env: "MORIARTY_SSH_COMMAND" } }), { MORIARTY_SSH_COMMAND: SECRET })
   assert.deepEqual(resolved.report.references, ["GIT_SSH_COMMAND"])
   assert.equal(resolved.report.sshIdentityFile, `${HOME}/.ssh/moriarty key`, "the path is shown as it was expanded")

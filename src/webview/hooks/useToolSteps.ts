@@ -16,28 +16,33 @@ import { nextActivityOrder } from "../reasoning-rounds"
  * `replyText` says is written, and its arrival order, so it shows at that
  * point in the reply among the reasoning rounds.
  */
-export const useToolSteps = (replyText: () => string = () => "") => {
+export const useToolSteps = (replyText: () => string = () => "") => 
+{
   const [steps, setSteps] = useState<ToolStepView[]>([])
   const stepsRef = useRef<ToolStepView[]>([])
   const placeRef = useRef(new Map<string, Pick<ToolStepView, "at" | "order">>())
 
-  useServerEvent(EVENT_NAME.twinnyToolSteps, (incoming) => {
+  useServerEvent(EVENT_NAME.twinnyToolSteps, (incoming) => 
+{
     const places = placeRef.current
-    stepsRef.current = (incoming ?? []).map((step) => {
+    stepsRef.current = (incoming ?? []).map((step) => 
+{
       if (!places.has(step.id)) places.set(step.id, { at: replyText().length, order: nextActivityOrder() })
       return { ...step, ...places.get(step.id) }
     })
     setSteps(stepsRef.current)
   })
 
-  const clear = useCallback(() => {
+  const clear = useCallback(() => 
+{
     stepsRef.current = []
     placeRef.current = new Map()
     setSteps([])
   }, [])
 
   /** The steps so far, if any, and forgets them. */
-  const take = useCallback(() => {
+  const take = useCallback(() => 
+{
     const current = stepsRef.current
     clear()
     return current.length ? current : undefined

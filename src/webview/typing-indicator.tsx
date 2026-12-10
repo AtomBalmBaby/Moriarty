@@ -46,13 +46,15 @@ interface TypingIndicatorProps {
 const operationOf = (
   steps: ToolStepView[] | undefined,
   activity: TypingActivity | undefined
-): LiveOperationStatusData => {
+): LiveOperationStatusData => 
+{
   const additionalStatus: string[] = []
   if (activity?.continuation) additionalStatus.push(`continuation ${activity.continuation}`)
   if (activity?.activeTask) additionalStatus.push(`task: ${activity.activeTask}`)
 
   const waiting = steps?.find((step) => step.status === "waiting")
-  if (waiting) {
+  if (waiting) 
+{
     return {
       operationId: activity?.operationId ?? waiting.id,
       kind: "waiting",
@@ -65,7 +67,8 @@ const operationOf = (
     }
   }
   const running = steps?.find((step) => step.status === "running")
-  if (running) {
+  if (running) 
+{
     return {
       operationId: activity?.operationId ?? running.id,
       kind: "tool-execution",
@@ -78,7 +81,8 @@ const operationOf = (
     }
   }
   const preparing = steps?.find((step) => step.status === "preparing")
-  if (preparing) {
+  if (preparing) 
+{
     return {
       operationId: `${activity?.operationId ?? preparing.id}:tool-preparation`,
       kind: "tool-call-generation",
@@ -93,16 +97,19 @@ const operationOf = (
     }
   }
 
-  if (activity?.inference) {
+  if (activity?.inference) 
+{
     const status = liveOperationStatusFromInference(
       activity.inference,
       undefined,
       additionalStatus,
       activity.operationId
     )
-    if (activity.inference.phase === "thinking") {
+    if (activity.inference.phase === "thinking") 
+{
       const activeRound = activity.reasoning.rounds.find((round) => round.id === activity.reasoning.activeId)
-      if (activeRound?.startedAtMs !== undefined) {
+      if (activeRound?.startedAtMs !== undefined) 
+{
         return {
           ...status,
           operationId: `${status.operationId}:thinking:${activeRound.id}`,
@@ -114,7 +121,8 @@ const operationOf = (
     }
     return status
   }
-  if (activity?.reasoning.activeId) {
+  if (activity?.reasoning.activeId) 
+{
     const activeRound = activity.reasoning.rounds.find((round) => round.id === activity.reasoning.activeId)
     return {
       operationId: `${activity.operationId ?? activity.reasoning.activeId}:thinking:${activeRound?.id ?? activity.reasoning.activeId}`,
@@ -138,7 +146,8 @@ const operationOf = (
   }
 }
 
-const TypingIndicator = ({ context, steps, activity, prefillProgressConfig }: TypingIndicatorProps) => {
+const TypingIndicator = ({ context, steps, activity, prefillProgressConfig }: TypingIndicatorProps) => 
+{
   if (activity?.inference && activity.inference.completion !== "active") return null
 
   return (

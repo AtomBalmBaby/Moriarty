@@ -37,22 +37,26 @@ const CHANNELS: Record<
   }
 }
 
-export const useStorageContext = <T>(storageType: StorageType, key: string) => {
+export const useStorageContext = <T>(storageType: StorageType, key: string) => 
+{
   const [context, setContextState] = useState<T | undefined>()
   /** False until the first read answers; an unset key still reads as undefined. */
   const [loaded, setLoaded] = useState(false)
   const { read, write } = CHANNELS[storageType]
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge
       .request(read as typeof EVENT_NAME.twinnyGlobalContext, { key })
-      .then(({ value }) => {
+      .then(({ value }) => 
+{
         if (cancelled) return
         setContextState(value as T)
         setLoaded(true)
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [read, key])
@@ -60,7 +64,8 @@ export const useStorageContext = <T>(storageType: StorageType, key: string) => {
   useServerEvent(
     read as typeof EVENT_NAME.twinnyGlobalContext,
     useCallback(
-      (update) => {
+      (update) => 
+{
         if (update.key === key) setContextState(update.value as T)
       },
       [key]
@@ -68,7 +73,8 @@ export const useStorageContext = <T>(storageType: StorageType, key: string) => {
   )
 
   const setContext = useCallback(
-    (value: T) => {
+    (value: T) => 
+{
       setContextState(value)
       bridge.emit(write as typeof EVENT_NAME.twinnySetGlobalContext, {
         key,

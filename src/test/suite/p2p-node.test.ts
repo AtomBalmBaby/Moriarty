@@ -27,16 +27,21 @@ interface Testnet {
   destroy: () => Promise<void>
 }
 
-const startFakeOllama = async () => {
-  const server = http.createServer((req, res) => {
+const startFakeOllama = async () => 
+{
+  const server = http.createServer((req, res) => 
+{
     let body = ""
     req.on("data", (chunk) => (body += chunk))
-    req.on("end", () => {
-      if (req.url === "/api/version") {
+    req.on("end", () => 
+{
+      if (req.url === "/api/version") 
+{
         res.end(JSON.stringify({ version: "0.0.0" }))
         return
       }
-      if (req.url === "/api/tags") {
+      if (req.url === "/api/tags") 
+{
         res.end(
           JSON.stringify({
             models: [
@@ -47,21 +52,27 @@ const startFakeOllama = async () => {
         )
         return
       }
-      if (req.url === "/api/generate") {
+      if (req.url === "/api/generate") 
+{
         const { prompt } = JSON.parse(body) as { prompt: string }
         res.writeHead(200, { "content-type": "application/x-ndjson" })
         const words = ["hello", " ", "world", ` ${prompt.length}`]
         let i = 0
-        const timer = setInterval(() => {
-          if (res.destroyed) {
+        const timer = setInterval(() => 
+{
+          if (res.destroyed) 
+{
             clearInterval(timer)
             return
           }
-          if (i < words.length) {
+          if (i < words.length) 
+{
             res.write(
               JSON.stringify({ response: words[i++], done: false }) + "\n"
             )
-          } else {
+          }
+ else 
+{
             clearInterval(timer)
             res.end(JSON.stringify({ response: "", done: true }) + "\n")
           }
@@ -82,7 +93,8 @@ const startFakeOllama = async () => {
 
 const generate = (client: P2pClient, prompt: string) =>
   new Promise<{ text: string; error?: P2pRequestError; status?: number }>(
-    (resolve) => {
+    (resolve) => 
+{
       const chunks: string[] = []
       let status: number | undefined
       client.infer(
@@ -107,7 +119,8 @@ const tokensOf = (ndjson: string) =>
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-suite("P2P node and client", function () {
+suite("P2P node and client", function () 
+{
   this.timeout(90_000)
 
   let testnet: Testnet
@@ -119,7 +132,8 @@ suite("P2P node and client", function () {
   let strangers: PeerNetwork
   let client: P2pClient
 
-  const startNode = async () => {
+  const startNode = async () => 
+{
     const started = new TwinnyNode({
       seed: nodeSeed,
       name: "test-node",
@@ -131,7 +145,8 @@ suite("P2P node and client", function () {
     return started
   }
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     testnet = (await createTestnet(3)) as Testnet
     ollama = await startFakeOllama()
     trustFile = path.join(
@@ -149,7 +164,8 @@ suite("P2P node and client", function () {
     )
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await network?.destroy()
     await strangers?.destroy()
     await node?.stop()
@@ -157,15 +173,18 @@ suite("P2P node and client", function () {
     await testnet?.destroy()
   })
 
-  test("a stranger cannot connect while pairing is closed", async () => {
+  test("a stranger cannot connect while pairing is closed", async () => 
+{
     const stranger = strangers.client(node.publicKey)
-    await assert.rejects(stranger.connect(), (error: P2pRequestError) => {
+    await assert.rejects(stranger.connect(), (error: P2pRequestError) => 
+{
       assert.strictEqual(error.code, "timeout")
       return true
     })
   })
 
-  test("pairs with the code, once", async () => {
+  test("pairs with the code, once", async () => 
+{
     const code = node.openPairing()
     const { publicKey, secret } = decodePairingCode(code)
     assert.strictEqual(publicKey.toString("hex"), node.publicKeyHex)
@@ -182,7 +201,8 @@ suite("P2P node and client", function () {
     assert.ok(node.trust.has(network.publicKeyHex))
   })
 
-  test("pings and lists the remote models", async () => {
+  test("pings and lists the remote models", async () => 
+{
     const pong = await client.ping()
     assert.strictEqual(pong.ollama, true)
     assert.ok(pong.latencyMs >= 0)
@@ -194,14 +214,16 @@ suite("P2P node and client", function () {
     assert.strictEqual(models[0].parameterSize, "8B")
   })
 
-  test("streams tokens and relays the upstream status", async () => {
+  test("streams tokens and relays the upstream status", async () => 
+{
     const result = await generate(client, "hi")
     assert.strictEqual(result.error, undefined)
     assert.strictEqual(result.status, 200)
     assert.strictEqual(tokensOf(result.text), "hello world 2")
   })
 
-  test("cancel stops a running generation", async () => {
+  test("cancel stops a running generation", async () => 
+{
     let cancelled: P2pRequestError | undefined
     const handle = client.infer(
       "generate",
@@ -216,13 +238,15 @@ suite("P2P node and client", function () {
     assert.strictEqual(cancelled?.code, "cancelled")
   })
 
-  test("a wrong secret is refused and voids the code", async () => {
+  test("a wrong secret is refused and voids the code", async () => 
+{
     node.openPairing()
     const stranger = strangers.client(node.publicKey)
     await stranger.connect()
     await assert.rejects(
       stranger.pair(Buffer.alloc(8, 7), "intruder"),
-      (error: P2pRequestError) => {
+      (error: P2pRequestError) => 
+{
         assert.strictEqual(error.code, "pairing-failed")
         return true
       }
@@ -233,11 +257,13 @@ suite("P2P node and client", function () {
     assert.strictEqual(node.trust.has(strangers.publicKeyHex), false)
   })
 
-  test("a stranger who connects during pairing cannot infer", async () => {
+  test("a stranger who connects during pairing cannot infer", async () => 
+{
     node.openPairing()
     const stranger = strangers.client(node.publicKey)
     await stranger.connect()
-    await assert.rejects(stranger.listModels(), (error: P2pRequestError) => {
+    await assert.rejects(stranger.listModels(), (error: P2pRequestError) => 
+{
       assert.strictEqual(error.code, "unauthorized")
       return true
     })
@@ -246,7 +272,8 @@ suite("P2P node and client", function () {
     assert.strictEqual(stranger.connected, false)
   })
 
-  test("reconnects after the node restarts, without pairing again", async () => {
+  test("reconnects after the node restarts, without pairing again", async () => 
+{
     await node.stop()
     await sleep(300)
     assert.strictEqual(client.connected, false)
@@ -261,7 +288,8 @@ suite("P2P node and client", function () {
     )
   })
 
-  test("says when Ollama is down", async () => {
+  test("says when Ollama is down", async () => 
+{
     await new Promise<void>((resolve) => ollama.server.close(() => resolve()))
     const pong = await client.ping()
     assert.strictEqual(pong.ollama, false)

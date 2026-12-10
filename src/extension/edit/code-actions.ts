@@ -18,7 +18,8 @@ const MAX_FIX_LINES = 60
  * passes the diagnostic's message as the instruction, so there is nothing
  * to type.
  */
-export class InlineEditCodeActionProvider implements vscode.CodeActionProvider {
+export class InlineEditCodeActionProvider implements vscode.CodeActionProvider 
+{
   public static readonly providedCodeActionKinds = [
     vscode.CodeActionKind.QuickFix,
     vscode.CodeActionKind.RefactorRewrite
@@ -28,11 +29,13 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider {
     document: vscode.TextDocument,
     range: vscode.Range | vscode.Selection,
     context: vscode.CodeActionContext
-  ): vscode.CodeAction[] {
+  ): vscode.CodeAction[] 
+{
     const actions: vscode.CodeAction[] = []
     const seen = new Set<string>()
 
-    for (const diagnostic of context.diagnostics) {
+    for (const diagnostic of context.diagnostics) 
+{
       if (!FIXABLE.has(diagnostic.severity)) continue
       const message = diagnostic.message.trim().replace(/\s+/g, " ")
       const key = `${diagnostic.range.start.line}:${message}`
@@ -52,7 +55,8 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider {
       actions.push(action)
     }
 
-    if (!range.isEmpty) {
+    if (!range.isEmpty) 
+{
       const action = new vscode.CodeAction(
         "Edit with Twinny…",
         vscode.CodeActionKind.RefactorRewrite
@@ -67,7 +71,8 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider {
     return actions
   }
 
-  private command(title: string, args: InlineEditArgs): vscode.Command {
+  private command(title: string, args: InlineEditArgs): vscode.Command 
+{
     return { title, command: TWINNY_COMMAND_NAME.edit, arguments: [args] }
   }
 
@@ -79,7 +84,8 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider {
   private fixRange(
     document: vscode.TextDocument,
     range: vscode.Range
-  ): vscode.Range {
+  ): vscode.Range 
+{
     const endLine = Math.min(range.end.line, range.start.line + MAX_FIX_LINES - 1)
     return new vscode.Range(
       range.start.line,
@@ -93,7 +99,8 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider {
 const shorten = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`
 
-const fixInstruction = (diagnostic: vscode.Diagnostic): string => {
+const fixInstruction = (diagnostic: vscode.Diagnostic): string => 
+{
   const source = diagnostic.source ? ` (${diagnostic.source})` : ""
   return `Fix this problem${source}: ${diagnostic.message.trim()}`
 }

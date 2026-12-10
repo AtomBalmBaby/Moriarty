@@ -30,7 +30,8 @@ const size = (bytes: number): string =>
 
 const pad = (n: number) => String(n).padStart(2, "0")
 
-export const BackupsPanel = ({ apiKey }: { apiKey: string }) => {
+export const BackupsPanel = ({ apiKey }: { apiKey: string }) => 
+{
   const base = "/twinny/v1/admin/plugins/backups/api"
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
@@ -49,7 +50,8 @@ export const BackupsPanel = ({ apiKey }: { apiKey: string }) => {
   const [passphrase, setPassphrase] = useState("")
   const [clearPassphrase, setClearPassphrase] = useState(false)
 
-  const fill = useCallback((settings: BackupSettingsView) => {
+  const fill = useCallback((settings: BackupSettingsView) => 
+{
     setDestination(settings.destination)
     setDir(settings.path ?? "")
     setS3({
@@ -69,47 +71,61 @@ export const BackupsPanel = ({ apiKey }: { apiKey: string }) => {
     setClearPassphrase(false)
   }, [])
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const answer = await api<Overview>(`${base}/`, apiKey)
       setOverview(answer)
       setError(undefined)
       return answer
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
       return null
     }
   }, [apiKey])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load().then((answer) => answer && fill(answer.settings))
-    const timer = setInterval(() => {
+    const timer = setInterval(() => 
+{
       if (document.visibilityState === "visible") void load()
     }, 60_000)
     return () => clearInterval(timer)
   }, [load, fill])
 
-  const run = async (what: string, action: () => Promise<unknown>, done?: string) => {
+  const run = async (what: string, action: () => Promise<unknown>, done?: string) => 
+{
     setBusy(what)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await action()
       await load()
       if (done) setNotice(done)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
 
-  const save = (e: FormEvent) => {
+  const save = (e: FormEvent) => 
+{
     e.preventDefault()
     const [hour, minute] = time.split(":").map(Number)
     void run(
       "save",
-      async () => {
+      async () => 
+{
         const answer = await api<Overview>(`${base}/settings`, apiKey, {
           method: "PUT",
           body: {

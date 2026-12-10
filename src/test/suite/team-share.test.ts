@@ -16,32 +16,39 @@ import { acceptUpgrade, refuseUpgrade, WebSocketConnection, WebSocketHandshakeEr
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const until = async (check: () => boolean, ms = 4_000, what = "condition") => {
+const until = async (check: () => boolean, ms = 4_000, what = "condition") => 
+{
   const deadline = Date.now() + ms
   while (!check() && Date.now() < deadline) await wait(20)
   assert.ok(check(), `${what} not met in time`)
 }
 
 /** A gateway stand-in that speaks just enough of the peer protocol. */
-class FakeGateway {
+class FakeGateway 
+{
   public server?: http.Server
   public url = ""
   public connections: WebSocketConnection[] = []
   public hellos = 0
   public refuseWith?: number
 
-  async start(port = 0) {
+  async start(port = 0) 
+{
     this.server = http.createServer((_req, res) => res.writeHead(404).end())
-    this.server.on("upgrade", (req, socket, head) => {
-      if (this.refuseWith) {
+    this.server.on("upgrade", (req, socket, head) => 
+{
+      if (this.refuseWith) 
+{
         refuseUpgrade(socket as import("net").Socket, this.refuseWith, { error: { kind: "authentication", message: "no" } })
         return
       }
       const connection = acceptUpgrade(req, socket as import("net").Socket, head)
       this.connections.push(connection)
-      connection.on("message", (text) => {
+      connection.on("message", (text) => 
+{
         const frame = parsePeerFrame(text)
-        if (frame.type === "hello") {
+        if (frame.type === "hello") 
+{
           this.hellos++
           void connection.send(encodePeerFrame({ type: "welcome", protocol: 1, wanted: ["m"], slots: 1 }))
         }
@@ -51,11 +58,13 @@ class FakeGateway {
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`
   }
 
-  get port() {
+  get port() 
+{
     return (this.server?.address() as AddressInfo | undefined)?.port ?? 0
   }
 
-  async stop() {
+  async stop() 
+{
     for (const connection of this.connections.splice(0)) connection.destroy()
     const server = this.server
     this.server = undefined
@@ -69,30 +78,35 @@ const sharerFor = (gateway: FakeGateway, session?: () => Promise<{ url: string; 
     machine: "box",
     backendKind: "ollama",
     listModels: async () => [{ id: "m", name: "m" }],
-    route: () => {
+    route: () => 
+{
       throw new Error("no jobs in this test")
     },
     reconnect: { minMs: 30, maxMs: 120 },
     silenceMs: 60_000
   })
 
-suite("Team share: sharer lifecycle", function () {
+suite("Team share: sharer lifecycle", function () 
+{
   this.timeout(15_000)
   let gateway: FakeGateway
   let sharer: Sharer | undefined
 
-  setup(async () => {
+  setup(async () => 
+{
     gateway = new FakeGateway()
     await gateway.start()
   })
 
-  teardown(async () => {
+  teardown(async () => 
+{
     sharer?.stop()
     sharer = undefined
     await gateway.stop()
   })
 
-  test("connects, says hello, and reconnects with backoff after the gateway restarts", async () => {
+  test("connects, says hello, and reconnects with backoff after the gateway restarts", async () => 
+{
     sharer = sharerFor(gateway)
     const states: string[] = []
     sharer.on("change", (status) => states.push(status.state))
@@ -113,8 +127,10 @@ suite("Team share: sharer lifecycle", function () {
     assert.ok(states.includes("connecting") && states.includes("reconnecting"))
   })
 
-  test("stops for good when the gateway says the key is revoked or there is no pool", async () => {
-    for (const code of [PEER_CLOSE.revoked, PEER_CLOSE.notConfigured]) {
+  test("stops for good when the gateway says the key is revoked or there is no pool", async () => 
+{
+    for (const code of [PEER_CLOSE.revoked, PEER_CLOSE.notConfigured]) 
+{
       sharer = sharerFor(gateway)
       await sharer.start()
       await until(() => sharer!.state === "online")
@@ -126,7 +142,8 @@ suite("Team share: sharer lifecycle", function () {
     sharer = undefined
   })
 
-  test("a refused handshake with 401 or 404 stops; other statuses retry", async () => {
+  test("a refused handshake with 401 or 404 stops; other statuses retry", async () => 
+{
     gateway.refuseWith = 401
     sharer = sharerFor(gateway)
     await sharer.start()
@@ -144,24 +161,28 @@ suite("Team share: sharer lifecycle", function () {
     await until(() => sharer!.state === "online", 5_000, "online once the proxy behaves")
   })
 
-  test("without a team session there is nothing to share", async () => {
+  test("without a team session there is nothing to share", async () => 
+{
     sharer = sharerFor(gateway, async () => undefined)
     await sharer.start()
     assert.strictEqual(sharer.state, "off")
     assert.match(sharer.status().error ?? "", /Connect to a team/)
   })
 
-  test("handshake failures read as advice", () => {
+  test("handshake failures read as advice", () => 
+{
     assert.match(describeHandshakeFailure(new WebSocketHandshakeError("x", 400)), /enable WebSocket upgrades for \/twinny\/v1\/peers/)
     assert.match(describeHandshakeFailure(new WebSocketHandshakeError("x", 404)), /no team pool/)
     assert.match(describeHandshakeFailure(new Error("ECONNREFUSED")), /ECONNREFUSED/)
   })
 })
 
-suite("Team share: window lock", () => {
+suite("Team share: window lock", () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-lock-test-"))
 
-  test("one holder per machine; a dead holder is taken over; a live one is respected", () => {
+  test("one holder per machine; a dead holder is taken over; a live one is respected", () => 
+{
     const first = new WindowLock({ dir, name: "a.lock" })
     assert.ok(first.acquire())
     assert.ok(first.acquire(), "re-acquiring in the same process is fine")

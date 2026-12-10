@@ -25,7 +25,8 @@ export const isEncryptedArchive = (data: Buffer): boolean =>
   data.length > MAGIC.length &&
   data.subarray(0, MAGIC.length).equals(MAGIC as Uint8Array)
 
-export const encryptArchive = (plain: Buffer, passphrase: string): Buffer => {
+export const encryptArchive = (plain: Buffer, passphrase: string): Buffer => 
+{
   const salt = randomBytes(SALT_BYTES)
   const iv = randomBytes(IV_BYTES)
   const cipher = createCipheriv("aes-256-gcm", key(passphrase, salt) as Uint8Array, iv as Uint8Array)
@@ -34,7 +35,8 @@ export const encryptArchive = (plain: Buffer, passphrase: string): Buffer => {
 }
 
 /** Throws when the passphrase is wrong or the archive was altered. */
-export const decryptArchive = (data: Buffer, passphrase: string): Buffer => {
+export const decryptArchive = (data: Buffer, passphrase: string): Buffer => 
+{
   if (!isEncryptedArchive(data)) throw new Error("This is not an encrypted twinny backup.")
   let at = MAGIC.length
   const salt = data.subarray(at, (at += SALT_BYTES))
@@ -43,9 +45,12 @@ export const decryptArchive = (data: Buffer, passphrase: string): Buffer => {
   const body = data.subarray(at)
   const decipher = createDecipheriv("aes-256-gcm", key(passphrase, Buffer.from(salt)) as Uint8Array, iv as Uint8Array)
   decipher.setAuthTag(tag as Uint8Array)
-  try {
+  try 
+{
     return Buffer.concat([decipher.update(body as Uint8Array), decipher.final()])
-  } catch {
+  }
+ catch 
+{
     throw new Error("The passphrase is wrong, or the backup is damaged.")
   }
 }

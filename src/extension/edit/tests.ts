@@ -31,8 +31,10 @@ export const testFileName = (
   name: string,
   ext: string,
   languageId: string
-): string => {
-  switch (languageId) {
+): string => 
+{
+  switch (languageId) 
+{
     case "python":
       return `test_${name}${ext}`
     case "go":
@@ -52,13 +54,15 @@ export const testFileName = (
 }
 
 /** Where the tests for `sourcePath` belong: next to it. */
-export const testFilePath = (sourcePath: string, languageId: string): string => {
+export const testFilePath = (sourcePath: string, languageId: string): string => 
+{
   const { dir, name, ext } = path.parse(sourcePath)
   return path.join(dir, testFileName(name, ext, languageId))
 }
 
 /** Whether a file is itself a test file, by any of the names above. */
-export const isTestFile = (filePath: string): boolean => {
+export const isTestFile = (filePath: string): boolean => 
+{
   const base = path.basename(filePath)
   return (
     /\.(test|spec)\.[^.]+$/i.test(base) ||
@@ -82,9 +86,11 @@ const JS_LANGUAGES = new Set([
 export const testFrameworkFor = (
   languageId: string,
   dependencies: string[] = []
-): string | undefined => {
+): string | undefined => 
+{
   const has = (name: string) => dependencies.includes(name)
-  if (JS_LANGUAGES.has(languageId)) {
+  if (JS_LANGUAGES.has(languageId)) 
+{
     if (has("vitest")) return "vitest"
     if (has("jest") || has("ts-jest") || has("@jest/globals")) return "jest"
     if (has("mocha")) return "mocha with node's assert module"
@@ -92,7 +98,8 @@ export const testFrameworkFor = (
     if (has("jasmine")) return "jasmine"
     return undefined
   }
-  switch (languageId) {
+  switch (languageId) 
+{
     case "python":
       return "pytest"
     case "go":
@@ -130,21 +137,26 @@ const fence = (language: string | undefined, body: string) =>
   `\`\`\`${language || ""}\n${body}\n\`\`\``
 
 /** The user turn: the source, where the tests go, and what to use. */
-export const buildTestPrompt = (request: TestRequest): string => {
+export const buildTestPrompt = (request: TestRequest): string => 
+{
   const parts: string[] = []
   parts.push(`Source file: ${request.fileName}`)
   parts.push(fence(request.language, request.code))
 
   let where = `Test file: ${request.testFileName}`
-  if (request.language && JS_LANGUAGES.has(request.language)) {
+  if (request.language && JS_LANGUAGES.has(request.language)) 
+{
     const { name } = path.parse(request.fileName)
     where += ` (import the code under test from "./${name}")`
   }
   parts.push(where)
 
-  if (request.framework) {
+  if (request.framework) 
+{
     parts.push(`Framework: ${request.framework}.`)
-  } else {
+  }
+ else 
+{
     parts.push(
       `Framework: the most popular testing library for ${
         request.language || "this language"
@@ -152,7 +164,8 @@ export const buildTestPrompt = (request: TestRequest): string => {
     )
   }
 
-  if (request.existing?.trim()) {
+  if (request.existing?.trim()) 
+{
     parts.push("The test file already exists with this content:")
     parts.push(fence(request.language, request.existing))
     parts.push(
@@ -179,25 +192,32 @@ export const appendTests = (
   lastLine: string,
   fileIsEmpty: boolean,
   code: string
-): string => {
+): string => 
+{
   if (!code) return lastLine
   if (fileIsEmpty) return code
   return lastLine ? `${lastLine}\n\n${code}` : `\n${code}`
 }
 
 /** The names a package.json declares, for the framework lookup. */
-export const declaredDependencies = (packageJson: string): string[] => {
-  try {
+export const declaredDependencies = (packageJson: string): string[] => 
+{
+  try 
+{
     const parsed = JSON.parse(packageJson) as Record<string, unknown>
     const names: string[] = []
-    for (const key of ["dependencies", "devDependencies"]) {
+    for (const key of ["dependencies", "devDependencies"]) 
+{
       const section = parsed[key]
-      if (section && typeof section === "object") {
+      if (section && typeof section === "object") 
+{
         names.push(...Object.keys(section as Record<string, unknown>))
       }
     }
     return names
-  } catch {
+  }
+ catch 
+{
     return []
   }
 }

@@ -18,16 +18,20 @@ export interface WindowLockOptions {
   warn?(message: string): void
 }
 
-export class WindowLock {
+export class WindowLock 
+{
   private _held = false
 
-  constructor(private readonly _options: WindowLockOptions) {}
+  constructor(private readonly _options: WindowLockOptions) 
+{}
 
-  public get path(): string {
+  public get path(): string 
+{
     return path.join(this._options.dir, this._options.name)
   }
 
-  public get held(): boolean {
+  public get held(): boolean 
+{
     return this._held
   }
 
@@ -35,23 +39,31 @@ export class WindowLock {
    * Claims the lock. Returns false when a live process in another window
    * holds it. If the file system refuses, the claim is granted anyway.
    */
-  public acquire(): boolean {
+  public acquire(): boolean 
+{
     if (this._held) return true
     const file = this.path
     const claim = JSON.stringify({ pid: process.pid, since: Date.now() })
-    try {
+    try 
+{
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      try {
+      try 
+{
         fs.writeFileSync(file, claim, { flag: "wx" })
-      } catch (error) {
+      }
+ catch (error) 
+{
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
         const holder = readLockPid(file)
-        if (holder !== undefined && holder !== process.pid && isAlive(holder)) {
+        if (holder !== undefined && holder !== process.pid && isAlive(holder)) 
+{
           return false
         }
         fs.writeFileSync(file, claim)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._options.warn?.(
         `${this._options.name} lock unavailable, continuing without it: ${messageOf(error)}`
       )
@@ -60,31 +72,43 @@ export class WindowLock {
     return true
   }
 
-  public release(): void {
+  public release(): void 
+{
     if (!this._held) return
     this._held = false
-    try {
+    try 
+{
       if (readLockPid(this.path) === process.pid) fs.unlinkSync(this.path)
-    } catch {
+    }
+ catch 
+{
       // Nothing to release, or not ours any more.
     }
   }
 }
 
-const readLockPid = (file: string): number | undefined => {
-  try {
+const readLockPid = (file: string): number | undefined => 
+{
+  try 
+{
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"))
     return Number.isInteger(parsed?.pid) ? Number(parsed.pid) : undefined
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
-const isAlive = (pid: number): boolean => {
-  try {
+const isAlive = (pid: number): boolean => 
+{
+  try 
+{
     process.kill(pid, 0)
     return true
-  } catch (error) {
+  }
+ catch (error) 
+{
     // No permission to signal it means it exists and is someone else's.
     return (error as NodeJS.ErrnoException).code === "EPERM"
   }

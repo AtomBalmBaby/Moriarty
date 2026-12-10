@@ -42,11 +42,15 @@ interface Stage11 {
 
 type Options = { roots?: string[]; limits?: Record<string, number>; open?: boolean }
 
-const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => {
+const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => 
+{
   const database = new BetterSqlite(file, { fileMustExist: true })
-  try {
+  try 
+{
     return action(database)
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
@@ -58,7 +62,8 @@ const rowsOf = (file: string, sql: string, ...values: unknown[]): Record<string,
   withSqlite(file, (database) => database.prepare(sql).all(...values)) as Record<string, unknown>[]
 
 /** The bytes as the store keeps them, for a synthetic capture that claims one source identity. */
-const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; bytes: Buffer }[]): CapturedResult => {
+const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; bytes: Buffer }[]): CapturedResult => 
+{
   const received = entries.reduce((sum, entry) => sum + entry.bytes.length, 0)
   const at = new Date().toISOString()
   return {
@@ -86,14 +91,16 @@ const counts = (project: Stage11) => ({
   derived: countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_derived_records WHERE project_id = ?", project.projectId)
 })
 
-const asRecord = (value: ConsolidatedRecord | ConsolidationRefusal): ConsolidatedRecord => {
+const asRecord = (value: ConsolidatedRecord | ConsolidationRefusal): ConsolidatedRecord => 
+{
   assert.ok(!("state" in value), `consolidation was refused: ${"state" in value ? value.reason : ""}`)
   return value as ConsolidatedRecord
 }
 
 const runsOfText = (record: ConsolidatedRecord): string => record.segments.map((segment) => `${segment.fromLine}-${segment.toLine}`).join(",")
 
-const withProject = async (prefix: string, run: (project: Stage11) => Promise<void>, options: Options = {}): Promise<void> => {
+const withProject = async (prefix: string, run: (project: Stage11) => Promise<void>, options: Options = {}): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -109,7 +116,8 @@ const withProject = async (prefix: string, run: (project: Stage11) => Promise<vo
     { openDocument: (absolute: string) => open.get(absolute) }
   )
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${roots[0]}`]), conversationId: name, writer: name }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     const access = await repository.evidenceAccess(scope)
@@ -118,22 +126,27 @@ const withProject = async (prefix: string, run: (project: Stage11) => Promise<vo
       repository, store: new ProjectEvidenceStore(new SqliteFile(databasePath), createPolicySource(root), root),
       access, scope, open
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
 
 /** One read recorded the way the chat hook records it, from what the tool actually produced. */
-const readOf = async (project: Stage11, call: ToolCall, invocationId: string): Promise<string> => {
+const readOf = async (project: Stage11, call: ToolCall, invocationId: string): Promise<string> => 
+{
   const tools = workspaceTools(project.root)
   const result = await tools.run(call)
   const observation = await recordToolResult({ repository: project.repository, scope: project.scope }, call, result, { invocationId })
   return observation.id
 }
 
-test("adjacent and overlapping runs from the same source merge once, with coverage and gaps reported exactly", async () => {
-  await withProject("stage11-adjacent-", async (project) => {
+test("adjacent and overlapping runs from the same source merge once, with coverage and gaps reported exactly", async () => 
+{
+  await withProject("stage11-adjacent-", async (project) => 
+{
     const text = ["alpha", "beta", "gamma", "delta", "epsilon"].map((line) => `${line}\n`).join("")
     fs.writeFileSync(path.join(project.root, "src", "a.ts"), text)
     const first = await readOf(project, { name: "read_file", args: { path: "src/a.ts", start_line: 1, end_line: 2 } }, "s11-adjacent-1")
@@ -154,8 +167,10 @@ test("adjacent and overlapping runs from the same source merge once, with covera
   })
 })
 
-test("a conflicting overlap refuses the whole request instead of choosing a winner", async () => {
-  await withProject("stage11-conflict-", async (project) => {
+test("a conflicting overlap refuses the whole request instead of choosing a winner", async () => 
+{
+  await withProject("stage11-conflict-", async (project) => 
+{
     const text = "alpha\nbeta\ngamma\n"
     fs.writeFileSync(path.join(project.root, "src", "b.ts"), text)
     const honest = await readOf(project, { name: "read_file", args: { path: "src/b.ts", start_line: 1, end_line: 2 } }, "s11-conflict-1")
@@ -178,8 +193,10 @@ test("a conflicting overlap refuses the whole request instead of choosing a winn
   })
 })
 
-test("different content versions or different source identities are never combined", async () => {
-  await withProject("stage11-versions-", async (project) => {
+test("different content versions or different source identities are never combined", async () => 
+{
+  await withProject("stage11-versions-", async (project) => 
+{
     const firstText = "one\n"
     fs.writeFileSync(path.join(project.root, "src", "c.ts"), firstText)
     const before = await readOf(project, { name: "read_file", args: { path: "src/c.ts" } }, "s11-versions-1")
@@ -197,8 +214,10 @@ test("different content versions or different source identities are never combin
   })
 })
 
-test("a repeated equivalent request reuses the same immutable record; a changed component cannot reuse it", async () => {
-  await withProject("stage11-idempotent-", async (project) => {
+test("a repeated equivalent request reuses the same immutable record; a changed component cannot reuse it", async () => 
+{
+  await withProject("stage11-idempotent-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "e.ts"), "one\ntwo\nthree\nfour\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/e.ts", start_line: 1, end_line: 2 } }, "s11-idem-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/e.ts", start_line: 3, end_line: 4 } }, "s11-idem-2")
@@ -210,29 +229,41 @@ test("a repeated equivalent request reuses the same immutable record; a changed 
     assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_derived_records WHERE project_id = ?", project.projectId), 1)
 
     // The stored row is immutable: an update is refused rather than silently re-coverage'd.
-    const updated = withSqlite(project.databasePath, (database) => {
-      try {
+    const updated = withSqlite(project.databasePath, (database) => 
+{
+      try 
+{
         database.prepare("UPDATE evidence_derived_records SET completeness = 'complete' WHERE id = ?").run(written.derivedRecordId)
         return "changed"
-      } catch (error) {
+      }
+ catch (error) 
+{
         return error instanceof Error ? error.message : String(error)
       }
     })
     assert.match(updated, /immutable/, "a derived record cannot be rewritten after it is made")
-    const deleted = withSqlite(project.databasePath, (database) => {
-      try {
+    const deleted = withSqlite(project.databasePath, (database) => 
+{
+      try 
+{
         database.prepare("DELETE FROM evidence_derived_records WHERE id = ?").run(written.derivedRecordId)
         return "deleted"
-      } catch (error) {
+      }
+ catch (error) 
+{
         return error instanceof Error ? error.message : String(error)
       }
     })
     assert.match(deleted, /immutable/, "a derived record cannot be deleted after it is made")
-    const contributorDeleted = withSqlite(project.databasePath, (database) => {
-      try {
+    const contributorDeleted = withSqlite(project.databasePath, (database) => 
+{
+      try 
+{
         database.prepare("DELETE FROM evidence_derived_contributors WHERE derived_id = ?").run(written.derivedRecordId)
         return "deleted"
-      } catch (error) {
+      }
+ catch (error) 
+{
         return error instanceof Error ? error.message : String(error)
       }
     })
@@ -249,8 +280,10 @@ test("a repeated equivalent request reuses the same immutable record; a changed 
   })
 })
 
-test("consolidation and repeated lookups write events only: observations, BLOBs and stored evidence stay exactly as they were", async () => {
-  await withProject("stage11-no-growth-", async (project) => {
+test("consolidation and repeated lookups write events only: observations, BLOBs and stored evidence stay exactly as they were", async () => 
+{
+  await withProject("stage11-no-growth-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "f.ts"), "one\ntwo\nthree\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/f.ts", start_line: 1, end_line: 2 } }, "s11-growth-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/f.ts", start_line: 3, end_line: 3 } }, "s11-growth-2")
@@ -276,8 +309,10 @@ test("consolidation and repeated lookups write events only: observations, BLOBs 
   })
 })
 
-test("a derived record is reported as a record, never as an execution or an accepted fact", async () => {
-  await withProject("stage11-not-an-execution-", async (project) => {
+test("a derived record is reported as a record, never as an execution or an accepted fact", async () => 
+{
+  await withProject("stage11-not-an-execution-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "g.ts"), "one\ntwo\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/g.ts", start_line: 1, end_line: 1 } }, "s11-notexec-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/g.ts", start_line: 2, end_line: 2 } }, "s11-notexec-2")
@@ -297,8 +332,10 @@ test("a derived record is reported as a record, never as an execution or an acce
   })
 })
 
-test("evicted content stays unavailable through a derived record and is never reconstructed", async () => {
-  await withProject("stage11-evicted-", async (project) => {
+test("evicted content stays unavailable through a derived record and is never reconstructed", async () => 
+{
+  await withProject("stage11-evicted-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "h.ts"), "one\ntwo\nthree\nfour\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/h.ts", start_line: 1, end_line: 2 } }, "s11-evict-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/h.ts", start_line: 3, end_line: 4 } }, "s11-evict-2")
@@ -316,8 +353,10 @@ test("evicted content stays unavailable through a derived record and is never re
   })
 })
 
-test("cross-project consolidation is refused and names no restricted candidate", async () => {
-  await withProject("stage11-cross-project-", async (project) => {
+test("cross-project consolidation is refused and names no restricted candidate", async () => 
+{
+  await withProject("stage11-cross-project-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "i.ts"), "one\ntwo\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/i.ts", start_line: 1, end_line: 1 } }, "s11-cross-1")
 
@@ -329,7 +368,8 @@ test("cross-project consolidation is refused and names no restricted candidate",
     const name = "stage11other"
     const otherRepository = new TodoRepository(otherDatabase, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [otherRoot])
     const otherScope = { projectFingerprint: workspaceProjectFingerprint([`file://${otherRoot}`]), conversationId: name, writer: name }
-    try {
+    try 
+{
       await otherRepository.initialize()
       await otherRepository.getList(otherScope)
       const otherAccess = await otherRepository.evidenceAccess(otherScope)
@@ -337,15 +377,19 @@ test("cross-project consolidation is refused and names no restricted candidate",
       assert.ok("state" in refusal, "a record from another project cannot be merged here")
       assert.match(refusal.reason, /another project|names no|no observation/, `refusal said: ${refusal.reason}`)
       assert.ok(!JSON.stringify(refusal).includes(first), "the denied lookup names no restricted candidate")
-    } finally {
+    }
+ finally 
+{
       otherRepository.close()
       fs.rmSync(otherDirectory, { recursive: true, force: true })
     }
   })
 })
 
-test("current-source dispatch reuses stored content, consolidates when that is cheaper, and acquires only when current state is required", async () => {
-  await withProject("stage11-dispatch-", async (project) => {
+test("current-source dispatch reuses stored content, consolidates when that is cheaper, and acquires only when current state is required", async () => 
+{
+  await withProject("stage11-dispatch-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "j.ts"), "one\ntwo\nthree\nfour\nfive\nsix\n")
     const whole = await readOf(project, { name: "read_file", args: { path: "src/j.ts", start_line: 1, end_line: 6 } }, "s11-dispatch-1")
     assert.equal((await project.access.planRetrieval({ observationIds: [whole], startLine: 2, endLine: 4 })).action, "reuse", "stored content already answers this request")
@@ -383,8 +427,10 @@ test("current-source dispatch reuses stored content, consolidates when that is c
   })
 })
 
-test("lookup summaries keep accepted facts and recorded observations apart, and a zero-match search stays a success", async () => {
-  await withProject("stage11-lookup-", async (project) => {
+test("lookup summaries keep accepted facts and recorded observations apart, and a zero-match search stays a success", async () => 
+{
+  await withProject("stage11-lookup-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "k.ts"), "one\ntwo\n")
     const observed = await readOf(project, { name: "read_file", args: { path: "src/k.ts" } }, "s11-lookup-1")
     const summary = await project.access.lookupSummary("src/k.ts", 0, ["query_evidence"])
@@ -406,8 +452,10 @@ test("lookup summaries keep accepted facts and recorded observations apart, and 
   })
 })
 
-test("complete, partial and gap coverage are stated as what the store holds; an excluded component is reported, not invented", async () => {
-  await withProject("stage11-completeness-", async (project) => {
+test("complete, partial and gap coverage are stated as what the store holds; an excluded component is reported, not invented", async () => 
+{
+  await withProject("stage11-completeness-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "g1.ts"), "one\ntwo\nthree\nfour\nfive\nsix\nseven\n")
     const left = await readOf(project, { name: "read_file", args: { path: "src/g1.ts", start_line: 1, end_line: 2 } }, "s11-complete-1")
     const right = await readOf(project, { name: "read_file", args: { path: "src/g1.ts", start_line: 3, end_line: 4 } }, "s11-complete-2")
@@ -416,7 +464,8 @@ test("complete, partial and gap coverage are stated as what the store holds; an 
     assert.equal(whole.completeness, "complete", "every line the three contributors claim is held")
 
     // The same request with one contributor whose bytes no longer exists: that contributor is excluded and reported.
-    withSqlite(project.databasePath, (database) => {
+    withSqlite(project.databasePath, (database) => 
+{
       const blob = database.prepare(
         "SELECT b.id FROM evidence_blobs AS b JOIN evidence_outcomes AS oc ON oc.payload_blob_id = b.id WHERE oc.observation_id = ? AND b.project_id = ?"
       ).get(held, project.projectId) as { id: string } | undefined
@@ -437,8 +486,10 @@ test("complete, partial and gap coverage are stated as what the store holds; an 
   })
 })
 
-test("adjacent ranges merge into one run and overlapping lines are counted once, without copying bytes", async () => {
-  await withProject("stage11-merge-", async (project) => {
+test("adjacent ranges merge into one run and overlapping lines are counted once, without copying bytes", async () => 
+{
+  await withProject("stage11-merge-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "h1.ts"), "one\ntwo\nthree\nfour\nfive\nsix\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/h1.ts", start_line: 1, end_line: 3 } }, "s11-merge-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/h1.ts", start_line: 4, end_line: 6 } }, "s11-merge-2")
@@ -451,7 +502,8 @@ test("adjacent ranges merge into one run and overlapping lines are counted once,
     assert.equal(record.gaps.length, 0)
     const lines = new Set(record.segments.flatMap((segment) => Array.from({ length: segment.toLine - segment.fromLine + 1 }, (_, index) => segment.fromLine + index)))
     assert.equal(lines.size, 6, "six lines, each claimed once")
-    for (const segment of record.segments) {
+    for (const segment of record.segments) 
+{
       assert.ok(record.contributors.includes(segment.holderObservationId), "every run is attributed to a real contributor")
     }
     assert.equal(firstRecord.derivedRecordId, record.derivedRecordId)
@@ -466,8 +518,10 @@ test("adjacent ranges merge into one run and overlapping lines are counted once,
   })
 })
 
-test("consolidation leaves the original records exactly as they were written", async () => {
-  await withProject("stage11-unchanged-", async (project) => {
+test("consolidation leaves the original records exactly as they were written", async () => 
+{
+  await withProject("stage11-unchanged-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "i1.ts"), "one\ntwo\nthree\nfour\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/i1.ts", start_line: 1, end_line: 2 } }, "s11-unchanged-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/i1.ts", start_line: 3, end_line: 4 } }, "s11-unchanged-2")
@@ -484,14 +538,17 @@ test("consolidation leaves the original records exactly as they were written", a
   })
 })
 
-test("a fabricated coverage claim answers nothing: what no contributor holds stays a gap", async () => {
-  await withProject("stage11-forged-", async (project) => {
+test("a fabricated coverage claim answers nothing: what no contributor holds stays a gap", async () => 
+{
+  await withProject("stage11-forged-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "j1.ts"), "one\ntwo\nthree\nfour\n")
     const first = await readOf(project, { name: "read_file", args: { path: "src/j1.ts", start_line: 1, end_line: 2 } }, "s11-forged-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/j1.ts", start_line: 3, end_line: 4 } }, "s11-forged-2")
     const record = asRecord(await project.access.consolidate({ observationIds: [first, second] }))
     // A row that claims a line the contributors do not hold cannot be answered from it.
-    withSqlite(project.databasePath, (database) => {
+    withSqlite(project.databasePath, (database) => 
+{
       const root = database.prepare("SELECT source_root_id FROM evidence_derived_records WHERE project_id = ? AND id = ?").get(project.projectId, record.derivedRecordId) as { source_root_id: string }
       database.prepare("INSERT INTO evidence_derived_records(id, project_id, source_root_id, source_path, source_hash, stream, request_key, completeness, segments_json, gaps_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("ffffffff-ffff-4fff-8fff-ffffffffffff", project.projectId, root.source_root_id, "src/j1.ts", record.source.contentHash, "payload", "forged-key", "complete", JSON.stringify([{ fromLine: 9, toLine: 9, holderObservationId: first, blobDigest: "none", fromByte: 0, toByte: 4 }]), "[]", new Date().toISOString())
       database.prepare("INSERT INTO evidence_derived_contributors(derived_id, observation_id) VALUES (?, ?)").run("ffffffff-ffff-4fff-8fff-ffffffffffff", first)
@@ -506,7 +563,8 @@ test("a fabricated coverage claim answers nothing: what no contributor holds sta
   })
 })
 
-test("an unauthorized root and another project cannot be consolidated, and the refusal names no candidate", async () => {
+test("an unauthorized root and another project cannot be consolidated, and the refusal names no candidate", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage11-scope-"))
   const inside = path.join(directory, "inside")
   const outside = path.join(directory, "outside")
@@ -516,11 +574,13 @@ test("an unauthorized root and another project cannot be consolidated, and the r
   const reader = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [inside])
   const writerScope = { projectFingerprint: workspaceProjectFingerprint([`file://${inside}`]), conversationId: "stage11-writer", writer: "stage11-writer" }
   const readerScope = { projectFingerprint: workspaceProjectFingerprint([`file://${inside}`]), conversationId: "stage11-reader", writer: "stage11-reader" }
-  try {
+  try 
+{
     await writer.initialize()
     await writer.getList(writerScope)
     fs.writeFileSync(path.join(outside, "src", "secret.ts"), "one\ntwo\n")
-    const recorded = async (call: ToolCall, invocationId: string, text: string): Promise<string> => {
+    const recorded = async (call: ToolCall, invocationId: string, text: string): Promise<string> => 
+{
       const observation = await recordToolResult({ repository: writer, scope: writerScope }, call, { output: text, summary: "read", failed: false, rawOutput: text }, { invocationId })
       return observation.id
     }
@@ -533,7 +593,9 @@ test("an unauthorized root and another project cannot be consolidated, and the r
     const crossProject = await readerAccess.consolidate({ observationIds: [outsideId, "00000000-0000-4000-8000-000000000003"] })
     assert.ok("state" in crossProject, "another project's record is not a component here")
     assert.equal(countOf(databasePath, "SELECT COUNT(*) AS n FROM evidence_derived_records WHERE project_id = ?", (rowsOf(databasePath, "SELECT id FROM todo_projects LIMIT 1")[0] as { id: string }).id), 0, "a denied scope writes no record")
-  } finally {
+  }
+ finally 
+{
     writer.close()
     reader.close()
     fs.rmSync(directory, { recursive: true, force: true })

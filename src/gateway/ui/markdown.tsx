@@ -78,7 +78,8 @@ const KNOWN = new Set([
   "svelte", "md", "py", "rb", "rs", "kt", "yml", "dockerfile", "ps1", "pwsh", "make", "c++", "cc", "hpp"
 ])
 
-export const normalizeLanguage = (name: string | undefined): string => {
+export const normalizeLanguage = (name: string | undefined): string => 
+{
   const lower = (name ?? "").trim().toLowerCase()
   return lower && KNOWN.has(lower) ? lower : "text"
 }
@@ -88,7 +89,8 @@ export const normalizeLanguage = (name: string | undefined): string => {
  * autocomplete record. Looks for a few unmistakable shapes; a wrong guess
  * only miscolours, so the list stays short.
  */
-export const guessLanguage = (code: string): string => {
+export const guessLanguage = (code: string): string => 
+{
   const head = code.slice(0, 4000)
   const tests: Array<[RegExp, string]> = [
     [/^\s*<\?php/m, "php"],
@@ -118,7 +120,8 @@ export const guessLanguage = (code: string): string => {
  * react-markdown hands <code> children as a string most of the time, but
  * a block that contains entities arrives as an array; flatten by hand.
  */
-const toText = (node: ReactNode): string => {
+const toText = (node: ReactNode): string => 
+{
   if (node === null || node === undefined || typeof node === "boolean") return ""
   if (typeof node === "string" || typeof node === "number") return String(node)
   if (Array.isArray(node)) return node.map(toText).join("")
@@ -134,14 +137,19 @@ const THEME: Record<string, React.CSSProperties> = {
   [CODE]: { ...vscDarkPlus[CODE], background: "transparent", fontFamily: "inherit", fontSize: "inherit" }
 }
 
-export const CopyButton = ({ text, label = "copy" }: { text: string; label?: string }) => {
+export const CopyButton = ({ text, label = "copy" }: { text: string; label?: string }) => 
+{
   const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
+  const copy = async () => 
+{
+    try 
+{
       await navigator.clipboard.writeText(text)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
-    } catch {
+    }
+ catch 
+{
       // No clipboard on this origin; the text is selectable.
     }
   }
@@ -167,7 +175,8 @@ interface CodeBlockProps {
 }
 
 /** Highlighted code with a bar naming the language and a copy button. */
-export const CodeBlock = ({ code, language, title, extra, bare, tone = "plain", className, wrap }: CodeBlockProps) => {
+export const CodeBlock = ({ code, language, title, extra, bare, tone = "plain", className, wrap }: CodeBlockProps) => 
+{
   const lang = normalizeLanguage(language)
   const empty = code.length === 0
   return (
@@ -209,8 +218,10 @@ const rowText = (node: TokenNode): string =>
 const textLength = (node: TokenNode): number => rowText(node).length
 
 /** Wraps the part of the text inside `range` in a span, splitting tokens where the range starts or ends. */
-const markRange = (node: TokenNode, range: CharRange, cursor: { at: number }): TokenNode[] => {
-  if (node.type === "text") {
+const markRange = (node: TokenNode, range: CharRange, cursor: { at: number }): TokenNode[] => 
+{
+  if (node.type === "text") 
+{
     const value = String(node.value ?? "")
     const s = cursor.at
     const e = s + value.length
@@ -241,12 +252,15 @@ interface ListingProps {
  * background, the exact characters a stronger one. The rendering is a
  * custom row renderer so the mark can start and end mid-token.
  */
-export const Listing = ({ code, language, insert, startingLineNumber = 1 }: ListingProps) => {
+export const Listing = ({ code, language, insert, startingLineNumber = 1 }: ListingProps) => 
+{
   const lang = normalizeLanguage(language)
   const renderer = useCallback(
-    ({ rows, stylesheet, useInlineStyles }: { rows: TokenNode[]; stylesheet: Record<string, React.CSSProperties>; useInlineStyles: boolean }) => {
+    ({ rows, stylesheet, useInlineStyles }: { rows: TokenNode[]; stylesheet: Record<string, React.CSSProperties>; useInlineStyles: boolean }) => 
+{
       let offset = 0
-      return rows.map((row, i) => {
+      return rows.map((row, i) => 
+{
         const rowStart = offset
         const rowEnd = rowStart + textLength(row)
         offset = rowEnd
@@ -294,17 +308,21 @@ interface DiffLine {
 }
 
 /** Splits a unified-diff patch into lines with old/new numbers from the hunk headers. */
-export const parsePatch = (patch: string): DiffLine[] => {
+export const parsePatch = (patch: string): DiffLine[] => 
+{
   const out: DiffLine[] = []
   let oldNo = 0
   let newNo = 0
-  for (const raw of patch.replace(/\n$/, "").split("\n")) {
+  for (const raw of patch.replace(/\n$/, "").split("\n")) 
+{
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
-    if (hunk) {
+    if (hunk) 
+{
       oldNo = Number(hunk[1])
       newNo = Number(hunk[2])
       out.push({ kind: "hunk", text: raw })
-    } else if (raw.startsWith("+")) out.push({ kind: "add", text: raw.slice(1), newNo: newNo++ })
+    }
+ else if (raw.startsWith("+")) out.push({ kind: "add", text: raw.slice(1), newNo: newNo++ })
     else if (raw.startsWith("-")) out.push({ kind: "del", text: raw.slice(1), oldNo: oldNo++ })
     else if (raw.startsWith("\\")) out.push({ kind: "meta", text: raw })
     else out.push({ kind: "ctx", text: raw.startsWith(" ") ? raw.slice(1) : raw, oldNo: oldNo++, newNo: newNo++ })
@@ -325,14 +343,16 @@ interface DiffBlockProps {
  * added lines tinted green and removed ones red, old and new line numbers
  * in the gutter. Hunk headers are shown as they are.
  */
-export const DiffBlock = ({ patch, language, title, extra }: DiffBlockProps) => {
+export const DiffBlock = ({ patch, language, title, extra }: DiffBlockProps) => 
+{
   const lang = normalizeLanguage(language)
   const lines = useMemo(() => parsePatch(patch), [patch])
   // The highlighter sees the code without diff markers, one row per line.
   const code = useMemo(() => lines.map((line) => (line.kind === "hunk" || line.kind === "meta" ? "" : line.text)).join("\n"), [lines])
   const renderer = useCallback(
     ({ rows, stylesheet, useInlineStyles }: { rows: TokenNode[]; stylesheet: Record<string, React.CSSProperties>; useInlineStyles: boolean }) =>
-      rows.map((row, i) => {
+      rows.map((row, i) => 
+{
         const line = lines[i]
         if (!line) return null
         const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "
@@ -385,7 +405,8 @@ export const DiffBlock = ({ patch, language, title, extra }: DiffBlockProps) => 
 }
 
 const components: Components = {
-  code({ className, children }) {
+  code({ className, children }) 
+{
     const match = /language-([\w#+.-]+)/.exec(className ?? "")
     const text = toText(children)
     const inline = !match && !text.includes("\n")
@@ -393,17 +414,20 @@ const components: Components = {
     return <CodeBlock code={text.replace(/\n$/, "")} language={match?.[1]} />
   },
   // The block wrapper: CodeBlock already renders its own <pre>.
-  pre({ children }) {
+  pre({ children }) 
+{
     return <>{children}</>
   },
-  a({ href, children }) {
+  a({ href, children }) 
+{
     return (
       <a href={href} target="_blank" rel="noreferrer noopener">
         {children}
       </a>
     )
   },
-  table({ children }) {
+  table({ children }) 
+{
     return (
       <div className="md-table">
         <table>{children}</table>
@@ -413,7 +437,8 @@ const components: Components = {
 }
 
 /** Markdown as the chat sidebar would show it: GFM, fenced code highlighted. */
-export const MarkdownView = ({ text, className }: { text: string; className?: string }) => {
+export const MarkdownView = ({ text, className }: { text: string; className?: string }) => 
+{
   const plugins = useMemo(() => [remarkGfm], [])
   return (
     <div className={`md ${className ?? ""}`}>

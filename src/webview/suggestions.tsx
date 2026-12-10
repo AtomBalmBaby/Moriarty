@@ -13,7 +13,8 @@ import { kebabToSentence } from "./utils"
 
 import styles from "./styles/suggestions.module.css"
 
-export const Suggestions = ({ isDisabled }: { isDisabled?: boolean }) => {
+export const Suggestions = ({ isDisabled }: { isDisabled?: boolean }) => 
+{
   const templateContext = useStorageContext<string[]>(
     StorageType.Workspace,
     WORKSPACE_STORAGE_KEY.selectedTemplates
@@ -21,24 +22,29 @@ export const Suggestions = ({ isDisabled }: { isDisabled?: boolean }) => {
   const { templates, saveTemplates } = useTemplates()
   const [suggestions, setSuggestions] = useState<string[]>()
 
-  const handleOnClickSuggestion = (message: string) => {
+  const handleOnClickSuggestion = (message: string) => 
+{
     if (isDisabled) return
 
     emit(EVENT_NAME.twinnyClickSuggestion, message)
   }
 
-  const fixDeletedTemplates = (savedTemplates: string[]) => {
+  const fixDeletedTemplates = (savedTemplates: string[]) => 
+{
     const availableTemplates = savedTemplates.filter((template) =>
       templates?.includes(template)
     )
-    if (availableTemplates.length !== savedTemplates.length) {
+    if (availableTemplates.length !== savedTemplates.length) 
+{
       saveTemplates(availableTemplates)
     }
     return availableTemplates
   }
 
-  useEffect(() => {
-    if (!templateContext?.context?.length) {
+  useEffect(() => 
+{
+    if (!templateContext?.context?.length) 
+{
       return
     }
     const filteredTemplates = fixDeletedTemplates(templateContext.context)

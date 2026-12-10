@@ -35,7 +35,8 @@ export interface InstructionDiagnostic {
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const variablePattern = /\{\{\s*([A-Za-z][A-Za-z0-9_.-]*)\s*\}\}/g
 
-export class ToolInstructionCatalog {
+export class ToolInstructionCatalog 
+{
   private readonly bundled = clone(bundled as DeclarativeTool[])
   private user: DeclarativeTool[] = []
   private project: DeclarativeTool[] = []
@@ -44,22 +45,26 @@ export class ToolInstructionCatalog {
   private readonly listeners = new Set<(revision: string) => void>()
   private readonly diagnostics: InstructionDiagnostic[] = []
 
-  lookup(name: string): DeclarativeTool | undefined {
+  lookup(name: string): DeclarativeTool | undefined 
+{
     return this.bundled.find((entry) => entry.name === name)
   }
 
-  lookupRequired(name: string): DeclarativeTool & { description: string } {
+  lookupRequired(name: string): DeclarativeTool & { description: string } 
+{
     const entry = this.lookup(name)
     if (!entry) throw new Error(`Missing bundled tool instruction definition: ${name}`)
     if (!entry.description) throw new Error(`Bundled tool instruction definition has no description: ${name}`)
     return clone(entry) as DeclarativeTool & { description: string }
   }
 
-  list(): DeclarativeTool[] {
+  list(): DeclarativeTool[] 
+{
     return this.bundled.map((entry) => clone(entry))
   }
 
-  applyValidatedDocument(document: unknown, source: "user" | "project"): void {
+  applyValidatedDocument(document: unknown, source: "user" | "project"): void 
+{
     const entries = this.normalizeDocument(document, source)
     if (source === "user") this.user = entries
     else this.project = entries
@@ -68,18 +73,23 @@ export class ToolInstructionCatalog {
     for (const listener of this.listeners) listener(this.revision)
   }
 
-  applyLoadedDocument(document: unknown, source: "user" | "project"): InstructionDiagnostic[] {
-    try {
+  applyLoadedDocument(document: unknown, source: "user" | "project"): InstructionDiagnostic[] 
+{
+    try 
+{
       this.applyValidatedDocument(document, source)
       return []
-    } catch (error) {
+    }
+ catch (error) 
+{
       const diagnostic = { level: "error" as const, message: error instanceof Error ? error.message : String(error) }
       this.diagnostics.push(diagnostic)
       return [diagnostic]
     }
   }
 
-  restoreDefaults(): void {
+  restoreDefaults(): void 
+{
     this.user = []
     this.project = []
     this.revision = "week50-native-v1"
@@ -87,16 +97,19 @@ export class ToolInstructionCatalog {
     for (const listener of this.listeners) listener(this.revision)
   }
 
-  subscribe(listener: (revision: string) => void): () => void {
+  subscribe(listener: (revision: string) => void): () => void 
+{
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
 
-  getDiagnostics(): readonly InstructionDiagnostic[] {
+  getDiagnostics(): readonly InstructionDiagnostic[] 
+{
     return [...this.diagnostics]
   }
 
-  registerBundledTools(tools: readonly ToolSpec[]): void {
+  registerBundledTools(tools: readonly ToolSpec[]): void 
+{
     // The bundled JSON catalog is authoritative for native tool metadata.
     void tools
   }
@@ -105,11 +118,13 @@ export class ToolInstructionCatalog {
     entry: DeclarativeTool
     revision: string
     unknownVariables: string[]
-  } {
+  } 
+{
     const base = this.lookup(name)
     if (!base) return { entry: { name, description: "", parameters: [] }, revision: this.revision, unknownVariables: [] }
     let entry = clone(base)
-    for (const source of [this.user, this.project]) {
+    for (const source of [this.user, this.project]) 
+{
       const matches = source
         .filter((item) => item.name === name && (!item.provider || item.provider === provider) && (!item.model || item.model === model))
         .sort((left, right) =>
@@ -121,8 +136,10 @@ export class ToolInstructionCatalog {
 
     const knownVariables = { ...entry.variables, ...variables }
     const unknownVariables: string[] = []
-    const substitute = (text: string): string => text.replace(variablePattern, (_match, variable: string) => {
-      if (!Object.prototype.hasOwnProperty.call(knownVariables, variable)) {
+    const substitute = (text: string): string => text.replace(variablePattern, (_match, variable: string) => 
+{
+      if (!Object.prototype.hasOwnProperty.call(knownVariables, variable)) 
+{
         if (!unknownVariables.includes(variable)) unknownVariables.push(variable)
         return `{{${variable}}}`
       }
@@ -142,21 +159,27 @@ export class ToolInstructionCatalog {
     return { entry, revision: this.revision, unknownVariables }
   }
 
-  applyToTool(tool: ToolSpec, provider = "", model = "", variables: Record<string, unknown> = {}): ToolSpec {
+  applyToTool(tool: ToolSpec, provider = "", model = "", variables: Record<string, unknown> = {}): ToolSpec 
+{
     const resolved = this.resolve(tool.name, provider, model, variables).entry
     const parameterMap = new Map(resolved.parameters.map((parameter) => [parameter.name, parameter]))
-    const parameters = tool.parameters.map((parameter) => {
+    const parameters = tool.parameters.map((parameter) => 
+{
       const override = parameterMap.get(parameter.name)
       return override ? { ...parameter, description: override.description } : parameter
     })
     let schema = (this.lookup(tool.name)?.schema as Record<string, unknown> | undefined) ?? tool.schema
-    if (schema && resolved.parameters.length) {
+    if (schema && resolved.parameters.length) 
+{
       const properties = schema.properties
-      if (properties && typeof properties === "object" && !Array.isArray(properties)) {
+      if (properties && typeof properties === "object" && !Array.isArray(properties)) 
+{
         const nextProperties = { ...properties as Record<string, unknown> }
-        for (const parameter of resolved.parameters) {
+        for (const parameter of resolved.parameters) 
+{
           const property = nextProperties[parameter.name]
-          if (property && typeof property === "object" && !Array.isArray(property)) {
+          if (property && typeof property === "object" && !Array.isArray(property)) 
+{
             nextProperties[parameter.name] = { ...(property as Record<string, unknown>), description: parameter.description }
           }
         }
@@ -172,9 +195,11 @@ export class ToolInstructionCatalog {
     }
   }
 
-  private merge(base: DeclarativeTool, override: DeclarativeTool): DeclarativeTool {
+  private merge(base: DeclarativeTool, override: DeclarativeTool): DeclarativeTool 
+{
     const parameters = override.parameters?.length
-      ? override.parameters.map((parameter) => {
+      ? override.parameters.map((parameter) => 
+{
           const existing = base.parameters.find((item) => item.name === parameter.name)
           return existing ? { ...existing, ...parameter } : parameter
         })
@@ -186,16 +211,21 @@ export class ToolInstructionCatalog {
     }
   }
 
-  private normalizeDocument(document: unknown, source: string): DeclarativeTool[] {
+  private normalizeDocument(document: unknown, source: string): DeclarativeTool[] 
+{
     let entries: unknown
     if (Array.isArray(document)) entries = document
-    else if (document && typeof document === "object") {
+    else if (document && typeof document === "object") 
+{
       const object = document as { schemaVersion?: unknown; tools?: unknown; variables?: Record<string, unknown> }
       if (Object.keys(object).length === 0) return []
       if (object.schemaVersion !== 1) throw new Error(`${source}: unsupported schemaVersion; expected 1`)
-      if (object.tools && typeof object.tools === "object" && !Array.isArray(object.tools)) {
-        entries = Object.entries(object.tools as Record<string, unknown>).map(([name, rawEntry]) => {
-          if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+      if (object.tools && typeof object.tools === "object" && !Array.isArray(object.tools)) 
+{
+        entries = Object.entries(object.tools as Record<string, unknown>).map(([name, rawEntry]) => 
+{
+          if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) 
+{
             throw new Error(`${source}: invalid instruction entry for ${name}`)
           }
           return {
@@ -205,14 +235,19 @@ export class ToolInstructionCatalog {
             ...(rawEntry as Partial<DeclarativeTool>)
           }
         })
-      } else if (object.tools === undefined) {
+      }
+ else if (object.tools === undefined) 
+{
         entries = []
-      } else {
+      }
+ else 
+{
         entries = object.tools
       }
     }
     if (!Array.isArray(entries)) throw new Error(`${source}: instruction document must be a JSON array or have a tools object`)
-    for (const entry of entries) {
+    for (const entry of entries) 
+{
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error(`${source}: invalid instruction entry`)
       const tool = entry as Partial<DeclarativeTool>
       if (typeof tool.name !== "string" || !tool.name.trim()) throw new Error(`${source}: instruction entry requires a tool name`)

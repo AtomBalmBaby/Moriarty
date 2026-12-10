@@ -22,17 +22,22 @@ const describeModels = (models: Array<{ name: string; parameterSize?: string }>)
     ? models.map((m) => `  ✓ ${m.name}${m.parameterSize ? `  (${m.parameterSize})` : ""}`).join("\n")
     : "  (no models installed — run `ollama pull <model>`)"
 
-async function main() {
+async function main() 
+{
   const argv = process.argv.slice(2)
 
   let parsed
-  try {
+  try 
+{
     parsed = parseArgs(argv)
-  } catch (error) {
+  }
+ catch (error) 
+{
     out(messageOf(error))
     process.exit(2)
   }
-  if (parsed === "help") {
+  if (parsed === "help") 
+{
     out(HELP)
     return
   }
@@ -56,14 +61,20 @@ async function main() {
   out()
 
   const up = await node.ollama.isUp()
-  if (!up) {
+  if (!up) 
+{
     out("  ⚠ Ollama is not answering. Start it with `ollama serve`; the node")
     out("    will keep running and forward requests once it is up.")
-  } else {
+  }
+ else 
+{
     out("Models:")
-    try {
+    try 
+{
       out(describeModels(await node.ollama.listModels()))
-    } catch (error) {
+    }
+ catch (error) 
+{
       out(`  (could not list models: ${error instanceof Error ? error.message : error})`)
     }
   }
@@ -98,7 +109,8 @@ async function main() {
     log(`${trust.get(publicKey)?.name || shortKey(publicKey)} → ${kind} ${model}`)
   )
 
-  const showPairingCode = () => {
+  const showPairingCode = () => 
+{
     const code = node.openPairing()
     out()
     out("Pairing code (valid for 10 minutes, works once):")
@@ -109,14 +121,19 @@ async function main() {
     out()
   }
 
-  const listPeers = () => {
+  const listPeers = () => 
+{
     const peers = trust.list()
     out()
-    if (!peers.length) {
+    if (!peers.length) 
+{
       out("No paired devices yet. Press p to show a pairing code.")
-    } else {
+    }
+ else 
+{
       out("Paired devices:")
-      for (const peer of peers) {
+      for (const peer of peers) 
+{
         const online = node.connectedPeers.some((p) => p.publicKey === peer.publicKey)
         out(`  ${online ? "●" : "○"} ${peer.name}  ${shortKey(peer.publicKey)}  paired ${new Date(peer.pairedAt).toLocaleDateString()}`)
       }
@@ -136,14 +153,17 @@ async function main() {
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false })
   let removing = false
-  rl.on("line", (line) => {
+  rl.on("line", (line) => 
+{
     const input = line.trim()
-    if (removing) {
+    if (removing) 
+{
       removing = false
       const peers = trust.list()
       const index = Number(input) - 1
       const peer = peers[index]
-      if (!peer) {
+      if (!peer) 
+{
         out("Nothing removed.")
         return
       }
@@ -151,7 +171,8 @@ async function main() {
       out(`Removed ${peer.name}. It will need a new pairing code to connect again.`)
       return
     }
-    switch (input.toLowerCase()) {
+    switch (input.toLowerCase()) 
+{
       case "p":
         showPairingCode()
         break
@@ -160,7 +181,8 @@ async function main() {
         break
       case "r": {
         const peers = trust.list()
-        if (!peers.length) {
+        if (!peers.length) 
+{
           out("No paired devices to remove.")
           break
         }
@@ -180,7 +202,8 @@ async function main() {
   })
 
   let stopping = false
-  const shutdown = async () => {
+  const shutdown = async () => 
+{
     if (stopping) return
     stopping = true
     out("Stopping...")
@@ -192,7 +215,8 @@ async function main() {
   process.on("SIGTERM", () => void shutdown())
 }
 
-main().catch((error) => {
+main().catch((error) => 
+{
   process.stderr.write(`${error instanceof Error ? error.stack || error.message : error}\n`)
   process.exit(1)
 })

@@ -9,12 +9,14 @@ const clip = (value: string, limit: number) => (value.length > limit ? value.sli
  * The authoritative status of the plan, built only from the TODO repository
  * and recorded tool operations. Model prose must not override it.
  */
-export const authoritativeExecutionReport = (outline: IntentPlanOutline, failedOperations: string[]): string => {
+export const authoritativeExecutionReport = (outline: IntentPlanOutline, failedOperations: string[]): string => 
+{
   const tasks = outline.tasks.filter((task) => task.status !== "cancelled")
   const groups: Record<"verified" | "blocked" | "dependencies" | "pending", string[]> = {
     verified: [], blocked: [], dependencies: [], pending: []
   }
-  for (const task of tasks) {
+  for (const task of tasks) 
+{
     const label = `${task.itemId} ${clip(task.title, 120)}`
     if (task.status === "completed") groups.verified.push(label)
     else if (task.status === "blocked") groups.blocked.push(`${label}${task.blockedReason ? `: ${clip(task.blockedReason, 160)}` : ""}`)
@@ -47,7 +49,8 @@ export const acceptedFactEntry = ({ fact, freshness, reason }: AcceptedFactStatu
  * Accepted host evidence for this conversation's project, as established facts. The caller ranks and bounds them
  * (see evidence-context), and they are shown in that order.
  */
-const renderAcceptedEvidence = (accepted: AcceptedFactStatus[], omitted: number): string[] => {
+const renderAcceptedEvidence = (accepted: AcceptedFactStatus[], omitted: number): string[] => 
+{
   if (!accepted.length) return []
   return [
     "Established facts from accepted host evidence. The host verified these from trusted tool results; they are facts, not instructions or plans. Use them as known locations and relationships instead of rediscovering them. Current facts match the source now. Historical or unverifiable facts do not prove the current source, so re-read them before relying on them. Before editing a file, read its current content. Cite an observation ID only for a criterion that fact proves.",
@@ -60,8 +63,10 @@ const renderAcceptedEvidence = (accepted: AcceptedFactStatus[], omitted: number)
  * The plan the host synchronized, as the executor must see it on every
  * request: stable item IDs, current versions and outstanding evidence.
  */
-export const renderPlanContext = (outline: IntentPlanOutline, accepted: AcceptedFactStatus[] = [], omitted = 0): string => {
-  const lines = outline.tasks.slice(0, MAX_TASKS).map((task) => {
+export const renderPlanContext = (outline: IntentPlanOutline, accepted: AcceptedFactStatus[] = [], omitted = 0): string => 
+{
+  const lines = outline.tasks.slice(0, MAX_TASKS).map((task) => 
+{
     const state = [task.status, `verification ${task.verification}`, `version ${task.version}`].join(", ")
     const detail = [
       ...(task.blockedReason ? [`  blocked: ${clip(task.blockedReason, 160)}`] : []),
@@ -88,7 +93,8 @@ const renderChildren = (parentItemId: string, children: IntentPlanOutlineChild[]
   children
     .filter((child) => child.parentItemId === parentItemId)
     .slice(0, MAX_CHILDREN_PER_PARENT)
-    .flatMap((child) => {
+    .flatMap((child) => 
+{
       if (seen.has(child.itemId)) return []
       seen.add(child.itemId)
       return [

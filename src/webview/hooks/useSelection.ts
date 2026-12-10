@@ -10,25 +10,31 @@ import { bridge, useServerEvent } from "../messaging"
  * extension pushes. `onSelect` fires on every push, which is what the chat
  * composer uses to pull focus when the user highlights code.
  */
-export const useSelection = (onSelect?: () => void) => {
+export const useSelection = (onSelect?: () => void) => 
+{
   const [selection, setSelection] = useState("")
   const lastSelection = useRef<string | undefined>(undefined)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
-    bridge.request(EVENT_NAME.twinnyTextSelection).then((text) => {
-      if (!cancelled) {
+    bridge.request(EVENT_NAME.twinnyTextSelection).then((text) => 
+{
+      if (!cancelled) 
+{
         const next = text?.trim() || ""
         lastSelection.current = next
         setSelection(next)
       }
     })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyTextSelection, (text) => {
+  useServerEvent(EVENT_NAME.twinnyTextSelection, (text) => 
+{
     const next = text?.trim() || ""
     if (lastSelection.current === next) return
     lastSelection.current = next

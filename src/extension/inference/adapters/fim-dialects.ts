@@ -93,7 +93,8 @@ const count = (value: unknown): number | undefined =>
  */
 export const usageFromResponse = (
   data: Partial<StreamResponse> | undefined
-): InferenceUsage | undefined => {
+): InferenceUsage | undefined => 
+{
   if (!data) return undefined
   const promptTokens =
     count(data.usage?.prompt_tokens) ?? count(data.prompt_eval_count) ?? count(data.tokens_evaluated)
@@ -120,12 +121,14 @@ export function createStreamRequestBodyFim(
   provider: string,
   prompt: string,
   options: FimRequestOptions
-): FimRequestBody {
+): FimRequestBody 
+{
   const stop = options.stop?.length ? options.stop : undefined
   // Ollama and llama.cpp treat -1 as "no limit"; OpenAI-style APIs reject it.
   const maxTokens = options.numPredictFim > 0 ? options.numPredictFim : undefined
 
-  switch (provider) {
+  switch (provider) 
+{
     case API_PROVIDERS.OpenAICompatible:
     case API_PROVIDERS.OpenWebUI:
     case API_PROVIDERS.Ollama:
@@ -212,10 +215,12 @@ export function createStreamRequestBodyFim(
 export const getFimDataFromProvider = (
   provider: string,
   data: StreamResponse | undefined
-): string | undefined => {
+): string | undefined => 
+{
   if (!data) return undefined
 
-  switch (provider) {
+  switch (provider) 
+{
     case API_PROVIDERS.OpenAICompatible:
     case API_PROVIDERS.Ollama:
     case API_PROVIDERS.OpenWebUI:
@@ -249,8 +254,10 @@ interface EmbeddingResponseBody {
 }
 
 /** Every vector in a response, in input order, whatever the server's dialect. */
-export const vectorsFromResponse = (body: EmbeddingResponseBody): number[][] => {
-  if (Array.isArray(body.data)) {
+export const vectorsFromResponse = (body: EmbeddingResponseBody): number[][] => 
+{
+  if (Array.isArray(body.data)) 
+{
     return [...body.data]
       .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
       .map((item) => item.embedding)
@@ -264,7 +271,8 @@ export const vectorsFromResponse = (body: EmbeddingResponseBody): number[][] => 
 /** The prompt tokens an embedding reply reports, if any. */
 export const usageFromEmbeddingResponse = (
   body: EmbeddingResponseBody
-): InferenceUsage | undefined => {
+): InferenceUsage | undefined => 
+{
   const promptTokens = count(body.usage?.prompt_tokens) ?? count(body.prompt_eval_count)
   return promptTokens === undefined ? undefined : { promptTokens }
 }

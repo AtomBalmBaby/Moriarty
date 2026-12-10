@@ -23,7 +23,8 @@ const CHAT_HINT_PATTERN = /instruct|chat|it\b/i
  * explicitly instruct/chat-tagged one first, then anything that is not a
  * code model, then whatever is left that is not an embedding.
  */
-const pickChatModel = (models: string[]): string | undefined => {
+const pickChatModel = (models: string[]): string | undefined => 
+{
   const candidates = models.filter((m) => !isEmbeddingModel(m))
   return (
     candidates.find((m) => CHAT_HINT_PATTERN.test(m)) ||
@@ -37,11 +38,14 @@ const pickChatModel = (models: string[]): string | undefined => {
  * is not obviously wrong for it. Used where something has to be picked
  * (a form), so it only returns nothing when the list is empty.
  */
-export const pickModel = (models: string[], type: string): string | undefined => {
-  if (type === "embedding") {
+export const pickModel = (models: string[], type: string): string | undefined => 
+{
+  if (type === "embedding") 
+{
     return models.find(isEmbeddingModel) || models[0]
   }
-  if (type === "fim") {
+  if (type === "fim") 
+{
     const nonEmbedding = models.filter((m) => !isEmbeddingModel(m))
     return nonEmbedding.find(isCodeModel) || nonEmbedding[0]
   }
@@ -57,8 +61,10 @@ export const pickModel = (models: string[], type: string): string | undefined =>
 export const pickModelStrict = (
   models: string[],
   type: string
-): string | undefined => {
-  switch (type) {
+): string | undefined => 
+{
+  switch (type) 
+{
     case "embedding":
       return models.find(isEmbeddingModel)
     case "fim":

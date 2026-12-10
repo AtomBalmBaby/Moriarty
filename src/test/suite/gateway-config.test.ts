@@ -31,18 +31,24 @@ const valid = () => ({
   ]
 })
 
-const problemsOf = (input: unknown): { code: string; problems: string[] } => {
-  try {
+const problemsOf = (input: unknown): { code: string; problems: string[] } => 
+{
+  try 
+{
     parseGatewayConfig(input, KNOWN)
-  } catch (error) {
+  }
+ catch (error) 
+{
     assert.ok(error instanceof GatewayConfigError, String(error))
     return { code: error.code, problems: error.problems }
   }
   assert.fail("expected the configuration to be refused")
 }
 
-suite("Gateway configuration", () => {
-  test("a minimal file gets the documented defaults", () => {
+suite("Gateway configuration", () => 
+{
+  test("a minimal file gets the documented defaults", () => 
+{
     const config = parseGatewayConfig(
       { providers: valid().providers, models: valid().models },
       KNOWN
@@ -52,7 +58,8 @@ suite("Gateway configuration", () => {
     assert.deepStrictEqual(config.limits, DEFAULT_LIMITS)
   })
 
-  test("routes take the adapter's usual path unless one is configured", () => {
+  test("routes take the adapter's usual path unless one is configured", () => 
+{
     const config = parseGatewayConfig(valid(), KNOWN)
     const fim = providerForRoute(config, config.models[0], "fim", undefined)
     assert.strictEqual(fim.apiPath, "/api/generate")
@@ -73,7 +80,8 @@ suite("Gateway configuration", () => {
     assert.strictEqual(route.apiKey, "k")
   })
 
-  test("duplicate aliases are refused, case-insensitively", () => {
+  test("duplicate aliases are refused, case-insensitively", () => 
+{
     const input = valid()
     input.models.push({ alias: "CODER", provider: "local", model: "x", capabilities: ["chat"] })
     const { code, problems } = problemsOf(input)
@@ -81,14 +89,16 @@ suite("Gateway configuration", () => {
     assert.ok(problems.some((p) => /"CODER" is already used/.test(p)), problems.join("\n"))
   })
 
-  test("an alias must reference a configured provider", () => {
+  test("an alias must reference a configured provider", () => 
+{
     const input = valid()
     input.models[0].provider = "elsewhere"
     const { problems } = problemsOf(input)
     assert.ok(problems.some((p) => /"elsewhere" is not in providers/.test(p)), problems.join("\n"))
   })
 
-  test("invalid limits and unknown fields are named", () => {
+  test("invalid limits and unknown fields are named", () => 
+{
     const { problems } = problemsOf({
       ...valid(),
       limits: { maxActiveRequests: 0, requestDeadlineMs: "soon", extra: 1 }
@@ -98,7 +108,8 @@ suite("Gateway configuration", () => {
     assert.ok(problems.some((p) => /unknown field "extra"/.test(p)))
   })
 
-  test("limits.queue is validated and defaults field by field", () => {
+  test("limits.queue is validated and defaults field by field", () => 
+{
     const parsed = parseGatewayConfig({ ...valid(), limits: { queue: { fimWaitMs: 0 } } }, KNOWN)
     assert.deepStrictEqual(parsed.limits.queue, { maxWaiting: 8, fimWaitMs: 0, chatWaitMs: 15_000 })
     const { problems } = problemsOf({ ...valid(), limits: { queue: { maxWaiting: -1, chatWaitMs: "long", extra: true } } })
@@ -107,7 +118,8 @@ suite("Gateway configuration", () => {
     assert.ok(problems.some((p) => /limits.queue: unknown field "extra"/.test(p)))
   })
 
-  test("capabilities must be real and non-empty", () => {
+  test("capabilities must be real and non-empty", () => 
+{
     const input = valid()
     input.models[0].capabilities = ["fim", "search"]
     const { problems } = problemsOf(input)
@@ -116,7 +128,8 @@ suite("Gateway configuration", () => {
     assert.ok(problemsOf(input).problems.some((p) => /at least one of/.test(p)))
   })
 
-  test("a provider kind the gateway cannot serve is its own failure", () => {
+  test("a provider kind the gateway cannot serve is its own failure", () => 
+{
     const input = valid()
     input.providers.local.provider = "twinny-p2p"
     assert.strictEqual(problemsOf(input).code, "unsupported-provider")
@@ -126,14 +139,16 @@ suite("Gateway configuration", () => {
     assert.ok(problems.some((p) => /Known kinds:/.test(p)))
   })
 
-  test("a route the provider validation rejects is a configuration error", () => {
+  test("a route the provider validation rejects is a configuration error", () => 
+{
     const input = valid()
     input.providers.local = { provider: "ollama", apiHostname: "not a host", apiPort: 11434 }
     const { problems } = problemsOf(input)
     assert.ok(problems.some((p) => /coder.*fim.*apiHostname/.test(p)), problems.join("\n"))
   })
 
-  test("secrets come from the named environment variables only", () => {
+  test("secrets come from the named environment variables only", () => 
+{
     const config = parseGatewayConfig(
       {
         ...valid(),
@@ -160,7 +175,8 @@ suite("Gateway configuration", () => {
     assert.strictEqual(secrets.providerKeys.local, "k")
   })
 
-  test("the route table refuses a capability the adapter cannot run", () => {
+  test("the route table refuses a capability the adapter cannot run", () => 
+{
     const config = parseGatewayConfig(
       {
         providers: { mistral: { provider: "mistral", apiHostname: "api.mistral.ai", apiProtocol: "https" } },
@@ -174,7 +190,8 @@ suite("Gateway configuration", () => {
     )
   })
 
-  test("the route table serves exactly the configured pairs", () => {
+  test("the route table serves exactly the configured pairs", () => 
+{
     const config = parseGatewayConfig(valid(), KNOWN)
     const table = buildRouteTable(config, { token: "t", providerKeys: {} }, providerRegistry)
     assert.strictEqual(table.size, 3)
@@ -192,14 +209,16 @@ suite("Gateway configuration", () => {
   })
 })
 
-suite("Gateway config: team policy", () => {
+suite("Gateway config: team policy", () => 
+{
   const base = {
     providers: { local: { provider: "ollama" } },
     models: [{ alias: "coder", provider: "local", model: "x", capabilities: ["chat"] }]
   }
   const kinds = providerRegistry.providerIds()
 
-  test("a policy is parsed and refused when a rule is not a boolean or names unknown fields", () => {
+  test("a policy is parsed and refused when a rule is not a boolean or names unknown fields", () => 
+{
     const parsed = parseGatewayConfig({ ...base, policy: { teamOnly: true, lockDefaults: true } }, kinds)
     assert.deepStrictEqual(parsed.policy, { teamOnly: true, lockDefaults: true })
     assert.deepStrictEqual(parseGatewayConfig({ ...base, policy: { teamOnly: false } }, kinds).policy, { teamOnly: false })
@@ -212,7 +231,8 @@ suite("Gateway config: team policy", () => {
     assert.throws(() => parseGatewayConfig({ ...base, policy: [] }, kinds), /policy must be an object/)
   })
 
-  test("the route table exposes the policy without deciding whether to send it", () => {
+  test("the route table exposes the policy without deciding whether to send it", () => 
+{
     const config = parseGatewayConfig({ ...base, policy: { lockDefaults: true } }, kinds)
     const routes = buildRouteTable(config, { providerKeys: {} }, providerRegistry)
     assert.deepStrictEqual(routes.policy(), { lockDefaults: true })
@@ -220,8 +240,10 @@ suite("Gateway config: team policy", () => {
   })
 })
 
-suite("Gateway config: extension-only providers", () => {
-  test("refuses ChatGPT Plan because a headless gateway has no OAuth session", () => {
+suite("Gateway config: extension-only providers", () => 
+{
+  test("refuses ChatGPT Plan because a headless gateway has no OAuth session", () => 
+{
     assert.throws(
       () =>
         parseGatewayConfig(
@@ -245,7 +267,8 @@ suite("Gateway config: extension-only providers", () => {
   })
 })
 
-suite("Gateway config: secret shield", () => {
+suite("Gateway config: secret shield", () => 
+{
   const kinds = providerRegistry.providerIds()
   const GITHUB = "ghp_" + "a1B2c3D4e5".repeat(4)
   const configFor = (apiHostname: string, secretShield?: string) =>
@@ -262,7 +285,8 @@ suite("Gateway config: secret shield", () => {
    * A route table over a backend that records the prompt it was sent and
    * answers with it, so the test sees both what left and what came back.
    */
-  const ask = async (apiHostname: string, secretShield?: string) => {
+  const ask = async (apiHostname: string, secretShield?: string) => 
+{
     const sent: string[] = []
     const registry = new ProviderRegistry().register("ollama", {
       id: "fake",
@@ -271,7 +295,8 @@ suite("Gateway config: secret shield", () => {
         capabilities: () => ["chat"],
         models: async () => [],
         chat: (request) =>
-          (async function* () {
+          (async function* () 
+{
             const prompt = String(request.messages[0].content)
             sent.push(prompt)
             yield { content: `echo: ${prompt}` }
@@ -283,33 +308,38 @@ suite("Gateway config: secret shield", () => {
     for await (const chunk of routes.route("coder", "chat").client.chat({
       model: "x",
       messages: [{ role: "user", content: `token = ${GITHUB}` }]
-    })) {
+    })) 
+{
       reply += chunk.content
     }
     return { sent: sent[0], reply }
   }
 
-  test("backends on another host get placeholders; replies get the value back", async () => {
+  test("backends on another host get placeholders; replies get the value back", async () => 
+{
     const { sent, reply } = await ask("10.0.0.5")
     assert.ok(!sent.includes(GITHUB), sent)
     assert.match(sent, /REDACTED_/)
     assert.strictEqual(reply, `echo: token = ${GITHUB}`)
   })
 
-  test("a backend on the gateway's host is sent the prompt as it is, unless set to always", async () => {
+  test("a backend on the gateway's host is sent the prompt as it is, unless set to always", async () => 
+{
     assert.ok((await ask("127.0.0.1")).sent.includes(GITHUB))
     assert.ok(!(await ask("127.0.0.1", "always")).sent.includes(GITHUB))
     assert.ok((await ask("10.0.0.5", "off")).sent.includes(GITHUB))
   })
 
-  test("the mode is validated, the default is not stored, and extensions are not told", () => {
+  test("the mode is validated, the default is not stored, and extensions are not told", () => 
+{
     assert.strictEqual(configFor("h", "offMachine").policy, undefined)
     assert.deepStrictEqual(configFor("h", "always").policy, { secretShield: "always" })
     assert.throws(() => configFor("h", "sometimes"), /secretShield must be one of offMachine, always, off/)
     assert.strictEqual(policyForExtensions({ secretShield: "always" }), undefined)
   })
 
-  test("the team pool counts as off the machine", () => {
+  test("the team pool counts as off the machine", () => 
+{
     const team = { id: "t", label: "t", provider: "team", modelName: "x", type: "chat", apiHostname: "127.0.0.1" }
     assert.ok(shieldsBackend(team, undefined))
     assert.ok(!shieldsBackend(team, { secretShield: "off" }))

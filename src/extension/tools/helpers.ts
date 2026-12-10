@@ -15,30 +15,43 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
  * spans folders, `*` and `?` stay within one, `{a,b}` is either. A pattern
  * without a `/` matches the file name anywhere, as .gitignore does.
  */
-export const globToRegExp = (glob: string): RegExp => {
+export const globToRegExp = (glob: string): RegExp => 
+{
   const pattern = glob.trim().replace(/^\.\//, "")
   let source = ""
-  for (let i = 0; i < pattern.length; i++) {
+  for (let i = 0; i < pattern.length; i++) 
+{
     const char = pattern[i]
-    if (char === "*") {
-      if (pattern[i + 1] === "*") {
+    if (char === "*") 
+{
+      if (pattern[i + 1] === "*") 
+{
         const slash = pattern[i + 2] === "/"
         source += slash ? "(?:.*/)?" : ".*"
         i += slash ? 2 : 1
-      } else {
+      }
+ else 
+{
         source += "[^/]*"
       }
-    } else if (char === "?") {
+    }
+ else if (char === "?") 
+{
       source += "[^/]"
-    } else if (char === "{") {
+    }
+ else if (char === "{") 
+{
       const end = pattern.indexOf("}", i)
-      if (end === -1) {
+      if (end === -1) 
+{
         source += "\\{"
         continue
       }
       source += `(?:${pattern.slice(i + 1, end).split(",").map(escapeRegex).join("|")})`
       i = end
-    } else {
+    }
+ else 
+{
       source += escapeRegex(char)
     }
   }
@@ -56,16 +69,20 @@ export interface SymbolPosition {
  * given, or the nearest line to it that has it, else the first line that
  * declares it, else the first mention.
  */
-export const locateSymbol = (text: string, name: string, line?: number): SymbolPosition | undefined => {
+export const locateSymbol = (text: string, name: string, line?: number): SymbolPosition | undefined => 
+{
   const word = new RegExp(`(?<![\\w$])${escapeRegex(name)}(?![\\w$])`)
   const lines = text.split("\n")
-  const on = (index: number): SymbolPosition | undefined => {
+  const on = (index: number): SymbolPosition | undefined => 
+{
     const match = lines[index]?.match(word)
     return match?.index === undefined ? undefined : { line: index, character: match.index }
   }
-  if (line !== undefined && line >= 1) {
+  if (line !== undefined && line >= 1) 
+{
     const wanted = Math.min(line - 1, lines.length - 1)
-    for (let distance = 0; distance < lines.length; distance++) {
+    for (let distance = 0; distance < lines.length; distance++) 
+{
       const found = on(wanted - distance) ?? on(wanted + distance)
       if (found) return found
     }
@@ -76,7 +93,8 @@ export const locateSymbol = (text: string, name: string, line?: number): SymbolP
   )
   const declared = lines.findIndex((l) => declaration.test(l))
   if (declared !== -1) return on(declared)
-  for (let index = 0; index < lines.length; index++) {
+  for (let index = 0; index < lines.length; index++) 
+{
     const found = on(index)
     if (found) return found
   }
@@ -84,23 +102,32 @@ export const locateSymbol = (text: string, name: string, line?: number): SymbolP
 }
 
 /** A command line split into words, quotes respected; no shell is involved. */
-export const splitArgs = (line: string): string[] => {
+export const splitArgs = (line: string): string[] => 
+{
   const args: string[] = []
   let current = ""
   let quote: string | undefined
   let started = false
-  for (const char of line.trim()) {
-    if (quote) {
+  for (const char of line.trim()) 
+{
+    if (quote) 
+{
       if (char === quote) quote = undefined
       else current += char
-    } else if (char === "'" || char === "\"") {
+    }
+ else if (char === "'" || char === "\"") 
+{
       quote = char
       started = true
-    } else if (/\s/.test(char)) {
+    }
+ else if (/\s/.test(char)) 
+{
       if (started || current) args.push(current)
       current = ""
       started = false
-    } else {
+    }
+ else 
+{
       current += char
       started = true
     }
@@ -148,8 +175,10 @@ const UNSAFE_GIT_SHORT: Record<string, RegExp> = {
 /** Options of their own whose names a refused one starts with: `diff --text`, `blame --ignore-rev`. */
 const SAFE_GIT_OPTIONS = new Set(["--text", "--ignore-rev", "--no-ext-diff", "--no-textconv"])
 
-const unsafeGitOption = (subcommand: string, arg: string): boolean => {
-  if (arg.startsWith("--") && arg.length > 2) {
+const unsafeGitOption = (subcommand: string, arg: string): boolean => 
+{
+  if (arg.startsWith("--") && arg.length > 2) 
+{
     const name = arg.split("=")[0]
     if (SAFE_GIT_OPTIONS.has(name)) return false
     return UNSAFE_GIT_OPTIONS.some((option) => option === name || (name.length >= 4 && option.startsWith(name)))
@@ -164,36 +193,43 @@ const SHELL_OPERATOR = /^(\|\|?|&&?|;|>>?|<|2>&1|2>)$/
  * The arguments for a read-only git command, with the options that keep
  * repository settings from running programs added, or why it is refused.
  */
-export const readOnlyGitArgs = (line: string): string[] | string => {
+export const readOnlyGitArgs = (line: string): string[] | string => 
+{
   const raw = splitArgs(line.replace(/^\s*git\s+/, ""))
   let subIndex = 0
   const prefix: string[] = []
-  while (subIndex < raw.length) {
+  while (subIndex < raw.length) 
+{
     const arg = raw[subIndex]
-    if (arg === "-C" || arg === "--git-dir" || arg === "--work-tree" || arg === "--namespace") {
+    if (arg === "-C" || arg === "--git-dir" || arg === "--work-tree" || arg === "--namespace") 
+{
       if (subIndex + 1 >= raw.length) return `${arg} needs a value`
       prefix.push(arg, raw[subIndex + 1])
       subIndex += 2
       continue
     }
-    if (arg === "-c") {
+    if (arg === "-c") 
+{
       if (subIndex + 1 >= raw.length) return "-c needs a configuration value"
       const setting = raw[subIndex + 1]
       const key = setting.split("=", 1)[0].toLowerCase()
-      if (!["color.ui", "diff.noprefix", "diff.mnemonicprefix", "core.quotepath"].includes(key)) {
+      if (!["color.ui", "diff.noprefix", "diff.mnemonicprefix", "core.quotepath"].includes(key)) 
+{
         return `git -c ${setting} is not allowed in this read-only route`
       }
       prefix.push(arg, setting)
       subIndex += 2
       continue
     }
-    if (arg === "--config-env") {
+    if (arg === "--config-env") 
+{
       if (subIndex + 1 >= raw.length) return "--config-env needs a value"
       prefix.push(arg, raw[subIndex + 1])
       subIndex += 2
       continue
     }
-    if (arg === "--no-pager" || arg === "--paginate" || arg.startsWith("--no-pager=") || arg.startsWith("--config-env=")) {
+    if (arg === "--no-pager" || arg === "--paginate" || arg.startsWith("--no-pager=") || arg.startsWith("--config-env=")) 
+{
       prefix.push(arg)
       subIndex++
       continue
@@ -204,41 +240,52 @@ export const readOnlyGitArgs = (line: string): string[] | string => {
   if (!subcommand) return "git needs a subcommand, e.g. status or diff"
   const rest = raw.slice(subIndex + 1)
   if (!subcommand) return "git needs a subcommand, e.g. status or diff"
-  if (!READ_ONLY_GIT.has(subcommand)) {
+  if (!READ_ONLY_GIT.has(subcommand)) 
+{
     return `git ${subcommand} is not allowed here; this tool only reads (${[...READ_ONLY_GIT].join(", ")}). Use run_command to change anything.`
   }
-  if (rest.some((arg) => SHELL_OPERATOR.test(arg))) {
+  if (rest.some((arg) => SHELL_OPERATOR.test(arg))) 
+{
     return "git here runs one command with no shell: no pipes, redirects or &&. Limit the output with git's own options, e.g. -n 5 or --stat"
   }
   const unsafe = rest.find((arg) => unsafeGitOption(subcommand, arg))
   if (unsafe) return `${unsafe.split("=")[0]} is not allowed in git here`
-  if (subcommand === "branch") {
+  if (subcommand === "branch") 
+{
     const mutation = rest.find((arg) =>
       ["-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy", "--set-upstream", "--unset-upstream", "--edit-description", "--create-reflog"].includes(arg) ||
       arg.startsWith("--set-upstream-to=")
     )
     if (mutation) return `git branch ${mutation} changes branches; use the native create_branch or switch_branch tool where appropriate`
-    if (rest.some((arg) => !arg.startsWith("-") && arg !== "--list" && !rest.includes("--list") && !rest.includes("-l"))) {
+    if (rest.some((arg) => !arg.startsWith("-") && arg !== "--list" && !rest.includes("--list") && !rest.includes("-l"))) 
+{
       if (!rest.includes("--list") && !rest.includes("-l")) return "git branch with a plain positional name may create or act on a branch; use branch --list for patterns or the typed branch tools"
     }
   }
-  if (subcommand === "remote") {
+  if (subcommand === "remote") 
+{
     const action = rest[0]
-    if (["add", "remove", "rm", "rename", "set-url", "set-head", "prune", "update"].includes(action)) {
+    if (["add", "remove", "rm", "rename", "set-url", "set-head", "prune", "update"].includes(action)) 
+{
       return `git remote ${action} changes repository configuration or remotes; use run_command only if no existing typed tool route is appropriate`
     }
   }
-  if (subcommand === "tag") {
-    if (rest.some((arg) => ["-a", "-f", "-d", "-s", "-u", "-m", "-F", "--annotate", "--sign", "--force", "--delete", "--message", "--cleanup", "--edit"].includes(arg) || arg.startsWith("--message=") || arg.startsWith("--cleanup="))) {
+  if (subcommand === "tag") 
+{
+    if (rest.some((arg) => ["-a", "-f", "-d", "-s", "-u", "-m", "-F", "--annotate", "--sign", "--force", "--delete", "--message", "--cleanup", "--edit"].includes(arg) || arg.startsWith("--message=") || arg.startsWith("--cleanup="))) 
+{
       return "git tag mutation options change tags; use run_command unless an existing typed Git route is added"
     }
   }
-  if (subcommand === "config") {
-    if (rest.some((arg) => ["--add", "--unset", "--unset-all", "--rename-section", "--remove-section", "--replace-all"].includes(arg))) {
+  if (subcommand === "config") 
+{
+    if (rest.some((arg) => ["--add", "--unset", "--unset-all", "--rename-section", "--remove-section", "--replace-all"].includes(arg))) 
+{
       return "git config mutation options change repository or global configuration; use run_command only for an operation not available through an existing typed tool"
     }
   }
-  if (subcommand === "stash" && rest[0] !== "list" && rest[0] !== "show" && rest.length > 0) {
+  if (subcommand === "stash" && rest[0] !== "list" && rest[0] !== "show" && rest.length > 0) 
+{
     return "git stash mutation or arbitrary stash action is not run by this read-only route"
   }
   if (subcommand === "stash" && rest.length === 0) return "git stash with no action would create or alter a stash; use the explicit read-only stash list or show form"
@@ -268,13 +315,15 @@ export interface GitNamedPath {
  * workspace may show: `REV:path` objects (show), blame's file, and
  * whatever follows `--`.
  */
-export const gitNamedPaths = (args: string[]): GitNamedPath[] => {
+export const gitNamedPaths = (args: string[]): GitNamedPath[] => 
+{
   const [subcommand, ...rest] = args
   const split = rest.indexOf("--")
   const before = split === -1 ? rest : rest.slice(0, split)
   const after = split === -1 ? [] : rest.slice(split + 1)
   const named: GitNamedPath[] = after.map((path) => ({ path: tidyGitPath(path), inRepo: false }))
-  for (const arg of before) {
+  for (const arg of before) 
+{
     if (arg.startsWith("-")) continue
     // `:0:path`: the file as staged, named from the repository's top.
     const staged = arg.match(/^:[0-3]:(.+)$/)
@@ -293,9 +342,11 @@ export const gitNamedPaths = (args: string[]): GitNamedPath[] => {
 export const withoutHiddenLines = (
   output: string,
   hidden: (path: string) => boolean
-): { text: string; dropped: number } => {
+): { text: string; dropped: number } => 
+{
   let dropped = 0
-  const kept = output.split("\n").filter((line) => {
+  const kept = output.split("\n").filter((line) => 
+{
     const listed = line.includes("\t") ? line.slice(line.lastIndexOf("\t") + 1) : line
     if (!listed.trim() || !hidden(tidyGitPath(listed.trim()))) return true
     dropped++
@@ -305,7 +356,8 @@ export const withoutHiddenLines = (
 }
 
 /** A path as git will read it: `/` separators, `.` and `..` worked out, no leading `./`. Pathspec magic is left as written. */
-export const tidyGitPath = (raw: string): string => {
+export const tidyGitPath = (raw: string): string => 
+{
   if (raw.startsWith(":")) return raw
   const tidied = posixPath.normalize(raw.replace(/\\/g, "/")).replace(/^(\.\/)+/, "")
   return tidied === "." ? "" : tidied
@@ -319,10 +371,12 @@ export const tidyGitPath = (raw: string): string => {
 export const withoutHiddenDiffs = (
   output: string,
   hidden: (path: string) => boolean
-): { text: string; dropped: number } => {
+): { text: string; dropped: number } => 
+{
   if (!/^diff --(?:git|cc|combined) /m.test(output)) return { text: output, dropped: 0 }
   let dropped = 0
-  const kept = output.split(/^(?=diff --(?:git|cc|combined) )/m).map((section) => {
+  const kept = output.split(/^(?=diff --(?:git|cc|combined) )/m).map((section) => 
+{
     const header = section.slice(0, section.indexOf("\n") === -1 ? undefined : section.indexOf("\n"))
     const plain = header.match(/^diff --git a\/(.+?) b\/(.+)$/)
     const merge = header.match(/^diff --(?:cc|combined) (.+)$/)
@@ -357,7 +411,8 @@ export const isProtectedPath = (relative: string): boolean =>
  * about it: the change stands and is not to be repeated, and a failed refresh is
  * reported, not the change. Empty when there is nothing to say.
  */
-export const indexChangeNote = (outcome: EditOutcome): string => {
+export const indexChangeNote = (outcome: EditOutcome): string => 
+{
   const refresh = outcome.indexRefresh
   if (!refresh || refresh.status !== "failed") return ""
   return ` Saved, but the search index could not be refreshed (${refresh.reason}); the change is complete and must not be repeated.`

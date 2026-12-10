@@ -25,15 +25,20 @@ import {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-suite("WebSocket codec", () => {
-  test("the handshake accept key matches the RFC 6455 example", () => {
+suite("WebSocket codec", () => 
+{
+  test("the handshake accept key matches the RFC 6455 example", () => 
+{
     assert.strictEqual(acceptKeyFor("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
   })
 
-  test("frames round-trip across the 126 and 127 length boundaries, masked and unmasked", () => {
-    for (const length of [0, 1, 125, 126, 127, 65_535, 65_536, 70_000]) {
+  test("frames round-trip across the 126 and 127 length boundaries, masked and unmasked", () => 
+{
+    for (const length of [0, 1, 125, 126, 127, 65_535, 65_536, 70_000]) 
+{
       const text = "x".repeat(length)
-      for (const mask of [true, false]) {
+      for (const mask of [true, false]) 
+{
         const decoder = new FrameDecoder({ expectMasked: mask })
         const frames = decoder.feed(encodeFrame(OPCODE.text, text, { mask }))
         assert.strictEqual(frames.length, 1, `length ${length}, mask ${mask}`)
@@ -44,7 +49,8 @@ suite("WebSocket codec", () => {
     }
   })
 
-  test("a frame arriving byte by byte is assembled once complete", () => {
+  test("a frame arriving byte by byte is assembled once complete", () => 
+{
     const decoder = new FrameDecoder({ expectMasked: true })
     const bytes = encodeFrame(OPCODE.text, "hello, world", { mask: true })
     const out = []
@@ -53,7 +59,8 @@ suite("WebSocket codec", () => {
     assert.strictEqual(out[0].payload.toString(), "hello, world")
   })
 
-  test("fragments are reassembled and a control frame in the middle passes through", () => {
+  test("fragments are reassembled and a control frame in the middle passes through", () => 
+{
     const decoder = new FrameDecoder({ expectMasked: false })
     const parts = [
       encodeFrame(OPCODE.text, "ab", { fin: false }),
@@ -71,7 +78,8 @@ suite("WebSocket codec", () => {
     )
   })
 
-  test("the wrong masking for the side, reserved bits and oversize frames are protocol errors", () => {
+  test("the wrong masking for the side, reserved bits and oversize frames are protocol errors", () => 
+{
     const server = new FrameDecoder({ expectMasked: true })
     assert.throws(() => server.feed(encodeFrame(OPCODE.text, "x")), (e: FrameError) => e.code === CLOSE_CODE.protocolError)
     const client = new FrameDecoder({ expectMasked: false })
@@ -87,7 +95,8 @@ suite("WebSocket codec", () => {
     assert.throws(() => new FrameDecoder({ expectMasked: false }).feed(encodeFrame(OPCODE.ping, "x", { fin: false })), /fragmented/)
   })
 
-  test("isUpgradeRequest wants GET, Upgrade: websocket, a key and version 13", () => {
+  test("isUpgradeRequest wants GET, Upgrade: websocket, a key and version 13", () => 
+{
     const fake = (headers: Record<string, string>, method = "GET") => ({ method, headers }) as unknown as http.IncomingMessage
     const good = { upgrade: "websocket", connection: "keep-alive, Upgrade", "sec-websocket-key": "abc", "sec-websocket-version": "13" }
     assert.ok(isUpgradeRequest(fake(good)))
@@ -97,7 +106,8 @@ suite("WebSocket codec", () => {
   })
 })
 
-suite("WebSocket connection", function () {
+suite("WebSocket connection", function () 
+{
   this.timeout(10_000)
 
   let server: http.Server
@@ -106,12 +116,15 @@ suite("WebSocket connection", function () {
   /** What the server does with the next upgrade; `accept` by default. */
   let onUpgrade: "accept" | "refuse"
 
-  setup(async () => {
+  setup(async () => 
+{
     accepted = []
     onUpgrade = "accept"
     server = http.createServer((_req, res) => res.writeHead(404).end())
-    server.on("upgrade", (req, socket, head) => {
-      if (onUpgrade === "refuse") {
+    server.on("upgrade", (req, socket, head) => 
+{
+      if (onUpgrade === "refuse") 
+{
         refuseUpgrade(socket as import("net").Socket, 401, { error: { kind: "authentication", message: "nope" } })
         return
       }
@@ -123,12 +136,14 @@ suite("WebSocket connection", function () {
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ws`
   })
 
-  teardown(async () => {
+  teardown(async () => 
+{
     for (const connection of accepted) connection.destroy()
     await new Promise((resolve) => server.close(resolve))
   })
 
-  test("dials, exchanges text messages, answers pings, and completes a close handshake", async () => {
+  test("dials, exchanges text messages, answers pings, and completes a close handshake", async () => 
+{
     const client = await dialWebSocket(url)
     const messages: string[] = []
     client.on("message", (text) => messages.push(text))
@@ -150,34 +165,45 @@ suite("WebSocket connection", function () {
     assert.ok(client.closed && accepted[0].closed)
   })
 
-  test("a refused handshake reports the status and body", async () => {
+  test("a refused handshake reports the status and body", async () => 
+{
     onUpgrade = "refuse"
-    try {
+    try 
+{
       await dialWebSocket(url)
       assert.fail("expected a handshake error")
-    } catch (error) {
+    }
+ catch (error) 
+{
       assert.ok(error instanceof WebSocketHandshakeError)
       assert.strictEqual(error.status, 401)
       assert.match(error.body ?? "", /authentication/)
     }
   })
 
-  test("a plain HTTP answer where an upgrade was expected is a handshake error", async () => {
+  test("a plain HTTP answer where an upgrade was expected is a handshake error", async () => 
+{
     // A server that never upgrades (a proxy without WebSocket support, say) answers 404.
     const plain = http.createServer((_req, res) => res.writeHead(404).end("no"))
     await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve))
-    try {
+    try 
+{
       await dialWebSocket(`http://127.0.0.1:${(plain.address() as AddressInfo).port}/`)
       assert.fail("expected a handshake error")
-    } catch (error) {
+    }
+ catch (error) 
+{
       assert.ok(error instanceof WebSocketHandshakeError)
       assert.strictEqual(error.status, 404)
-    } finally {
+    }
+ finally 
+{
       await new Promise((resolve) => plain.close(resolve))
     }
   })
 
-  test("a dropped socket surfaces as an abnormal close on the other side", async () => {
+  test("a dropped socket surfaces as an abnormal close on the other side", async () => 
+{
     const client = await dialWebSocket(url)
     const closed = new Promise<number>((resolve) => client.once("close", (code) => resolve(code)))
     await wait(20)
@@ -185,7 +211,8 @@ suite("WebSocket connection", function () {
     assert.strictEqual(await closed, CLOSE_CODE.abnormal)
   })
 
-  test("a malformed frame from the client closes the connection with a protocol error", async () => {
+  test("a malformed frame from the client closes the connection with a protocol error", async () => 
+{
     const client = await dialWebSocket(url)
     const closed = new Promise<number>((resolve) => client.once("close", (code) => resolve(code)))
     await wait(20)

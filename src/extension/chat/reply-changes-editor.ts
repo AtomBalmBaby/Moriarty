@@ -21,7 +21,8 @@ let current: ChangeStore | undefined
 let provider: Disposable | undefined
 
 const beforeProvider: TextDocumentContentProvider = {
-  provideTextDocumentContent(uri) {
+  provideTextDocumentContent(uri) 
+{
     const record = current?.load(uri.query)
     const file = record?.files.find((f) => `/${f.path}` === uri.path)
     return file?.before ?? ""
@@ -37,26 +38,31 @@ export interface UndoAnswer {
   error?: string
 }
 
-export class ReplyChangesEditor {
+export class ReplyChangesEditor 
+{
   constructor(
     private readonly _store: ChangeStore,
     private readonly _open: (file: string) => Promise<string | undefined>
-  ) {
+  ) 
+{
     current = _store
     provider ??= workspace.registerTextDocumentContentProvider(BEFORE_SCHEME, beforeProvider)
   }
 
   /** The file as the reply found it beside the file now; a deleted file shows as it was. */
-  async openDiff(id: string, file: string): Promise<void> {
+  async openDiff(id: string, file: string): Promise<void> 
+{
     const record = this._store.load(id)
     const change = record?.files.find((f) => f.path === file)
-    if (!record || !change) {
+    if (!record || !change) 
+{
       void window.showInformationMessage("twinny no longer keeps what this reply changed.")
       return
     }
     const absolute = Uri.file(path.join(record.root, ...file.split("/")))
     const before = beforeUri(id, file)
-    if (!existsSync(absolute.fsPath)) {
+    if (!existsSync(absolute.fsPath)) 
+{
       await window.showTextDocument(before, { preview: true })
       return
     }
@@ -66,7 +72,8 @@ export class ReplyChangesEditor {
   }
 
   /** Accept changes as a persistence-only operation; it never edits or saves files. */
-  accept(id: string, paths?: string[]): UndoAnswer {
+  accept(id: string, paths?: string[]): UndoAnswer 
+{
     const record = this._store.load(id)
     if (!record) return { error: "twinny no longer keeps what this reply changed." }
     const updated = this._store.markAccepted(id, paths)
@@ -78,14 +85,16 @@ export class ReplyChangesEditor {
    * it. A file changed since the reply ended is put back only if the user
    * says so: what changed since is lost.
    */
-  async undo(id: string, paths?: string[]): Promise<UndoAnswer> {
+  async undo(id: string, paths?: string[]): Promise<UndoAnswer> 
+{
     const record = this._store.load(id)
     if (!record) return { error: "twinny no longer keeps what this reply changed, so it cannot be undone from here." }
     const steps = await planUndo(record, paths, this._open)
     if (!steps.length) return { view: viewOf(record) }
 
     const drifted = steps.filter((step) => step.drifted).map((step) => step.path)
-    if (drifted.length) {
+    if (drifted.length) 
+{
       const named = drifted.length > 3 ? `${drifted.slice(0, 3).join(", ")} and ${drifted.length - 3} more` : drifted.join(", ")
       const choice = await window.showWarningMessage(
         `${named} changed after this reply. Undo anyway? The later changes to ${drifted.length === 1 ? "it" : "them"} are lost too.`,
@@ -97,21 +106,28 @@ export class ReplyChangesEditor {
 
     const edit = new WorkspaceEdit()
     const saved: Uri[] = []
-    for (const step of steps) {
+    for (const step of steps) 
+{
       const uri = Uri.file(step.absolute)
       const there = existsSync(step.absolute)
-      if (step.restore === null) {
+      if (step.restore === null) 
+{
         if (there) edit.deleteFile(uri, { ignoreIfNotExists: false })
-      } else if (there) {
+      }
+ else if (there) 
+{
         const document = await workspace.openTextDocument(uri)
         edit.replace(uri, document.validateRange(new Range(0, 0, document.lineCount, 0)), step.restore)
         saved.push(uri)
-      } else {
+      }
+ else 
+{
         edit.createFile(uri, { contents: Buffer.from(step.restore, "utf8"), ignoreIfExists: false })
       }
     }
     if (!(await workspace.applyEdit(edit))) return { error: "The editor refused to undo the changes." }
-    for (const uri of saved) {
+    for (const uri of saved) 
+{
       const document = workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())
       if (document?.isDirty) await document.save()
     }

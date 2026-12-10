@@ -29,7 +29,8 @@ interface AccessEditorProps {
   onSave: (access: PluginAccess) => Promise<void>
 }
 
-export const AccessEditor = ({ access, people, onSave }: AccessEditorProps) => {
+export const AccessEditor = ({ access, people, onSave }: AccessEditorProps) => 
+{
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<Mode>(modeOf(access))
   const [chosen, setChosen] = useState<string[]>(access.people)
@@ -37,7 +38,8 @@ export const AccessEditor = ({ access, people, onSave }: AccessEditorProps) => {
   const [error, setError] = useState<string | undefined>()
   // The store refreshes every minute; only a change in the grant itself resets the form.
   const saved = `${access.everyone}:${access.people.join(",")}`
-  useEffect(() => {
+  useEffect(() => 
+{
     setMode(modeOf(access))
     setChosen(access.people)
   }, [saved])
@@ -46,15 +48,21 @@ export const AccessEditor = ({ access, people, onSave }: AccessEditorProps) => {
   const names = [...new Set([...people, ...access.people])].sort((a, b) => a.localeCompare(b))
   const toggle = (name: string) => setChosen((current) => (current.includes(name) ? current.filter((entry) => entry !== name) : [...current, name]))
 
-  const save = async () => {
+  const save = async () => 
+{
     setBusy(true)
     setError(undefined)
-    try {
+    try 
+{
       await onSave({ everyone: mode === "everyone", people: mode === "people" ? chosen : [] })
       setOpen(false)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -104,7 +112,8 @@ export const AccessEditor = ({ access, people, onSave }: AccessEditorProps) => {
           type="button"
           className="ghost"
           disabled={busy}
-          onClick={() => {
+          onClick={() => 
+{
             setMode(modeOf(access))
             setChosen(access.people)
             setError(undefined)

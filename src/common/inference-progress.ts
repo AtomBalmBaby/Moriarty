@@ -10,7 +10,8 @@ export interface EffectivePrefillProgress {
 
 export const effectivePrefillProgress = (
   snapshot: InferenceProgressView
-): EffectivePrefillProgress => {
+): EffectivePrefillProgress => 
+{
   const count = (value: number | undefined): number | undefined =>
     typeof value === "number" && Number.isFinite(value) && value >= 0
       ? Math.floor(value)
@@ -18,7 +19,8 @@ export const effectivePrefillProgress = (
   const processed = count(snapshot.processedPromptTokens)
   const total = count(snapshot.totalPromptTokens)
   const cached = count(snapshot.cachedPromptTokens) ?? 0
-  if (processed === undefined || total === undefined || total <= 0) {
+  if (processed === undefined || total === undefined || total <= 0) 
+{
     return { processed: 0, total: 0, cached, percentage: 0 }
   }
   const effectiveProcessed = Math.max(0, processed - cached)
@@ -44,11 +46,13 @@ const rateLabel = (value: number | undefined): string | undefined =>
     ? `${value.toFixed(1)} tok/s`
     : undefined
 
-const etaLabel = (seconds: number): string | undefined => {
+const etaLabel = (seconds: number): string | undefined => 
+{
   if (!Number.isFinite(seconds) || seconds < 0) return undefined
   const total = Math.ceil(seconds)
   if (total < 60) return `ETA ${total}s`
-  if (total < 3600) {
+  if (total < 3600) 
+{
     const minutes = Math.floor(total / 60)
     const remainingSeconds = total % 60
     return remainingSeconds
@@ -65,8 +69,10 @@ const etaLabel = (seconds: number): string | undefined => {
 export const formatInferenceProgressStatus = (
   snapshot: InferenceProgressView,
   now: number = Date.now()
-): string => {
-  if (snapshot.phase === "prefilling") {
+): string => 
+{
+  if (snapshot.phase === "prefilling") 
+{
     const prefill = effectivePrefillProgress(snapshot)
     const parts: string[] = ["Prefill"]
     const processed = countLabel(prefill.processed)
@@ -76,17 +82,20 @@ export const formatInferenceProgressStatus = (
       ? `${snapshot.processingRate.toFixed(1)} t/s`
       : undefined
     if (rate) parts.push(rate)
-    if (prefill.total > prefill.processed && snapshot.processingRate) {
+    if (prefill.total > prefill.processed && snapshot.processingRate) 
+{
       const eta = etaLabel((prefill.total - prefill.processed) / snapshot.processingRate)
       if (eta) parts.push(eta)
     }
     const noConfirmedMs = now - snapshot.lastConfirmedProgressMs
-    if (noConfirmedMs >= 30_000 && snapshot.telemetryAvailable) {
+    if (noConfirmedMs >= 30_000 && snapshot.telemetryAvailable) 
+{
       return `Prefill · No confirmed progress for ${Math.floor(noConfirmedMs / 1000)}s`
     }
     return parts.join(" · ")
   }
-  if (snapshot.phase === "thinking") {
+  if (snapshot.phase === "thinking") 
+{
     const parts = ["Thinking"]
     const tokens = countLabel(snapshot.reasoningTokens)
     if (tokens) parts.push(`${tokens} tokens`)
@@ -94,7 +103,8 @@ export const formatInferenceProgressStatus = (
     if (rate) parts.push(rate)
     return parts.join(" · ")
   }
-  if (snapshot.phase === "generating-response") {
+  if (snapshot.phase === "generating-response") 
+{
     const parts = ["Generating"]
     const tokens = countLabel(snapshot.generatedOutputTokens)
     if (tokens) parts.push(`${tokens} tokens`)
@@ -102,7 +112,8 @@ export const formatInferenceProgressStatus = (
     if (rate) parts.push(rate)
     return parts.join(" · ")
   }
-  if (snapshot.phase === "generating-tool-call") {
+  if (snapshot.phase === "generating-tool-call") 
+{
     const parts = [
       snapshot.toolCallName
         ? toolActivityDescription(snapshot.toolCallName, undefined, "preparation")
@@ -114,19 +125,24 @@ export const formatInferenceProgressStatus = (
     if (rate) parts.push(rate)
     return parts.join(" · ")
   }
-  if (snapshot.phase === "waiting-for-tool-acknowledgement") {
+  if (snapshot.phase === "waiting-for-tool-acknowledgement") 
+{
     return "Waiting for tool-result acknowledgement"
   }
-  if (snapshot.phase === "waiting-for-provider-output") {
+  if (snapshot.phase === "waiting-for-provider-output") 
+{
     return "Waiting for provider output"
   }
-  if (snapshot.phase === "automatic-retry") {
+  if (snapshot.phase === "automatic-retry") 
+{
     return "Automatic provider retry"
   }
-  if (snapshot.phase === "timeout") {
+  if (snapshot.phase === "timeout") 
+{
     return "Provider continuation timed out"
   }
-  if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) {
+  if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) 
+{
     return "Waiting for model output · Provider progress unavailable"
   }
   return snapshot.phase === "completed"
@@ -138,7 +154,8 @@ export const formatInferenceProgressStatus = (
         : "Generating"
 }
 
-export const formatLiveElapsed = (elapsedMs: number): string => {
+export const formatLiveElapsed = (elapsedMs: number): string => 
+{
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return ""
   const seconds = Math.max(0, Math.floor(elapsedMs / 1000))
   if (seconds < 60) return `${seconds}s`
@@ -152,11 +169,13 @@ export const formatLiveElapsed = (elapsedMs: number): string => {
  * lifecycle timestamps. The start is owned by operation id, not the mounted
  * React component, so virtualization remounts cannot restart the clock.
  */
-export class LiveOperationTimer {
+export class LiveOperationTimer 
+{
   private readonly starts = new Map<string, number>()
   private readonly ends = new Map<string, number>()
 
-  start(operationId: string, startedAtMs?: number, elapsedMs?: number, now: number = Date.now()): number {
+  start(operationId: string, startedAtMs?: number, elapsedMs?: number, now: number = Date.now()): number 
+{
     const existing = this.starts.get(operationId)
     if (existing !== undefined) return existing
     const started = startedAtMs !== undefined
@@ -168,11 +187,13 @@ export class LiveOperationTimer {
     return started
   }
 
-  stop(operationId: string, endedAtMs: number): void {
+  stop(operationId: string, endedAtMs: number): void 
+{
     if (!this.ends.has(operationId)) this.ends.set(operationId, endedAtMs)
   }
 
-  elapsed(operationId: string, now: number = Date.now(), startedAtMs?: number, endedAtMs?: number, suppliedElapsedMs?: number): number {
+  elapsed(operationId: string, now: number = Date.now(), startedAtMs?: number, endedAtMs?: number, suppliedElapsedMs?: number): number 
+{
     const started = startedAtMs !== undefined
       ? this.start(operationId, startedAtMs)
       : this.start(operationId, undefined, suppliedElapsedMs, now)
@@ -181,7 +202,8 @@ export class LiveOperationTimer {
     return Math.max(0, now - started)
   }
 
-  forget(operationId: string): void {
+  forget(operationId: string): void 
+{
     this.starts.delete(operationId)
     this.ends.delete(operationId)
   }
@@ -189,13 +211,16 @@ export class LiveOperationTimer {
 
 export const liveOperationTimer = new LiveOperationTimer()
 
-export const formatLiveEta = (milliseconds: number): string | undefined => {
+export const formatLiveEta = (milliseconds: number): string | undefined => 
+{
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined
   return etaLabel(milliseconds / 1000)
 }
 
-const inferenceIcon = (snapshot: InferenceProgressView): string => {
-  switch (snapshot.phase) {
+const inferenceIcon = (snapshot: InferenceProgressView): string => 
+{
+  switch (snapshot.phase) 
+{
     case "prefilling":
       return "codicon-database"
     case "thinking":
@@ -224,7 +249,8 @@ export const liveOperationStatusFromInference = (
   elapsedMs?: number,
   additionalStatus?: readonly string[],
   operationIdOverride?: string
-): LiveOperationStatusData => {
+): LiveOperationStatusData => 
+{
   const operationId = operationIdOverride ?? snapshot.requestId ?? snapshot.slotId ?? snapshot.providerId ?? "inference"
   const authoritativeElapsedMs = snapshot.elapsedMs ?? elapsedMs
   const base: LiveOperationStatusData = {
@@ -238,7 +264,8 @@ export const liveOperationStatusFromInference = (
     ...(additionalStatus?.length ? { additionalStatus } : {})
   }
 
-  if (snapshot.phase === "prefilling") {
+  if (snapshot.phase === "prefilling") 
+{
     const prefill = effectivePrefillProgress(snapshot)
     const status: LiveOperationStatusData = {
       ...base,
@@ -267,7 +294,8 @@ export const liveOperationStatusFromInference = (
     }
     return status
   }
-  if (snapshot.phase === "thinking") {
+  if (snapshot.phase === "thinking") 
+{
     return {
       ...base,
       kind: "thinking",
@@ -282,7 +310,8 @@ export const liveOperationStatusFromInference = (
         : {})
     }
   }
-  if (snapshot.phase === "generating-response") {
+  if (snapshot.phase === "generating-response") 
+{
     return {
       ...base,
       kind: "response-generation",
@@ -297,7 +326,8 @@ export const liveOperationStatusFromInference = (
         : {})
     }
   }
-  if (snapshot.phase === "generating-tool-call") {
+  if (snapshot.phase === "generating-tool-call") 
+{
     return {
       ...base,
       kind: "tool-call-generation",
@@ -314,7 +344,8 @@ export const liveOperationStatusFromInference = (
         : {})
     }
   }
-  if (snapshot.phase === "waiting-for-tool-acknowledgement") {
+  if (snapshot.phase === "waiting-for-tool-acknowledgement") 
+{
     return {
       ...base,
       kind: "waiting",
@@ -323,7 +354,8 @@ export const liveOperationStatusFromInference = (
       icon: "codicon-clock"
     }
   }
-  if (snapshot.phase === "waiting-for-provider-output") {
+  if (snapshot.phase === "waiting-for-provider-output") 
+{
     return {
       ...base,
       kind: "waiting",
@@ -332,7 +364,8 @@ export const liveOperationStatusFromInference = (
       icon: "codicon-loading"
     }
   }
-  if (snapshot.phase === "automatic-retry") {
+  if (snapshot.phase === "automatic-retry") 
+{
     return {
       ...base,
       kind: "processing",
@@ -341,7 +374,8 @@ export const liveOperationStatusFromInference = (
       icon: "codicon-refresh"
     }
   }
-  if (snapshot.phase === "timeout") {
+  if (snapshot.phase === "timeout") 
+{
     return {
       ...base,
       kind: "waiting",
@@ -350,7 +384,8 @@ export const liveOperationStatusFromInference = (
       icon: "codicon-error"
     }
   }
-  if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) {
+  if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) 
+{
     return {
       ...base,
       kind: "waiting",
@@ -359,7 +394,8 @@ export const liveOperationStatusFromInference = (
       icon: "codicon-clock"
     }
   }
-  if (snapshot.phase === "connecting" || snapshot.phase === "queued") {
+  if (snapshot.phase === "connecting" || snapshot.phase === "queued") 
+{
     return {
       ...base,
       kind: "processing",

@@ -27,7 +27,8 @@ export interface AgentStartupInputs {
 }
 
 /** The single selected agent profile, and the agent a new session starts with. */
-export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentStartupInputs) => {
+export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentStartupInputs) => 
+{
   const { context: storedSelection, setContext, loaded: storedLoaded } = useStorageContext<AgentSelection>(
     StorageType.Global,
     AGENT_SELECTION_STORAGE_KEY
@@ -49,16 +50,19 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
   const availableRef = useRef(new Set(availableAgentIds))
   availableRef.current = new Set(availableAgentIds)
 
-  const setSelection = useCallback((next: AgentSelection, source = "selector", persistSame = false) => {
+  const setSelection = useCallback((next: AgentSelection, source = "selector", persistSame = false) => 
+{
     if (isRememberedAgentSource(source)) userChoseRef.current = true
     const previous = selectionRef.current
-    if (previous === next) {
+    if (previous === next) 
+{
       if (persistSame) setContext(next)
       return false
     }
     selectionRef.current = next
     webviewDebugLog(`[Twinny Agent] selection source=${source} from=${previous} to=${next}`)
-    if (isRememberedAgentSource(source) && next !== "off") {
+    if (isRememberedAgentSource(source) && next !== "off") 
+{
       lastSelectionRef.current = next
       setLastSelection(next)
     }
@@ -72,35 +76,44 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
   )
 
   const startupReady = storedLoaded && lastLoaded && startupLoaded && startupInputs.profilesSettled && startupInputs.conversationLoaded
-  useEffect(() => {
+  useEffect(() => 
+{
     if (sessionReady || !startupReady) return
     // A restored chat keeps the selection it was saved with, and a choice made before startup finished is kept too.
-    if (startupInputs.restoredSelection === undefined && !userChoseRef.current) {
+    if (startupInputs.restoredSelection === undefined && !userChoseRef.current) 
+{
       setSelection(startupSelection(), "startup", true)
     }
     setSessionReady(true)
   }, [sessionReady, startupReady, startupInputs.restoredSelection, setSelection, startupSelection])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING })
-      .then(({ value }) => {
+      .then(({ value }) => 
+{
         if (cancelled) return
         startupPreferenceRef.current = normalizeAgentStartupSelection(value)
         setStartupLoaded(true)
         setPreferenceError("")
       })
-      .catch((reason) => {
+      .catch((reason) => 
+{
         if (cancelled) return
         startupPreferenceRef.current = "default"
         setStartupLoaded(true)
         setPreferenceError(`Could not load agent settings: ${reason instanceof Error ? reason.message : String(reason)}`)
       })
-    return () => { cancelled = true }
+    return () => 
+{
+ cancelled = true 
+}
   }, [])
 
   // Takes effect for the next new chat; the open chat keeps its selection.
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+{
     if (key !== AGENT_STARTUP_SELECTION_SETTING) return
     startupPreferenceRef.current = normalizeAgentStartupSelection(value)
     setPreferenceError("")
@@ -109,14 +122,16 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
   const selection = normalizeAgentSelection(storedSelection) ?? "off"
   const effectiveSelection: AgentSelection = teamOff ? "off" : selection
 
-  useEffect(() => {
+  useEffect(() => 
+{
     const previous = selectionRef.current
     if (previous === selection) return
     selectionRef.current = selection
     webviewDebugLog(`[Twinny Agent] selection source=storage-sync from=${previous} to=${selection}`)
   }, [selection])
 
-  const resetForNewChat = useCallback(() => {
+  const resetForNewChat = useCallback(() => 
+{
     setSelection(startupSelection(), "new-conversation", true)
   }, [setSelection, startupSelection])
 

@@ -4,23 +4,29 @@ import path from "path"
 
 import { DestructiveApprovalMemento,DestructiveApprovalStore } from "../../extension/chat/destructive-approvals"
 
-const memento = (): DestructiveApprovalMemento & { data: Record<string, unknown> } => {
+const memento = (): DestructiveApprovalMemento & { data: Record<string, unknown> } => 
+{
   const data: Record<string, unknown> = {}
   return {
     data,
     get: <T>(key: string) => data[key] as T | undefined,
-    update: async (key: string, value: unknown) => { data[key] = value }
+    update: async (key: string, value: unknown) => 
+{
+ data[key] = value 
+}
   }
 }
 
-test("first deletion is allowed once by policy and is not represented by persistent approval state", async () => {
+test("first deletion is allowed once by policy and is not represented by persistent approval state", async () => 
+{
   const mem = memento()
   const store = new DestructiveApprovalStore(mem, () => "/project")
   assert.equal(store.allows("remove", "/project/untracked.ts"), true)
   assert.equal(store.projectApprovals().length, 0)
 })
 
-test("successful recreation and later deletion retain conversation-relative deletion history", async () => {
+test("successful recreation and later deletion retain conversation-relative deletion history", async () => 
+{
   const mem = memento()
   const first = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   assert.equal(first.allows("remove", "/project/a.ts"), true)
@@ -34,7 +40,8 @@ test("successful recreation and later deletion retain conversation-relative dele
   assert.equal(reloaded.allows("remove", "/project/a.ts"), false)
 })
 
-test("same file starts fresh in a new conversation and equivalent paths share identity", async () => {
+test("same file starts fresh in a new conversation and equivalent paths share identity", async () => 
+{
   const mem = memento()
   const first = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   await first.recordSuccessfulAutomaticDeletion("/project/a.ts")
@@ -46,7 +53,8 @@ test("same file starts fresh in a new conversation and equivalent paths share id
   assert.equal(reloaded.allows("remove", "/project/a.ts"), false)
 })
 
-test("switching A to B and back to A preserves A history without sharing B history", async () => {
+test("switching A to B and back to A preserves A history without sharing B history", async () => 
+{
   const mem = memento()
   const a = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   await a.recordSuccessfulAutomaticDeletion("/project/a.ts")
@@ -63,7 +71,8 @@ test("switching A to B and back to A preserves A history without sharing B histo
   assert.equal(bAgain.allows("remove", "/project/b.ts"), false)
 })
 
-test("failed or skipped deletion does not consume first deletion allowance", async () => {
+test("failed or skipped deletion does not consume first deletion allowance", async () => 
+{
   const mem = memento()
   const store = new DestructiveApprovalStore(mem, () => "/project")
   assert.equal(store.allows("remove", "/project/a.ts"), true)
@@ -71,7 +80,8 @@ test("failed or skipped deletion does not consume first deletion allowance", asy
   assert.equal(store.allows("remove", "/project/a.ts"), true)
 })
 
-test("first deletion policy can be disabled and never grants outside-project identities", async () => {
+test("first deletion policy can be disabled and never grants outside-project identities", async () => 
+{
   const mem = memento()
   const disabled = new DestructiveApprovalStore(mem, () => "/project", () => false)
   assert.equal(disabled.allows("remove", "/project/a.ts"), false)
@@ -80,7 +90,8 @@ test("first deletion policy can be disabled and never grants outside-project ide
   assert.equal(outside.allows("remove", "/other/a.ts"), false)
 })
 
-test("session approval survives later calls but not a recreated store", async () => {
+test("session approval survives later calls but not a recreated store", async () => 
+{
   const mem = memento()
   const first = new DestructiveApprovalStore(mem, () => "/project", () => false)
   await first.add("remove", "/project/untracked.ts", "session")
@@ -90,7 +101,8 @@ test("session approval survives later calls but not a recreated store", async ()
   assert.equal(next.allows("remove", "/project/untracked.ts"), false)
 })
 
-test("project approval survives store recreation and matches operation and resource", async () => {
+test("project approval survives store recreation and matches operation and resource", async () => 
+{
   const mem = memento()
   const first = new DestructiveApprovalStore(mem, () => "/project", () => false)
   await first.add("remove", "/project/untracked.ts", "project")
@@ -102,7 +114,8 @@ test("project approval survives store recreation and matches operation and resou
   assert.equal(next.allows("remove", path.join("/project", "untracked.ts")), true)
 })
 
-test("project approval does not cross project homes and can be revoked", async () => {
+test("project approval does not cross project homes and can be revoked", async () => 
+{
   const mem = memento()
   const alpha = new DestructiveApprovalStore(mem, () => "/alpha")
   await alpha.add("delete-recreate", "/alpha/new.ts", "project")
@@ -115,7 +128,8 @@ test("project approval does not cross project homes and can be revoked", async (
   assert.equal(alpha.allows("delete-recreate", "/alpha/new.ts"), false)
 })
 
-test("denial adds no approval and no unrelated operation is authorized", async () => {
+test("denial adds no approval and no unrelated operation is authorized", async () => 
+{
   const mem = memento()
   const store = new DestructiveApprovalStore(mem, () => "/project", () => false)
   assert.equal(store.allows("remove", "/project/untracked.ts"), false)
@@ -124,7 +138,8 @@ test("denial adds no approval and no unrelated operation is authorized", async (
   assert.equal(store.projectApprovals().length, 0)
 })
 
-test("authoritative deletion decisions distinguish first, subsequent, and independent approval reasons", async () => {
+test("authoritative deletion decisions distinguish first, subsequent, and independent approval reasons", async () => 
+{
   const mem = memento()
   const store = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
 
@@ -156,7 +171,8 @@ test("authoritative deletion decisions distinguish first, subsequent, and indepe
   assert.equal(different.previousAutomaticDeletionCount, 0)
 })
 
-test("Git unrecoverability and first-deletion auto-allow produce independent reasons", async () => {
+test("Git unrecoverability and first-deletion auto-allow produce independent reasons", async () => 
+{
   const mem = memento()
   const store = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
 
@@ -185,7 +201,8 @@ test("Git unrecoverability and first-deletion auto-allow produce independent rea
   )
 })
 
-test("explicit approval does not become an automatic successful deletion", async () => {
+test("explicit approval does not become an automatic successful deletion", async () => 
+{
   const mem = memento()
   const store = new DestructiveApprovalStore(mem, () => "/project", () => true, () => "conversation-a")
   await store.add("remove", "/project/approved.ts", "session")

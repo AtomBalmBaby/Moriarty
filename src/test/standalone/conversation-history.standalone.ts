@@ -11,20 +11,30 @@ import type { ConversationHistory as ConversationHistoryType } from "../../exten
 const vscodeStub = {
   workspace: {
     getConfiguration: () => ({ get: () => undefined }),
-    onDidChangeConfiguration: () => ({ dispose() {} })
+    onDidChangeConfiguration: () => ({ dispose() 
+{} })
   },
-  window: { createOutputChannel: () => ({ appendLine() {}, append() {}, show() {}, dispose() {} }) },
-  EventEmitter: class {
-    event = () => ({ dispose() {} })
-    fire() {}
-    dispose() {}
+  window: { createOutputChannel: () => ({ appendLine() 
+{}, append() 
+{}, show() 
+{}, dispose() 
+{} }) },
+  EventEmitter: class 
+{
+    event = () => ({ dispose() 
+{} })
+    fire() 
+{}
+    dispose() 
+{}
   }
 }
 
 type ModuleLoader = { _load: (request: string, ...rest: unknown[]) => unknown }
 const loader = Module as unknown as ModuleLoader
 const originalLoad = loader._load
-loader._load = function (request: string, ...rest: unknown[]) {
+loader._load = function (request: string, ...rest: unknown[]) 
+{
   return request === "vscode" ? vscodeStub : originalLoad.call(this, request, ...rest)
 }
 // Required after the vscode stub is installed, so it cannot be a hoisted import.
@@ -40,7 +50,8 @@ const message = (role: "user" | "assistant", content: string) => ({ role, conten
 const conversation = (id: string, title: string, messages = [message("user", `${title} question`), message("assistant", "answer")]): Conversation =>
   ({ id, title, messages }) as Conversation
 
-const harness = (stored: Record<string, Conversation>, activeId: string, titleReply = "Locate run_command") => {
+const harness = (stored: Record<string, Conversation>, activeId: string, titleReply = "Locate run_command") => 
+{
   const state = new Map<string, unknown>([
     ["twinny.conversations", stored],
     ["twinny.active-conversation", stored[activeId]]
@@ -50,21 +61,25 @@ const harness = (stored: Record<string, Conversation>, activeId: string, titleRe
   const context = {
     globalState: {
       get: (key: string) => state.get(key),
-      update: async (key: string, value: unknown) => {
+      update: async (key: string, value: unknown) => 
+{
         state.set(key, value)
       }
     }
   }
   const bridge = {
-    handleAll() {
+    handleAll() 
+{
       return this
     },
     emit: (name: string, payload: unknown) => emitted.push({ name, payload })
   }
   const chat = {
     replying: false,
-    discardReply() {},
-    generateSimpleCompletion: async (prompt: string) => {
+    discardReply() 
+{},
+    generateSimpleCompletion: async (prompt: string) => 
+{
       prompts.push(prompt)
       return titleReply
     }
@@ -75,7 +90,8 @@ const harness = (stored: Record<string, Conversation>, activeId: string, titleRe
   return { history, saved, active, emitted, prompts }
 }
 
-test("a late save for a non-active conversation writes its own record and leaves the active one alone", async () => {
+test("a late save for a non-active conversation writes its own record and leaves the active one alone", async () => 
+{
   const b = conversation("conv-b", "Conversation B")
   const { history, saved, active } = harness({ "conv-a": conversation("conv-a", "Draft A"), "conv-b": b }, "conv-b")
   await history.saveConversation(conversation("conv-a", "Draft A", [message("user", "where is run_command defined?"), message("assistant", "in workspace.ts")]))
@@ -87,7 +103,8 @@ test("a late save for a non-active conversation writes its own record and leaves
   assert.equal(active().messages[0].content, "Conversation B question")
 })
 
-test("the title model receives the saved conversation's first exchange and its title lands on that conversation", async () => {
+test("the title model receives the saved conversation's first exchange and its title lands on that conversation", async () => 
+{
   const { history, saved, prompts } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
   await history.saveConversation(conversation("conv-a", "Draft A", [message("user", "where is run_command defined?"), message("assistant", "in workspace.ts")]))
   assert.equal(prompts.length, 1)
@@ -96,7 +113,8 @@ test("the title model receives the saved conversation's first exchange and its t
   assert.equal(saved()["conv-a"].title, "Locate run_command")
 })
 
-test("a pinned title is kept and the model is not asked again", async () => {
+test("a pinned title is kept and the model is not asked again", async () => 
+{
   const pinned = { ...conversation("conv-a", "Pinned by user"), pinnedTitle: true }
   const { history, saved, prompts } = harness({ "conv-a": pinned }, "conv-a")
   await history.saveConversation(conversation("conv-a", "x", [message("user", "q"), message("assistant", "a")]))
@@ -104,7 +122,8 @@ test("a pinned title is kept and the model is not asked again", async () => {
   assert.equal(saved()["conv-a"].title, "Pinned by user")
 })
 
-test("saving the active conversation refreshes the active record and emits it", async () => {
+test("saving the active conversation refreshes the active record and emits it", async () => 
+{
   const { history, saved, active, emitted } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
   await history.saveConversation(conversation("conv-a", "Draft A", [message("user", "q"), message("assistant", "a")]))
   assert.equal(active().title, "Locate run_command")
@@ -113,7 +132,8 @@ test("saving the active conversation refreshes the active record and emits it", 
   assert.ok(emitted.some((event) => (event.payload as Conversation)?.id === "conv-a"))
 })
 
-test("startup with no active conversation emits no active record and clears stale state", () => {
+test("startup with no active conversation emits no active record and clears stale state", () => 
+{
   const { history, emitted, active } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
   history.resetConversation()
   assert.equal(active(), undefined)
@@ -122,7 +142,8 @@ test("startup with no active conversation emits no active record and clears stal
   ))
 })
 
-test("startup restoration emits the stored active conversation once", () => {
+test("startup restoration emits the stored active conversation once", () => 
+{
   const stored = conversation("conv-a", "Restored")
   const { history, active, emitted } = harness({ "conv-a": stored }, "conv-a")
   history.getActiveConversation()
@@ -136,7 +157,8 @@ test("startup restoration emits the stored active conversation once", () => {
   )
 })
 
-test("large conversation history migrates to global storage and leaves globalState empty", async () => {
+test("large conversation history migrates to global storage and leaves globalState empty", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-conversations-"))
   const stored = conversation("conv-disk", "Disk")
   const state = new Map<string, unknown>([
@@ -147,15 +169,21 @@ test("large conversation history migrates to global storage and leaves globalSta
     globalStorageUri: { fsPath: root },
     globalState: {
       get: (key: string) => state.get(key),
-      update: async (key: string, value: unknown) => {
+      update: async (key: string, value: unknown) => 
+{
         state.set(key, value)
       }
     }
   }
-  const bridge = { handleAll() { return this }, emit() {} }
+  const bridge = { handleAll() 
+{
+ return this 
+}, emit() 
+{} }
   const chat = {
     replying: false,
-    discardReply() {},
+    discardReply() 
+{},
     generateSimpleCompletion: async () => "Updated conversation",
     hydrateConversationChanges: (value: Conversation | undefined) => value
   }

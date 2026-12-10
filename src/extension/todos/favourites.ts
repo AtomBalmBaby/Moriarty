@@ -74,19 +74,22 @@ const outcomeOf = (state: FavouriteState, observationId?: string, reason?: strin
   ...(replay ? { replay: true } : {})
 })
 
-export class FavouriteService {
+export class FavouriteService 
+{
   private readonly sqlite: SqliteFile
   private readonly scope: FavouriteScope
   private readonly options: FavouriteOptions
 
-  constructor(sqlite: SqliteFile, scope: FavouriteScope, options: FavouriteOptions = {}) {
+  constructor(sqlite: SqliteFile, scope: FavouriteScope, options: FavouriteOptions = {}) 
+{
     this.sqlite = sqlite
     this.scope = { projectId: scope.projectId, conversationId: scope.conversationId, writer: scope.writer }
     this.options = options
   }
 
   /** Applies one operation to one record. It writes the membership table and its own request row, and nothing else. */
-  async apply(operation: FavouriteOperation): Promise<FavouriteOutcome> {
+  async apply(operation: FavouriteOperation): Promise<FavouriteOutcome> 
+{
     const id = operation.observationId.trim()
     const requestId = operation.requestId.trim()
     if (!ONE_UUID.test(id)) return outcomeOf("denied", undefined, "this contract takes exactly one observation UUID; nothing was written")
@@ -94,11 +97,14 @@ export class FavouriteService {
     if (this.scope.writer !== this.scope.conversationId) return outcomeOf("denied", undefined, "the writer is not the conversation making this change")
     const wanted = operation.favourite
     const askedFor = wanted ? "mark" : "unmark"
-    return this.sqlite.write((database) => {
+    return this.sqlite.write((database) => 
+{
       const prior = read<RequestRow>(database, "SELECT observation_id, operation, result FROM evidence_favourite_requests WHERE project_id = ? AND request_id = ?", [this.scope.projectId, requestId])
-      if (prior !== undefined) {
+      if (prior !== undefined) 
+{
         // A replay answers with what was recorded for it. The membership may have moved since; that does not change the answer.
-        if (prior.observation_id === id && prior.operation === askedFor) {
+        if (prior.observation_id === id && prior.operation === askedFor) 
+{
           const state = prior.result as FavouriteState
           return outcomeOf(state, state === "changed" || state === "already" ? id : undefined, "answered from the request already recorded for this id; nothing was written again", true)
         }
@@ -108,12 +114,14 @@ export class FavouriteService {
       if (record === undefined) return this.answer(database, requestId, id, askedFor, "unknown", "no recorded observation answers this id")
       if (record.project_id !== this.scope.projectId) return this.answer(database, requestId, id, askedFor, "denied", "this record belongs to a project this call was not given, so nothing about it is reported")
       const holder = record.list_id === null ? undefined : read<{ conversation_id: string }>(database, "SELECT conversation_id FROM todo_lists WHERE id = ?", [record.list_id])
-      if (holder !== undefined && holder.conversation_id !== this.scope.conversationId) {
+      if (holder !== undefined && holder.conversation_id !== this.scope.conversationId) 
+{
         if (!this.authorizes(record, holder.conversation_id)) return this.answer(database, requestId, id, askedFor, "denied", "this record belongs to another conversation in this project, which this call cannot change")
       }
       const member = (read<{ n: number }>(database, "SELECT COUNT(*) AS n FROM evidence_favourites WHERE project_id = ? AND observation_id = ?", [this.scope.projectId, id])?.n ?? 0) === 1
       const state: FavouriteState = member === wanted ? "already" : "changed"
-      if (state === "changed") {
+      if (state === "changed") 
+{
         if (wanted) execute(database, "INSERT INTO evidence_favourites(observation_id, project_id, marked_at) VALUES (?, ?, ?)", [id, this.scope.projectId, nowIso()])
         else execute(database, "DELETE FROM evidence_favourites WHERE project_id = ? AND observation_id = ?", [this.scope.projectId, id])
       }
@@ -122,15 +130,18 @@ export class FavouriteService {
   }
 
   /** Membership as stored. Absence is the default, so a read that finds no row says nothing rather than `false`. */
-  async membership(observationId: string): Promise<boolean> {
+  async membership(observationId: string): Promise<boolean> 
+{
     const id = observationId.trim()
     if (!ONE_UUID.test(id)) return false
     return this.sqlite.read((database) => (read<{ n: number }>(database, "SELECT COUNT(*) AS n FROM evidence_favourites WHERE project_id = ? AND observation_id = ?", [this.scope.projectId, id])?.n ?? 0) === 1)
   }
 
   /** The request row this call wrote, as it is stored. */
-  async recordedRequest(requestId: string): Promise<FavouriteOutcome | undefined> {
-    return this.sqlite.read((database) => {
+  async recordedRequest(requestId: string): Promise<FavouriteOutcome | undefined> 
+{
+    return this.sqlite.read((database) => 
+{
       const stored = read<RequestRow>(database, "SELECT observation_id, operation, result FROM evidence_favourite_requests WHERE project_id = ? AND request_id = ?", [this.scope.projectId, requestId.trim()])
       if (stored === undefined) return undefined
       const state = stored.result as FavouriteState
@@ -139,12 +150,14 @@ export class FavouriteService {
   }
 
   /** Records the request itself. A refusal is an answer for this request id; membership is untouched by it. */
-  private answer(database: Database, requestId: string, observationId: string, operation: string, state: FavouriteState, reason?: string): FavouriteOutcome {
+  private answer(database: Database, requestId: string, observationId: string, operation: string, state: FavouriteState, reason?: string): FavouriteOutcome 
+{
     execute(database, "INSERT INTO evidence_favourite_requests(project_id, request_id, observation_id, operation, result, created_at) VALUES (?, ?, ?, ?, ?, ?)", [this.scope.projectId, requestId, observationId, operation, state, nowIso()])
     return outcomeOf(state, state === "changed" || state === "already" ? observationId : undefined, reason)
   }
 
-  private authorizes(record: ObservationRow, conversationId: string): boolean {
+  private authorizes(record: ObservationRow, conversationId: string): boolean 
+{
     if (this.options.authorize === undefined) return false
     return this.options.authorize({
       observationId: record.id,

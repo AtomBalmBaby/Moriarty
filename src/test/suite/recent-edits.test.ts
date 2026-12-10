@@ -19,14 +19,17 @@ const hunk = (overrides: Partial<EditHunk> = {}): EditHunk => ({
   ...overrides
 })
 
-const edit = async (document: vscode.TextDocument, range: vscode.Range, text: string) => {
+const edit = async (document: vscode.TextDocument, range: vscode.Range, text: string) => 
+{
   const change = new vscode.WorkspaceEdit()
   change.replace(document.uri, range, text)
   assert.ok(await vscode.workspace.applyEdit(change))
 }
 
-suite("FIM recent edits", () => {
-  test("a diff is the changed lines only, with the shared head and tail trimmed", () => {
+suite("FIM recent edits", () => 
+{
+  test("a diff is the changed lines only, with the shared head and tail trimmed", () => 
+{
     const before = ["a", "b", "c", "d", "e"].join("\n")
     const after = ["a", "b", "C", "c2", "d", "e"].join("\n")
     assert.deepStrictEqual(diffHunk(before, after), {
@@ -38,13 +41,15 @@ suite("FIM recent edits", () => {
     assert.deepStrictEqual(diffHunk("a\r\nb", "a\r\nb\r\nc"), { removed: [], added: ["c"], line: 2 })
   })
 
-  test("identical or whitespace-only changes are not edits", () => {
+  test("identical or whitespace-only changes are not edits", () => 
+{
     assert.strictEqual(diffHunk("a\nb", "a\nb"), undefined)
     assert.strictEqual(diffHunk("a\n  b", "a\nb"), undefined)
     assert.strictEqual(diffHunk("a\nb", "a\nb\n"), undefined)
   })
 
-  test("a hunk renders as its file, then removed and added lines", () => {
+  test("a hunk renders as its file, then removed and added lines", () => 
+{
     assert.strictEqual(
       renderHunk(hunk()),
       "src/a.ts:\n-const a = foo(1)\n+const a = bar(1)"
@@ -54,7 +59,8 @@ suite("FIM recent edits", () => {
     assert.ok(!long.includes("line 20"))
   })
 
-  test("the block keeps the most recent hunks within budget, oldest first", () => {
+  test("the block keeps the most recent hunks within budget, oldest first", () => 
+{
     const hunks = [hunk({ at: 1, file: "one.ts" }), hunk({ at: 2, file: "two.ts" }), hunk({ at: 3, file: "three.ts" })]
     const block = renderRecentEdits(hunks)
     assert.ok(block.startsWith("Recent edits by the user, most recent last."))
@@ -65,9 +71,11 @@ suite("FIM recent edits", () => {
     assert.strictEqual(renderRecentEdits([]), "")
   })
 
-  test("tracks edits in open documents, freezing a hunk when the user jumps away", async () => {
+  test("tracks edits in open documents, freezing a hunk when the user jumps away", async () => 
+{
     const recent = new RecentEdits()
-    try {
+    try 
+{
       const lines = Array.from({ length: 80 }, (_, i) => `line ${i}`)
       const document = await vscode.workspace.openTextDocument({
         content: lines.join("\n"),
@@ -105,7 +113,9 @@ suite("FIM recent edits", () => {
       const other = await vscode.workspace.openTextDocument({ content: "untouched" })
       assert.strictEqual(recent.hunks(other, 0).length, 2)
       assert.ok(MAX_HUNKS >= 2)
-    } finally {
+    }
+ finally 
+{
       recent.dispose()
     }
   })

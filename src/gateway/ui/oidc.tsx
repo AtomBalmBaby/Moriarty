@@ -24,7 +24,8 @@ interface Overview {
   pending: number
 }
 
-export const OidcPanel = ({ apiKey }: { apiKey: string }) => {
+export const OidcPanel = ({ apiKey }: { apiKey: string }) => 
+{
   const base = "/twinny/v1/admin/plugins/oidc/api"
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
@@ -32,7 +33,8 @@ export const OidcPanel = ({ apiKey }: { apiKey: string }) => {
   const [busy, setBusy] = useState<string | null>(null)
   const [form, setForm] = useState({ issuer: "", clientId: "", clientSecret: "", scopes: "", allowedDomains: "", adminEmails: "", publicUrl: "", nameClaim: "email" })
 
-  const fill = useCallback((settings: OidcSettingsView) => {
+  const fill = useCallback((settings: OidcSettingsView) => 
+{
     setForm({
       issuer: settings.issuer,
       clientId: settings.clientId,
@@ -45,39 +47,51 @@ export const OidcPanel = ({ apiKey }: { apiKey: string }) => {
     })
   }, [])
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const answer = await api<Overview>(`${base}/`, apiKey)
       setOverview(answer)
       setError(undefined)
       return answer
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
       return null
     }
   }, [apiKey])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load().then((answer) => answer && fill(answer.settings))
   }, [load, fill])
 
-  const run = async (what: string, action: () => Promise<unknown>, done?: string) => {
+  const run = async (what: string, action: () => Promise<unknown>, done?: string) => 
+{
     setBusy(what)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await action()
       const answer = await load()
       if (answer && what === "save") fill(answer.settings)
       if (done) setNotice(done)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
 
-  const save = (e: FormEvent) => {
+  const save = (e: FormEvent) => 
+{
     e.preventDefault()
     void run("save", () => api(`${base}/settings`, apiKey, { method: "PUT", body: { ...form, ...(form.clientSecret ? {} : { clientSecret: undefined }) } }), "Settings saved.")
   }

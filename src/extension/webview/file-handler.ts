@@ -9,18 +9,23 @@ import { workspacePathCandidates } from "../chat/context-files"
 import { decodeSymbolRef } from "../chat/symbol-ref"
 import { ExtensionBridge } from "../messaging/bridge"
 
-export class FileHandler {
-  constructor(private readonly _bridge: ExtensionBridge) {
+export class FileHandler 
+{
+  constructor(private readonly _bridge: ExtensionBridge) 
+{
     this.registerHandlers()
   }
 
-  private getIgnoreHandler(): ReturnType<typeof ignore> {
+  private getIgnoreHandler(): ReturnType<typeof ignore> 
+{
     const ig = ignore()
     const rootPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
 
-    if (rootPath) {
+    if (rootPath) 
+{
       const gitIgnorePath = path.join(rootPath, ".gitignore")
-      if (fs.existsSync(gitIgnorePath)) {
+      if (fs.existsSync(gitIgnorePath)) 
+{
         ig.add(fs.readFileSync(gitIgnorePath).toString())
       }
     }
@@ -32,8 +37,10 @@ export class FileHandler {
 
   private async getClosestFilePathMatch(
     targetPath: string
-  ): Promise<string | undefined> {
-    if (!vscode.workspace.workspaceFolders) {
+  ): Promise<string | undefined> 
+{
+    if (!vscode.workspace.workspaceFolders) 
+{
       return undefined
     }
 
@@ -44,7 +51,8 @@ export class FileHandler {
       .map((file) => vscode.workspace.asRelativePath(file))
       .filter((relativePath) => !ig.ignores(relativePath))
 
-    if (filePaths.length === 0) {
+    if (filePaths.length === 0) 
+{
       return undefined
     }
 
@@ -52,18 +60,21 @@ export class FileHandler {
       .basename(targetPath)
       .replace(/\.[^/.]+$/, "")
       .split(/[^a-zA-Z0-9]+/)
-    const matchingPath = filePaths.find((p) => {
+    const matchingPath = filePaths.find((p) => 
+{
       const fileName = path.basename(p).replace(/\.[^/.]+$/, "")
       return targetParts.every((part) =>
         fileName.toLowerCase().includes(part.toLowerCase())
       )
     })
 
-    if (matchingPath) {
+    if (matchingPath) 
+{
       return matchingPath
     }
 
-    const dirMatch = filePaths.find((p) => {
+    const dirMatch = filePaths.find((p) => 
+{
       const normalizedTarget = targetPath.toLowerCase()
       const normalizedPath = p.toLowerCase()
       return (
@@ -79,7 +90,8 @@ export class FileHandler {
    * Opens a workspace file, scrolled to and selecting the given lines when
    * there are any (a chunk the workspace search used, a pinned selection).
    */
-  public async handleOpenFile(target: string | FileLocation) {
+  public async handleOpenFile(target: string | FileLocation) 
+{
     const symbol = typeof target === "string" ? decodeSymbolRef(target) : undefined
     const location: FileLocation = symbol
       ? { path: symbol.path, startLine: symbol.line }
@@ -87,7 +99,8 @@ export class FileHandler {
         ? { path: target }
         : target
     const filePath = location.path
-    if (filePath && vscode.workspace.workspaceFolders) {
+    if (filePath && vscode.workspace.workspaceFolders) 
+{
       const candidates = workspacePathCandidates(
         filePath,
         vscode.workspace.workspaceFolders.map((folder) => ({
@@ -98,10 +111,12 @@ export class FileHandler {
       const fullPath =
         candidates.find((candidate) => fs.existsSync(candidate)) ??
         path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, filePath)
-      try {
+      try 
+{
         const doc = await vscode.workspace.openTextDocument(fullPath)
         const editor = await vscode.window.showTextDocument(doc)
-        if (location.startLine !== undefined) {
+        if (location.startLine !== undefined) 
+{
           const start = new vscode.Position(location.startLine, 0)
           const endLine = Math.min(
             location.endLine ?? location.startLine,
@@ -114,39 +129,50 @@ export class FileHandler {
             vscode.TextEditorRevealType.InCenter
           )
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         console.error(`Error opening file ${filePath}:`, error)
 
         const similarFile = await this.getClosestFilePathMatch(filePath)
-        if (similarFile) {
+        if (similarFile) 
+{
           const similarFullPath = path.join(
             vscode.workspace.workspaceFolders[0].uri.fsPath,
             similarFile
           )
-          try {
+          try 
+{
             const doc = await vscode.workspace.openTextDocument(similarFullPath)
             await vscode.window.showTextDocument(doc)
             vscode.window.showInformationMessage(
               `File "${filePath}" not found. Opened similar file: "${similarFile}"`
             )
-          } catch (innerError) {
+          }
+ catch (innerError) 
+{
             console.error(
               `Error opening similar file ${similarFile}:`,
               innerError
             )
           }
-        } else {
+        }
+ else 
+{
           vscode.window.showInformationMessage(
             `File "${filePath}" not found and no similar files found.`
           )
         }
       }
-    } else {
+    }
+ else 
+{
       vscode.window.showInformationMessage("No workspace open.")
     }
   }
 
-  public registerHandlers() {
+  public registerHandlers() 
+{
     this._bridge.handle(EVENT_NAME.twinnyOpenFile, (filePath) =>
       this.handleOpenFile(filePath)
     )

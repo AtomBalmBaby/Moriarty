@@ -31,7 +31,8 @@ const SESSION = "ses-1" as SessionId
 const projectorFor = (writer: ReturnType<typeof memoryEvidenceWriter>, invocation: string) =>
   new CommandResultProjector({ config: CONFIG, retained: async (_executionId, stream) => writer.bytesOf(invocation, stream) })
 
-const run = async (command: string, streams: { stdout?: Buffer; stderr?: Buffer }, state: ExecutionState, exitCode?: number) => {
+const run = async (command: string, streams: { stdout?: Buffer; stderr?: Buffer }, state: ExecutionState, exitCode?: number) => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   const input: EngineExecutionRecord = {
@@ -41,7 +42,8 @@ const run = async (command: string, streams: { stdout?: Buffer; stderr?: Buffer 
   await adapter.recordStarted(input)
   await adapter.recordLifecycle({ executionId: EXECUTION, sessionId: SESSION, scope, type: "running", sequence: 0, at: "2026-11-30T00:00:00.500Z" })
   let offset = 0
-  for (const [stream, bytes] of Object.entries(streams)) {
+  for (const [stream, bytes] of Object.entries(streams)) 
+{
     if (!bytes) continue
     const event: OutputChunk = { executionId: EXECUTION, sessionId: SESSION, stream: stream as "stdout", sequence: offset + 1, byteOffset: offset, byteLength: bytes.length, bytes, receivedAt: "2026-11-30T00:00:01.000Z" }
     await adapter.appendChunk(EXECUTION, event)
@@ -51,7 +53,8 @@ const run = async (command: string, streams: { stdout?: Buffer; stderr?: Buffer 
   return { record, projector: projectorFor(writer, INVOCATION) }
 }
 
-test("a quiet completed run is reported as it was, without an invented exit code", async () => {
+test("a quiet completed run is reported as it was, without an invented exit code", async () => 
+{
   const { record, projector } = await run("npm test", {}, "exited")
   const result = await projector.project(record)
   assert.equal(result.executed, true)
@@ -59,7 +62,8 @@ test("a quiet completed run is reported as it was, without an invented exit code
   assert.deepEqual(result.actions, ["status", "read_output"])
 })
 
-test("a bounded preview is shown as a preview, not as the whole output", async () => {
+test("a bounded preview is shown as a preview, not as the whole output", async () => 
+{
   const big = Buffer.from("0123456789abcdefghijklmnopqrstuvwxyz")
   const { record, projector } = await run("npm test", { stdout: big }, "exited", 0)
   const result = await projector.project(record)
@@ -69,7 +73,8 @@ test("a bounded preview is shown as a preview, not as the whole output", async (
   assert.equal(result.streams[0].captured_complete, "complete", "the full output is still retained even though the preview was cut")
 })
 
-test("a nonzero exit with retained output keeps both facts visible", async () => {
+test("a nonzero exit with retained output keeps both facts visible", async () => 
+{
   const { record, projector } = await run("grep foo src", { stdout: Buffer.from("match") }, "exited", 1)
   const result = await projector.project(record)
   assert.equal(result.exit_code, 1, "a completed process with a nonzero status is not a failed tool call")
@@ -77,14 +82,16 @@ test("a nonzero exit with retained output keeps both facts visible", async () =>
   assert.ok(result.evidence_refs.observation, "the invocation itself is referenced by the ID the store holds")
 })
 
-test("an execution whose end is unknown is never presented as success", async () => {
+test("an execution whose end is unknown is never presented as success", async () => 
+{
   const { record, projector } = await run("sleep 30", {}, "unknown")
   const result = await projector.project(record)
   assert.equal(result.state, "unknown")
   assert.equal(result.exit_code, undefined)
 })
 
-test("a soft refusal comes back as a refusal with the native tool that could answer", async () => {
+test("a soft refusal comes back as a refusal with the native tool that could answer", async () => 
+{
   const policy = new CommandPolicy({ config: CONFIG, enabledTools: new Set(["read_file"]), roots: [ROOT] })
   const decision = await policy.evaluate({
     invocationId: INVOCATION, scope, command: "sed -n '1,2p' src/a.ts", mode: "foreground",
@@ -97,7 +104,8 @@ test("a soft refusal comes back as a refusal with the native tool that could ans
   assert.ok(result.reason)
 })
 
-test("reading a range goes to what the store retained and never runs the command again", async () => {
+test("reading a range goes to what the store retained and never runs the command again", async () => 
+{
   const bytes = Buffer.from("line1\nline2\nline3\n")
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
@@ -114,7 +122,8 @@ test("reading a range goes to what the store retained and never runs the command
   assert.equal(middle.state, "retained")
 })
 
-test("a stream the store did not retain is reported as missing, not as empty output", async () => {
+test("a stream the store did not retain is reported as missing, not as empty output", async () => 
+{
   const writer = memoryEvidenceWriter({ policy: { maxProjectBytes: 100, maxBlobBytes: 0, evictionOrder: "oldest_first", redactionMode: "presentation_only", enabled: true } })
   const adapter = new CommandEvidenceAdapter({ writer })
   const input: EngineExecutionRecord = {
@@ -138,7 +147,8 @@ test("a stream the store did not retain is reported as missing, not as empty out
   assert.deepEqual(read.coverage, [], "no retained range can be served")
 })
 
-test("a retained middle coverage range is sliced from the retained buffer, not original offsets", async () => {
+test("a retained middle coverage range is sliced from the retained buffer, not original offsets", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   const input: EngineExecutionRecord = {
@@ -156,7 +166,8 @@ test("a retained middle coverage range is sliced from the retained buffer, not o
   assert.equal(read.state, "retained")
 })
 
-test("reading a range from a partially retained stream reports what was served, not what was asked for", async () => {
+test("reading a range from a partially retained stream reports what was served, not what was asked for", async () => 
+{
   const writer = memoryEvidenceWriter({ policy: { maxProjectBytes: 100, maxBlobBytes: 3, evictionOrder: "oldest_first", redactionMode: "presentation_only", enabled: true } })
   const adapter = new CommandEvidenceAdapter({ writer })
   const input: EngineExecutionRecord = {

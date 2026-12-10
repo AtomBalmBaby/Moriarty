@@ -18,14 +18,17 @@ const DEFAULT_PROGRESS_CONFIG: PrefillProgressConfig = {
 const countLabel = (value: number): string =>
   value.toLocaleString("en-US")
 
-const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusProps) => {
+const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusProps) => 
+{
   const [clockTick, setClockTick] = useState(Date.now())
   const [detailsOpen, setDetailsOpen] = useState(false)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     const now = Date.now()
     liveOperationTimer.start(operation.operationId, operation.startedAtMs, operation.elapsedMs, now)
-    if (operation.endedAtMs !== undefined) {
+    if (operation.endedAtMs !== undefined) 
+{
       liveOperationTimer.stop(operation.operationId, operation.endedAtMs)
       setClockTick(now)
       return
@@ -48,18 +51,25 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
   if (
     typeof operation.currentTokens === "number" &&
     Number.isFinite(operation.currentTokens)
-  ) {
+  ) 
+{
     if (
       typeof operation.totalTokens === "number" &&
       Number.isFinite(operation.totalTokens) &&
       operation.totalTokens > 0
-    ) {
-      if (operation.kind === "prefill") {
+    ) 
+{
+      if (operation.kind === "prefill") 
+{
         parts.push(`${countLabel(operation.currentTokens)} / ${countLabel(operation.totalTokens)}`)
-      } else {
+      }
+ else 
+{
         parts.push(`${countLabel(operation.currentTokens)} / ${countLabel(operation.totalTokens)} tokens`)
       }
-    } else {
+    }
+ else 
+{
       parts.push(operation.kind === "prefill"
         ? countLabel(operation.currentTokens)
         : `${countLabel(operation.currentTokens)} tokens`)
@@ -70,7 +80,8 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
     typeof operation.processingRate === "number" &&
     Number.isFinite(operation.processingRate) &&
     operation.processingRate > 0
-  ) {
+  ) 
+{
     parts.push(operation.kind === "prefill"
       ? `${operation.processingRate.toFixed(1)} t/s`
       : `${operation.processingRate.toFixed(1)} tok/s`)
@@ -79,12 +90,14 @@ const LiveOperationStatus = ({ operation, progressConfig }: LiveOperationStatusP
   if (
     typeof operation.estimatedTimeRemainingMs === "number" &&
     Number.isFinite(operation.estimatedTimeRemainingMs)
-  ) {
+  ) 
+{
     const eta = formatLiveEta(operation.estimatedTimeRemainingMs)
     if (eta) parts.push(eta)
   }
 
-  if (mountedElapsedMs >= 0) {
+  if (mountedElapsedMs >= 0) 
+{
     parts.push(formatLiveElapsed(mountedElapsedMs))
   }
   if (operation.additionalStatus?.length) parts.push(...operation.additionalStatus)

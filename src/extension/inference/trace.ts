@@ -55,15 +55,19 @@ export const createInferenceTrace = (
 
 export const createInferenceAttemptId = (): string => `attempt-${randomUUID()}`
 
-const safeEndpoint = (endpoint: string) => {
-  try {
+const safeEndpoint = (endpoint: string) => 
+{
+  try 
+{
     const parsed = new URL(endpoint)
     parsed.username = ""
     parsed.password = ""
     parsed.search = ""
     parsed.hash = ""
     return parsed.toString().replace(/\/$/, "")
-  } catch {
+  }
+ catch 
+{
     return endpoint.split(/[?#]/, 1)[0]
   }
 }
@@ -95,7 +99,8 @@ const DEBUG_EVENTS = new Set([
  * Transport internals (headers, first bytes, stream cleanup) default to TRACE,
  * so they stay out of the INFO channel.
  */
-export const defaultInferenceEventLevel = (event: string): InferenceEventLevel => {
+export const defaultInferenceEventLevel = (event: string): InferenceEventLevel => 
+{
   if (INFO_EVENTS.has(event)) return "info"
   if (DEBUG_EVENTS.has(event)) return "debug"
   return "trace"
@@ -105,7 +110,8 @@ export const inferenceEvent = (
   event: string,
   fields: Record<string, unknown> = {},
   level?: InferenceEventLevel
-): void => {
+): void => 
+{
   const resolved = level ?? defaultInferenceEventLevel(event)
   // The log channel already timestamps each line; INFO summaries omit a second copy.
   const record =
@@ -128,7 +134,8 @@ export const startInferenceAttempt = (
     model: string
     transport?: string
   }
-) => {
+) => 
+{
   const attemptId = createInferenceAttemptId()
   const started = performance.now()
   let terminal = false
@@ -153,7 +160,8 @@ export const startInferenceAttempt = (
   })
   return {
     attemptId,
-    response: (response: Response) => {
+    response: (response: Response) => 
+{
       const headers: Record<string, string> = {}
       for (const name of [
         "content-type",
@@ -162,7 +170,8 @@ export const startInferenceAttempt = (
         "x-task-id",
         "x-llama-task-id",
         "task-id"
-      ]) {
+      ]) 
+{
         const value = response.headers.get(name)
         if (value) headers[name] = value.slice(0, 200)
       }
@@ -187,7 +196,8 @@ export const startInferenceAttempt = (
         response.ok ? "trace" : "warn"
       )
     },
-    firstResponse: (eventType?: string) => {
+    firstResponse: (eventType?: string) => 
+{
       if (firstResponse) return
       firstResponse = true
       inferenceEvent("http_attempt.first_response", {
@@ -196,7 +206,8 @@ export const startInferenceAttempt = (
         event_type: eventType
       })
     },
-    finish: (state: string, error?: unknown) => {
+    finish: (state: string, error?: unknown) => 
+{
       if (terminal) return
       terminal = true
       inferenceEvent(
@@ -225,7 +236,8 @@ export const cancelInferenceOperation = (
   initiator: "user" | "host" | "unspecified" = trace.cancellationInitiator ??
     "unspecified",
   reason = "abort-signal"
-) => {
+) => 
+{
   if (cancelledOperations.has(trace.operationId)) return
   cancelledOperations.add(trace.operationId)
   inferenceEvent(
@@ -246,7 +258,8 @@ export const finishInferenceOperation = (
   trace: InferenceTraceContext,
   state: string,
   fields: Record<string, unknown> = {}
-) => {
+) => 
+{
   inferenceEvent("operation.terminal", {
     operation_id: trace.operationId,
     request_id: trace.requestId,
@@ -262,7 +275,8 @@ export const startInferenceRequest = (
   trace: InferenceTraceContext,
   fields: Record<string, unknown>,
   signal?: AbortSignal
-): ((terminalState: string, error?: unknown) => void) => {
+): ((terminalState: string, error?: unknown) => void) => 
+{
   const key = ++activeRequestSequence
   const request: ActiveRequest = {
     operationId: trace.operationId,
@@ -285,9 +299,11 @@ export const startInferenceRequest = (
   })
 
   let terminal = false
-  const onAbort = () => {
+  const onAbort = () => 
+{
     const reason = signal?.reason instanceof Error ? signal.reason.message : ""
-    if (reason === "Twinny tool call detected") {
+    if (reason === "Twinny tool call detected") 
+{
       inferenceEvent("request.stream_stopped", {
         operation_id: trace.operationId,
         request_id: trace.requestId,
@@ -310,12 +326,14 @@ export const startInferenceRequest = (
   if (signal?.aborted) onAbort()
   else signal?.addEventListener("abort", onAbort, { once: true })
 
-  return (terminalState, error) => {
+  return (terminalState, error) => 
+{
     if (terminal) return
     terminal = true
     signal?.removeEventListener("abort", onAbort)
     activeRequests.delete(key)
-    if (!activeInferenceRequestSnapshot(trace.operationId).length) {
+    if (!activeInferenceRequestSnapshot(trace.operationId).length) 
+{
       cancelledOperations.delete(trace.operationId)
     }
     inferenceEvent(

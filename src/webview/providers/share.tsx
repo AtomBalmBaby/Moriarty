@@ -25,7 +25,8 @@ const describeBackend = (backend: TeamShareBackend) =>
  * This computer as part of the team's pool. Shown under the team banner
  * when the gateway pools teammates' computers, or while sharing is on.
  */
-export const ShareCard = () => {
+export const ShareCard = () => 
+{
   const { data: status, refetch } = useServerState(TEAM_SHARE_EVENT_NAME.get)
   const [busy, setBusy] = useState(false)
   const [consenting, setConsenting] = useState(false)
@@ -34,21 +35,28 @@ export const ShareCard = () => {
 
   // The pool's wants and the local model list can change while the card
   // is open; the extension pushes changes, this is only a safety net.
-  useEffect(() => {
+  useEffect(() => 
+{
     const timer = setInterval(refetch, 60_000)
     return () => clearInterval(timer)
   }, [refetch])
 
   if (!status || (!status.available && !status.enabled)) return null
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<unknown>) => 
+{
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       await action()
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(messageOf(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -56,12 +64,14 @@ export const ShareCard = () => {
   const start = () => run(() => bridge.request(TEAM_SHARE_EVENT_NAME.start))
   const stop = () => run(() => bridge.request(TEAM_SHARE_EVENT_NAME.stop))
   const choose = () =>
-    run(async () => {
+    run(async () => 
+{
       await bridge.request(TEAM_SHARE_EVENT_NAME.discover)
       setChoosing(true)
     })
   const pick = (backend: TeamShareBackend) =>
-    run(async () => {
+    run(async () => 
+{
       await bridge.request(TEAM_SHARE_EVENT_NAME.setBackend, backend)
       setChoosing(false)
     })
@@ -136,7 +146,8 @@ export const ShareCard = () => {
           <VSCodeButton
             appearance="primary"
             disabled={busy}
-            onClick={() => {
+            onClick={() => 
+{
               setConsenting(false)
               void start()
             }}
@@ -176,7 +187,8 @@ export const ShareCard = () => {
       {choosing && (
         <ul className={styles.peerList}>
           {status.choices.length === 0 && <li className={styles.fieldHint}>No local model server answered.</li>}
-          {status.choices.map((choice) => {
+          {status.choices.map((choice) => 
+{
             const current = status.backend ? backendKey(choice) === backendKey(status.backend) : false
             return (
               <li key={backendKey(choice)}>

@@ -24,16 +24,19 @@ import { fluencyChat, hostedModels } from "./fluency"
 import { HttpInferenceProvider } from "./http"
 import { needsResponsesApi, responsesChat } from "./openai-responses"
 
-export class HostedInferenceProvider implements InferenceProvider {
+export class HostedInferenceProvider implements InferenceProvider 
+{
   public readonly id: string
   private readonly _endpoint: HttpInferenceProvider
 
-  constructor(private readonly _config: TwinnyProvider) {
+  constructor(private readonly _config: TwinnyProvider) 
+{
     this.id = _config.provider
     this._endpoint = new HttpInferenceProvider(_config)
   }
 
-  public capabilities(): InferenceCapability[] {
+  public capabilities(): InferenceCapability[] 
+{
     const id = this._config.provider
     return [
       "chat",
@@ -42,29 +45,37 @@ export class HostedInferenceProvider implements InferenceProvider {
     ]
   }
 
-  public chat(request: ChatRequest, options?: InferenceOptions) {
+  public chat(request: ChatRequest, options?: InferenceOptions) 
+{
     // Tools on OpenAI go through the Responses API; see openai-responses.ts.
-    if (this._config.provider === API_PROVIDERS.OpenAI && needsResponsesApi(request)) {
+    if (this._config.provider === API_PROVIDERS.OpenAI && needsResponsesApi(request)) 
+{
       return responsesChat(this._config, request, options)
     }
     const client = new TokenJS({ apiKey: this._config.apiKey || undefined })
     return fluencyChat(client, this._config, request, options)
   }
 
-  public fim(...args: Parameters<HttpInferenceProvider["fim"]>) {
+  public fim(...args: Parameters<HttpInferenceProvider["fim"]>) 
+{
     return this._endpoint.fim(...args)
   }
 
-  public embeddings(...args: Parameters<HttpInferenceProvider["embeddings"]>) {
+  public embeddings(...args: Parameters<HttpInferenceProvider["embeddings"]>) 
+{
     return this._endpoint.embeddings(...args)
   }
 
-  public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
+  public async models(options?: InferenceOptions): Promise<InferenceModel[]> 
+{
     const { provider, type } = this._config
     if (!usesEndpoint(provider, type)) return hostedModels(provider)
-    try {
+    try 
+{
       return await this._endpoint.models(options)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const known = hostedModels(provider)
       if (known.length) return known
       throw error

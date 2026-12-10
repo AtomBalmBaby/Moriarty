@@ -37,12 +37,15 @@ const serve = async (
     request: Received,
     response: http.ServerResponse
   ) => void
-) => {
+) => 
+{
   const received: Received[] = []
-  const server = http.createServer((request, response) => {
+  const server = http.createServer((request, response) => 
+{
     let raw = ""
     request.on("data", (chunk) => (raw += chunk))
-    request.on("end", () => {
+    request.on("end", () => 
+{
       let body: Record<string, unknown> | undefined
       if (raw) body = JSON.parse(raw) as Record<string, unknown>
       const item = {
@@ -75,14 +78,18 @@ const config: TwinnyProvider = {
 }
 
 const access = {
-  async getAccessToken() {
+  async getAccessToken() 
+{
     return "oauth-test-token"
   }
 }
 
-test("ChatGPT Plan lists visible models and streams a structured completion", async () => {
-  const fake = await serve((request, response) => {
-    if (request.path === "/v1/models") {
+test("ChatGPT Plan lists visible models and streams a structured completion", async () => 
+{
+  const fake = await serve((request, response) => 
+{
+    if (request.path === "/v1/models") 
+{
       response.writeHead(200, { "Content-Type": "application/json" })
       response.end(
         JSON.stringify({
@@ -119,7 +126,8 @@ test("ChatGPT Plan lists visible models and streams a structured completion", as
     )
   })
 
-  try {
+  try 
+{
     const provider = new ChatGPTPlanInferenceProvider(config, access, {
       models: fake.models,
       responses: fake.responses
@@ -179,12 +187,15 @@ test("ChatGPT Plan lists visible models and streams a structured completion", as
     assert.ok(input.includes("const user = "))
     assert.ok(input.includes("return user"))
     assert.ok(!input.includes("<PRE>legacy"))
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("ChatGPT Plan model diagnostics retain metadata and redact credentials and account identifiers", () => {
+test("ChatGPT Plan model diagnostics retain metadata and redact credentials and account identifiers", () => 
+{
   const response = {
     models: [{
       slug: "gpt-6-luna",
@@ -221,9 +232,12 @@ test("ChatGPT Plan model diagnostics retain metadata and redact credentials and 
   })
 })
 
-test("ChatGPT Plan streams chat through the account Responses route", async () => {
-  const fake = await serve((request, response) => {
-    if (request.path !== "/v1/responses") {
+test("ChatGPT Plan streams chat through the account Responses route", async () => 
+{
+  const fake = await serve((request, response) => 
+{
+    if (request.path !== "/v1/responses") 
+{
       response.writeHead(404)
       response.end()
       return
@@ -244,8 +258,10 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
     )
   })
 
-  test("ChatGPT Plan chat sends and receives native function calls without leaking tool syntax", async () => {
-    const fake = await serve((_request, response) => {
+  test("ChatGPT Plan chat sends and receives native function calls without leaking tool syntax", async () => 
+{
+    const fake = await serve((_request, response) => 
+{
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.end(
         sse([
@@ -281,7 +297,8 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
       )
     })
 
-    try {
+    try 
+{
       const provider = new ChatGPTPlanInferenceProvider(
         { ...config, type: "chat" },
         access,
@@ -303,7 +320,8 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
             parameters: { type: "object", properties: { pattern: { type: "string" } } }
           }
         ]
-      })) {
+      })) 
+{
         chunks.push(chunk)
       }
 
@@ -338,12 +356,15 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
           strict: false
         }
       ])
-    } finally {
+    }
+ finally 
+{
       fake.close()
     }
   })
 
-  try {
+  try 
+{
     const provider = new ChatGPTPlanInferenceProvider(
       { ...config, type: "chat" },
       access,
@@ -360,7 +381,8 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
       ],
       maxTokens: 8,
       temperature: 0
-    })) {
+    })) 
+{
       chunks.push(chunk)
     }
 
@@ -391,14 +413,19 @@ test("ChatGPT Plan streams chat through the account Responses route", async () =
       { role: "assistant", content: "Previous answer." },
       { role: "user", content: "Try again." }
     ])
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("ChatGPT Plan chat discards partial text after a terminal failure", async () => {
-  const fake = await serve((request, response) => {
-    if (request.path !== "/v1/responses") {
+test("ChatGPT Plan chat discards partial text after a terminal failure", async () => 
+{
+  const fake = await serve((request, response) => 
+{
+    if (request.path !== "/v1/responses") 
+{
       response.writeHead(404)
       response.end()
       return
@@ -421,7 +448,8 @@ test("ChatGPT Plan chat discards partial text after a terminal failure", async (
     )
   })
 
-  try {
+  try 
+{
     const provider = new ChatGPTPlanInferenceProvider(
       { ...config, type: "chat" },
       access,
@@ -429,29 +457,36 @@ test("ChatGPT Plan chat discards partial text after a terminal failure", async (
     )
     let shown = ""
     await assert.rejects(
-      (async () => {
+      (async () => 
+{
         for await (const chunk of provider.chat({
           model: "gpt-test",
           messages: [{ role: "user", content: "Hello" }]
-        })) {
+        })) 
+{
           shown += chunk.content
         }
       })(),
       /subscription_sharing_usage_limit_exceeded/
     )
     assert.strictEqual(shown, "")
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("ChatGPT Plan chat cancellation aborts the HTTP stream", async () => {
+test("ChatGPT Plan chat cancellation aborts the HTTP stream", async () => 
+{
   let responseStarted!: () => void
   const started = new Promise<void>((resolve) => (responseStarted = resolve))
   let connectionClosed!: () => void
   const closed = new Promise<void>((resolve) => (connectionClosed = resolve))
-  const fake = await serve((request, response) => {
-    if (request.path !== "/v1/responses") {
+  const fake = await serve((request, response) => 
+{
+    if (request.path !== "/v1/responses") 
+{
       response.writeHead(404)
       response.end()
       return
@@ -464,7 +499,8 @@ test("ChatGPT Plan chat cancellation aborts the HTTP stream", async () => {
     response.once("close", connectionClosed)
   })
 
-  try {
+  try 
+{
     const provider = new ChatGPTPlanInferenceProvider(
       { ...config, type: "chat" },
       access,
@@ -483,12 +519,15 @@ test("ChatGPT Plan chat cancellation aborts the HTTP stream", async () => {
     controller.abort()
     await assert.rejects(pending, /abort/i)
     await closed
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("ChatGPT Plan chat rejects every non-success terminal state", async () => {
+test("ChatGPT Plan chat rejects every non-success terminal state", async () => 
+{
   const cases = [
     {
       events: [
@@ -516,9 +555,12 @@ test("ChatGPT Plan chat rejects every non-success terminal state", async () => {
     }
   ]
 
-  for (const scenario of cases) {
-    const fake = await serve((request, response) => {
-      if (request.path !== "/v1/responses") {
+  for (const scenario of cases) 
+{
+    const fake = await serve((request, response) => 
+{
+      if (request.path !== "/v1/responses") 
+{
         response.writeHead(404)
         response.end()
         return
@@ -526,7 +568,8 @@ test("ChatGPT Plan chat rejects every non-success terminal state", async () => {
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.end(sse(scenario.events))
     })
-    try {
+    try 
+{
       const provider = new ChatGPTPlanInferenceProvider(
         { ...config, type: "chat" },
         access,
@@ -534,26 +577,33 @@ test("ChatGPT Plan chat rejects every non-success terminal state", async () => {
       )
       let shown = ""
       await assert.rejects(
-        (async () => {
+        (async () => 
+{
           for await (const chunk of provider.chat({
             model: "gpt-test",
             messages: [{ role: "user", content: "Hello" }]
-          })) {
+          })) 
+{
             shown += chunk.content
           }
         })(),
         scenario.expected
       )
       assert.strictEqual(shown, "")
-    } finally {
+    }
+ finally 
+{
       fake.close()
     }
   }
 })
 
-test("ChatGPT Plan usage-limit terminal failures become rate-limited errors", async () => {
-  const fake = await serve((request, response) => {
-    if (request.path === "/v1/responses") {
+test("ChatGPT Plan usage-limit terminal failures become rate-limited errors", async () => 
+{
+  const fake = await serve((request, response) => 
+{
+    if (request.path === "/v1/responses") 
+{
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.end(
         sse([
@@ -576,7 +626,8 @@ test("ChatGPT Plan usage-limit terminal failures become rate-limited errors", as
     response.end()
   })
 
-  try {
+  try 
+{
     const registry = new ProviderRegistry().register(
       API_PROVIDERS.ChatGPTPlan,
       {
@@ -602,15 +653,20 @@ test("ChatGPT Plan usage-limit terminal failures become rate-limited errors", as
       (error: unknown) =>
         isInferenceError(error) && error.kind === "rate-limited"
     )
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
 
-test("ChatGPT Plan usage-unavailable failures stay transient provider errors", async () => {
-  const fake = await serve((request, response) => {
-    if (request.path === "/v1/responses") {
+test("ChatGPT Plan usage-unavailable failures stay transient provider errors", async () => 
+{
+  const fake = await serve((request, response) => 
+{
+    if (request.path === "/v1/responses") 
+{
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.end(
         sse([
@@ -632,7 +688,8 @@ test("ChatGPT Plan usage-unavailable failures stay transient provider errors", a
     response.end()
   })
 
-  try {
+  try 
+{
     const registry = new ProviderRegistry().register(
       API_PROVIDERS.ChatGPTPlan,
       {
@@ -659,12 +716,15 @@ test("ChatGPT Plan usage-unavailable failures stay transient provider errors", a
       (error: unknown) =>
         isInferenceError(error) && error.kind === "provider-unavailable"
     )
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("ChatGPT Plan rejects incomplete and explicit error terminal events", async () => {
+test("ChatGPT Plan rejects incomplete and explicit error terminal events", async () => 
+{
   for (const terminal of [
     {
       type: "response.incomplete",
@@ -678,9 +738,12 @@ test("ChatGPT Plan rejects incomplete and explicit error terminal events", async
       code: "server_error",
       message: "OpenAI stream failed"
     }
-  ]) {
-    const fake = await serve((request, response) => {
-      if (request.path === "/v1/responses") {
+  ]) 
+{
+    const fake = await serve((request, response) => 
+{
+      if (request.path === "/v1/responses") 
+{
         response.writeHead(200, { "Content-Type": "text/event-stream" })
         response.end(
           sse([
@@ -693,7 +756,8 @@ test("ChatGPT Plan rejects incomplete and explicit error terminal events", async
       response.writeHead(404)
       response.end()
     })
-    try {
+    try 
+{
       const provider = new ChatGPTPlanInferenceProvider(config, access, {
         responses: fake.responses
       })
@@ -709,15 +773,20 @@ test("ChatGPT Plan rejects incomplete and explicit error terminal events", async
           ? /incomplete: max_output_tokens/
           : /server_error: OpenAI stream failed/
       )
-    } finally {
+    }
+ finally 
+{
       fake.close()
     }
   }
 })
 
-test("ChatGPT Plan rejects a stream that ends after deltas without completion", async () => {
-  const fake = await serve((request, response) => {
-    if (request.path === "/v1/responses") {
+test("ChatGPT Plan rejects a stream that ends after deltas without completion", async () => 
+{
+  const fake = await serve((request, response) => 
+{
+    if (request.path === "/v1/responses") 
+{
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.end(
         sse([{ type: "response.output_text.delta", delta: "partial" }])
@@ -727,7 +796,8 @@ test("ChatGPT Plan rejects a stream that ends after deltas without completion", 
     response.writeHead(404)
     response.end()
   })
-  try {
+  try 
+{
     const provider = new ChatGPTPlanInferenceProvider(config, access, {
       responses: fake.responses
     })
@@ -741,18 +811,23 @@ test("ChatGPT Plan rejects a stream that ends after deltas without completion", 
       ),
       /ended without response.completed/
     )
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("ChatGPT Plan cancellation aborts the HTTP stream", async () => {
+test("ChatGPT Plan cancellation aborts the HTTP stream", async () => 
+{
   let responseStarted!: () => void
   const started = new Promise<void>((resolve) => (responseStarted = resolve))
   let connectionClosed!: () => void
   const closed = new Promise<void>((resolve) => (connectionClosed = resolve))
-  const fake = await serve((request, response) => {
-    if (request.path === "/v1/responses") {
+  const fake = await serve((request, response) => 
+{
+    if (request.path === "/v1/responses") 
+{
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.write(
         sse([{ type: "response.output_text.delta", delta: "stale" }])
@@ -764,7 +839,8 @@ test("ChatGPT Plan cancellation aborts the HTTP stream", async () => {
     response.writeHead(404)
     response.end()
   })
-  try {
+  try 
+{
     const provider = new ChatGPTPlanInferenceProvider(config, access, {
       responses: fake.responses
     })
@@ -783,7 +859,9 @@ test("ChatGPT Plan cancellation aborts the HTTP stream", async () => {
     controller.abort()
     await assert.rejects(pending, /abort/i)
     await closed
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })

@@ -43,11 +43,13 @@ export interface DataMigration {
  */
 export const DATA_MIGRATIONS: DataMigration[] = []
 
-export class DataFormatError extends Error {
+export class DataFormatError extends Error 
+{
   constructor(
     message: string,
     public readonly code: "newer" | "unreadable"
-  ) {
+  ) 
+{
     super(message)
     this.name = "DataFormatError"
   }
@@ -72,22 +74,30 @@ export interface OpenDataDirOptions {
   now?: () => Date
 }
 
-const readMarker = (file: string): DataFormatRecord | undefined => {
+const readMarker = (file: string): DataFormatRecord | undefined => 
+{
   let text: string
-  try {
+  try 
+{
     text = fs.readFileSync(file, "utf8")
-  } catch (error) {
+  }
+ catch (error) 
+{
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
     throw new DataFormatError(`${file} cannot be read: ${messageOf(error)}`, "unreadable")
   }
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch {
+  }
+ catch 
+{
     parsed = undefined
   }
   const record = parsed as Partial<DataFormatRecord> | undefined
-  if (!record || typeof record !== "object" || !Number.isInteger(record.format) || (record.format as number) < 1) {
+  if (!record || typeof record !== "object" || !Number.isInteger(record.format) || (record.format as number) < 1) 
+{
     throw new DataFormatError(
       `${file} is not a data format marker. If the directory was written by this version of twinny-server, delete the file and start again; otherwise restore a backup.`,
       "unreadable"
@@ -111,7 +121,8 @@ const hasLegacyFiles = (dataDir: string): boolean =>
  * migrations when it is older. Refuses a directory written by a newer
  * server rather than reading files it does not understand.
  */
-export const openDataDir = (dataDir: string, options: OpenDataDirOptions): OpenedDataDir => {
+export const openDataDir = (dataDir: string, options: OpenDataDirOptions): OpenedDataDir => 
+{
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   const file = path.join(dataDir, DATA_FORMAT_FILE)
   const target = options.target ?? DATA_FORMAT
@@ -119,7 +130,8 @@ export const openDataDir = (dataDir: string, options: OpenDataDirOptions): Opene
   const legacy = !marker && hasLegacyFiles(dataDir)
   // A directory from before the marker is at format 1; an empty one starts current.
   let format = marker ? marker.format : legacy ? 1 : target
-  if (format > target) {
+  if (format > target) 
+{
     throw new DataFormatError(
       `${dataDir} was written by a newer twinny-server (data format ${format}` +
         (marker?.server ? `, version ${marker.server}` : "") +
@@ -134,14 +146,16 @@ export const openDataDir = (dataDir: string, options: OpenDataDirOptions): Opene
     server: options.server,
     writtenAt: (options.now?.() ?? new Date()).toISOString()
   })
-  for (const migration of migrations) {
+  for (const migration of migrations) 
+{
     options.log?.("data.migrate", { from: format, to: migration.to, message: migration.describe })
     migration.run(dataDir)
     format = migration.to
     migrated.push(format)
     writeMarker(file, stamp())
   }
-  if (format !== target) {
+  if (format !== target) 
+{
     throw new DataFormatError(
       `${dataDir} is at data format ${format} and no migration reaches format ${target}.`,
       "unreadable"

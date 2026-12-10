@@ -12,7 +12,8 @@ export { type Delivery, NotifierPlugin as SlackPlugin, WebhookStore,type Webhook
 const ICONS: Record<PluginEvent["level"], string> = { info: ":white_check_mark:", warn: ":warning:", error: ":x:" }
 
 /** Slack's mrkdwn: `*bold*`, `<url|label>`. Mattermost renders the same. */
-export const slackPayload = (event: PluginEvent): { text: string } => {
+export const slackPayload = (event: PluginEvent): { text: string } => 
+{
   const head = event.url ? `<${event.url}|${event.title}>` : event.title
   const lines = [`${ICONS[event.level]} *${head}*`]
   if (event.text.trim()) lines.push(event.text.trim())

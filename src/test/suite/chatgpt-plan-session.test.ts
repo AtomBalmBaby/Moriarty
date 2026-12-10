@@ -22,7 +22,8 @@ interface StoredContext {
 const contextWith = (
   credentials?: Record<string, unknown>,
   profile?: Record<string, unknown>
-): StoredContext => {
+): StoredContext => 
+{
   let stored = credentials
     ? JSON.stringify({
         clientId: profile?.clientId,
@@ -36,7 +37,8 @@ const contextWith = (
     context: {
       globalState: {
         get: <T>(key: string) => state.get(key) as T | undefined,
-        update: async (key: string, value: unknown) => {
+        update: async (key: string, value: unknown) => 
+{
           if (value === undefined) state.delete(key)
           else state.set(key, value)
         }
@@ -44,10 +46,12 @@ const contextWith = (
       secrets: {
         get: async (key: string) =>
           key === CREDENTIALS_KEY ? stored : undefined,
-        store: async (key: string, value: string) => {
+        store: async (key: string, value: string) => 
+{
           if (key === CREDENTIALS_KEY) stored = value
         },
-        delete: async (key: string) => {
+        delete: async (key: string) => 
+{
           if (key === CREDENTIALS_KEY) stored = undefined
         }
       }
@@ -74,8 +78,10 @@ const discovery = (revocation = false) =>
   )
 
 const get = (url: string) =>
-  new Promise<void>((resolve, reject) => {
-    const request = http.get(url, (response) => {
+  new Promise<void>((resolve, reject) => 
+{
+    const request = http.get(url, (response) => 
+{
       response.resume()
       response.once("end", resolve)
     })
@@ -97,7 +103,8 @@ const idToken = (
   claims: Record<string, unknown>,
   privateKey: crypto.KeyObject = keys.privateKey,
   kid = "test-key"
-) => {
+) => 
+{
   const header = base64Url(JSON.stringify({ alg: "RS256", kid, typ: "JWT" }))
   const payload = base64Url(JSON.stringify(claims))
   const signature = crypto.sign(
@@ -124,12 +131,14 @@ interface SignInOptions {
   jwksKid?: string
 }
 
-const signInFixture = (options: SignInOptions = {}) => {
+const signInFixture = (options: SignInOptions = {}) => 
+{
   const stored = contextWith()
   let authorize: URL | undefined
   let nonce = ""
   const callbackKind = options.callback || "success"
-  const openExternal = async (uri: Uri) => {
+  const openExternal = async (uri: Uri) => 
+{
     authorize = new URL(uri.toString(true))
     nonce = authorize.searchParams.get("nonce") || ""
     if (callbackKind === "timeout") return true
@@ -140,9 +149,12 @@ const signInFixture = (options: SignInOptions = {}) => {
         ? "wrong-state"
         : authorize.searchParams.get("state") || ""
     )
-    if (callbackKind === "oauth-error") {
+    if (callbackKind === "oauth-error") 
+{
       callback.searchParams.set("error", "access_denied")
-    } else if (callbackKind !== "missing-code") {
+    }
+ else if (callbackKind !== "missing-code") 
+{
       callback.searchParams.set("code", "authorization-code")
       callback.searchParams.set("client_id", "oaiapp_test")
     }
@@ -150,12 +162,15 @@ const signInFixture = (options: SignInOptions = {}) => {
     return true
   }
 
-  const fakeFetch: typeof fetch = async (input, init) => {
+  const fakeFetch: typeof fetch = async (input, init) => 
+{
     const url = String(input)
-    if (url.endsWith("/.well-known/openid-configuration")) {
+    if (url.endsWith("/.well-known/openid-configuration")) 
+{
       return discovery()
     }
-    if (url.endsWith("/api/accounts/oauth/token")) {
+    if (url.endsWith("/api/accounts/oauth/token")) 
+{
       const claims = {
         iss: "https://auth.openai.com",
         aud: "oaiapp_test",
@@ -178,7 +193,8 @@ const signInFixture = (options: SignInOptions = {}) => {
             ? `${REQUIRED_SCOPE} email offline_access openid profile resource.invoke`
             : options.scope
       }
-      if (options.refreshToken !== null) {
+      if (options.refreshToken !== null) 
+{
         token.refresh_token = options.refreshToken || "refresh-token"
       }
       assert.match(String(init?.body), /code_verifier=/)
@@ -187,7 +203,8 @@ const signInFixture = (options: SignInOptions = {}) => {
         headers: { "Content-Type": "application/json" }
       })
     }
-    if (url.endsWith("/.well-known/jwks.json")) {
+    if (url.endsWith("/.well-known/jwks.json")) 
+{
       return new Response(
         JSON.stringify({
           keys: [
@@ -226,8 +243,10 @@ const isSessionError = (
   error.code === code &&
   (!message || message.test(error.message))
 
-suite("ChatGPT Plan session", () => {
-  test("serializes concurrent refreshes and persists the rotated refresh token", async () => {
+suite("ChatGPT Plan session", () => 
+{
+  test("serializes concurrent refreshes and persists the rotated refresh token", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "expired-access",
@@ -244,12 +263,15 @@ suite("ChatGPT Plan session", () => {
     )
     let refreshCalls = 0
     let refreshBody = ""
-    const fakeFetch: typeof fetch = async (input, init) => {
+    const fakeFetch: typeof fetch = async (input, init) => 
+{
       const url = String(input)
-      if (url.endsWith("/.well-known/openid-configuration")) {
+      if (url.endsWith("/.well-known/openid-configuration")) 
+{
         return discovery()
       }
-      if (url.endsWith("/api/accounts/oauth/token")) {
+      if (url.endsWith("/api/accounts/oauth/token")) 
+{
         refreshCalls++
         refreshBody = String(init?.body || "")
         await new Promise((resolve) => setTimeout(resolve, 20))
@@ -301,7 +323,8 @@ suite("ChatGPT Plan session", () => {
     assert.strictEqual(persisted.expiresAt, NOW + 3_600_000)
   })
 
-  test("does not refresh a still-valid token", async () => {
+  test("does not refresh a still-valid token", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "access-valid",
@@ -314,7 +337,8 @@ suite("ChatGPT Plan session", () => {
     )
     let requests = 0
     const session = new ChatGPTPlanSession(stored.context, {
-      fetch: async () => {
+      fetch: async () => 
+{
         requests++
         throw new Error("A valid access token must not hit OAuth.")
       },
@@ -324,7 +348,8 @@ suite("ChatGPT Plan session", () => {
     assert.strictEqual(requests, 0)
   })
 
-  test("does not return a refreshed token after plan sharing is removed", async () => {
+  test("does not return a refreshed token after plan sharing is removed", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "expired-access",
@@ -337,9 +362,11 @@ suite("ChatGPT Plan session", () => {
     )
     const session = new ChatGPTPlanSession(stored.context, {
       now: () => NOW,
-      fetch: async (input) => {
+      fetch: async (input) => 
+{
         const url = String(input)
-        if (url.endsWith("/.well-known/openid-configuration")) {
+        if (url.endsWith("/.well-known/openid-configuration")) 
+{
           return discovery()
         }
         return new Response(
@@ -367,7 +394,8 @@ suite("ChatGPT Plan session", () => {
     })
   })
 
-  test("rejects credentials bound to another account registration", async () => {
+  test("rejects credentials bound to another account registration", async () => 
+{
     const stored = contextWith(
       {
         clientId: "oaiapp_other",
@@ -388,7 +416,8 @@ suite("ChatGPT Plan session", () => {
     assert.strictEqual(stored.readCredentials(), undefined)
   })
 
-  test("signs in with state, nonce and PKCE and stores only credentials in SecretStorage", async () => {
+  test("signs in with state, nonce and PKCE and stores only credentials in SecretStorage", async () => 
+{
     const fixture = signInFixture()
     const status = await fixture.session.signIn()
     assert.deepStrictEqual(status, {
@@ -413,8 +442,10 @@ suite("ChatGPT Plan session", () => {
     ["invalid state", "invalid-state", /invalid OAuth state/],
     ["missing authorization code", "missing-code", /authorization code missing/],
     ["OAuth error callback", "oauth-error", /access_denied/]
-  ] as Array<[string, CallbackKind, RegExp]>) {
-    test(`rejects ${name}`, async () => {
+  ] as Array<[string, CallbackKind, RegExp]>) 
+{
+    test(`rejects ${name}`, async () => 
+{
       const fixture = signInFixture({ callback })
       await assert.rejects(
         fixture.session.signIn(),
@@ -424,7 +455,8 @@ suite("ChatGPT Plan session", () => {
     })
   }
 
-  test("rejects a callback timeout", async () => {
+  test("rejects a callback timeout", async () => 
+{
     const fixture = signInFixture({ callback: "timeout" })
     await assert.rejects(
       fixture.session.signIn(),
@@ -437,8 +469,10 @@ suite("ChatGPT Plan session", () => {
     ["expired ID token", { exp: Math.floor(NOW / 1000) - 1 }],
     ["wrong issuer", { iss: "https://example.invalid" }],
     ["wrong audience", { aud: "another-client" }]
-  ] as Array<[string, Record<string, unknown>]>) {
-    test(`rejects ${name}`, async () => {
+  ] as Array<[string, Record<string, unknown>]>) 
+{
+    test(`rejects ${name}`, async () => 
+{
       const fixture = signInFixture({ claims })
       await assert.rejects(
         fixture.session.signIn(),
@@ -448,7 +482,8 @@ suite("ChatGPT Plan session", () => {
     })
   }
 
-  test("rejects an invalid ID-token signature", async () => {
+  test("rejects an invalid ID-token signature", async () => 
+{
     const fixture = signInFixture({ signingKey: otherKeys.privateKey })
     await assert.rejects(
       fixture.session.signIn(),
@@ -456,7 +491,8 @@ suite("ChatGPT Plan session", () => {
     )
   })
 
-  test("rejects JWKS without the token kid", async () => {
+  test("rejects JWKS without the token kid", async () => 
+{
     const fixture = signInFixture({ jwksKid: "another-key" })
     await assert.rejects(
       fixture.session.signIn(),
@@ -464,7 +500,8 @@ suite("ChatGPT Plan session", () => {
     )
   })
 
-  test("keeps identity but blocks inference when plan sharing was not granted", async () => {
+  test("keeps identity but blocks inference when plan sharing was not granted", async () => 
+{
     const fixture = signInFixture({
       scope: "email offline_access openid profile resource.invoke"
     })
@@ -477,7 +514,8 @@ suite("ChatGPT Plan session", () => {
     )
   })
 
-  test("rejects a sign-in response without a refresh token", async () => {
+  test("rejects a sign-in response without a refresh token", async () => 
+{
     const fixture = signInFixture({ refreshToken: null })
     await assert.rejects(
       fixture.session.signIn(),
@@ -486,7 +524,8 @@ suite("ChatGPT Plan session", () => {
     assert.strictEqual(fixture.readCredentials(), undefined)
   })
 
-  test("clears unusable tokens after a refresh 401", async () => {
+  test("clears unusable tokens after a refresh 401", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "expired-access",
@@ -497,12 +536,15 @@ suite("ChatGPT Plan session", () => {
       },
       { clientId: "oaiapp_test", subject: "subject-1" }
     )
-    const fakeFetch: typeof fetch = async (input) => {
+    const fakeFetch: typeof fetch = async (input) => 
+{
       const url = String(input)
-      if (url.endsWith("/.well-known/openid-configuration")) {
+      if (url.endsWith("/.well-known/openid-configuration")) 
+{
         return discovery()
       }
-      if (url.endsWith("/api/accounts/oauth/token")) {
+      if (url.endsWith("/api/accounts/oauth/token")) 
+{
         return new Response(
           JSON.stringify({ error: "invalid_refresh_token" }),
           { status: 401, headers: { "Content-Type": "application/json" } }
@@ -528,7 +570,8 @@ suite("ChatGPT Plan session", () => {
     assert.ok(stored.state.has(PROFILE_KEY))
   })
 
-  test("requires reauthentication when refresh omits its rotated token", async () => {
+  test("requires reauthentication when refresh omits its rotated token", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "expired-access",
@@ -541,9 +584,11 @@ suite("ChatGPT Plan session", () => {
     )
     const session = new ChatGPTPlanSession(stored.context, {
       now: () => NOW,
-      fetch: async (input) => {
+      fetch: async (input) => 
+{
         const url = String(input)
-        if (url.endsWith("/.well-known/openid-configuration")) {
+        if (url.endsWith("/.well-known/openid-configuration")) 
+{
           return discovery()
         }
         return new Response(
@@ -558,7 +603,8 @@ suite("ChatGPT Plan session", () => {
     )
   })
 
-  test("signs out locally even when remote revocation is unavailable", async () => {
+  test("signs out locally even when remote revocation is unavailable", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "access",
@@ -570,12 +616,15 @@ suite("ChatGPT Plan session", () => {
       { clientId: "oaiapp_test", subject: "subject-1" }
     )
     const session = new ChatGPTPlanSession(stored.context, {
-      fetch: async (input) => {
+      fetch: async (input) => 
+{
         const url = String(input)
-        if (url.endsWith("/.well-known/openid-configuration")) {
+        if (url.endsWith("/.well-known/openid-configuration")) 
+{
           return discovery(true)
         }
-        if (url.endsWith("/api/accounts/oauth/revoke")) {
+        if (url.endsWith("/api/accounts/oauth/revoke")) 
+{
           throw new Error("network unavailable")
         }
         throw new Error(`Unexpected request: ${url}`)
@@ -586,7 +635,8 @@ suite("ChatGPT Plan session", () => {
     assert.strictEqual((await session.status()).connected, false)
   })
 
-  test("waits for a rotating refresh before revoking and cannot resurrect sign-out", async () => {
+  test("waits for a rotating refresh before revoking and cannot resurrect sign-out", async () => 
+{
     const stored = contextWith(
       {
         accessToken: "expired-access",
@@ -606,16 +656,20 @@ suite("ChatGPT Plan session", () => {
     let revokedBody = ""
     const session = new ChatGPTPlanSession(stored.context, {
       now: () => NOW,
-      fetch: async (input, init) => {
+      fetch: async (input, init) => 
+{
         const url = String(input)
-        if (url.endsWith("/.well-known/openid-configuration")) {
+        if (url.endsWith("/.well-known/openid-configuration")) 
+{
           return discovery(true)
         }
-        if (url.endsWith("/api/accounts/oauth/token")) {
+        if (url.endsWith("/api/accounts/oauth/token")) 
+{
           refreshStarted()
           return refreshResponse
         }
-        if (url.endsWith("/api/accounts/oauth/revoke")) {
+        if (url.endsWith("/api/accounts/oauth/revoke")) 
+{
           revokedBody = String(init?.body || "")
           return new Response("", { status: 200 })
         }

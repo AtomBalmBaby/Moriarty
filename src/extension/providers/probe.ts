@@ -55,12 +55,14 @@ const testFim = async (
   client: InferenceClient,
   provider: TwinnyProvider,
   signal: AbortSignal
-): Promise<string> => {
+): Promise<string> => 
+{
   const chunks = client.fim(
     { model: provider.modelName, prompt: FIM_PROBE_PROMPT, maxTokens: 8, temperature: 0 },
     { signal }
   )
-  for await (const chunk of chunks) {
+  for await (const chunk of chunks) 
+{
     if (chunk.text) return chunk.text
   }
   return ""
@@ -70,7 +72,8 @@ const testEmbedding = async (
   client: InferenceClient,
   provider: TwinnyProvider,
   signal: AbortSignal
-): Promise<string> => {
+): Promise<string> => 
+{
   const { vectors } = await client.embeddings(
     { model: provider.modelName, input: EMBED_PROBE_INPUT },
     { signal }
@@ -82,13 +85,16 @@ export const testProvider = async (
   provider: TwinnyProvider,
   timeoutMs = PROBE_TIMEOUT_MS,
   parentSignal?: AbortSignal
-): Promise<ProviderTestResult> => {
+): Promise<ProviderTestResult> => 
+{
   const started = Date.now()
   const { signal, done } = deadline(timeoutMs, { parent: parentSignal })
-  try {
+  try 
+{
     const client = resolveInferenceProvider(provider)
     let sample: string
-    switch (provider.type) {
+    switch (provider.type) 
+{
       case "fim":
         sample = await testFim(client, provider, signal)
         break
@@ -102,11 +108,15 @@ export const testProvider = async (
     // A gateway also says which key it took the test for; worth showing,
     // since the key is the only thing that tells developers apart.
     let identity: string | undefined
-    if (isRemoteProvider(provider.provider)) {
-      try {
+    if (isRemoteProvider(provider.provider)) 
+{
+      try 
+{
         const who = await fetchRemoteIdentity(provider, { signal })
         identity = who.shared ? "shared token" : who.key
-      } catch {
+      }
+ catch 
+{
         // An older gateway without the route; the test itself passed.
       }
     }
@@ -116,13 +126,17 @@ export const testProvider = async (
       sample: sample.trim().slice(0, 60),
       ...(identity ? { identity } : {})
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     return {
       success: false,
       latencyMs: Date.now() - started,
       error: describeProviderErrorPlain(error, provider)
     }
-  } finally {
+  }
+ finally 
+{
     done()
   }
 }
@@ -135,11 +149,14 @@ export const testProvider = async (
 export const listProviderModels = async (
   provider: TwinnyProvider,
   signal?: AbortSignal
-): Promise<ProviderModelList> => {
-  if (usesEndpoint(provider.provider, provider.type) && !provider.apiHostname) {
+): Promise<ProviderModelList> => 
+{
+  if (usesEndpoint(provider.provider, provider.type) && !provider.apiHostname) 
+{
     return { models: [], error: "No hostname set." }
   }
-  try {
+  try 
+{
     const models = await resolveInferenceProvider(provider).models({ signal })
     const labels = Object.fromEntries(
       models
@@ -183,7 +200,9 @@ export const listProviderModels = async (
           ...(refreshedAt !== undefined ? { refreshedAt } : {})
         }
       : { models: [], error: "The server did not list any models." }
-  } catch (error) {
+  }
+ catch (error) 
+{
     return { models: [], error: describeProviderErrorPlain(error, provider) }
   }
 }

@@ -15,7 +15,8 @@ type InputEvent = Event | FormEvent<HTMLElement>
 const valueOf = (e: InputEvent) =>
   (e as unknown as React.ChangeEvent<HTMLInputElement>).target.value
 
-export const Review = () => {
+export const Review = () => 
+{
   const { t } = useTranslation()
   const { prs, getPrs, startReview, isLoading } = useGithubPRs()
   const { data: local, isLoading: localLoading } = useServerQuery(
@@ -41,7 +42,8 @@ export const Review = () => {
     WORKSPACE_STORAGE_KEY.reviewRepo
   )
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (local?.base && !base) setBase(local.base)
   }, [local?.base])
 
@@ -49,15 +51,18 @@ export const Review = () => {
   // both the git status and the stored fields before deciding to prefill.
   const detected = local?.github
   const storedLoaded = ownerLoaded && repoLoaded
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!detected || !storedLoaded) return
-    if (!owner && !repo) {
+    if (!owner && !repo) 
+{
       setOwner(detected.owner)
       setRepo(detected.repo)
     }
   }, [detected?.owner, detected?.repo, storedLoaded])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!prs.length && owner && repo) getPrs(owner, repo)
   }, [owner, repo])
 
@@ -66,7 +71,8 @@ export const Review = () => {
     (owner?.toLowerCase() !== detected.owner.toLowerCase() ||
       repo?.toLowerCase() !== detected.repo.toLowerCase())
 
-  const useDetected = () => {
+  const useDetected = () => 
+{
     if (!detected) return
     setOwner(detected.owner)
     setRepo(detected.repo)
@@ -82,12 +88,14 @@ export const Review = () => {
       Number(isCurrentBranch(b.head?.ref)) - Number(isCurrentBranch(a.head?.ref))
   )
 
-  const reviewWorkingTree = () => {
+  const reviewWorkingTree = () => 
+{
     setStarting(true)
     emit(REVIEW_EVENT_NAME.reviewLocal, { mode: "working-tree" })
   }
 
-  const reviewBranch = () => {
+  const reviewBranch = () => 
+{
     setStarting(true)
     emit(REVIEW_EVENT_NAME.reviewLocal, { mode: "branch", base })
   }
@@ -209,7 +217,8 @@ export const Review = () => {
                   </span>
                 </span>
                 <VSCodeButton
-                  onClick={() => {
+                  onClick={() => 
+{
                     if (!owner || !repo) return
                     setStarting(true)
                     startReview(owner, repo, pr.number, pr.title)

@@ -27,9 +27,12 @@ const hunk = (adds: number, dels: number, line = 1) =>
     ...Array.from({ length: adds }, (_, i) => `+new ${i}`)
   ].join("\n")
 
-suite("Review diff", () => {
-  suite("parseUnifiedDiff", () => {
-    test("splits files and counts changes", () => {
+suite("Review diff", () => 
+{
+  suite("parseUnifiedDiff", () => 
+{
+    test("splits files and counts changes", () => 
+{
       const diff = [file("src/a.ts", [hunk(3, 1)]), file("src/b.ts", [hunk(0, 2)])].join("\n")
       const files = parseUnifiedDiff(diff)
       assert.deepStrictEqual(
@@ -43,7 +46,8 @@ suite("Review diff", () => {
       assert.ok(!files[0].text.includes("src/b.ts"))
     })
 
-    test("recognises added, deleted, renamed and binary files", () => {
+    test("recognises added, deleted, renamed and binary files", () => 
+{
       const diff = [
         "diff --git a/new.ts b/new.ts",
         "new file mode 100644",
@@ -81,12 +85,14 @@ suite("Review diff", () => {
       )
     })
 
-    test("returns nothing for empty input", () => {
+    test("returns nothing for empty input", () => 
+{
       assert.deepStrictEqual(parseUnifiedDiff(""), [])
     })
   })
 
-  suite("noiseReason", () => {
+  suite("noiseReason", () => 
+{
     const stub = (path: string, binary = false): DiffFile => ({
       path,
       status: "modified",
@@ -96,7 +102,8 @@ suite("Review diff", () => {
       text: `diff --git a/${path} b/${path}\n@@ -1 +1 @@\n+x`
     })
 
-    test("flags lockfiles, minified bundles, assets and binaries", () => {
+    test("flags lockfiles, minified bundles, assets and binaries", () => 
+{
       assert.strictEqual(noiseReason(stub("package-lock.json")), "lockfile")
       assert.strictEqual(noiseReason(stub("web/yarn.lock")), "lockfile")
       assert.strictEqual(noiseReason(stub("dist/app.min.js")), "minified")
@@ -105,14 +112,17 @@ suite("Review diff", () => {
       assert.strictEqual(noiseReason(stub("src/app.ts")), undefined)
     })
 
-    test("flags files whose diff has no hunks", () => {
+    test("flags files whose diff has no hunks", () => 
+{
       const modeOnly = { ...stub("script.sh"), text: "diff --git a/script.sh b/script.sh\nold mode 100644\nnew mode 100755" }
       assert.strictEqual(noiseReason(modeOnly), "no content changes")
     })
   })
 
-  suite("truncateFileDiff", () => {
-    test("keeps whole hunks and reports what was dropped", () => {
+  suite("truncateFileDiff", () => 
+{
+    test("keeps whole hunks and reports what was dropped", () => 
+{
       const parsed = parseUnifiedDiff(
         file("big.ts", [hunk(5, 0, 1), hunk(5, 0, 50), hunk(5, 0, 100)])
       )[0]
@@ -123,14 +133,16 @@ suite("Review diff", () => {
       assert.ok(/\[\.\.\. \d+ more lines of this file's diff omitted\]$/.test(cut.text))
     })
 
-    test("always keeps the first hunk", () => {
+    test("always keeps the first hunk", () => 
+{
       const parsed = parseUnifiedDiff(file("big.ts", [hunk(40, 0)]))[0]
       const cut = truncateFileDiff(parsed, 60)
       assert.ok(cut.text.includes("+new 39"))
     })
   })
 
-  suite("planReview", () => {
+  suite("planReview", () => 
+{
     const files = parseUnifiedDiff(
       [
         file("src/a.ts", [hunk(10, 0)]),
@@ -141,7 +153,8 @@ suite("Review diff", () => {
       ].join("\n")
     )
 
-    test("skips noise and splits the rest into request-sized parts", () => {
+    test("skips noise and splits the rest into request-sized parts", () => 
+{
       const perFile = files[0].text.length + 1
       const plan = planReview(files, {
         maxCharsPerRequest: perFile * 2,
@@ -163,7 +176,8 @@ suite("Review diff", () => {
       assert.strictEqual(plan.totalAdditions, 240)
     })
 
-    test("leaves files unreviewed past the part limit", () => {
+    test("leaves files unreviewed past the part limit", () => 
+{
       const perFile = files[0].text.length + 1
       const plan = planReview(files, {
         maxCharsPerRequest: perFile,
@@ -177,7 +191,8 @@ suite("Review diff", () => {
       )
     })
 
-    test("a single oversized file still gets its own part", () => {
+    test("a single oversized file still gets its own part", () => 
+{
       const plan = planReview(files.slice(0, 1), {
         maxCharsPerRequest: 10,
         maxFileChars: 100000,
@@ -187,8 +202,10 @@ suite("Review diff", () => {
     })
   })
 
-  suite("summarizeReview", () => {
-    test("describes the change without including the diff", () => {
+  suite("summarizeReview", () => 
+{
+    test("describes the change without including the diff", () => 
+{
       const files = parseUnifiedDiff(
         [file("src/a.ts", [hunk(3, 1)]), file("yarn.lock", [hunk(9, 9)])].join("\n")
       )
@@ -202,7 +219,8 @@ suite("Review diff", () => {
     })
   })
 
-  test("partHeading names the files in a part", () => {
+  test("partHeading names the files in a part", () => 
+{
     const part = parseUnifiedDiff(file("src/a.ts", [hunk(1, 0)]))
     assert.strictEqual(partHeading(0, 1, part), "")
     assert.strictEqual(partHeading(1, 3, part), "**Part 2 of 3** · `src/a.ts`\n\n")

@@ -21,15 +21,18 @@ import {
 } from "../../webview/composer-operation"
 
 /** The composer's button for each host event, in the order the host sends them. */
-const replay = (events: ComposerOperationEvent[]) => {
+const replay = (events: ComposerOperationEvent[]) => 
+{
   let phase: ComposerOperationPhase = "idle"
-  return events.map((event) => {
+  return events.map((event) => 
+{
     phase = reduceComposerOperation(phase, event)
     return { phase, stop: composerIsBusy(phase) }
   })
 }
 
-test("Pause stays through replies and continuations until the terminal event", () => {
+test("Pause stays through replies and continuations until the terminal event", () => 
+{
   const trace = replay([
     { type: "started" },
     { type: "started" },
@@ -40,7 +43,8 @@ test("Pause stays through replies and continuations until the terminal event", (
   assert.equal(composerIsBusy(done), false)
 })
 
-test("a pause request interrupts a running task, which then leaves the composer usable", () => {
+test("a pause request interrupts a running task, which then leaves the composer usable", () => 
+{
   const trace = replay([
     { type: "started" },
     { type: "pause-requested" },
@@ -50,42 +54,49 @@ test("a pause request interrupts a running task, which then leaves the composer 
   assert.deepEqual(trace.map((step) => step.stop), [true, false, false])
 })
 
-test("a late start cannot undo a pause, and only Continue resumes it", () => {
+test("a late start cannot undo a pause, and only Continue resumes it", () => 
+{
   assert.equal(reduceComposerOperation("paused", { type: "started" }), "paused")
   assert.equal(reduceComposerOperation("paused", { type: "continue-requested" }), "running")
   assert.equal(reduceComposerOperation("running", { type: "continue-requested" }), "running")
 })
 
-test("duplicate pause and continue requests are no-ops", () => {
+test("duplicate pause and continue requests are no-ops", () => 
+{
   const paused = reduceComposerOperation("running", { type: "pause-requested" })
   assert.equal(reduceComposerOperation(paused, { type: "pause-requested" }), "paused")
   const running = reduceComposerOperation(paused, { type: "continue-requested" })
   assert.equal(reduceComposerOperation(running, { type: "continue-requested" }), "running")
 })
 
-test("Stop from a paused task ends it at once; while running it waits for the host", () => {
+test("Stop from a paused task ends it at once; while running it waits for the host", () => 
+{
   assert.equal(reduceComposerOperation("paused", { type: "stop-requested" }), "idle")
   assert.equal(reduceComposerOperation("running", { type: "stop-requested" }), "running")
 })
 
-test("a paused terminal stays paused, but a plain terminal returns the composer to idle", () => {
+test("a paused terminal stays paused, but a plain terminal returns the composer to idle", () => 
+{
   assert.equal(reduceComposerOperation("running", { type: "terminal", paused: true }), "paused")
   assert.equal(reduceComposerOperation("paused", { type: "terminal" }), "idle")
   assert.equal(reduceComposerOperation("running", { type: "terminal" }), "idle")
 })
 
-test("pause and stop requests while idle do nothing", () => {
+test("pause and stop requests while idle do nothing", () => 
+{
   assert.equal(reduceComposerOperation("idle", { type: "pause-requested" }), "idle")
   assert.equal(reduceComposerOperation("idle", { type: "stop-requested" }), "idle")
 })
 
-test("a reply message alone never returns the composer to Send", () => {
+test("a reply message alone never returns the composer to Send", () => 
+{
   // Per-request replies are not operation events, so they cannot change the phase.
   const phase = reduceComposerOperation("running", { type: "started" })
   assert.equal(composerIsBusy(phase), true)
 })
 
-test("a loading event without an operation id preserves the active operation start", () => {
+test("a loading event without an operation id preserves the active operation start", () => 
+{
   const preserved = loadingOperationLifecycle("op-1", 1000, undefined, 9000)
   assert.deepEqual(preserved, { operationId: "op-1", startedAtMs: 1000, isNewOperation: false })
   const repeated = loadingOperationLifecycle("op-1", 1000, "op-1", 12_000)
@@ -99,13 +110,15 @@ const pausedReply = (): ChatCompletionMessage[] => [
   { role: "assistant", content: "Partial", meta: { stopped: true, durationMs: 4200, task: { operationId: "op-1", state: "paused" } } }
 ]
 
-test("a new message starts work from any phase, so it never needs a Stop first", () => {
+test("a new message starts work from any phase, so it never needs a Stop first", () => 
+{
   assert.equal(reduceComposerOperation("paused", { type: "submitted" }), "running")
   assert.equal(reduceComposerOperation("idle", { type: "submitted" }), "running")
   assert.equal(reduceComposerOperation("running", { type: "submitted" }), "running")
 })
 
-test("a paused reply is stoppable and continuable; a legacy stopped reply is paused only while last", () => {
+test("a paused reply is stoppable and continuable; a legacy stopped reply is paused only while last", () => 
+{
   const paused = pausedReply()
   assert.equal(isPausedReply(paused, 1), true)
   const withNext: ChatCompletionMessage[] = [...paused, { role: "user", content: "Next" }]
@@ -117,7 +130,8 @@ test("a paused reply is stoppable and continuable; a legacy stopped reply is pau
   assert.equal(isPausedReply([{ role: "assistant", content: "Done", meta: { durationMs: 1 } }], 0), false)
 })
 
-test("stopPausedReply ends a paused task for good, once, and keeps its content", () => {
+test("stopPausedReply ends a paused task for good, once, and keeps its content", () => 
+{
   const stopped = stopPausedReply(pausedReply(), 1)
   assert.deepEqual(stopped.at(-1)?.meta, { stopped: true, durationMs: 4200, task: { operationId: "op-1", state: "stopped" } })
   assert.equal(stopped.at(-1)?.content, "Partial")
@@ -125,18 +139,21 @@ test("stopPausedReply ends a paused task for good, once, and keeps its content",
   assert.equal(stopPausedReply(stopped, 1), stopped)
 })
 
-test("stopPausedReply closes a legacy stopped reply without inventing an operation", () => {
+test("stopPausedReply closes a legacy stopped reply without inventing an operation", () => 
+{
   const legacy: ChatCompletionMessage[] = [{ role: "assistant", content: "Cut", meta: { stopped: true } }]
   assert.deepEqual(stopPausedReply(legacy, 0).at(-1)?.meta, { stopped: true, task: { state: "stopped" } })
 })
 
-test("resumePausedReply hands the last paused reply to Continue without the paused or stopped marks", () => {
+test("resumePausedReply hands the last paused reply to Continue without the paused or stopped marks", () => 
+{
   const resumed = resumePausedReply(pausedReply())
   assert.deepEqual(resumed.at(-1)?.meta, { durationMs: 4200 })
   assert.deepEqual(resumed.map((message) => message.content), ["Write it", "Partial"])
 })
 
-test("stop and resume leave replies that are not paused alone", () => {
+test("stop and resume leave replies that are not paused alone", () => 
+{
   const plain: ChatCompletionMessage[] = [{ role: "assistant", content: "Done", meta: { stopped: true, task: { operationId: "op-2", state: "stopped" } } }]
   assert.equal(stopPausedReply(plain, 0), plain)
   assert.equal(resumePausedReply(plain), plain)
@@ -144,7 +161,8 @@ test("stop and resume leave replies that are not paused alone", () => {
   assert.equal(resumePausedReply(earlier), earlier)
 })
 
-test("host notices after a paused reply keep Continue on it, and resume leaves the notices alone", () => {
+test("host notices after a paused reply keep Continue on it, and resume leaves the notices alone", () => 
+{
   const notices: ChatCompletionMessage[] = [
     ...pausedReply(),
     { role: "assistant", content: "Execution is paused: waiting for review" },
@@ -156,7 +174,8 @@ test("host notices after a paused reply keep Continue on it, and resume leaves t
   assert.deepEqual(resumed.slice(2), notices.slice(2))
 })
 
-test("only the newest paused reply without a user turn after it is continuable", () => {
+test("only the newest paused reply without a user turn after it is continuable", () => 
+{
   assert.equal(continuablePausedIndex(pausedReply()), 1)
   assert.equal(continuablePausedIndex([...pausedReply(), { role: "user", content: "Other work" }]), -1)
   const empty: ChatCompletionMessage[] = [
@@ -181,7 +200,8 @@ let heldListReplies: { conversationId: string; reply: () => void }[] | undefined
 /** The host's answer to a webview request on mount, shaped as the webview expects each reply. */
 /** What a test wants the host to answer for one request; unlisted types keep their default shape. */
 const hostAnswers = new Map<string, unknown>()
-const hostReply = (type: string, request?: unknown): unknown => {
+const hostReply = (type: string, request?: unknown): unknown => 
+{
   if (type === EVENT_NAME.twinnyAgentRegistry) return []
   if (hostAnswers.has(type)) return hostAnswers.get(type)
   if (type === EVENT_NAME.twinnyTextSelection) return ""
@@ -189,10 +209,14 @@ const hostReply = (type: string, request?: unknown): unknown => {
   return {}
 }
 
-class InertObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
+class InertObserver 
+{
+  observe(): void 
+{}
+  unobserve(): void 
+{}
+  disconnect(): void 
+{}
 }
 
 /** Renders each transcript row in place, the way Virtuoso would once it had measured them. */
@@ -209,7 +233,8 @@ const VirtuosoStub = (props: {
 /** CSS modules resolve each class to its own name, so `styles.replyStopped` is "replyStopped". */
 const classNames = new Proxy({}, { get: (_target, key) => (typeof key === "string" ? key : undefined) })
 
-const startWebview = async () => {
+const startWebview = async () => 
+{
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {
     url: "http://localhost/",
     pretendToBeVisual: true
@@ -240,19 +265,24 @@ const startWebview = async () => {
     ResizeObserver: InertObserver,
     IntersectionObserver: InertObserver,
     acquireVsCodeApi: () => ({
-      postMessage: (message: { type: string; data?: unknown; id?: string }) => {
+      postMessage: (message: { type: string; data?: unknown; id?: string }) => 
+{
         outbound.push(message)
         // Requests the webview makes on mount need a reply, or their 30s timers outlive the test.
-        if (message.id) {
+        if (message.id) 
+{
           const reply = () =>
             window.dispatchEvent(
               new window.MessageEvent("message", {
                 data: { type: message.type, id: message.id, data: hostReply(message.type, message.data) }
               })
             )
-          if (heldListReplies && message.type === TODO_EVENT_NAME.getList) {
+          if (heldListReplies && message.type === TODO_EVENT_NAME.getList) 
+{
             heldListReplies.push({ conversationId: (message.data as { conversationId: string }).conversationId, reply })
-          } else {
+          }
+ else 
+{
             queueMicrotask(reply)
           }
         }
@@ -262,12 +292,15 @@ const startWebview = async () => {
     }),
     IS_REACT_ACT_ENVIRONMENT: true
   }
-  for (const name of Object.getOwnPropertyNames(window)) {
-    if (!(name in globalThis)) {
+  for (const name of Object.getOwnPropertyNames(window)) 
+{
+    if (!(name in globalThis)) 
+{
       Object.defineProperty(globalThis, name, { value: Reflect.get(window, name), configurable: true, writable: true })
     }
   }
-  for (const [name, value] of Object.entries(globals)) {
+  for (const [name, value] of Object.entries(globals)) 
+{
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   }
   const loader = Module as unknown as {
@@ -280,7 +313,8 @@ const startWebview = async () => {
   const esEntries = new Map([
     ["tiptap-markdown", path.join(path.dirname(require.resolve("tiptap-markdown")), "tiptap-markdown.es.js")]
   ])
-  loader._load = function (request: string, parent: unknown, isMain: boolean) {
+  loader._load = function (request: string, parent: unknown, isMain: boolean) 
+{
     if (request.endsWith(".css")) return { __esModule: true, default: classNames }
     // Virtuoso sizes its rows from layout, which jsdom does not have, so it would render no transcript.
     // The stub renders every row in order instead; the scroll handle is unused under test.
@@ -301,18 +335,22 @@ const startWebview = async () => {
 let webview: ReturnType<typeof startWebview> | undefined
 const loadWebview = () => (webview ??= startWebview())
 
-const mountChat = async () => {
+const mountChat = async () => 
+{
   const { act, createElement, createRoot, Chat, window } = await loadWebview()
   const container = window.document.createElement("div")
   window.document.body.append(container)
   const root = createRoot(container)
-  await act(async () => {
+  await act(async () => 
+{
     root.render(createElement(Chat, { fullScreen: true }))
   })
   return {
     document: window.document,
-    unmount: async () => {
-      await act(async () => {
+    unmount: async () => 
+{
+      await act(async () => 
+{
         root.unmount()
       })
       container.remove()
@@ -321,9 +359,11 @@ const mountChat = async () => {
 }
 
 /** Delivers a host message to the webview exactly as the extension bridge does. */
-const sendHost = async (type: string, data?: unknown): Promise<void> => {
+const sendHost = async (type: string, data?: unknown): Promise<void> => 
+{
   const { act, window } = await loadWebview()
-  await act(async () => {
+  await act(async () => 
+{
     window.dispatchEvent(new window.MessageEvent("message", { data: { type, data } }))
   })
 }
@@ -332,11 +372,13 @@ const sendHost = async (type: string, data?: unknown): Promise<void> => {
 const PAUSE_LABEL = "Pause generation"
 const SEND_LABEL = "Send"
 
-const clickPause = async (document: Document): Promise<void> => {
+const clickPause = async (document: Document): Promise<void> => 
+{
   const { act, window } = await loadWebview()
   const pause = document.querySelector<HTMLElement>(`[aria-label="${PAUSE_LABEL}"]`)
   assert.ok(pause, "the Pause button should be rendered before it is clicked")
-  await act(async () => {
+  await act(async () => 
+{
     pause.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
   })
 }
@@ -345,17 +387,20 @@ const clickPause = async (document: Document): Promise<void> => {
 const footerButton = (document: Document, label: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label)
 
-const clickFooterButton = async (document: Document, label: string): Promise<void> => {
+const clickFooterButton = async (document: Document, label: string): Promise<void> => 
+{
   const { act, window } = await loadWebview()
   const button = footerButton(document, label)
   assert.ok(button, `the "${label}" control should be rendered`)
-  await act(async () => {
+  await act(async () => 
+{
     button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
   })
 }
 
 /** The composer button the user can see: Pause while running, otherwise Send. */
-const visibleButton = (document: Document): "pause" | "send" | "none" => {
+const visibleButton = (document: Document): "pause" | "send" | "none" => 
+{
   if (document.querySelector(`[aria-label="${PAUSE_LABEL}"]`)) return "pause"
   if (document.querySelector(`[aria-label="${SEND_LABEL}"]`)) return "send"
   return "none"
@@ -372,10 +417,12 @@ const postedChats = (): { type: string; data?: unknown; id?: string }[] =>
 
 const hasText = (document: Document, text: string): boolean => document.body.textContent?.includes(text) ?? false
 
-test("the Pause button stays visible through review and automatic continuation", async () => {
+test("the Pause button stays visible through review and automatic continuation", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     assert.equal(visibleButton(chat.document), "send")
 
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0 })
@@ -395,15 +442,19 @@ test("the Pause button stays visible through review and automatic continuation",
     assert.equal(visibleButton(chat.document), "pause")
     assert.equal(postedPauses().length, 0)
     assert.equal(postedStops().length, 0)
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Pause interrupts the task, leaves the composer usable, and ignores late events", async () => {
+test("Pause interrupts the task, leaves the composer usable, and ignores late events", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0 })
     await clickPause(chat.document)
 
@@ -419,12 +470,15 @@ test("Pause interrupts the task, leaves the composer usable, and ignores late ev
 
     await sendHost(EVENT_NAME.twinnyStopGeneration, { cancelled: true, paused: true })
     assert.equal(visibleButton(chat.document), "send")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("a webview reconnect during an operation restores Pause once the host re-announces it", async () => {
+test("a webview reconnect during an operation restores Pause once the host re-announces it", async () => 
+{
   outbound.length = 0
   const first = await mountChat()
   await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 1 })
@@ -433,7 +487,8 @@ test("a webview reconnect during an operation restores Pause once the host re-an
 
   outbound.length = 0
   const second = await mountChat()
-  try {
+  try 
+{
     assert.ok(
       outbound.some((message) => message.type === EVENT_NAME.twinnySidebarReady),
       "a fresh webview announces itself to the host"
@@ -448,7 +503,9 @@ test("a webview reconnect during an operation restores Pause once the host re-an
 
     await sendHost(EVENT_NAME.twinnyStopGeneration, { cancelled: true, paused: true })
     assert.equal(visibleButton(second.document), "send")
-  } finally {
+  }
+ finally 
+{
     await second.unmount()
   }
 })
@@ -459,10 +516,12 @@ const PAUSED_REPLY: ChatCompletionMessage = {
   meta: { stopped: true, durationMs: 4200, task: { operationId: "op-7", state: "paused" } }
 }
 
-test("a paused reply shows its duration, paused, and Continue and Stop controls", async () => {
+test("a paused reply shows its duration, paused, and Continue and Stop controls", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
@@ -473,15 +532,19 @@ test("a paused reply shows its duration, paused, and Continue and Stop controls"
     assert.ok(hasText(chat.document, "Continue"))
     assert.ok(hasText(chat.document, "Stop"))
     assert.equal(visibleButton(chat.document), "send")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Continue resumes a paused task once: the control is replaced at once, so a second press finds nothing", async () => {
+test("Continue resumes a paused task once: the control is replaced at once, so a second press finds nothing", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await setConversation("conv-1", [])
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
@@ -495,15 +558,19 @@ test("Continue resumes a paused task once: the control is replaced at once, so a
     assert.equal(footerButton(chat.document, "Continue"), undefined)
     assert.equal(visibleButton(chat.document), "pause")
     assert.ok(!hasText(chat.document, "paused"), "a resumed reply no longer reads paused")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Continue stays available after a host notice follows the paused reply, and sends to its conversation", async () => {
+test("Continue stays available after a host notice follows the paused reply, and sends to its conversation", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await setConversation("conv-1", [])
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
@@ -517,15 +584,19 @@ test("Continue stays available after a host notice follows the paused reply, and
     await clickFooterButton(chat.document, "Continue")
     assert.equal(postedChats().length, 1)
     assert.equal((postedChats()[0].data as { conversationId?: string }).conversationId, "conv-1")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Continue without a bound conversation sends nothing, rather than inventing one", async () => {
+test("Continue without a bound conversation sends nothing, rather than inventing one", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
@@ -533,15 +604,19 @@ test("Continue without a bound conversation sends nothing, rather than inventing
 
     await clickFooterButton(chat.document, "Continue")
     assert.equal(postedChats().length, 0)
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Stop ends a paused task for good: no controls remain and nothing is sent to the host", async () => {
+test("Stop ends a paused task for good: no controls remain and nothing is sent to the host", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
@@ -559,7 +634,9 @@ test("Stop ends a paused task for good: no controls remain and nothing is sent t
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
     assert.ok(hasText(chat.document, "stopped"))
     assert.ok(!hasText(chat.document, "Continue"))
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
@@ -568,17 +645,20 @@ const postedSaves = () =>
   outbound.filter((message) => message.type === CONVERSATION_EVENT_NAME.saveConversation) as { data?: { messages: ChatCompletionMessage[] } }[]
 
 /** Types into the composer through the editor's DOM and presses Send, as the user does. */
-const sendComposerText = async (document: Document, text: string): Promise<void> => {
+const sendComposerText = async (document: Document, text: string): Promise<void> => 
+{
   const { act, window } = await loadWebview()
   const editor = document.querySelector<HTMLElement>(".ProseMirror")
   assert.ok(editor, "the composer editor should be rendered")
-  await act(async () => {
+  await act(async () => 
+{
     editor.innerHTML = `<p>${text}</p>`
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
   const send = document.querySelector<HTMLElement>(`[aria-label="${SEND_LABEL}"]`)
   assert.ok(send, "the Send button should be rendered")
-  await act(async () => {
+  await act(async () => 
+{
     send.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
   })
 }
@@ -586,10 +666,12 @@ const sendComposerText = async (document: Document, text: string): Promise<void>
 const setConversation = async (id: string, messages: ChatCompletionMessage[]): Promise<void> =>
   sendHost(CONVERSATION_EVENT_NAME.setActiveConversation, { id, title: id, messages })
 
-test("a new message while paused is independent work and does not stop the paused task", async () => {
+test("a new message while paused is independent work and does not stop the paused task", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
@@ -602,15 +684,19 @@ test("a new message while paused is independent work and does not stop the pause
     assert.equal(visibleButton(chat.document), "pause", "the new request is running")
     assert.ok(footerButton(chat.document, "Stop"), "the paused reply keeps its Stop control")
     assert.equal(footerButton(chat.document, "Continue"), undefined, "Continue moves with the last reply only")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Stop on a paused reply does not touch a newer request that is running", async () => {
+test("Stop on a paused reply does not touch a newer request that is running", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
@@ -622,15 +708,19 @@ test("Stop on a paused reply does not touch a newer request that is running", as
     assert.ok(hasText(chat.document, "stopped"))
     assert.equal(postedStops().length, 0)
     assert.equal(visibleButton(chat.document), "pause", "the newer request keeps running")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("late events for a stopped task cannot revive it or change a newer running task", async () => {
+test("late events for a stopped task cannot revive it or change a newer running task", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
@@ -645,15 +735,19 @@ test("late events for a stopped task cannot revive it or change a newer running 
     assert.equal(visibleButton(chat.document), "pause")
     await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
     assert.equal(visibleButton(chat.document), "pause", "a late terminal for the stopped task leaves the newer request running")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("legacy stopped replies: the last one is paused and continuable, an earlier one is plain stopped history", async () => {
+test("legacy stopped replies: the last one is paused and continuable, an earlier one is plain stopped history", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Write it" })
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "assistant", content: "Cut", meta: { stopped: true, durationMs: 1000 } })
     assert.ok(hasText(chat.document, "paused"), "the last legacy stopped reply reads paused")
@@ -663,45 +757,57 @@ test("legacy stopped replies: the last one is paused and continuable, an earlier
     assert.equal(footerButton(chat.document, "Continue"), undefined)
     assert.ok(hasText(chat.document, "stopped"), "an earlier legacy reply reads stopped")
     assert.ok(!hasText(chat.document, "paused"))
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Escape and Ctrl+C pause a running reply and never stop a paused task", async () => {
+test("Escape and Ctrl+C pause a running reply and never stop a paused task", async () => 
+{
   const { act, window } = await loadWebview()
-  const press = async (document: Document, init: KeyboardEventInit) => {
-    await act(async () => {
+  const press = async (document: Document, init: KeyboardEventInit) => 
+{
+    await act(async () => 
+{
       document.body.dispatchEvent(new window.KeyboardEvent("keydown", { ...init, bubbles: true }))
     })
   }
 
   outbound.length = 0
   const escape = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
     await press(escape.document, { key: "Escape" })
     assert.equal(postedPauses().length, 1)
     assert.equal(postedStops().length, 0)
     assert.equal(visibleButton(escape.document), "send")
-  } finally {
+  }
+ finally 
+{
     await escape.unmount()
   }
 
   outbound.length = 0
   const ctrlC = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-8" })
     await press(ctrlC.document, { key: "c", ctrlKey: true })
     assert.equal(postedPauses().length, 1)
     assert.equal(postedStops().length, 0)
     assert.equal(visibleButton(ctrlC.document), "send")
-  } finally {
+  }
+ finally 
+{
     await ctrlC.unmount()
   }
 })
 
-test("a paused task survives a reload and a conversation switch, and Stop persists as terminal", async () => {
+test("a paused task survives a reload and a conversation switch, and Stop persists as terminal", async () => 
+{
   outbound.length = 0
   const first = await mountChat()
   await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
@@ -713,7 +819,8 @@ test("a paused task survives a reload and a conversation switch, and Stop persis
 
   // Reload: a fresh webview receives the same saved conversation.
   const reloaded = await mountChat()
-  try {
+  try 
+{
     await setConversation("conv-a", [{ role: "user", content: "Write it" }, PAUSED_REPLY])
     assert.ok(footerButton(reloaded.document, "Continue"), "Continue survives a reload")
     assert.ok(hasText(reloaded.document, "paused"))
@@ -726,19 +833,24 @@ test("a paused task survives a reload and a conversation switch, and Stop persis
     await clickFooterButton(reloaded.document, "Stop")
     const saved = postedSaves().at(-1)?.data?.messages
     assert.equal(saved?.[1]?.meta?.task?.state, "stopped", "the saved reply records the terminal state")
-  } finally {
+  }
+ finally 
+{
     await reloaded.unmount()
   }
 
   // Reload again: the saved terminal state is shown, with no controls.
   const restored = await mountChat()
-  try {
+  try 
+{
     const saved = postedSaves().at(-1)?.data?.messages ?? []
     await setConversation("conv-a", saved)
     assert.ok(hasText(restored.document, "stopped"))
     assert.equal(footerButton(restored.document, "Continue"), undefined)
     assert.equal(footerButton(restored.document, "Stop"), undefined)
-  } finally {
+  }
+ finally 
+{
     await restored.unmount()
   }
 })
@@ -759,14 +871,17 @@ const todoSnapshot = (conversationId: string, revision: number, statuses: Record
   )
 })
 
-const mountTodoPanel = async (conversationId: string) => {
+const mountTodoPanel = async (conversationId: string) => 
+{
   const { act, createElement, createRoot, window } = await loadWebview()
   const { TodoPanel } = await import("../../webview/todo-panel")
   const container = window.document.createElement("div")
   window.document.body.append(container)
   const root = createRoot(container)
-  const render = async (id: string) => {
-    await act(async () => {
+  const render = async (id: string) => 
+{
+    await act(async () => 
+{
       root.render(createElement(TodoPanel, { conversationId: id }))
     })
   }
@@ -774,15 +889,19 @@ const mountTodoPanel = async (conversationId: string) => {
   return {
     document: window.document,
     render,
-    click: async (selector: string) => {
+    click: async (selector: string) => 
+{
       const element = window.document.querySelector<HTMLElement>(selector)
       assert.ok(element, `expected an element matching ${selector}`)
-      await act(async () => {
+      await act(async () => 
+{
         element.click()
       })
     },
-    unmount: async () => {
-      await act(async () => {
+    unmount: async () => 
+{
+      await act(async () => 
+{
         root.unmount()
       })
       container.remove()
@@ -793,10 +912,12 @@ const mountTodoPanel = async (conversationId: string) => {
 const showsTask = (document: Document, name: string) => !!document.body.textContent?.includes(`Task ${name}`)
 const inProgressCount = (document: Document) => document.querySelectorAll("[aria-label=\"in progress\"]").length
 
-test("the open TODO panel shows each completion as it is pushed, and an older snapshot cannot undo it", async () => {
+test("the open TODO panel shows each completion as it is pushed, and an older snapshot cannot undo it", async () => 
+{
   todoLists.set(TODO_CONVERSATION, todoSnapshot(TODO_CONVERSATION, 3, { first: "in_progress", second: "in_progress", third: "pending" }))
   const panel = await mountTodoPanel(TODO_CONVERSATION)
-  try {
+  try 
+{
     assert.equal(showsTask(panel.document, "second"), true)
     assert.equal(inProgressCount(panel.document), 2)
 
@@ -826,12 +947,15 @@ test("the open TODO panel shows each completion as it is pushed, and an older sn
     assert.equal(showsTask(panel.document, "third"), true)
     assert.equal(showsTask(panel.document, "other"), false)
     assert.equal(showsTask(panel.document, "second"), false)
-  } finally {
+  }
+ finally 
+{
     await panel.unmount()
   }
 })
 
-test("a snapshot is stale only when an older revision of the same list arrives", () => {
+test("a snapshot is stale only when an older revision of the same list arrives", () => 
+{
   const list = { id: "list-a", conversationId: "conv-a", revision: 5 }
   assert.equal(isStaleTodoSnapshot(undefined, list), false)
   assert.equal(isStaleTodoSnapshot(list, { ...list, revision: 4 }), true)
@@ -841,7 +965,8 @@ test("a snapshot is stale only when an older revision of the same list arrives",
   assert.equal(isStaleTodoSnapshot(list, { ...list, conversationId: "conv-b", revision: 1 }), false)
 })
 
-test("a snapshot is applied only for the conversation on screen and never replaces a newer revision", () => {
+test("a snapshot is applied only for the conversation on screen and never replaces a newer revision", () => 
+{
   const a2 = { id: "list-a", conversationId: "conv-a", revision: 2 }
   const a1 = { ...a2, revision: 1 }
   const b1 = { id: "list-b", conversationId: "conv-b", revision: 1 }
@@ -853,7 +978,8 @@ test("a snapshot is applied only for the conversation on screen and never replac
   assert.equal(applyTodoSnapshot(undefined, undefined, a1), undefined)
 })
 
-test("a held snapshot is shown only for the conversation that owns it", () => {
+test("a held snapshot is shown only for the conversation that owns it", () => 
+{
   const a = { conversationId: "conv-a", revision: 1 }
   assert.equal(snapshotForConversation("conv-a", a), a)
   assert.equal(snapshotForConversation("conv-b", a), undefined)
@@ -862,7 +988,8 @@ test("a held snapshot is shown only for the conversation that owns it", () => {
 })
 
 /** Answers one held `getList` for the conversation, as a slow host would, inside the same act scope React uses. */
-const releaseListReply = async (conversationId: string): Promise<void> => {
+const releaseListReply = async (conversationId: string): Promise<void> => 
+{
   const { act } = await loadWebview()
   const pending = heldListReplies ?? []
   const index = pending.findIndex((held) => held.conversationId === conversationId)
@@ -871,12 +998,14 @@ const releaseListReply = async (conversationId: string): Promise<void> => {
   await act(async () => held.reply())
 }
 
-test("rapid conversation switches clear the previous list at once and ignore late replies for it", async () => {
+test("rapid conversation switches clear the previous list at once and ignore late replies for it", async () => 
+{
   todoLists.set(TODO_CONVERSATION, todoSnapshot(TODO_CONVERSATION, 1, { first: "in_progress" }))
   todoLists.set(OTHER_CONVERSATION, todoSnapshot(OTHER_CONVERSATION, 1, { other: "in_progress" }))
   heldListReplies = []
   const panel = await mountTodoPanel(TODO_CONVERSATION)
-  try {
+  try 
+{
     await releaseListReply(TODO_CONVERSATION)
     assert.equal(showsTask(panel.document, "first"), true)
 
@@ -899,9 +1028,12 @@ test("rapid conversation switches clear the previous list at once and ignore lat
     await sendHost(TODO_EVENT_NAME.changed, todoSnapshot(OTHER_CONVERSATION, 2, { other: "completed" }))
     assert.equal(showsTask(panel.document, "first"), true)
     assert.equal(showsTask(panel.document, "other"), false)
-  } finally {
+  }
+ finally 
+{
     const { act } = await loadWebview()
-    await act(async () => {
+    await act(async () => 
+{
       for (const held of heldListReplies ?? []) held.reply()
     })
     heldListReplies = undefined
@@ -913,10 +1045,12 @@ const EMPTY_CONVERSATION = "todo-empty-conversation"
 
 const SHOW_COMPLETED_CONTROL = "[data-control=\"show-completed\"]"
 
-test("the Show Completed toggle is one header control whenever some TODOs are completed", async () => {
+test("the Show Completed toggle is one header control whenever some TODOs are completed", async () => 
+{
   todoLists.set(TODO_CONVERSATION, todoSnapshot(TODO_CONVERSATION, 3, { first: "completed", second: "in_progress" }))
   const panel = await mountTodoPanel(TODO_CONVERSATION)
-  try {
+  try 
+{
     const toggles = panel.document.querySelectorAll(SHOW_COMPLETED_CONTROL)
     assert.equal(toggles.length, 1, "exactly one Show Completed control")
     assert.equal(toggles[0].getAttribute("aria-pressed"), "false")
@@ -926,16 +1060,20 @@ test("the Show Completed toggle is one header control whenever some TODOs are co
     await panel.click(SHOW_COMPLETED_CONTROL)
     assert.equal(showsTask(panel.document, "first"), true)
     assert.equal(panel.document.querySelector(SHOW_COMPLETED_CONTROL)?.getAttribute("aria-pressed"), "true")
-  } finally {
+  }
+ finally 
+{
     await panel.unmount()
   }
 })
 
-test("two completed TODOs both show after switching away and back once Show Completed is enabled", async () => {
+test("two completed TODOs both show after switching away and back once Show Completed is enabled", async () => 
+{
   todoLists.set(TODO_CONVERSATION, todoSnapshot(TODO_CONVERSATION, 5, { first: "completed", second: "completed" }))
   todoLists.set(OTHER_CONVERSATION, todoSnapshot(OTHER_CONVERSATION, 1, { other: "in_progress" }))
   const panel = await mountTodoPanel(TODO_CONVERSATION)
-  try {
+  try 
+{
     // An all-completed list is retired, so its items stay hidden until Show Completed is pressed.
     assert.equal(showsTask(panel.document, "first"), false)
     assert.equal(showsTask(panel.document, "second"), false)
@@ -951,15 +1089,19 @@ test("two completed TODOs both show after switching away and back once Show Comp
     assert.equal(showsTask(panel.document, "first"), true, "the first completed TODO is restored on return")
     assert.equal(showsTask(panel.document, "second"), true, "the second completed TODO is restored on return")
     assert.equal(panel.document.querySelector(SHOW_COMPLETED_CONTROL)?.getAttribute("aria-pressed"), "true")
-  } finally {
+  }
+ finally 
+{
     await panel.unmount()
   }
 })
 
-test("a conversation with no TODO list stays empty, with no fabricated items and no error", async () => {
+test("a conversation with no TODO list stays empty, with no fabricated items and no error", async () => 
+{
   todoLists.set(TODO_CONVERSATION, todoSnapshot(TODO_CONVERSATION, 2, { first: "in_progress" }))
   const panel = await mountTodoPanel(TODO_CONVERSATION)
-  try {
+  try 
+{
     assert.equal(showsTask(panel.document, "first"), true)
     await panel.render(EMPTY_CONVERSATION)
     assert.equal(showsTask(panel.document, "first"), false, "the previous conversation's TODO must not carry over")
@@ -968,24 +1110,30 @@ test("a conversation with no TODO list stays empty, with no fabricated items and
     assert.equal(panel.document.body.textContent?.includes("No TODO list"), false, "a missing list is not reported as an error")
     await panel.render(TODO_CONVERSATION)
     assert.equal(showsTask(panel.document, "first"), true)
-  } finally {
+  }
+ finally 
+{
     await panel.unmount()
   }
 })
 
 // Reasoning arrives as deltas that the webview batches, so each assertion waits past the flush interval.
-const settleReasoning = async (): Promise<void> => {
+const settleReasoning = async (): Promise<void> => 
+{
   const { act } = await loadWebview()
-  await act(async () => {
+  await act(async () => 
+{
     await new Promise((resolve) => setTimeout(resolve, 250))
   })
 }
 
 const reasoningSections = (document: Document): Element[] => [...document.querySelectorAll("[data-reasoning-state]")]
 
-const clickElement = async (element: HTMLElement): Promise<void> => {
+const clickElement = async (element: HTMLElement): Promise<void> => 
+{
   const { act, window } = await loadWebview()
-  await act(async () => {
+  await act(async () => 
+{
     element.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
   })
 }
@@ -993,10 +1141,12 @@ const clickElement = async (element: HTMLElement): Promise<void> => {
 const reasoningHeader = (document: Document, label: string): HTMLElement | undefined =>
   [...document.querySelectorAll<HTMLElement>("[role=\"button\"]")].find((item) => item.textContent?.includes(label))
 
-test("streamed reasoning opens while thinking and collapses when the answer begins", async () => {
+test("streamed reasoning opens while thinking and collapses when the answer begins", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Think it through" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r1" })
     await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r1:0", text: "Weighing options" })
@@ -1010,15 +1160,19 @@ test("streamed reasoning opens while thinking and collapses when the answer begi
     assert.equal(hasText(chat.document, "Weighing options carefully"), false, "completed reasoning collapses")
     assert.ok(reasoningHeader(chat.document, "Thought"), "the completed block shows a compact header")
     assert.ok(hasText(chat.document, "The answer"))
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("reasoning-to-commentary preserves fragmented first characters in the rendered answer", async () => {
+test("reasoning-to-commentary preserves fragmented first characters in the rendered answer", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Continue with Now" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-fragment" })
     await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "fragment:0", text: "Inspecting" })
@@ -1028,15 +1182,19 @@ test("reasoning-to-commentary preserves fragmented first characters in the rende
     assert.ok(hasText(chat.document, "N"), "the first commentary fragment is rendered")
     await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Now I will continue." })
     assert.ok(hasText(chat.document, "Now I will continue."), "fragmented commentary is accumulated without losing its first character")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("a new reasoning round starts its own block and closes the previous one", async () => {
+test("a new reasoning round starts its own block and closes the previous one", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Two rounds" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r4" })
     await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r4:0", text: "First round" })
@@ -1048,15 +1206,19 @@ test("a new reasoning round starts its own block and closes the previous one", a
     assert.ok(hasText(chat.document, "Second round"), "the new round is open")
     assert.equal(reasoningSections(chat.document).length, 2)
     assert.equal(reasoningSections(chat.document).filter((item) => item.getAttribute("data-reasoning-state") === "active").length, 1)
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("a later reasoning round keeps every streamed delta after the reply already has visible text", async () => {
+test("a later reasoning round keeps every streamed delta after the reply already has visible text", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     const visible = "I'll look at the code."
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Find it" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-late" })
@@ -1064,7 +1226,8 @@ test("a later reasoning round keeps every streamed delta after the reply already
     await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: visible })
     await sendHost(EVENT_NAME.twinnyToolSteps, [{ id: "t-r12", name: "read_file", summary: "read a.ts", status: "done" }])
     // Every delta of the second round arrives with the reply's cumulative content, as the extension sends it.
-    for (const delta of ["The user", " wants the", " panel fixed."]) {
+    for (const delta of ["The user", " wants the", " panel fixed."]) 
+{
       await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r12:1", text: delta })
       await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: visible })
     }
@@ -1073,15 +1236,19 @@ test("a later reasoning round keeps every streamed delta after the reply already
     assert.ok(hasText(chat.document, "The user wants the panel fixed."), "the whole round is shown while it streams")
     const active = reasoningSections(chat.document).filter((item) => item.getAttribute("data-reasoning-state") === "active")
     assert.equal(active.length, 1, "the second round is the one still streaming")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
 /** Reasoning sections and tool rows in the order they appear in the rendered reply. */
-const renderedActivityOrder = (document: Document, toolSummaries: string[]): string[] => {
+const renderedActivityOrder = (document: Document, toolSummaries: string[]): string[] => 
+{
   const sections = reasoningSections(document)
-  return [...document.querySelectorAll("[data-reasoning-state], li")].flatMap((node) => {
+  return [...document.querySelectorAll("[data-reasoning-state], li")].flatMap((node) => 
+{
     const section = sections.indexOf(node)
     if (section >= 0) return [`reasoning ${section}`]
     const tool = toolSummaries.find((summary) => node.textContent?.includes(summary))
@@ -1089,10 +1256,12 @@ const renderedActivityOrder = (document: Document, toolSummaries: string[]): str
   })
 }
 
-test("reasoning and tool rows render in the order they happened, not grouped", async () => {
+test("reasoning and tool rows render in the order they happened, not grouped", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     const read = { id: "t-read", name: "read_file", summary: "read a.ts", status: "done" }
     const grep = { id: "t-grep", name: "grep", summary: "searched for foo", status: "done" }
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Investigate" })
@@ -1117,29 +1286,37 @@ test("reasoning and tool rows render in the order they happened, not grouped", a
     assert.ok(body.indexOf("searched for foo") < body.indexOf("Final answer"), "the answer follows the last tool row")
     assert.equal(reasoningSections(chat.document).length, 3, "each round keeps its own block")
     assert.equal(hasText(chat.document, "Thinking one"), false, "completed earlier rounds collapse")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("a reply without reasoning shows no reasoning block", async () => {
+test("a reply without reasoning shows no reasoning block", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Plain question" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r5" })
     await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Plain answer" })
     assert.equal(reasoningSections(chat.document).length, 0, "no empty reasoning block")
     assert.ok(hasText(chat.document, "Plain answer"))
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("a saved reply's reasoning reloads collapsed and can be expanded", async () => {
+test("a saved reply's reasoning reloads collapsed and can be expanded", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Think" })
     await sendHost(EVENT_NAME.twinnyAddMessage, {
       role: "assistant",
@@ -1152,15 +1329,19 @@ test("a saved reply's reasoning reloads collapsed and can be expanded", async ()
 
     await clickElement(header)
     assert.ok(hasText(chat.document, "Remembered thinking"), "the reader can expand a completed block")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Pause keeps the reasoning received so far, labelled paused rather than complete", async () => {
+test("Pause keeps the reasoning received so far, labelled paused rather than complete", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Pause me" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r6" })
     await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r6:0", text: "Half a thought" })
@@ -1178,15 +1359,19 @@ test("Pause keeps the reasoning received so far, labelled paused rather than com
     assert.equal(hasText(chat.document, "Thought for"), false, "an interrupted round never claims a duration")
     await clickElement(header)
     assert.ok(hasText(chat.document, "Half a thought"), "the received reasoning is preserved")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("Stop finalises the open reasoning as stopped and keeps it out of the active state", async () => {
+test("Stop finalises the open reasoning as stopped and keeps it out of the active state", async () => 
+{
   outbound.length = 0
   const chat = await mountChat()
-  try {
+  try 
+{
     await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Stop me" })
     await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r7" })
     await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r7:0", text: "Abandoned" })
@@ -1200,12 +1385,15 @@ test("Stop finalises the open reasoning as stopped and keeps it out of the activ
 
     assert.equal(reasoningSections(chat.document).filter((item) => item.getAttribute("data-reasoning-state") === "active").length, 0)
     assert.ok(reasoningHeader(chat.document, "Thinking stopped"), "the open round reads stopped")
-  } finally {
+  }
+ finally 
+{
     await chat.unmount()
   }
 })
 
-test("the composer row renders the projector's counters as estimates, not as memory occupancy", async () => {
+test("the composer row renders the projector's counters as estimates, not as memory occupancy", async () => 
+{
   outbound.length = 0
   hostAnswers.clear()
   hostAnswers.set(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
@@ -1227,20 +1415,27 @@ test("the composer row renders the projector's counters as estimates, not as mem
     compactedFavourites: 0
   })
   const chat = await mountChat()
-  try {
+  try 
+{
     // Providers reach the webview on a pushed channel, not one the harness answers per request.
     await sendHost(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
     const { act } = await loadWebview()
-    await act(async () => { await Promise.resolve() })
+    await act(async () => 
+{
+ await Promise.resolve() 
+})
     const row = chat.document.querySelector("[class~=\"contextStatus\"]")
     assert.ok(row, "the composer shows the context row once a provider and a usage answer are in place")
     const text = row.textContent ?? ""
-    for (const part of ["4.1k", "3.0k", "2.5k", "2.4k", "80%", "stale 2, valid 1, favourites compacted 0"]) {
+    for (const part of ["4.1k", "3.0k", "2.5k", "2.4k", "80%", "stale 2, valid 1, favourites compacted 0"]) 
+{
       assert.ok(text.includes(part), `the row carries ${part}: ${text}`)
     }
     assert.match(text, /not physical memory or KV-cache occupancy/, "the rendered row keeps the estimate distinction")
     assert.doesNotMatch(text, /memory in use|cache is full|GPU/i, "and does not present the estimate as occupancy")
-  } finally {
+  }
+ finally 
+{
     hostAnswers.clear()
     await chat.unmount()
   }

@@ -28,7 +28,8 @@ const JOB_NAMES: Record<string, string> = {
 const listJobs = (providers: TwinnyProvider[]) =>
   providers.map((p) => JOB_NAMES[p.type] || p.type).join(", ")
 
-export const openProviderTab = async () => {
+export const openProviderTab = async () => 
+{
   await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
   await commands.executeCommand(TWINNY_COMMAND_NAME.manageProviders)
 }
@@ -45,8 +46,10 @@ export const whenProviderSetupDone = () => setupDone
 export const setUpProvidersOnFirstRun = (
   context: ExtensionContext,
   store: ProviderStore
-): Promise<void> => {
-  setupDone = run(context, store).catch((error) => {
+): Promise<void> => 
+{
+  setupDone = run(context, store).catch((error) => 
+{
     logger.error(
       `Provider setup failed: ${
         messageOf(error)
@@ -56,15 +59,18 @@ export const setUpProvidersOnFirstRun = (
   return setupDone
 }
 
-async function run(context: ExtensionContext, store: ProviderStore) {
+async function run(context: ExtensionContext, store: ProviderStore) 
+{
   await store.migrateLegacy()
-  if (await store.hasProviders()) {
+  if (await store.hasProviders()) 
+{
     await store.repairActive()
     return
   }
 
   const servers = await discoverLocalServers()
-  if (servers.length > 0) {
+  if (servers.length > 0) 
+{
     const server = servers[0]
     const providers = await applyDiscoveredServer(store, server)
     logger.info(`Set up ${listJobs(providers)} from ${describeServer(server)}`)

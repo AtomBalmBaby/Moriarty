@@ -32,7 +32,8 @@ interface ResolvedLocation extends FileLocation {
  * The lines from an output that name the problem: the last few mentioning
  * an error, else the last few lines. Short enough to be an instruction.
  */
-export const summariseError = (output: string, maxChars = 400): string => {
+export const summariseError = (output: string, maxChars = 400): string => 
+{
   const lines = stripAnsi(output)
     .split("\n")
     .map((line) => line.trim())
@@ -49,13 +50,15 @@ const escapeHtml = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
 /** Locations from the output that are real files in this workspace. */
-const resolveLocations = (run: TerminalRun): ResolvedLocation[] => {
+const resolveLocations = (run: TerminalRun): ResolvedLocation[] => 
+{
   const roots = [
     ...(run.cwd ? [run.cwd] : []),
     ...(workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath)
   ]
   const resolved: ResolvedLocation[] = []
-  for (const location of extractFileLocations(run.output)) {
+  for (const location of extractFileLocations(run.output)) 
+{
     const candidates = path.isAbsolute(location.path)
       ? [location.path]
       : roots.map((root) => path.join(root, location.path))
@@ -65,7 +68,8 @@ const resolveLocations = (run: TerminalRun): ResolvedLocation[] => {
     if (!found) continue
     const uri = Uri.file(found)
     const relative = workspace.asRelativePath(uri, false)
-    if (workspace.getWorkspaceFolder(uri) && !resolved.some((r) => r.uri.fsPath === found && r.line === location.line)) {
+    if (workspace.getWorkspaceFolder(uri) && !resolved.some((r) => r.uri.fsPath === found && r.line === location.line)) 
+{
       resolved.push({ ...location, uri, relative })
     }
   }
@@ -73,7 +77,8 @@ const resolveLocations = (run: TerminalRun): ResolvedLocation[] => {
 }
 
 /** The code around a referenced line: its enclosing symbol, else a window. */
-const entryFor = async (location: ResolvedLocation): Promise<ContextEntry> => {
+const entryFor = async (location: ResolvedLocation): Promise<ContextEntry> => 
+{
   const document = await workspace.openTextDocument(location.uri)
   const zeroLine = Math.max(0, location.line - 1)
   const enclosing = await symbolAtLine(location.uri, zeroLine)
@@ -103,12 +108,17 @@ const sendToChat = async (
   chat: Chat,
   run: TerminalRun,
   locations: ResolvedLocation[]
-) => {
+) => 
+{
   const entries: ContextEntry[] = []
-  for (const location of locations.slice(0, MAX_ATTACHED)) {
-    try {
+  for (const location of locations.slice(0, MAX_ATTACHED)) 
+{
+    try 
+{
       entries.push(await entryFor(location))
-    } catch {
+    }
+ catch 
+{
       // The file vanished between the check and the read; skip it.
     }
   }
@@ -129,7 +139,8 @@ const sendToChat = async (
 const fixInEditor = async (
   run: TerminalRun,
   location: ResolvedLocation
-) => {
+) => 
+{
   const document = await workspace.openTextDocument(location.uri)
   const zeroLine = Math.min(document.lineCount - 1, Math.max(0, location.line - 1))
   const enclosing = await symbolAtLine(location.uri, zeroLine)
@@ -154,16 +165,19 @@ const fixInEditor = async (
 export const fixTerminalError = async (
   chat: Chat,
   history: TerminalHistory
-) => {
+) => 
+{
   const run = history.lastFailed() ?? history.last()
-  if (!run) {
+  if (!run) 
+{
     window.showInformationMessage(NO_TERMINAL_OUTPUT)
     return
   }
   const locations = resolveLocations(run)
   const first = locations[0]
 
-  if (!first) {
+  if (!first) 
+{
     await sendToChat(chat, run, [])
     return
   }

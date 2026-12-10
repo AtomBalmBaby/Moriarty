@@ -41,7 +41,8 @@ export const withTaskPrefix = (
   model: string,
   kind: EmbedKind,
   text: string
-): string => {
+): string => 
+{
   const prefix = TASK_PREFIXES.find((entry) => entry.match.test(model))
   return prefix ? `${prefix[kind]}${text}` : text
 }
@@ -61,15 +62,18 @@ const embeddingPath = (provider: TwinnyProvider): string =>
  * and taking most of an hour, and falls back to one request per text for
  * servers that only accept a single string.
  */
-export class Embedder {
+export class Embedder 
+{
   private _singleOnly = false
 
   constructor(
     private readonly _getProvider: () => TwinnyProvider | undefined,
     private readonly _options: EmbedderOptions = {}
-  ) {}
+  ) 
+{}
 
-  public get provider(): TwinnyProvider | undefined {
+  public get provider(): TwinnyProvider | undefined 
+{
     return this._getProvider()
   }
 
@@ -78,32 +82,38 @@ export class Embedder {
    * with the team and caps requests running at once, so an index run
    * takes one turn at a time there rather than the whole cap.
    */
-  public get parallel(): number {
+  public get parallel(): number 
+{
     const provider = this._getProvider()
     return provider && isRemoteProvider(provider.provider) ? 1 : LOCAL_PARALLEL
   }
 
   /** The active model's name, which the index is stamped with. */
-  public get model(): string | undefined {
+  public get model(): string | undefined 
+{
     return this._getProvider()?.modelName
   }
 
-  public async embed(texts: string[], kind: EmbedKind): Promise<number[][]> {
+  public async embed(texts: string[], kind: EmbedKind): Promise<number[][]> 
+{
     const provider = this._getProvider()
-    if (!provider) {
+    if (!provider) 
+{
       throw new Error("No embedding provider is set. Add one in the providers tab.")
     }
     if (!texts.length) return []
 
     const inputs = texts.map((text) => withTaskPrefix(provider.modelName, kind, text))
     const vectors: number[][] = []
-    for (let offset = 0; offset < inputs.length; offset += BATCH_SIZE) {
+    for (let offset = 0; offset < inputs.length; offset += BATCH_SIZE) 
+{
       vectors.push(...(await this.embedBatch(provider, inputs.slice(offset, offset + BATCH_SIZE))))
     }
     return vectors
   }
 
-  public async embedOne(text: string, kind: EmbedKind): Promise<number[]> {
+  public async embedOne(text: string, kind: EmbedKind): Promise<number[]> 
+{
     const [vector] = await this.embed([text], kind)
     return vector
   }
@@ -111,12 +121,17 @@ export class Embedder {
   private async embedBatch(
     provider: TwinnyProvider,
     inputs: string[]
-  ): Promise<number[][]> {
-    if (!this._singleOnly && inputs.length > 1) {
-      try {
+  ): Promise<number[][]> 
+{
+    if (!this._singleOnly && inputs.length > 1) 
+{
+      try 
+{
         const vectors = await this.request(provider, inputs)
         if (vectors.length === inputs.length) return vectors
-      } catch (error) {
+      }
+ catch (error) 
+{
         // A 4xx on a list is the server saying "one string at a time"; a
         // connection failure, a 5xx or a refusal for being busy is a real
         // problem and must surface.
@@ -127,7 +142,8 @@ export class Embedder {
     }
 
     const vectors: number[][] = []
-    for (const input of inputs) {
+    for (const input of inputs) 
+{
       const [vector] = await this.request(provider, input)
       if (!vector) throw new Error("The server answered but returned no embedding vector.")
       vectors.push(vector)
@@ -139,12 +155,17 @@ export class Embedder {
   private async request(
     provider: TwinnyProvider,
     input: string | string[]
-  ): Promise<number[][]> {
+  ): Promise<number[][]> 
+{
     const delays = this._options.rateLimitDelaysMs ?? RATE_LIMIT_DELAYS_MS
-    for (let attempt = 0; ; attempt++) {
-      try {
+    for (let attempt = 0; ; attempt++) 
+{
+      try 
+{
         return await this.once(provider, input)
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (!isRateLimited(error) || attempt >= delays.length) throw error
         await wait(delays[attempt])
       }
@@ -154,11 +175,13 @@ export class Embedder {
   private async once(
     provider: TwinnyProvider,
     input: string | string[]
-  ): Promise<number[][]> {
+  ): Promise<number[][]> 
+{
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), EMBED_TIMEOUT_MS)
 
-    try {
+    try 
+{
       const { vectors } = await resolveInferenceProvider({
         ...provider,
         apiPath: provider.apiPath || embeddingPath(provider)
@@ -167,11 +190,15 @@ export class Embedder {
         { signal: controller.signal }
       )
       return vectors
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw Object.assign(new Error(describeProviderErrorPlain(error, provider)), {
         status: (error as { status?: number }).status
       })
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timer)
     }
   }

@@ -18,22 +18,26 @@ export const isSearchFinished = (report: WorkspaceSearchReport | undefined) =>
  * with the reply itself and clears here for the next turn. The ref lets
  * an event handler read the latest report without a stale closure.
  */
-export const useWorkspaceSearch = () => {
+export const useWorkspaceSearch = () => 
+{
   const [report, setReport] = useState<WorkspaceSearchReport | undefined>()
   const reportRef = useRef<WorkspaceSearchReport | undefined>()
 
-  useServerEvent(EVENT_NAME.twinnyWorkspaceSearch, (incoming) => {
+  useServerEvent(EVENT_NAME.twinnyWorkspaceSearch, (incoming) => 
+{
     reportRef.current = incoming
     setReport(incoming)
   })
 
-  const clear = useCallback(() => {
+  const clear = useCallback(() => 
+{
     reportRef.current = undefined
     setReport(undefined)
   }, [])
 
   /** The finished report, if there is one, and forgets it. */
-  const take = useCallback(() => {
+  const take = useCallback(() => 
+{
     const current = reportRef.current
     clear()
     return isSearchFinished(current) ? current : undefined

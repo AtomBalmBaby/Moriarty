@@ -6,8 +6,10 @@ import * as vscode from "vscode"
 
 import { AgentRegistry } from "../../extension/agents/registry"
 
-suite("custom agent registry", () => {
-  test("discovers only agent profiles and persists enable, remove and create operations", async () => {
+suite("custom agent registry", () => 
+{
+  test("discovers only agent profiles and persists enable, remove and create operations", async () => 
+{
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-registry-"))
     const workspaceRoot = path.join(tempRoot, "workspace")
     const storageRoot = path.join(tempRoot, "storage")
@@ -18,7 +20,8 @@ suite("custom agent registry", () => {
     const configuration = vscode.workspace.getConfiguration("twinny")
     const originalAgents = configuration.inspect<unknown>("agents")?.globalValue
     const originalWorkspaceAgents = configuration.inspect<unknown>("agents")?.workspaceValue
-    try {
+    try 
+{
       await configuration.update("agents", undefined, vscode.ConfigurationTarget.Workspace)
       await configuration.update("agents", undefined, vscode.ConfigurationTarget.Global)
       await configuration.update("agents", { autoDiscover: true, searchPaths: [path.join(workspaceRoot, ".github", "agents")], definitions: [], excludedPaths: [] }, vscode.ConfigurationTarget.Workspace)
@@ -54,14 +57,17 @@ suite("custom agent registry", () => {
       assert.strictEqual(userDataProfiles[0].source, "user")
       await registry.remove(id)
       assert.ok(!(await registry.list()).some((profile) => profile.id === id))
-    } finally {
+    }
+ finally 
+{
       await configuration.update("agents", originalWorkspaceAgents, vscode.ConfigurationTarget.Workspace)
       await configuration.update("agents", originalAgents, vscode.ConfigurationTarget.Global)
       fs.rmSync(tempRoot, { recursive: true, force: true })
     }
   })
 
-  test("startupSelection is registered beside the agents object and survives agent profile changes", async () => {
+  test("startupSelection is registered beside the agents object and survives agent profile changes", async () => 
+{
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-startup-setting-"))
     const configuration = vscode.workspace.getConfiguration("twinny")
     const inspected = configuration.inspect<string>("agents.startupSelection")
@@ -69,7 +75,8 @@ suite("custom agent registry", () => {
     const originalStartup = inspected?.workspaceValue
     const registry = new AgentRegistry({ globalStorageUri: vscode.Uri.file(tempRoot) })
     let createdId: string | undefined
-    try {
+    try 
+{
       await configuration.update("agents.startupSelection", "lastUsed", vscode.ConfigurationTarget.Workspace)
       const created = await registry.create("Startup Agent")
       const profile = created.find((candidate) => candidate.name === "Startup Agent")
@@ -78,7 +85,9 @@ suite("custom agent registry", () => {
       assert.strictEqual(vscode.workspace.getConfiguration("twinny").get("agents.startupSelection"), "lastUsed")
       await registry.setEnabled(profile.id, false)
       assert.strictEqual(vscode.workspace.getConfiguration("twinny").get("agents.startupSelection"), "lastUsed")
-    } finally {
+    }
+ finally 
+{
       if (createdId) await registry.remove(createdId)
       await configuration.update("agents.startupSelection", originalStartup, vscode.ConfigurationTarget.Workspace)
       fs.rmSync(tempRoot, { recursive: true, force: true })

@@ -15,9 +15,13 @@ import {
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { taskRequiresWorkspaceChanges } from "../../extension/todos/deterministic-verifier"
 
-test("completed mutation warnings stay done and retain warning presentation severity", () => {
+test("completed mutation warnings stay done and retain warning presentation severity", () => 
+{
   let latest: ToolStepView[] = []
-  const steps = new ToolSteps((list) => { latest = list })
+  const steps = new ToolSteps((list) => 
+{
+ latest = list 
+})
   steps.start({ id: "edit-1", name: "edit_lines", args: { path: "panel.tsx" } })
   steps.finish({
     id: "edit-1",
@@ -35,7 +39,8 @@ test("completed mutation warnings stay done and retain warning presentation seve
   assert.match(latest[0].summary, /^edit_lines warning/)
 })
 
-test("tool steps are emitted when each call starts and finish updates in place", () => {
+test("tool steps are emitted when each call starts and finish updates in place", () => 
+{
   const sent: string[] = []
   const steps = new ToolSteps((list) => sent.push(list.map((step) => `${step.id}:${step.status}`).join(",")))
   steps.start({ id: "t1", name: "read_file", args: { path: "a.ts" } })
@@ -45,7 +50,8 @@ test("tool steps are emitted when each call starts and finish updates in place",
   assert.equal(sent[sent.length - 1], "t1:done")
 })
 
-test("the no-progress reason reports the number of no-progress turns actually counted", () => {
+test("the no-progress reason reports the number of no-progress turns actually counted", () => 
+{
   const controller = new ExecutionReconciliationController()
   assert.equal(controller.continueExecution("same-failure").continue, true)
   const blocked = controller.continueExecution("same-failure")
@@ -53,7 +59,8 @@ test("the no-progress reason reports the number of no-progress turns actually co
   assert.match(blocked.reason ?? "", /for 2 consecutive turns/)
 })
 
-test("an incomplete implementation turn is independently continued once", () => {
+test("an incomplete implementation turn is independently continued once", () => 
+{
   const controller = new ExecutionReconciliationController()
   const decision = controller.continueExecution("no-edits:no-tool-success")
   assert.equal(decision.continue, true)
@@ -64,7 +71,8 @@ test("an incomplete implementation turn is independently continued once", () => 
   assert.equal(controller.claimContinuation(), true)
 })
 
-test("accepted and analysis-only turns do not cause unnecessary retries", () => {
+test("accepted and analysis-only turns do not cause unnecessary retries", () => 
+{
   const controller = new ExecutionReconciliationController()
   assert.equal(controller.advanceAcceptedTask("verified", true).state, "accepted")
   assert.equal(controller.claimContinuation(), false)
@@ -72,21 +80,24 @@ test("accepted and analysis-only turns do not cause unnecessary retries", () => 
   assert.equal(taskRequiresWorkspaceChanges([{ id: "modify", description: "Modify the todo panel to be compact", verification: { kind: "workspace_mutation" } }]), true)
 })
 
-test("retry and no-progress limits block repetitive execution", () => {
+test("retry and no-progress limits block repetitive execution", () => 
+{
   const controller = new ExecutionReconciliationController({ maxIterations: 4, maxNoProgress: 2 })
   assert.equal(controller.continueExecution("same-failure").continue, true)
   assert.equal(controller.continueExecution("same-failure").continue, false)
   assert.equal(controller.state, "blocked")
 })
 
-test("deleting a named component as a recovery attempt is rejected but authorized deletion remains possible", () => {
+test("deleting a named component as a recovery attempt is rejected but authorized deletion remains possible", () => 
+{
   assert.match(forbiddenDeleteReason("Modify src/webview/todo-panel.tsx", "src/webview/todo-panel.tsx") ?? "", /conflicts/)
   assert.equal(forbiddenDeleteReason("Delete src/webview/todo-panel.tsx", "src/webview/todo-panel.tsx"), undefined)
   assert.match(forbiddenDeleteReason("Modify src/webview/todo-panel.tsx and remove obsolete CSS", "src/webview/todo-panel.tsx") ?? "", /conflicts/)
   assert.equal(forbiddenDeleteReason("Modify the panel", "src/webview/todo-panel.tsx"), undefined)
 })
 
-test("continuation context stays bounded and marks prior prose as untrusted", () => {
+test("continuation context stays bounded and marks prior prose as untrusted", () => 
+{
   const message = continuationContext({
     goal: "modify panel",
     constraints: ["no new dependencies"],
@@ -100,7 +111,8 @@ test("continuation context stays bounded and marks prior prose as untrusted", ()
   assert.match(message, /No file edits were verified/)
 })
 
-test("a tool result that could not be recorded stays blocking for the whole request, across continuations", () => {
+test("a tool result that could not be recorded stays blocking for the whole request, across continuations", () => 
+{
   const execution = new ExecutionReconciliationController({ maxIterations: 8, maxNoProgress: 2 })
   assert.equal(execution.hasUnrecordedTool, false)
   execution.markUnrecordedTool()
@@ -112,7 +124,8 @@ test("a tool result that could not be recorded stays blocking for the whole requ
   assert.equal(execution.hasUnrecordedTool, true)
 })
 
-test("cancellation prevents dispatching a continuation", () => {
+test("cancellation prevents dispatching a continuation", () => 
+{
 
   const controller = new ExecutionReconciliationController()
   controller.cancel()
@@ -121,7 +134,8 @@ test("cancellation prevents dispatching a continuation", () => {
 })
 
 
-test("a repeated runtime inventory snapshot is progress once per controller and cannot reset the no-progress budget", () => {
+test("a repeated runtime inventory snapshot is progress once per controller and cannot reset the no-progress budget", () => 
+{
   const inventory = { toolName: "twinny_runtime_inventory", arguments: {}, failed: false }
   const controller = new ExecutionReconciliationController({ maxIterations: 8, maxNoProgress: 2 })
   assert.equal(controller.recordEvidence({ observations: [inventory], passedCriteria: [] }), "observations", "the first snapshot is initial context")
@@ -133,7 +147,8 @@ test("a repeated runtime inventory snapshot is progress once per controller and 
   assert.match(stopped.reason ?? "", /no measurable progress for 2 consecutive turns/)
 })
 
-test("a provider failure resumes only while it keeps producing evidence, and stops on repetition", () => {
+test("a provider failure resumes only while it keeps producing evidence, and stops on repetition", () => 
+{
   const nonRetryable = new ExecutionReconciliationController({ maxIterations: 8, maxNoProgress: 2 })
   assert.equal(nonRetryable.providerFailed(false, "observations").continue, false)
   assert.equal(nonRetryable.state, "blocked")
@@ -164,7 +179,8 @@ test("a provider failure resumes only while it keeps producing evidence, and sto
   assert.equal(cancelled.providerFailed(true, "none").state, "cancelled")
 })
 
-test("an accepted task advances to the next task without accepting the overall goal", () => {
+test("an accepted task advances to the next task without accepting the overall goal", () => 
+{
   const controller = new ExecutionReconciliationController({ maxIterations: 4, maxNoProgress: 2 })
   const advanced = controller.advanceAcceptedTask("task-1:inspection-accepted")
   assert.deepEqual(advanced, { state: "continue", continue: true })
@@ -175,7 +191,8 @@ test("an accepted task advances to the next task without accepting the overall g
 })
 
 
-test("overall goal completion requires every nonempty intent plan task to be completed", () => {
+test("overall goal completion requires every nonempty intent plan task to be completed", () => 
+{
   assert.equal(allIntentTasksComplete(["completed", "pending"]), false)
   assert.equal(allIntentTasksComplete(["completed", "in_progress"]), false)
   assert.equal(allIntentTasksComplete(["completed", "cancelled"]), false)
@@ -183,7 +200,8 @@ test("overall goal completion requires every nonempty intent plan task to be com
   assert.equal(allIntentTasksComplete([]), false)
 })
 
-test("automatic continuations share one host-generated execution identity, and a new request gets its own", () => {
+test("automatic continuations share one host-generated execution identity, and a new request gets its own", () => 
+{
   const controller = new ExecutionReconciliationController()
   const executionId = controller.executionId
   assert.match(executionId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
@@ -195,7 +213,8 @@ test("automatic continuations share one host-generated execution identity, and a
   assert.notEqual(new ExecutionReconciliationController().executionId, executionId, "a new request is a new execution")
 })
 
-test("no eligible task is classified by why the plan cannot advance", () => {
+test("no eligible task is classified by why the plan cannot advance", () => 
+{
   assert.equal(classifyUnresolvedPlan([{ status: "completed" }, { status: "cancelled" }]), "plan_complete")
   assert.equal(classifyUnresolvedPlan([{ status: "blocked" }, { status: "pending", dependenciesMet: false }]), "blocked")
   assert.equal(classifyUnresolvedPlan([{ status: "completed" }, { status: "pending", dependenciesMet: false }]), "dependency_waiting")
@@ -203,7 +222,8 @@ test("no eligible task is classified by why the plan cannot advance", () => {
   assert.equal(classifyUnresolvedPlan([{ status: "pending" }]), "no_actionable_work", "unknown dependency state is never treated as a wait")
 })
 
-test("the pause message names the blocked and dependency reasons", () => {
+test("the pause message names the blocked and dependency reasons", () => 
+{
   assert.match(unresolvedPlanMessage("blocked", [{ title: "Edit panel", status: "blocked", blockedReason: "Needs permission" }]), /Needs permission/)
   assert.doesNotMatch(unresolvedPlanMessage("blocked", [{ title: "Edit panel", status: "blocked", blockedReason: "Needs permission" }]), /review/)
   assert.match(unresolvedPlanMessage("dependency_waiting", [{ title: "Validate", status: "pending" }]), /prerequisites/)
@@ -211,7 +231,8 @@ test("the pause message names the blocked and dependency reasons", () => {
 })
 
 
-test("the complete retired Feedback subsystem stays absent", () => {
+test("the complete retired Feedback subsystem stays absent", () => 
+{
   const root = path.resolve(process.cwd(), "src")
   const forbidden = [
     "isFeedbackEnabled",
@@ -234,11 +255,13 @@ test("the complete retired Feedback subsystem stays absent", () => {
     "FEEDBACK_PROVIDER",
     "FEEDBACK_ENABLED"
   ]
-  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => 
+{
     const value = path.join(dir, entry.name)
     return entry.isDirectory() ? walk(value) : entry.isFile() && value.endsWith(".ts") || value.endsWith(".tsx") ? [value] : []
   })
-  const offenders = walk(root).flatMap((file) => {
+  const offenders = walk(root).flatMap((file) => 
+{
     if (file.includes("/test/") || file.includes("/test\\") ) return []
     if (path.relative(root, file).replace(/\\/g, "/") === "extension/todos/sqlite.ts") return []
     const text = fs.readFileSync(file, "utf8")

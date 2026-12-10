@@ -44,13 +44,15 @@ const fence = (language: string | undefined, body: string) =>
   `\`\`\`${language || ""}\n${body}\n\`\`\``
 
 /** The user turn: file, surrounding context, the code, and the instruction. */
-export const buildEditPrompt = (request: EditRequest): string => {
+export const buildEditPrompt = (request: EditRequest): string => 
+{
   const parts: string[] = []
   if (request.fileName) parts.push(`File: ${request.fileName}`)
 
   const before = request.before?.trim()
   const after = request.after?.trim()
-  if (before || after) {
+  if (before || after) 
+{
     parts.push(
       "Surrounding code (for context only, do not include it in your reply):"
     )
@@ -87,7 +89,8 @@ const stripReasoning = (text: string) =>
  * - an opening fence without its closing fence yields what came after it,
  * - a reply with no fence at all is taken verbatim.
  */
-export const extractEditedCode = (reply: string): string => {
+export const extractEditedCode = (reply: string): string => 
+{
   const text = stripReasoning(reply)
   const open = text.match(/(^|\n)[ \t]*```[^\n]*\n?/)
   if (!open || open.index === undefined) return text.replace(/^\s*\n/, "")
@@ -101,12 +104,15 @@ export const extractEditedCode = (reply: string): string => {
 }
 
 /** The leading whitespace shared by every non-blank line. */
-export const commonIndent = (text: string): string => {
+export const commonIndent = (text: string): string => 
+{
   let indent: string | undefined
-  for (const line of text.split("\n")) {
+  for (const line of text.split("\n")) 
+{
     if (!line.trim()) continue
     const lead = line.match(/^[ \t]*/)?.[0] ?? ""
-    if (indent === undefined) {
+    if (indent === undefined) 
+{
       indent = lead
       continue
     }
@@ -123,13 +129,15 @@ export const commonIndent = (text: string): string => {
  * indentation of a nested selection, or add one; the editor expects the
  * replacement to sit where the original sat.
  */
-export const matchIndentation = (edited: string, original: string): string => {
+export const matchIndentation = (edited: string, original: string): string => 
+{
   const wanted = commonIndent(original)
   const got = commonIndent(edited)
   if (wanted === got) return edited
   return edited
     .split("\n")
-    .map((line) => {
+    .map((line) => 
+{
       if (!line.trim()) return line
       const rest = line.startsWith(got) ? line.slice(got.length) : line
       return wanted + rest
@@ -148,7 +156,8 @@ export const previewEdit = (reply: string, original: string): string =>
  * The final replacement text for a completed reply: unwrapped, re-indented,
  * and ending the way the original ended.
  */
-export const finalizeEdit = (reply: string, original: string): string => {
+export const finalizeEdit = (reply: string, original: string): string => 
+{
   let code = extractEditedCode(reply).replace(/\s+$/, "")
   if (!code.trim()) return original
   code = matchIndentation(code, original)
@@ -157,7 +166,8 @@ export const finalizeEdit = (reply: string, original: string): string => {
 }
 
 /** Whole lines around a selection, capped so huge files stay affordable. */
-export const clampContext = (text: string, fromEnd: boolean): string => {
+export const clampContext = (text: string, fromEnd: boolean): string => 
+{
   if (text.length <= EDIT_CONTEXT_CHARS) return text
   return fromEnd
     ? text.slice(text.length - EDIT_CONTEXT_CHARS)

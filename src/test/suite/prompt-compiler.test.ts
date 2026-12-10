@@ -37,13 +37,15 @@ const makeBridge = (emitted: Array<{ event: string; data: unknown }> = []) => ({
 
 const COMPILED = "Review the parser, make the smallest safe fix, then run its focused test."
 /** Answers as the Prompt Compiler, from the protocol in its system prompt. */
-class ScriptedRoleModel implements InferenceProvider {
+class ScriptedRoleModel implements InferenceProvider 
+{
   public readonly id = "scripted-role-model"
   public requests: ChatRequest[] = []
   public compilerOutput?: string
   public failWith?: Error
 
-  async *chat(request: ChatRequest) {
+  async *chat(request: ChatRequest) 
+{
     this.requests.push(structuredClone(request))
     if (this.failWith) throw this.failWith
     yield {
@@ -51,7 +53,8 @@ class ScriptedRoleModel implements InferenceProvider {
     }
   }
 
-  capabilities() {
+  capabilities() 
+{
     return ["chat" as const]
   }
 }
@@ -66,7 +69,8 @@ const roleProvider = {
 
 const promptStorageRoots = new Set<string>()
 const originalSettings = new Map<string, { globalValue?: unknown; workspaceValue?: unknown }>()
-const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string, unknown> = { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider }) => {
+const makeContext = (extra: Record<string, unknown> = {}, globals: Record<string, unknown> = { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider }) => 
+{
   const root = mkdtempSync(path.join(os.tmpdir(), "moriarty-prompt-compiler-"))
   promptStorageRoots.add(root)
   return ({
@@ -93,26 +97,32 @@ const SETTING_KEYS = [
   "chatBaseInstructionsFile"
 ]
 
-const resetSettings = async () => {
+const resetSettings = async () => 
+{
   const settings = vscode.workspace.getConfiguration("twinny")
-  for (const key of SETTING_KEYS) {
+  for (const key of SETTING_KEYS) 
+{
     await settings.update(key, undefined, vscode.ConfigurationTarget.Global)
     await settings.update(key, undefined, vscode.ConfigurationTarget.Workspace)
   }
 }
 
-const setSetting = async (key: string, value: unknown) => {
+const setSetting = async (key: string, value: unknown) => 
+{
   const settings = vscode.workspace.getConfiguration("twinny")
   await settings.update(key, value, vscode.ConfigurationTarget.Global)
   await settings.update(key, value, vscode.ConfigurationTarget.Workspace)
 }
 
-suite("Prompt Compiler", () => {
+suite("Prompt Compiler", () => 
+{
   let model: ScriptedRoleModel
 
-  setup(async () => {
+  setup(async () => 
+{
     const settings = vscode.workspace.getConfiguration("twinny")
-    for (const key of SETTING_KEYS) {
+    for (const key of SETTING_KEYS) 
+{
       const inspection = settings.inspect<unknown>(key)
       originalSettings.set(key, {
         globalValue: inspection?.globalValue,
@@ -124,9 +134,11 @@ suite("Prompt Compiler", () => {
     providerRegistry.register("scripted-role-model", { id: "scripted-role-model", create: () => model })
   })
 
-  teardown(async () => {
+  teardown(async () => 
+{
     const settings = vscode.workspace.getConfiguration("twinny")
-    for (const key of SETTING_KEYS) {
+    for (const key of SETTING_KEYS) 
+{
       const original = originalSettings.get(key)
       await settings.update(key, original?.globalValue, vscode.ConfigurationTarget.Global)
       await settings.update(key, original?.workspaceValue, vscode.ConfigurationTarget.Workspace)
@@ -135,19 +147,24 @@ suite("Prompt Compiler", () => {
     promptStorageRoots.clear()
   })
 
-  test("the compiler is a disabled capability by default and never calls a provider then", async () => {
+  test("the compiler is a disabled capability by default and never calls a provider then", async () => 
+{
     const chat = new Chat(new GenerationTracker(), undefined, makeContext(), makeBridge(), undefined)
-    try {
+    try 
+{
       assert.equal(isPromptCompilerEnabled(vscode.workspace.getConfiguration("twinny")), false)
       const result = await chat.compilePrompt({ requestId: "disabled-1", prompt: "Fix the parser." })
       assert.equal(result.status, "disabled")
       assert.deepEqual(model.requests, [])
-    } finally {
+    }
+ finally 
+{
       chat.dispose()
     }
   })
 
-  test("a legacy automatic mode alone does not enable compilation; a legacy enable flag does", async () => {
+  test("a legacy automatic mode alone does not enable compilation; a legacy enable flag does", async () => 
+{
     const settings = () => vscode.workspace.getConfiguration("twinny")
     await setSetting("chatToolsIntentCompilerMode", "always-refined")
     assert.equal(isPromptCompilerEnabled(settings()), false)
@@ -157,7 +174,8 @@ suite("Prompt Compiler", () => {
     assert.equal(isPromptCompilerEnabled(settings()), false, "the new key wins over its legacy value")
   })
 
-  test("compiling returns only text for the composer: it creates no TODOs and sends no chat", async () => {
+  test("compiling returns only text for the composer: it creates no TODOs and sends no chat", async () => 
+{
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     const chatModel = new ScriptedRoleModel()
     providerRegistry.register("scripted-chat-executor", { id: "scripted-chat-executor", create: () => chatModel })
@@ -171,7 +189,8 @@ suite("Prompt Compiler", () => {
       projectFingerprint: workspaceProjectFingerprint((vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.toString(true))),
       conversationId: "compile-only-chat"
     }
-    try {
+    try 
+{
       const result = await chat.compilePrompt({ requestId: "compile-1", prompt: "Fix the parser.", conversationId: scope.conversationId })
       assert.deepEqual(result, { requestId: "compile-1", status: "compiled", prompt: COMPILED })
       assert.equal(model.requests.length, 1, "compiled exactly once")
@@ -179,37 +198,45 @@ suite("Prompt Compiler", () => {
       assert.deepEqual(chatModel.requests, [])
       assert.equal((await repository.getList(scope)).items.length, 0)
       assert.ok(!emitted.some(({ event }) => event === TODO_EVENT_NAME.changed))
-    } finally {
+    }
+ finally 
+{
       chat.dispose()
       await fs.rm(root, { recursive: true, force: true })
     }
   })
 
-  test("a compiler failure is reported on its own without fallback", async () => {
+  test("a compiler failure is reported on its own without fallback", async () => 
+{
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     await setSetting(PROMPT_COMPILER_PROVIDER_KEY, "missing-compiler-provider")
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compile-isolation-"))
     const context = makeContext()
     const repository = new TodoRepository(path.join(root, "todos.sqlite"))
     const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(), undefined, undefined, repository)
-    try {
+    try 
+{
       const compiled = await chat.compilePrompt({ requestId: "compile-missing", prompt: "Fix the parser." })
       assert.equal(compiled.status, "failed")
       assert.match(compiled.status === "failed" ? compiled.error : "", /missing-compiler-provider/)
       assert.deepEqual(model.requests, [], "no silent fallback to another provider")
 
-    } finally {
+    }
+ finally 
+{
       chat.dispose()
       await fs.rm(root, { recursive: true, force: true })
     }
   })
 
-  test("compilation resolves default, custom, and None instructions while enforcing JSON", async () => {
+  test("compilation resolves default, custom, and None instructions while enforcing JSON", async () => 
+{
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     const chat = new Chat(new GenerationTracker(), undefined, makeContext(), makeBridge(), undefined)
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compiler-instructions-"))
     const customFile = path.join(root, "compiler.md")
-    try {
+    try 
+{
       await chat.compilePrompt({ requestId: "instr-default", prompt: "Fix the bug in the parser." })
       let system = String(model.requests[0].messages[0]?.content ?? "")
       assert.match(system, /Refine a user request for a coding agent without changing its intent/)
@@ -230,13 +257,16 @@ suite("Prompt Compiler", () => {
       system = String(model.requests[2].messages[0]?.content ?? "")
       assert.doesNotMatch(system, /Compiler-only custom instructions/)
       assert.match(system, /Return exactly one valid JSON object/)
-    } finally {
+    }
+ finally 
+{
       await fs.rm(root, { recursive: true, force: true })
       chat.dispose()
     }
   })
 
-  test("chat effective prompt preview uses only chat instructions", async () => {
+  test("chat effective prompt preview uses only chat instructions", async () => 
+{
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-chat-instructions-"))
     const chatFile = path.join(root, "chat.md")
     const compilerFile = path.join(root, "compiler.md")
@@ -247,7 +277,8 @@ suite("Prompt Compiler", () => {
     await setSetting(PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY, compilerFile)
     await setSetting(PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY, "custom")
     const chat = new Chat(new GenerationTracker(), undefined, makeContext({}, {}), makeBridge(), undefined)
-    try {
+    try 
+{
       const preview = await chat.previewPromptInstructions("off")
       assert.match(preview.chatEffective, /Chat-only base instructions/)
       assert.doesNotMatch(preview.chatEffective, /Compiler-only base instructions/)
@@ -259,23 +290,29 @@ suite("Prompt Compiler", () => {
       assert.equal(nonePreview.chat.mode, "none")
       assert.doesNotMatch(nonePreview.chatEffective, /Chat-only base instructions/)
       assert.match(nonePreview.intentEffective, /Compiler-only base instructions/)
-    } finally {
+    }
+ finally 
+{
       await fs.rm(root, { recursive: true, force: true })
       chat.dispose()
     }
   })
 
-  test("legacy base-instruction settings are still honored", async () => {
+  test("legacy base-instruction settings are still honored", async () => 
+{
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-legacy-instructions-"))
     const compilerFile = path.join(root, "compiler.md")
     await fs.writeFile(compilerFile, "Legacy compiler instructions")
     await setSetting("intentBaseInstructionsFile", compilerFile)
     await setSetting("intentBaseInstructionsMode", "custom")
     const chat = new Chat(new GenerationTracker(), undefined, makeContext({}, {}), makeBridge(), undefined)
-    try {
+    try 
+{
       const preview = await chat.previewPromptInstructions("off")
       assert.match(preview.intentEffective, /Legacy compiler instructions/)
-    } finally {
+    }
+ finally 
+{
       await setSetting("intentBaseInstructionsFile", undefined)
       await setSetting("intentBaseInstructionsMode", undefined)
       await fs.rm(root, { recursive: true, force: true })
@@ -283,7 +320,8 @@ suite("Prompt Compiler", () => {
     }
   })
 
-  test("includes bounded prior prompt/response history as context only", async () => {
+  test("includes bounded prior prompt/response history as context only", async () => 
+{
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     await setSetting(PROMPT_COMPILER_MAX_TURNS_KEY, 1)
     const chat = new Chat(new GenerationTracker(), undefined, makeContext(), makeBridge(), undefined)
@@ -293,19 +331,23 @@ suite("Prompt Compiler", () => {
       { role: "user", content: "Second task prompt" },
       { role: "assistant", content: "Second task response" }
     ]
-    try {
+    try 
+{
       await chat.compilePrompt({ requestId: "history-1", prompt: "Fix the bug in the parser.", history })
       const user = String(model.requests[0].messages[1]?.content ?? "")
       assert.match(user, /Historical prior prompt\/response turns/)
       assert.match(user, /Second task prompt/)
       assert.doesNotMatch(user, /First task prompt/, "maxTurns bounds the history")
       assert.match(user, /Current draft:\nFix the bug in the parser\./)
-    } finally {
+    }
+ finally 
+{
       chat.dispose()
     }
   })
 
-  test("uses the selected execution prompt when a refined prompt differs from the original user wording", () => {
+  test("uses the selected execution prompt when a refined prompt differs from the original user wording", () => 
+{
     const history: ChatCompletionMessage[] = [
       { role: "user", content: "Original user wording", originalPrompt: "Original user wording", prompt: "Refined execution prompt" },
       { role: "assistant", content: "Final response" }
@@ -316,7 +358,8 @@ suite("Prompt Compiler", () => {
     assert.strictEqual(summary.pairs[0].response, "Final response")
   })
 
-  test("summarizes only completed history pairs", () => {
+  test("summarizes only completed history pairs", () => 
+{
     const history: ChatCompletionMessage[] = [
       { role: "user", content: "First task prompt" },
       { role: "assistant", content: "First task response" },
@@ -331,13 +374,15 @@ suite("Prompt Compiler", () => {
     assert.strictEqual(summary.pairs[1].responseLength, "Second task response".length)
   })
 
-  test("trace mode is off by default and writes one credential-free trace per request when on", async () => {
+  test("trace mode is off by default and writes one credential-free trace per request when on", async () => 
+{
     assert.strictEqual(vscode.workspace.getConfiguration("twinny").get<boolean>(PROMPT_COMPILER_TRACE_KEY), false)
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     const temp = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compiler-trace-"))
     const chat = new Chat(new GenerationTracker(), undefined, makeContext({ globalStorageUri: { fsPath: temp }, storageUri: { fsPath: temp } }), makeBridge(), undefined)
     const traceDir = path.join(temp, "prompt-compiler-traces")
-    try {
+    try 
+{
       await chat.compilePrompt({ requestId: "trace-off", prompt: "No trace." })
       await assert.rejects(fs.readdir(traceDir))
 
@@ -348,13 +393,16 @@ suite("Prompt Compiler", () => {
       assert.strictEqual(files.length, 2)
       const traces = await Promise.all(files.map(async (file) => JSON.parse(await fs.readFile(path.join(traceDir, file), "utf8"))))
       assert.deepEqual(traces.map((trace) => trace.requestId).sort(), ["trace-1", "trace-2"])
-      for (const trace of traces) {
+      for (const trace of traces) 
+{
         assert.equal(trace.provider.modelName, "scripted-role-model")
         assert.match(trace.request.user, /Fix the parser/)
         assert.match(trace.response, /"prompt"/)
         assert.doesNotMatch(JSON.stringify(trace), /api[_-]?key|Bearer\s+[A-Za-z0-9._~+/=-]+/i)
       }
-    } finally {
+    }
+ finally 
+{
       chat.dispose()
       await fs.rm(temp, { recursive: true, force: true })
     }

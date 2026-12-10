@@ -13,7 +13,8 @@ import {
   toReasoningViews
 } from "../../webview/reasoning-rounds"
 
-test("activity order only grows, so a later arrival always sorts after an earlier one", () => {
+test("activity order only grows, so a later arrival always sorts after an earlier one", () => 
+{
   const first = nextActivityOrder()
   const second = nextActivityOrder()
   assert.ok(second > first)
@@ -25,7 +26,8 @@ const stream = (chunks: Array<[string, string]>, start = 0) =>
     []
   )
 
-test("streamed text accumulates in order within one round", () => {
+test("streamed text accumulates in order within one round", () => 
+{
   const rounds = stream([
     ["a:0", "First "],
     ["a:0", "then more"]
@@ -36,7 +38,8 @@ test("streamed text accumulates in order within one round", () => {
   assert.equal(activeReasoningId(rounds), "a:0")
 })
 
-test("a new round closes the previous one as complete and starts another", () => {
+test("a new round closes the previous one as complete and starts another", () => 
+{
   const rounds = stream([
     ["a:0", "thinking"],
     ["a:1", "again"]
@@ -51,7 +54,8 @@ test("a new round closes the previous one as complete and starts another", () =>
   assert.equal(activeReasoningId(rounds), "a:1")
 })
 
-test("late text for a closed round does not reopen or extend it", () => {
+test("late text for a closed round does not reopen or extend it", () => 
+{
   const rounds = stream([
     ["a:0", "done"],
     ["a:1", "next"],
@@ -61,7 +65,8 @@ test("late text for a closed round does not reopen or extend it", () => {
   assert.equal(rounds[0].complete, true)
 })
 
-test("continuous reasoning paragraphs preserve the round start across text updates", () => {
+test("continuous reasoning paragraphs preserve the round start across text updates", () => 
+{
   const opened = appendReasoning([], "a:0", "first", 1000)
   const continued = appendReasoning(opened, "a:0", " second", 9000)
   assert.equal(continued[0].startedAt, 1000)
@@ -69,18 +74,21 @@ test("continuous reasoning paragraphs preserve the round start across text updat
   assert.equal(continued[0].text, "first second")
 })
 
-test("completion ends the active round and reports its duration", () => {
+test("completion ends the active round and reports its duration", () => 
+{
   const rounds = closeReasoning(stream([["a:0", "think"]], 1000), true, 4500)
   assert.equal(activeReasoningId(rounds), undefined)
   assert.deepEqual(toReasoningViews(rounds), [{ id: "a:0", text: "think", complete: true, startedAtMs: 1000, durationMs: 3500 }])
 })
 
-test("an interrupted round keeps its text but has no duration", () => {
+test("an interrupted round keeps its text but has no duration", () => 
+{
   const rounds = closeReasoning(stream([["a:0", "partial"]], 1000), false, 4500)
   assert.deepEqual(toReasoningViews(rounds), [{ id: "a:0", text: "partial", complete: false, startedAtMs: 1000 }])
 })
 
-test("rounds without text are dropped rather than shown as empty blocks", () => {
+test("rounds without text are dropped rather than shown as empty blocks", () => 
+{
   const rounds = stream([
     ["a:0", "   "],
     ["a:1", "real"]
@@ -92,7 +100,8 @@ test("rounds without text are dropped rather than shown as empty blocks", () => 
   assert.deepEqual(toReasoningViews(stream([])), [])
 })
 
-test("a round keeps where it opened and its order into the reply's view", () => {
+test("a round keeps where it opened and its order into the reply's view", () => 
+{
   const rounds = appendReasoning([], "a:0", "think", 0, () => ({ at: 0, order: 1 }))
   const later = appendReasoning(rounds, "a:1", "more", 10, () => ({ at: 9, order: 3 }))
   assert.deepEqual(toReasoningViews(closeReasoning(later, true, 20)), [
@@ -101,9 +110,11 @@ test("a round keeps where it opened and its order into the reply's view", () => 
   ])
 })
 
-test("a round's place is read once, when it opens, and not for its later text", () => {
+test("a round's place is read once, when it opens, and not for its later text", () => 
+{
   let reads = 0
-  const place = () => {
+  const place = () => 
+{
     reads += 1
     return { at: 0, order: reads }
   }
@@ -112,13 +123,15 @@ test("a round's place is read once, when it opens, and not for its later text", 
   assert.equal(reads, 1)
 })
 
-test("rounds opened without a place carry none, as saved replies always did", () => {
+test("rounds opened without a place carry none, as saved replies always did", () => 
+{
   assert.deepEqual(toReasoningViews(closeReasoning(stream([["a:0", "think"]], 0), true, 5)), [
     { id: "a:0", text: "think", complete: true, startedAtMs: 0, durationMs: 5 }
   ])
 })
 
-test("merging keeps earlier rounds and does not count a repeated round twice", () => {
+test("merging keeps earlier rounds and does not count a repeated round twice", () => 
+{
   const earlier = [{ id: "a:0", text: "one", complete: true, durationMs: 5 }]
   const later = [
     { id: "a:0", text: "one", complete: true, durationMs: 5 },
@@ -136,7 +149,8 @@ const step = (id: string, at: number, order: number) =>
   ({ id, name: "read_file", summary: "", args: {}, status: "done", at, order }) as ToolStepView
 const kinds = (rows: ChatRow[]) => rows.map((row) => row.part.kind)
 
-test("a reply's rows follow the order its rounds, steps and text happened", () => {
+test("a reply's rows follow the order its rounds, steps and text happened", () => 
+{
   const reply = {
     id: "a1",
     role: "assistant",
@@ -166,7 +180,8 @@ test("a reply's rows follow the order its rounds, steps and text happened", () =
   assert.equal(new Set(rows.map((row) => row.key)).size, rows.length)
 })
 
-test("the reply in progress keeps its round and step keys when it is saved", () => {
+test("the reply in progress keeps its round and step keys when it is saved", () => 
+{
   const reasoning = { rounds: [round("r1", 0, 1)], activeId: "r1" }
   const pending = buildChatRows({
     messages: [{ id: "u1", role: "user", content: "hi" } as ChatCompletionMessage],
@@ -190,7 +205,8 @@ test("the reply in progress keeps its round and step keys when it is saved", () 
   assert.equal(streaming.rows.filter((row) => row.live).length, 5)
 })
 
-test("an empty reply has no rows, and a streaming reply is anchored with its prompt", () => {
+test("an empty reply has no rows, and a streaming reply is anchored with its prompt", () => 
+{
   const empty = buildChatRows({
     messages: [
       { id: "u1", role: "user", content: "hi" } as ChatCompletionMessage,

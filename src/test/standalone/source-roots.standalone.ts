@@ -6,7 +6,8 @@ import { homePathOfDatabase, SOURCE_ROOT_SCHEMA, SourceRoots, toPosixPath } from
 
 type Roots = { roots: SourceRoots; database: BetterSqlite.Database; close: () => void }
 
-const openRoots = (home: string): Roots => {
+const openRoots = (home: string): Roots => 
+{
   const database = new BetterSqlite(":memory:")
   database.exec(SOURCE_ROOT_SCHEMA)
   return { roots: new SourceRoots(database, home), database, close: () => database.close() }
@@ -18,9 +19,11 @@ const rootCount = (database: BetterSqlite.Database): number =>
 const row = (database: BetterSqlite.Database, rootId: string): { kind: string; locator: string } =>
   database.prepare("SELECT kind, locator FROM source_root WHERE root_id = ?").get(rootId) as { kind: string; locator: string }
 
-test("the home root is created once and keeps its root id when the project folder moves", () => {
+test("the home root is created once and keeps its root id when the project folder moves", () => 
+{
   const opened = openRoots("/project")
-  try {
+  try 
+{
     const first = opened.roots.home()
     assert.equal(first.kind, "home")
     assert.equal(first.locator, "/project")
@@ -34,14 +37,18 @@ test("the home root is created once and keeps its root id when the project folde
     assert.equal(rebound.locator, "/moved/project")
     assert.equal(row(opened.database, first.rootId).locator, "/moved/project")
     assert.equal(rootCount(opened.database), 1)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("locate picks the longest matching root and never confuses /p with /p2", () => {
+test("locate picks the longest matching root and never confuses /p with /p2", () => 
+{
   const opened = openRoots("/p")
-  try {
+  try 
+{
     const home = opened.roots.home()
     const nested = opened.roots.register("/p/src", "the source folder")
     assert.deepEqual(opened.roots.locate("/p/src/a.ts"), { rootId: nested.rootId, path: "a.ts" })
@@ -52,14 +59,18 @@ test("locate picks the longest matching root and never confuses /p with /p2", ()
     assert.equal(opened.roots.byId(sibling.rootId)?.kind, "external")
     assert.equal(sibling.path, "p2/x.ts")
     assert.equal(opened.roots.absolutePath(sibling), "/p2/x.ts")
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("a path outside every root gets the single external filesystem root, so external files keep an absolute identity", () => {
+test("a path outside every root gets the single external filesystem root, so external files keep an absolute identity", () => 
+{
   const opened = openRoots("/project")
-  try {
+  try 
+{
     const home = opened.roots.home()
     opened.roots.register("/project/packages", "a workspace folder")
     const location = opened.roots.locate("/etc/nginx/nginx.conf")
@@ -73,14 +84,18 @@ test("a path outside every root gets the single external filesystem root, so ext
     assert.equal(opened.roots.absolutePath(location), "/etc/nginx/nginx.conf")
     assert.equal(opened.roots.canonicalPath(location), "/etc/nginx/nginx.conf")
     assert.notEqual(external?.rootId, home.rootId)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("canonical paths are home-relative under home and absolute elsewhere, and round-trip through fromCanonical", () => {
+test("canonical paths are home-relative under home and absolute elsewhere, and round-trip through fromCanonical", () => 
+{
   const opened = openRoots("/project")
-  try {
+  try 
+{
     const home = opened.roots.home()
     const other = opened.roots.register("/other", "a second root")
     const inside = opened.roots.locate("/project/src/a.ts")
@@ -106,14 +121,18 @@ test("canonical paths are home-relative under home and absolute elsewhere, and r
     assert.equal(escaped.path, "outside.txt")
     assert.equal(opened.roots.canonicalPath(escaped), "/outside.txt")
     assert.equal(opened.roots.canonicalPath(opened.roots.locate("/project")), ".")
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("registering a workspace root is idempotent, is used by locate, and canonicalPath of a file in it is absolute", () => {
+test("registering a workspace root is idempotent, is used by locate, and canonicalPath of a file in it is absolute", () => 
+{
   const opened = openRoots("/p")
-  try {
+  try 
+{
     const home = opened.roots.home()
     const first = opened.roots.register("/q", "the second folder")
     const again = opened.roots.register("/q/", "another label")
@@ -124,14 +143,18 @@ test("registering a workspace root is idempotent, is used by locate, and canonic
     assert.deepEqual(opened.roots.locate("/q/a.ts"), { rootId: first.rootId, path: "a.ts" })
     assert.equal(opened.roots.canonicalPath(opened.roots.locate("/q/a.ts")), "/q/a.ts")
     assert.equal(opened.roots.register("/p", "the home").rootId, home.rootId)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("dot segments, duplicate separators and backslashes are normalized before matching; a relative path is rejected by locate", () => {
+test("dot segments, duplicate separators and backslashes are normalized before matching; a relative path is rejected by locate", () => 
+{
   const opened = openRoots("/p")
-  try {
+  try 
+{
     const nested = opened.roots.register("/p/src", "the source folder")
     const home = opened.roots.home()
     assert.deepEqual(opened.roots.locate("/p/src/../x.ts"), { rootId: home.rootId, path: "x.ts" })
@@ -147,27 +170,35 @@ test("dot segments, duplicate separators and backslashes are normalized before m
     assert.equal(drive.path, "tmp/x.ts")
     assert.equal(opened.roots.absolutePath(drive), "C:/tmp/x.ts")
     assert.throws(() => opened.roots.locate("src/a.ts"), /not an absolute path/)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("homePathOfDatabase maps <project>/.twinny/project.sqlite to <project> and <dir>/todos.sqlite to <dir>", () => {
+test("homePathOfDatabase maps <project>/.twinny/project.sqlite to <project> and <dir>/todos.sqlite to <dir>", () => 
+{
   assert.equal(homePathOfDatabase("/project/.twinny/project.sqlite"), "/project")
   assert.equal(homePathOfDatabase("/dir/todos.sqlite"), "/dir")
   assert.equal(homePathOfDatabase("C:\\project\\.twinny\\project.sqlite"), "C:/project")
   const opened = openRoots(homePathOfDatabase("/project/.twinny/project.sqlite"))
-  try {
+  try 
+{
     assert.equal(opened.roots.home().locator, "/project")
     assert.deepEqual(opened.roots.locate("/project/src/a.ts"), { rootId: opened.roots.home().rootId, path: "src/a.ts" })
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })
 
-test("a rebind onto a locator already owned by another root is reported, not silently merged", () => {
+test("a rebind onto a locator already owned by another root is reported, not silently merged", () => 
+{
   const opened = openRoots("/project")
-  try {
+  try 
+{
     const home = opened.roots.home()
     const shared = opened.roots.register("/shared", "a shared folder")
     assert.throws(
@@ -177,7 +208,9 @@ test("a rebind onto a locator already owned by another root is reported, not sil
     assert.equal(row(opened.database, home.rootId).locator, "/project")
     assert.equal(row(opened.database, shared.rootId).kind, "workspace")
     assert.equal(rootCount(opened.database), 2)
-  } finally {
+  }
+ finally 
+{
     opened.close()
   }
 })

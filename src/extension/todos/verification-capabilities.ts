@@ -34,7 +34,8 @@ export const capabilityOf = (kind: string): VerificationCapability | undefined =
  * A task-level contradiction the verifier can decide from the descriptors alone: `no_mutating_tool_calls` prohibits every
  * mutating tool call in the plan, so a `workspace_mutation` requirement can never be satisfied beside it.
  */
-export const contradictoryCriteria = (criteria: readonly TypedCriterion[]): { prohibition: TypedCriterion; requirement: TypedCriterion } | undefined => {
+export const contradictoryCriteria = (criteria: readonly TypedCriterion[]): { prohibition: TypedCriterion; requirement: TypedCriterion } | undefined => 
+{
   const prohibition = criteria.find((criterion) => criterion.verification.kind === "execution_invariant" && criterion.verification.invariant === "no_mutating_tool_calls")
   const requirement = criteria.find((criterion) => criterion.verification.kind === "workspace_mutation")
   return prohibition && requirement ? { prohibition, requirement } : undefined

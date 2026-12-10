@@ -85,19 +85,25 @@ const hashText = (value: string): string => createHash("sha256").update(value).d
 const requestKeyOf = (project: string, rootId: string, path: string, contentHash: string, stream: ResultStream, contributors: string[]): string =>
   hashText([project, rootId, path, contentHash, stream, [...contributors].sort().join(",")].join("|"))
 
-const asJson = (value: string | null): unknown[] => {
-  try {
+const asJson = (value: string | null): unknown[] => 
+{
+  try 
+{
     return JSON.parse(value ?? "[]") as unknown[]
-  } catch {
+  }
+ catch 
+{
     return []
   }
 }
 
 /** The contiguous runs the store actually holds, in order. */
-export const runsOf = (covered: number[]): { fromLine: number; toLine: number }[] => {
+export const runsOf = (covered: number[]): { fromLine: number; toLine: number }[] => 
+{
   const lines = [...covered].sort((left, right) => left - right)
   const runs: { fromLine: number; toLine: number }[] = []
-  for (const line of lines) {
+  for (const line of lines) 
+{
     const last = runs[runs.length - 1]
     if (last !== undefined && last.toLine + 1 === line) last.toLine = line
     else runs.push({ fromLine: line, toLine: line })
@@ -106,10 +112,12 @@ export const runsOf = (covered: number[]): { fromLine: number; toLine: number }[
 }
 
 /** What no contributor holds between the runs it does hold. A gap is never written as covered. */
-export const gapsOf = (covered: number[]): { fromLine: number; toLine: number }[] => {
+export const gapsOf = (covered: number[]): { fromLine: number; toLine: number }[] => 
+{
   const lines = [...covered].sort((left, right) => left - right)
   const gaps: { fromLine: number; toLine: number }[] = []
-  for (let index = 1; index < lines.length; index += 1) {
+  for (let index = 1; index < lines.length; index += 1) 
+{
     if (lines[index] > lines[index - 1] + 1) gaps.push({ fromLine: lines[index - 1] + 1, toLine: lines[index] - 1 })
   }
   return gaps
@@ -120,26 +128,30 @@ export const heldBy = (coverage: ByteRange[], fromByte: number, toByte: number):
   coverage.some((range) => fromByte >= range.fromByte && toByte <= range.toByte)
 
 /** The source line a stored line carries, as `read_file` writes it. Content without that shape is not placed in a shared version. */
-export const sourceLineOf = (text: string): number | undefined => {
+export const sourceLineOf = (text: string): number | undefined => 
+{
   const match = /^(\d+): /.exec(text)
   if (match === null) return undefined
   const line = Number(match[1])
   return Number.isSafeInteger(line) && line >= 1 ? line : undefined
 }
 
-const completenessOf = (components: ConsolidationComponent[], excluded: ConsolidationExclusion[], gaps: { fromLine: number; toLine: number }[]): ConsolidationCompleteness => {
+const completenessOf = (components: ConsolidationComponent[], excluded: ConsolidationExclusion[], gaps: { fromLine: number; toLine: number }[]): ConsolidationCompleteness => 
+{
   if (gaps.length > 0) return "gap"
   if (excluded.length > 0 || components.some((component) => component.storageComplete !== "complete")) return "partial"
   return "complete"
 }
 
-const covers = (component: ConsolidationComponent, from: number, to: number): boolean => {
+const covers = (component: ConsolidationComponent, from: number, to: number): boolean => 
+{
   const held = new Set(component.lines.map((line) => line.sourceLine))
   for (let line = from; line <= to; line += 1) if (!held.has(line)) return false
   return true
 }
 
-const coversTogether = (components: ConsolidationComponent[], from: number, to: number): boolean => {
+const coversTogether = (components: ConsolidationComponent[], from: number, to: number): boolean => 
+{
   const held = new Set(components.flatMap((component) => component.lines.map((line) => line.sourceLine)))
   for (let line = from; line <= to; line += 1) if (!held.has(line)) return false
   return true
@@ -147,35 +159,41 @@ const coversTogether = (components: ConsolidationComponent[], from: number, to: 
 
 const uniqueIds = (ids: readonly string[]): string[] => [...new Set((ids ?? []).map((id) => (id ?? "").trim()).filter(Boolean))].slice(0, MAX_CONSOLIDATION_COMPONENTS)
 
-export class EvidenceConsolidator {
+export class EvidenceConsolidator 
+{
   private readonly sqlite: SqliteFile
   private readonly scope: EvidenceAccessScope
   private readonly reader: ConsolidationReader
 
-  constructor(deps: { sqlite: SqliteFile; scope: EvidenceAccessScope; reader: ConsolidationReader }) {
+  constructor(deps: { sqlite: SqliteFile; scope: EvidenceAccessScope; reader: ConsolidationReader }) 
+{
     this.sqlite = deps.sqlite
     this.scope = deps.scope
     this.reader = deps.reader
   }
 
   /** Group, verify and merge. The first equivalent request writes one immutable record; a repeat reuses it. */
-  async consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal> {
+  async consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal> 
+{
     const unique = uniqueIds(request.observationIds)
-    if (unique.length === 0) {
+    if (unique.length === 0) 
+{
       return { state: "refused", reason: "the request names no observation this project recorded, so nothing can be consolidated", components: [] }
     }
 
     const wanted = request.stream
     const components: ConsolidationComponent[] = []
     const excluded: ConsolidationExclusion[] = []
-    for (const id of unique) {
+    for (const id of unique) 
+{
       const view = await this.reader.componentOf(id, wanted)
       if ("reason" in view) excluded.push(view)
       else components.push(view)
     }
 
     // A single record is not merged with itself; it stands on its own and the request says so.
-    if (components.length < 2) {
+    if (components.length < 2) 
+{
       return {
         state: "refused",
         reason: `one observation is not a consolidation${components.length === 1 ? `; ${components[0].observationId} already stands on its own` : ""}${excluded.length === 0 ? "" : `, and the others were excluded: ${excluded.map((entry) => entry.reason).join("; ")}`}`,
@@ -184,11 +202,14 @@ export class EvidenceConsolidator {
     }
 
     const anchor = components[0]
-    for (const component of components) {
-      if (component.rootId !== anchor.rootId || component.path !== anchor.path) {
+    for (const component of components) 
+{
+      if (component.rootId !== anchor.rootId || component.path !== anchor.path) 
+{
         return { state: "refused", reason: `these records name different sources (${anchor.path} against ${component.path}), so nothing is merged across them`, components: [] }
       }
-      if (component.contentHash !== anchor.contentHash) {
+      if (component.contentHash !== anchor.contentHash) 
+{
         return { state: "refused", reason: `these records describe different content versions of ${anchor.path} (${anchor.contentHash} against ${component.contentHash}); consolidation never combines source versions`, components: [] }
       }
     }
@@ -196,10 +217,13 @@ export class EvidenceConsolidator {
     // A line claimed by two contributors is merged once, and only after their bytes agree. A conflict refuses the
     // request rather than choosing a winner.
     const holderOf = new Map<number, ConsolidationComponent>()
-    for (const component of components) {
-      for (const row of component.lines) {
+    for (const component of components) 
+{
+      for (const row of component.lines) 
+{
         const holder = holderOf.get(row.sourceLine)
-        if (holder === undefined) {
+        if (holder === undefined) 
+{
           holderOf.set(row.sourceLine, component)
           continue
         }
@@ -208,7 +232,8 @@ export class EvidenceConsolidator {
         if (holderRow === undefined) continue
         const left = await this.reader.storedText(holder.observationId, holderRow.fromByte, holderRow.toByte, wanted)
         const right = await this.reader.storedText(component.observationId, row.fromByte, row.toByte, wanted)
-        if (left.replace(/\n$/, "") !== right.replace(/\n$/, "")) {
+        if (left.replace(/\n$/, "") !== right.replace(/\n$/, "")) 
+{
           return {
             state: "refused",
             reason: `line ${row.sourceLine} of ${anchor.path} is held by ${holder.observationId} as content that does not match the same line held by ${component.observationId}, so this request is refused rather than resolved by choosing one`,
@@ -221,12 +246,14 @@ export class EvidenceConsolidator {
     // One contiguous run per contributor, pointing at bytes that already exist. Nothing is copied here.
     const segments: ConsolidatedSegment[] = []
     const covered = [...holderOf.keys()].sort((left, right) => left - right)
-    for (const sourceLine of covered) {
+    for (const sourceLine of covered) 
+{
       const component = holderOf.get(sourceLine) as ConsolidationComponent
       const row = component.lines.find((line) => line.sourceLine === sourceLine)
       if (row === undefined) continue
       const last = segments[segments.length - 1]
-      if (last !== undefined && last.holderObservationId === component.observationId && last.toLine + 1 === sourceLine && last.toByte === row.fromByte) {
+      if (last !== undefined && last.holderObservationId === component.observationId && last.toLine + 1 === sourceLine && last.toByte === row.fromByte) 
+{
         last.toLine = sourceLine
         last.toByte = row.toByte
         continue
@@ -243,15 +270,18 @@ export class EvidenceConsolidator {
       "SELECT * FROM evidence_derived_records WHERE project_id = ? AND request_key = ?"
     ).get(this.scope.projectId, key) as StoredRecordRow | undefined))
 
-    if (existing !== undefined) {
+    if (existing !== undefined) 
+{
       const stored = await this.sqlite.read((database) => (database.prepare(
         "SELECT observation_id FROM evidence_derived_contributors WHERE derived_id = ? ORDER BY observation_id"
       ).all(existing.id) as { observation_id: string }[])).then((rows) => rows.map((row) => row.observation_id))
       // Reuse is allowed only while every stored contributor still verifies against its own byte object. A
       // component that has been evicted or no longer matches cannot lend its coverage to a reuse.
-      for (const id of stored) {
+      for (const id of stored) 
+{
         const view = await this.reader.componentOf(id, wanted)
-        if ("reason" in view) {
+        if ("reason" in view) 
+{
           return { state: "refused", reason: `the derived record ${existing.id} cannot be reused as it stands: ${view.reason}`, components: [view] }
         }
       }
@@ -274,11 +304,13 @@ export class EvidenceConsolidator {
 
     const id = randomUUID()
     const created = new Date().toISOString()
-    await this.sqlite.write((database) => {
+    await this.sqlite.write((database) => 
+{
       database.prepare(
         "INSERT INTO evidence_derived_records(id, project_id, source_root_id, source_path, source_hash, stream, request_key, completeness, segments_json, gaps_json, excluded_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       ).run(id, this.scope.projectId, anchor.rootId, anchor.path, anchor.contentHash, anchor.stream, key, completeness, JSON.stringify(segments), JSON.stringify(gaps), excluded.length === 0 ? null : JSON.stringify(excluded), created)
-      for (const contributor of contributors) {
+      for (const contributor of contributors) 
+{
         database.prepare("INSERT INTO evidence_derived_contributors(derived_id, observation_id) VALUES (?, ?)").run(id, contributor)
       }
     })
@@ -299,7 +331,8 @@ export class EvidenceConsolidator {
   }
 
   /** The compact reference a projection may carry: one derived record instead of several contributor ids. Read-only. */
-  async referenceFor(observationIds: readonly string[]): Promise<DerivedReference | undefined> {
+  async referenceFor(observationIds: readonly string[]): Promise<DerivedReference | undefined> 
+{
     const contributors = uniqueIds(observationIds).sort()
     if (contributors.length < 2) return undefined
     // The record is found by the contributor set it was written for, not by a guess about which file this is.
@@ -322,7 +355,8 @@ export class EvidenceConsolidator {
   }
 
   /** The record already written for one contributor, if any. Read-only: a projection carries its id and the runs it proved, not the graph. */
-  async recordContaining(observationId: string): Promise<DerivedReference | undefined> {
+  async recordContaining(observationId: string): Promise<DerivedReference | undefined> 
+{
     const row = await this.sqlite.read((database) => (database.prepare(
       "SELECT r.id, r.segments_json, r.gaps_json, r.completeness FROM evidence_derived_records AS r JOIN evidence_derived_contributors AS c ON c.derived_id = r.id WHERE r.project_id = ? AND c.observation_id = ? ORDER BY r.created_at, r.id LIMIT 1"
     ).get(this.scope.projectId, observationId.trim()) as { id: string; segments_json: string; gaps_json: string; completeness: string } | undefined))
@@ -341,13 +375,15 @@ export class EvidenceConsolidator {
   }
 
   /** Read a range of the shared version through the contributors that hold it. What no one holds is not invented. */
-  async readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan> {
+  async readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan> 
+{
     const record = await this.sqlite.read((database) => (database.prepare(
       "SELECT * FROM evidence_derived_records WHERE project_id = ? AND id = ?"
     ).get(this.scope.projectId, derivedRecordId) as StoredRecordRow | undefined))
     const from = Number.isSafeInteger(request.startLine) && (request.startLine as number) >= 1 ? request.startLine as number : 1
     const to = Number.isSafeInteger(request.endLine) && (request.endLine as number) >= from ? request.endLine as number : from
-    if (record === undefined) {
+    if (record === undefined) 
+{
       return { derivedRecordId, requested: { fromLine: from, toLine: to }, served: [], gaps: [], state: "not_retrievable", reason: "no derived record with that identity is held for this project" }
     }
 
@@ -357,21 +393,25 @@ export class EvidenceConsolidator {
     const unreadable: string[] = []
     const lines: string[] = []
 
-    for (let line = from; line <= to; line += 1) {
+    for (let line = from; line <= to; line += 1) 
+{
       const segment = segments.find((candidate) => line >= candidate.fromLine && line <= candidate.toLine)
-      if (segment === undefined) {
+      if (segment === undefined) 
+{
         const last = gaps[gaps.length - 1]
         if (last !== undefined && last.toLine + 1 === line) last.toLine = line
         else gaps.push({ fromLine: line, toLine: line })
         continue
       }
       const view = await this.reader.componentOf(segment.holderObservationId, record.stream as ResultStream)
-      if ("reason" in view) {
+      if ("reason" in view) 
+{
         unreadable.push(`line ${line} is recorded through ${segment.holderObservationId}, which cannot be read now: ${view.reason}`)
         continue
       }
       const row = view.lines.find((candidate) => candidate.sourceLine === line)
-      if (row === undefined) {
+      if (row === undefined) 
+{
         unreadable.push(`line ${line} is no longer inside what ${segment.holderObservationId} stores`)
         continue
       }
@@ -400,13 +440,15 @@ export class EvidenceConsolidator {
   }
 
   /** The cheapest honest way to answer: reuse what already covers it, consolidate compatible contributors, or acquire current state. */
-  async plan(request: RetrievalPlanRequest): Promise<RetrievalPlan> {
+  async plan(request: RetrievalPlanRequest): Promise<RetrievalPlan> 
+{
     const ids = uniqueIds(request.observationIds)
     if (ids.length === 0) return { action: "acquire", reason: "the request names no observation this project recorded" }
 
     const components: ConsolidationComponent[] = []
     const refused: string[] = []
-    for (const id of ids) {
+    for (const id of ids) 
+{
       const view = await this.reader.componentOf(id, request.stream)
       if ("reason" in view) refused.push(`${id}: ${view.reason}`)
       else components.push(view)
@@ -421,12 +463,15 @@ export class EvidenceConsolidator {
       this.reader.freshnessOf === undefined ? {} : await this.reader.freshnessOf(id)
 
     // A caller that needs the source as it is now is not answered from history when history no longer matches.
-    if (request.wantsCurrent) {
+    if (request.wantsCurrent) 
+{
       const stale: ConsolidationComponent[] = []
-      for (const component of components) {
+      for (const component of components) 
+{
         if (!(await this.reader.matchesCurrentSource(component.observationId))) stale.push(component)
       }
-      if (stale.length > 0) {
+      if (stale.length > 0) 
+{
         const decided = await freshOf(stale[0].observationId)
         return {
           action: "acquire",
@@ -436,8 +481,10 @@ export class EvidenceConsolidator {
         }
       }
     }
-    for (const component of components) {
-      if (covers(component, from, to)) {
+    for (const component of components) 
+{
+      if (covers(component, from, to)) 
+{
         const decided = await freshOf(component.observationId)
         return {
           action: "reuse",
@@ -450,7 +497,8 @@ export class EvidenceConsolidator {
 
     const anchor = components[0]
     const compatible = components.length >= 2 && components.every((component) => component.rootId === anchor.rootId && component.path === anchor.path && component.contentHash === anchor.contentHash)
-    if (compatible && coversTogether(components, from, to)) {
+    if (compatible && coversTogether(components, from, to)) 
+{
       const already = await this.referenceFor(components.map((component) => component.observationId))
       return {
         action: "consolidate",
@@ -460,8 +508,10 @@ export class EvidenceConsolidator {
           : `the derived record ${already.derivedRecordId} was already written for these contributors on the same source version, so the same immutable record answers lines ${from}-${to}`
       }
     }
-    for (const component of components) {
-      if (!(await this.reader.matchesCurrentSource(component.observationId))) {
+    for (const component of components) 
+{
+      if (!(await this.reader.matchesCurrentSource(component.observationId))) 
+{
         const decided = await freshOf(component.observationId)
         return {
           action: "acquire",

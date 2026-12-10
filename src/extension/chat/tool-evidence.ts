@@ -54,7 +54,8 @@ export const isRecordableToolResult = (call: ToolCall, result: ToolResult): bool
  * A tool result as it reached the host: the bytes as they were produced, before any fitting. A failed
  * call carries them too, because what a call printed is evidence even when the call went wrong.
  */
-const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invocationId: string, executionId?: string): CapturedResult => {
+const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invocationId: string, executionId?: string): CapturedResult => 
+{
   const base = textCapture({
     toolName: call.name,
     arguments: call.args,
@@ -71,9 +72,11 @@ const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invoca
    * A call that printed on its own streams is stored stream by stream, in the order the bytes arrived, so a
    * range or a search can answer from it later without running anything again.
    */
-  if (result.capture) {
+  if (result.capture) 
+{
     const buffers: Record<"stdout" | "stderr" | "terminal", Buffer | undefined> = { stdout: undefined, stderr: undefined, terminal: undefined }
-    const recorded = result.capture.streams.flatMap((stream) => stream.chunks.map((chunk) => {
+    const recorded = result.capture.streams.flatMap((stream) => stream.chunks.map((chunk) => 
+{
       buffers[stream.stream] = Buffer.concat([buffers[stream.stream] ?? Buffer.alloc(0), chunk.bytes])
       return { stream: stream.stream, seq: chunk.seq, bytes: chunk.bytes, receivedAt: chunk.receivedAt }
     }))
@@ -117,7 +120,8 @@ export const toolObservationInput = (
   result: ToolResult,
   invocationId: string,
   executionId?: string
-): TodoToolObservationInput => {
+): TodoToolObservationInput => 
+{
   const rawOutput = result.rawOutput ?? result.execution?.output ?? result.output
   const evidence = compactToolEvidence({
     name: call.name,
@@ -160,11 +164,13 @@ export const recordToolResult = async (
   call: ToolCall,
   result: ToolResult,
   record: ToolResultRecord
-): Promise<TodoToolObservation> => {
+): Promise<TodoToolObservation> => 
+{
   const input = toolObservationInput(recorder, call, result, record.invocationId, record.executionId)
   const first = input.sources?.[0]
   const observation = await recorder.repository.recordToolObservation(recorder.scope, { ...input, itemId: record.itemId })
-  if (record.gitOperationId !== undefined && recorder.durable !== undefined) {
+  if (record.gitOperationId !== undefined && recorder.durable !== undefined) 
+{
     // Stage 6: the stored record points at the observation this call produced, in its own transaction.
     await recorder.durable.linkObservation(record.gitOperationId, observation.id)
   }
@@ -177,7 +183,8 @@ export const recordToolResult = async (
 }
 
 /** A result whose storage failed is reported as what the host saw, not as model evidence. */
-export const reportRecordFailure = async (recorder: ToolResultRecorder, call: ToolCall, invocationId: string, reason: string, itemId?: string): Promise<void> => {
+export const reportRecordFailure = async (recorder: ToolResultRecorder, call: ToolCall, invocationId: string, reason: string, itemId?: string): Promise<void> => 
+{
   logger.error(`[Todo] todo.evidence.missing ${JSON.stringify({ tool_name: call.name, invocation_id: invocationId, reason })}`)
   if (!itemId) return
   await recorder.repository.addEvidence(recorder.scope, {

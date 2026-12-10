@@ -245,7 +245,8 @@ export const PRESETS: ProviderPreset[] = [
 ]
 
 /** Turns a preset into the draft the form opens with. */
-export const presetToProvider = (preset: ProviderPreset): TwinnyProvider => {
+export const presetToProvider = (preset: ProviderPreset): TwinnyProvider => 
+{
   const endpoint = getEndpointDefaults(preset.provider, preset.type)
   const suffix = preset.type === "chat" ? "" : ` ${preset.type.toUpperCase()}`
   return {
@@ -280,7 +281,8 @@ export const PresetGallery = ({
   onCustom,
   onBack,
   teamOnly
-}: PresetGalleryProps) => {
+}: PresetGalleryProps) => 
+{
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
   const presets = PRESETS.filter(

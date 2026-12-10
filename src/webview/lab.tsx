@@ -33,14 +33,17 @@ interface Observation {
   updates: UiLabObservationUpdate[]
 }
 
-const summarize = (data: unknown): string => {
+const summarize = (data: unknown): string => 
+{
   if (data == null) return "event"
   if (typeof data === "string") return redactSecrets(data).slice(0, 500)
-  if (typeof data === "object") {
+  if (typeof data === "object") 
+{
     const value = data as Record<string, unknown>
     if (typeof value.text === "string") return redactSecrets(value.text).slice(0, 500)
     if (typeof value.content === "string") return redactSecrets(value.content).slice(0, 500)
-    if (typeof value.progress === "object" && value.progress) {
+    if (typeof value.progress === "object" && value.progress) 
+{
       const progress = value.progress as Record<string, unknown>
       return typeof progress.label === "string" ? progress.label : "inference progress"
     }
@@ -54,12 +57,16 @@ type ObservationDirection = "newest-first" | "oldest-first"
 
 const OBSERVATION_DIRECTION_KEY = "moriarty.uiLab.observationDirection"
 
-const readObservationDirection = (): ObservationDirection => {
-  try {
+const readObservationDirection = (): ObservationDirection => 
+{
+  try 
+{
     return localStorage.getItem(OBSERVATION_DIRECTION_KEY) === "oldest-first"
       ? "oldest-first"
       : "newest-first"
-  } catch {
+  }
+ catch 
+{
     return "newest-first"
   }
 }
@@ -67,28 +74,37 @@ const readObservationDirection = (): ObservationDirection => {
 const orderedObservations = <T,>(items: T[], direction: ObservationDirection): T[] =>
   direction === "newest-first" ? [...items].reverse() : [...items]
 
-const replayProjection = (events: UiLabReplayEvent[], endIndex: number) => {
+const replayProjection = (events: UiLabReplayEvent[], endIndex: number) => 
+{
   const cumulative = new Map<string, string>()
   const patchState = new Map<string, unknown>()
   const projected: UiLabReplayEvent[] = []
   const messages: ChatCompletionMessage[] = []
 
-  for (const event of events.slice(0, endIndex + 1)) {
+  for (const event of events.slice(0, endIndex + 1)) 
+{
     let data = event.data
-    if (event.patch && data && typeof data === "object") {
+    if (event.patch && data && typeof data === "object") 
+{
       data = { ...(data as Record<string, unknown>) }
     }
-    if (event.textChange) {
-      for (const field of ["text", "content"]) {
+    if (event.textChange) 
+{
+      for (const field of ["text", "content"]) 
+{
         const key = `${event.type}:${field}`
         const base = cumulative.get(key) ?? ""
         const change = event.textChange
-        if (change.field === field) {
-          if (event.replacement) {
+        if (change.field === field) 
+{
+          if (event.replacement) 
+{
             cumulative.set(key, typeof event.data === "object" && event.data
               ? String((event.data as Record<string, unknown>)[field] ?? "")
               : base)
-          } else {
+          }
+ else 
+{
             cumulative.set(
               key,
               base.slice(0, change.start) + change.inserted + base.slice(change.end)
@@ -101,7 +117,9 @@ const replayProjection = (events: UiLabReplayEvent[], endIndex: number) => {
         cumulative.get(`${event.type}:text`) ?? ""
       if (event.textChange.field === "content") (data as Record<string, unknown>).content =
         cumulative.get(`${event.type}:content`) ?? ""
-    } else if (event.patch && data && typeof data === "object") {
+    }
+ else if (event.patch && data && typeof data === "object") 
+{
       const previous = patchState.get(event.type) && typeof patchState.get(event.type) === "object"
         ? patchState.get(event.type) as Record<string, unknown>
         : {}
@@ -109,15 +127,20 @@ const replayProjection = (events: UiLabReplayEvent[], endIndex: number) => {
       patchState.set(event.type, next)
       data = next
     }
-    if (data && typeof data === "object") {
+    if (data && typeof data === "object") 
+{
       const copy = { ...(data as Record<string, unknown>) }
-      for (const field of ["text", "content"]) {
+      for (const field of ["text", "content"]) 
+{
         if (typeof copy[field] !== "string") continue
         const nextText = copy[field] as string
         const key = `${event.type}:${field}`
-        if (event.recordingKind === "delta") {
+        if (event.recordingKind === "delta") 
+{
           cumulative.set(key, (cumulative.get(key) ?? "") + nextText)
-        } else {
+        }
+ else 
+{
           cumulative.set(key, nextText)
         }
         copy[field] = cumulative.get(key)
@@ -126,11 +149,14 @@ const replayProjection = (events: UiLabReplayEvent[], endIndex: number) => {
     }
     projected.push({ ...event, data })
 
-    if (event.type === EVENT_NAME.twinnyOnCompletion && data) {
+    if (event.type === EVENT_NAME.twinnyOnCompletion && data) 
+{
       const incoming = data as ChatCompletionMessage
       let index = -1
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === "assistant") {
+      for (let i = messages.length - 1; i >= 0; i--) 
+{
+        if (messages[i].role === "assistant") 
+{
           index = i
           break
         }
@@ -138,14 +164,16 @@ const replayProjection = (events: UiLabReplayEvent[], endIndex: number) => {
       if (index >= 0) messages[index] = incoming
       else messages.push(incoming)
     }
-    if (event.type === EVENT_NAME.twinnyAddMessage && data) {
+    if (event.type === EVENT_NAME.twinnyAddMessage && data) 
+{
       messages.push(data as ChatCompletionMessage)
     }
   }
   return { projected, messages }
 }
 
-export const UiLab = () => {
+export const UiLab = () => 
+{
   const [mode, setMode] = useState<LabMode>("live")
   const modeRef = useRef<LabMode>("live")
   const [observations, setObservations] = useState<Observation[]>([])
@@ -176,22 +204,29 @@ export const UiLab = () => {
   const [replaySpeed, setReplaySpeed] = useState(1)
   const [recordingNotice, setRecordingNotice] = useState("")
 
-  useEffect(() => {
+  useEffect(() => 
+{
     modeRef.current = mode
   }, [mode])
 
-  useEffect(() => {
-    try {
+  useEffect(() => 
+{
+    try 
+{
       localStorage.setItem(OBSERVATION_DIRECTION_KEY, observationDirection)
-    } catch {
+    }
+ catch 
+{
       // Direction remains available for this mount if storage is unavailable.
     }
   }, [observationDirection])
 
-  const observe = (type: string, data: unknown) => {
+  const observe = (type: string, data: unknown) => 
+{
     if (modeRef.current !== "live") return
     const now = Date.now()
-    setObservations((current) => {
+    setObservations((current) => 
+{
       const operationId = typeof data === "object" && data
         ? ((data as Record<string, unknown>).operationId as string | undefined)
         : undefined
@@ -204,7 +239,8 @@ export const UiLab = () => {
       )
       const existing = existingIndex >= 0 ? current[existingIndex] : undefined
       const elapsed = existing ? now - existing.lastAt : Infinity
-      if (existing && elapsed <= 1000 && JSON.stringify(existing.fullData) === JSON.stringify(data)) {
+      if (existing && elapsed <= 1000 && JSON.stringify(existing.fullData) === JSON.stringify(data)) 
+{
         const updated = {
           ...existing,
           count: existing.count + 1,
@@ -226,7 +262,8 @@ export const UiLab = () => {
       const cumulative = type === EVENT_NAME.twinnyOnReasoning ||
         type === EVENT_NAME.twinnyOnCompletion ||
         type === EVENT_NAME.twinnyInferenceProgress
-      if (existing && elapsed <= 250 && cumulative) {
+      if (existing && elapsed <= 250 && cumulative) 
+{
         const updated = {
           ...existing,
           count: existing.count + 1,
@@ -249,7 +286,8 @@ export const UiLab = () => {
         type === EVENT_NAME.twinnyToolSteps ||
         type === EVENT_NAME.twinnyReplySteps ||
         type === TODO_EVENT_NAME.changed
-      if (existing && elapsed <= 250 && meaningfulCoalescible) {
+      if (existing && elapsed <= 250 && meaningfulCoalescible) 
+{
         const updated = {
           ...existing,
           count: existing.count + 1,
@@ -324,15 +362,18 @@ export const UiLab = () => {
   useServerEvent(EVENT_NAME.twinnyReplySteps, (data) => observe(EVENT_NAME.twinnyReplySteps, data))
   useServerEvent(TODO_EVENT_NAME.changed, (data) => observe(TODO_EVENT_NAME.changed, data))
 
-  useEffect(() => {
+  useEffect(() => 
+{
     document.title = `Moriarty UI Lab - ${mode.toUpperCase()}`
   }, [mode])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge
       .request(EVENT_NAME.twinnyUiLabReady)
-      .then((entries) => {
+      .then((entries) => 
+{
         if (cancelled) return
         setObservations(entries.map((entry) => ({
           id: entry.sequence,
@@ -352,7 +393,8 @@ export const UiLab = () => {
       .catch(() => undefined)
     bridge
       .request(EVENT_NAME.twinnyUiLabGetUnfiltered)
-      .then((entries) => {
+      .then((entries) => 
+{
         if (cancelled) return
         setUnfilteredObservations(entries.map((entry) => ({
           id: entry.sequence,
@@ -378,14 +420,17 @@ export const UiLab = () => {
       .request(EVENT_NAME.twinnyUiLabGetReplayFixtures)
       .then((entries) => !cancelled && setReplayFixtures(entries))
       .catch(() => undefined)
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
-    const refresh = () => {
+    const refresh = () => 
+{
       bridge
         .request(EVENT_NAME.twinnyUiLabGetObservationMetrics)
         .then((metrics) => !cancelled && setObservationMetrics(metrics))
@@ -393,25 +438,31 @@ export const UiLab = () => {
     }
     refresh()
     const timer = setInterval(refresh, 2000)
-    return () => {
+    return () => 
+{
       cancelled = true
       clearInterval(timer)
     }
   }, [])
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+  useEffect(() => 
+{
+    const onKeyDown = (event: KeyboardEvent) => 
+{
       if (event.key === "Escape") setMode("live")
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (mode !== "replay" || replayPaused || !followingNewestRef.current) return
     const element = liveEventsRef.current
-    if (element) {
-      requestAnimationFrame(() => {
+    if (element) 
+{
+      requestAnimationFrame(() => 
+{
         element.scrollTo({
           top: observationDirection === "newest-first" ? 0 : element.scrollHeight,
           behavior: "smooth"
@@ -420,11 +471,14 @@ export const UiLab = () => {
     }
   }, [replayIndex, mode, replayPaused, observationDirection])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!followingNewestRef.current) return
     const element = liveEventsRef.current
-    if (element) {
-      requestAnimationFrame(() => {
+    if (element) 
+{
+      requestAnimationFrame(() => 
+{
         element.scrollTo({
           top: observationDirection === "newest-first" ? 0 : element.scrollHeight,
           behavior: "smooth"
@@ -433,52 +487,68 @@ export const UiLab = () => {
     }
   }, [observations, unfilteredObservations, observationFilter, observationDirection])
 
-  const openHistory = async (id: string) => {
+  const openHistory = async (id: string) => 
+{
     const conversation = await bridge.request(EVENT_NAME.twinnyUiLabGetHistoryConversation, id)
     setSelectedHistory(conversation)
   }
 
-  const openReplay = async (id: string) => {
+  const openReplay = async (id: string) => 
+{
     const fixture = await bridge.request(EVENT_NAME.twinnyUiLabGetReplayFixture, id)
     setReplayFixture(fixture)
     setReplayIndex(0)
     setReplayPaused(true)
   }
 
-  const exportRecording = async () => {
+  const exportRecording = async () => 
+{
     setRecordingNotice("Exporting retained recording...")
-    try {
+    try 
+{
       await bridge.request(EVENT_NAME.twinnyUiLabExportRecording)
       setRecordingNotice("Recording export complete")
-    } catch (error) {
+    }
+ catch (error) 
+{
       setRecordingNotice(error instanceof Error ? `Export failed: ${error.message}` : "Recording export failed")
     }
   }
 
-  const copyRecording = async () => {
+  const copyRecording = async () => 
+{
     setRecordingNotice("Copying retained recording...")
-    try {
+    try 
+{
       const result = await bridge.request(EVENT_NAME.twinnyUiLabCopyRecording)
       setRecordingNotice(result.copied
         ? `Copied ${result.eventCount} retained recording events to the clipboard`
         : `Clipboard copy failed: ${result.error ?? "unknown error"}`)
-    } catch (error) {
+    }
+ catch (error) 
+{
       setRecordingNotice(error instanceof Error ? `Clipboard copy failed: ${error.message}` : "Clipboard copy failed")
     }
   }
 
-  const importRecording = async () => {
+  const importRecording = async () => 
+{
     setRecordingNotice("Importing recording...")
-    try {
+    try 
+{
       const result = await bridge.request(
         EVENT_NAME.twinnyUiLabImportRecording,
         undefined,
         { timeoutMs: 300_000 }
       ) as UiLabImportRecordingResult
-      if (result.imported) {
-        if (result.fixture) {
+      if (result.imported) 
+{
+        if (result.fixture) 
+{
           setReplayFixture(result.fixture)
-        } else if (result.fixtureId) {
+        }
+ else if (result.fixtureId) 
+{
           const fixture = await bridge.request(EVENT_NAME.twinnyUiLabGetReplayFixture, result.fixtureId)
           setReplayFixture(fixture)
         }
@@ -501,13 +571,17 @@ export const UiLab = () => {
         setReplayPaused(true)
         setMode("replay")
         setRecordingNotice("Imported recording - read only")
-      } else {
+      }
+ else 
+{
         const diagnostics = result.diagnostics?.length
           ? ` Diagnostics: ${result.diagnostics.join(" | ")}`
           : ""
         setRecordingNotice(result.error ? `Import failed: ${result.error}.${diagnostics}` : `Import cancelled.${diagnostics}`)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       setRecordingNotice(error instanceof Error ? `Import failed: ${error.message}` : "Import failed")
     }
   }
@@ -517,9 +591,11 @@ export const UiLab = () => {
     [replayFixture, replayIndex]
   )
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (mode !== "replay" || replayPaused || !replayFixture) return
-    if (replayIndex >= replayFixture.events.length - 1) {
+    if (replayIndex >= replayFixture.events.length - 1) 
+{
       setReplayPaused(true)
       return
     }
@@ -568,7 +644,8 @@ export const UiLab = () => {
               Coalesce
               <select
                 value={coalesceWindowMs}
-                onChange={(event) => {
+                onChange={(event) => 
+{
                   const next = Number(event.target.value)
                   setCoalesceWindowMs(next)
                   void bridge.request(EVENT_NAME.twinnyUiLabSetObservationFilter, {
@@ -585,7 +662,8 @@ export const UiLab = () => {
             </label>
             <button
               type="button"
-              onClick={() => {
+              onClick={() => 
+{
                 const element = liveEventsRef.current
                 if (!element) return
                 element.scrollTo({
@@ -603,8 +681,10 @@ export const UiLab = () => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (liveEventsRef.current) {
+              onClick={() => 
+{
+                if (liveEventsRef.current) 
+{
                   liveEventsRef.current.scrollTo({
                     top: observationDirection === "newest-first"
                       ? 0
@@ -644,7 +724,8 @@ export const UiLab = () => {
             ref={liveEventsRef}
             className={`${styles.events} ${styles.liveEvents}`}
             aria-label="Live host observations"
-            onScroll={(event) => {
+            onScroll={(event) => 
+{
               const element = event.currentTarget
               const following = observationDirection === "newest-first"
                 ? element.scrollTop < 24
@@ -659,8 +740,10 @@ export const UiLab = () => {
               observationFilter === "filtered" ? observations : unfilteredObservations,
               observationDirection
             ).map((observation) => (
-              <article className={styles.event} key={observation.id} onClick={() => {
-                setExpandedObservations((current) => {
+              <article className={styles.event} key={observation.id} onClick={() => 
+{
+                setExpandedObservations((current) => 
+{
                   const next = new Set(current)
                   if (next.has(observation.id)) next.delete(observation.id)
                   else next.add(observation.id)
@@ -823,7 +906,8 @@ export const UiLab = () => {
                   ref={liveEventsRef}
                   className={`${styles.events} ${styles.liveEvents}`}
                   aria-label="Replay event timeline"
-                  onScroll={(event) => {
+                  onScroll={(event) => 
+{
                     const element = event.currentTarget
                     const following = observationDirection === "newest-first"
                       ? element.scrollTop < 24
@@ -850,6 +934,7 @@ export const UiLab = () => {
 }
 
 const container = document.querySelector("#ui-lab")
-if (container) {
+if (container) 
+{
   createRoot(container).render(<UiLab />)
 }

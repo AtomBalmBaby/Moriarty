@@ -14,22 +14,26 @@ const node = (type: string, from: number, to: number, children: SyntaxLike[] = [
   children
 })
 
-suite("FIM definitions near the cursor", () => {
-  test("identifiers come nearest the cursor first, once each, without keywords", () => {
+suite("FIM definitions near the cursor", () => 
+{
+  test("identifiers come nearest the cursor first, once each, without keywords", () => 
+{
     const names = scanIdentifiers(
       "const total = applyDiscount(cart, rate)\nreturn formatPrice(total, applyDiscount("
     ).map((item) => item.name)
     assert.deepStrictEqual(names, ["applyDiscount", "total", "formatPrice", "rate", "cart"])
   })
 
-  test("words inside string literals are not names", () => {
+  test("words inside string literals are not names", () => 
+{
     const names = scanIdentifiers(
       "import { applyDiscount } from \"./utils\"\nconst label = `total ${formatPrice(total)}`"
     ).map((item) => item.name)
     assert.deepStrictEqual(names, ["label", "applyDiscount"])
   })
 
-  test("a comment block right above the definition comes along when it fits", () => {
+  test("a comment block right above the definition comes along when it fits", () => 
+{
     const lines = ["/**", " * Applies a rate.", " */", "def apply(cart, rate):", "    return cart * rate", ""]
     assert.strictEqual(definitionText({ lines }, 3)?.startLine, 0)
     assert.strictEqual(definitionText({ lines }, 3)?.text, lines.slice(0, 5).join("\n"))
@@ -38,13 +42,15 @@ suite("FIM definitions near the cursor", () => {
     assert.strictEqual(definitionText({ lines }, 3, body + 4)?.startLine, 2)
   })
 
-  test("short names and language keywords are skipped, offsets point at the name", () => {
+  test("short names and language keywords are skipped, offsets point at the name", () => 
+{
     const found = scanIdentifiers("if (x) { await fetchUser(id) }")
     assert.deepStrictEqual(found.map((item) => item.name), ["fetchUser"])
     assert.strictEqual("if (x) { await fetchUser(id) }".slice(found[0].offset, found[0].offset + 9), "fetchUser")
   })
 
-  test("a definition is the whole declaration when the tree says it fits", () => {
+  test("a definition is the whole declaration when the tree says it fits", () => 
+{
     const lines = ["export function applyDiscount(cart: Cart, rate: number) {", "  return cart.total * rate", "}", "", "const other = 1"]
     const source: DefinitionSource = {
       lines,
@@ -63,7 +69,8 @@ suite("FIM definitions near the cursor", () => {
     assert.strictEqual(definitionText(source, 0, 10_000)?.endLine, 4)
   })
 
-  test("without a tree the definition runs to the next blank line, capped", () => {
+  test("without a tree the definition runs to the next blank line, capped", () => 
+{
     const lines = ["def apply(cart, rate):", "    total = cart.total", "    return total * rate", "", "def other():", "    pass"]
     assert.deepStrictEqual(definitionText({ lines }, 0), {
       text: lines.slice(0, 3).join("\n"),
@@ -75,7 +82,8 @@ suite("FIM definitions near the cursor", () => {
     assert.strictEqual(definitionText(long, 0, 12)?.text, "line 0\nline ")
   })
 
-  test("a line outside the file, or an empty one, is nothing", () => {
+  test("a line outside the file, or an empty one, is nothing", () => 
+{
     assert.strictEqual(definitionText({ lines: ["a"] }, 3), undefined)
     assert.strictEqual(definitionText({ lines: ["", ""] }, 0), undefined)
   })

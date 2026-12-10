@@ -5,7 +5,8 @@ import { layoutDiff } from "../../extension/edit/diff"
 import { DiffRegion } from "../../extension/edit/region"
 
 /** An editor on an untitled document, plus a region that follows its changes. */
-const open = async (content: string, from: number, to: number) => {
+const open = async (content: string, from: number, to: number) => 
+{
   const document = await vscode.workspace.openTextDocument({
     content,
     language: "plaintext"
@@ -13,7 +14,8 @@ const open = async (content: string, from: number, to: number) => {
   const editor = await vscode.window.showTextDocument(document)
   const range = new vscode.Range(from, 0, to, document.lineAt(to).range.end.character)
   const region = new DiffRegion(editor, range)
-  const listener = vscode.workspace.onDidChangeTextDocument((event) => {
+  const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
     if (event.document === document) region.track(event.contentChanges)
   })
   return { document, editor, region, dispose: () => listener.dispose() }
@@ -22,12 +24,15 @@ const open = async (content: string, from: number, to: number) => {
 const type = (editor: vscode.TextEditor, at: vscode.Position, text: string) =>
   editor.edit((builder) => builder.insert(at, text))
 
-suite("Inline edit region", () => {
-  teardown(async () => {
+suite("Inline edit region", () => 
+{
+  teardown(async () => 
+{
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
   })
 
-  test("streams a merged diff, then accepting keeps only the new lines", async () => {
+  test("streams a merged diff, then accepting keeps only the new lines", async () => 
+{
     const t = await open("head\nkeep\nold\ntail", 1, 2)
     const original = "keep\nold"
     await t.region.render(layoutDiff(original, "keep\nne", true))
@@ -45,7 +50,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("rejecting keeps only the old lines", async () => {
+  test("rejecting keeps only the old lines", async () => 
+{
     const t = await open("a\nb\nc", 0, 2)
     await t.region.render(layoutDiff("a\nb\nc", "a\nB\nc\nd"))
     assert.strictEqual(t.document.getText(), "a\nb\nB\nc\nd")
@@ -54,7 +60,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("deletes a removed line at the very end of the document cleanly", async () => {
+  test("deletes a removed line at the very end of the document cleanly", async () => 
+{
     const t = await open("a\nb", 1, 1)
     await t.region.render(layoutDiff("b", "B"))
     assert.strictEqual(t.document.getText(), "a\nb\nB")
@@ -63,7 +70,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("deletes runs of lines at the end of the document", async () => {
+  test("deletes runs of lines at the end of the document", async () => 
+{
     const t = await open("a\nb", 0, 1)
     await t.region.render(layoutDiff("a\nb", "A\nB"))
     assert.strictEqual(t.document.getText(), "a\nb\nA\nB")
@@ -84,7 +92,8 @@ suite("Inline edit region", () => {
     v.dispose()
   })
 
-  test("settles one hunk at a time", async () => {
+  test("settles one hunk at a time", async () => 
+{
     const t = await open("a\nb\nc\nd\ne", 0, 4)
     await t.region.render(layoutDiff("a\nb\nc\nd\ne", "A\nb\nc\nD\ne"))
     assert.strictEqual(t.document.getText(), "a\nA\nb\nc\nd\nD\ne")
@@ -111,7 +120,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("exposes both sides and can rewind to a snapshot", async () => {
+  test("exposes both sides and can rewind to a snapshot", async () => 
+{
     const t = await open("a\nb\nc", 0, 2)
     await t.region.render(layoutDiff("a\nb\nc", "a\nB\nc\nd"))
     assert.deepStrictEqual(t.region.sides(), {
@@ -139,7 +149,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("inserts a snippet at a line and can take it back", async () => {
+  test("inserts a snippet at a line and can take it back", async () => 
+{
     const t = await open("a\nb", 1, 1)
     t.region.range = new vscode.Range(1, 0, 1, 0)
     await t.region.render(layoutDiff("", "x\ny\n"))
@@ -150,7 +161,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("follows lines inserted above and edits inside the diff", async () => {
+  test("follows lines inserted above and edits inside the diff", async () => 
+{
     const t = await open("a\nb\nc", 1, 1)
     await t.region.render(layoutDiff("b", "B"))
     await type(t.editor, new vscode.Position(0, 0), "x\ny\n")
@@ -165,7 +177,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("breaks when a tracked line is cut", async () => {
+  test("breaks when a tracked line is cut", async () => 
+{
     const t = await open("a\nb\nc", 1, 1)
     await t.region.render(layoutDiff("b", "B"))
     await t.editor.edit((builder) =>
@@ -176,7 +189,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("ignores changes after the diff", async () => {
+  test("ignores changes after the diff", async () => 
+{
     const t = await open("a\nb\nc", 0, 0)
     await t.region.render(layoutDiff("a", "A"))
     await type(t.editor, new vscode.Position(3, 1), "\nd")
@@ -187,7 +201,8 @@ suite("Inline edit region", () => {
     t.dispose()
   })
 
-  test("streams new tests into an untitled file that saves to its path", async () => {
+  test("streams new tests into an untitled file that saves to its path", async () => 
+{
     // How writeTests opens a test file that does not exist yet.
     const target = vscode.Uri.file("/tmp/twinny-write-tests/math.test.ts")
     const document = await vscode.workspace.openTextDocument(

@@ -15,11 +15,13 @@ const ONCE: AccessChoice = { target: "exact", lifetime: "once" }
 const SESSION_READ: AccessChoice = { target: "exact", lifetime: "session" }
 const DENY: AccessChoice = "deny"
 
-const memento = (): GrantMemento => {
+const memento = (): GrantMemento => 
+{
   const data: Record<string, unknown> = {}
   return {
     get: <T>(key: string) => data[key] as T | undefined,
-    update: async (key: string, value: unknown) => {
+    update: async (key: string, value: unknown) => 
+{
       data[key] = value
     },
   }
@@ -28,7 +30,8 @@ const memento = (): GrantMemento => {
 type Dirs = { root: string; outsideDir: string; otherDir: string; secret: string; sibling: string }
 
 /** A workspace with a file in it, and two folders outside it holding files. */
-const sandbox = async (run: (dirs: Dirs) => Promise<void>) => {
+const sandbox = async (run: (dirs: Dirs) => Promise<void>) => 
+{
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "access-writes-")))
   const root = path.join(base, "workspace")
   const outsideDir = path.join(base, "outside")
@@ -41,9 +44,12 @@ const sandbox = async (run: (dirs: Dirs) => Promise<void>) => {
   fs.writeFileSync(secret, "alpha\nsecret-token\n")
   fs.writeFileSync(sibling, "beta\n")
   fs.writeFileSync(path.join(root, "inside.txt"), "gamma\n")
-  try {
+  try 
+{
     await run({ root, outsideDir, otherDir, secret, sibling })
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
@@ -53,32 +59,38 @@ type Calls = { create: string[]; remove: string[]; move: string[][] }
 const recordingSink = (calls: Calls): EditSink & Partial<FileOpsSink> => ({
   mode: "apply",
   edit: async () => ({ ok: true, message: "edited" }),
-  create: async (file) => {
+  create: async (file) => 
+{
     calls.create.push(file)
     return { ok: true, message: "created" }
   },
-  remove: async (file) => {
+  remove: async (file) => 
+{
     calls.remove.push(file)
     return { ok: true, message: "removed" }
   },
-  move: async (from, to) => {
+  move: async (from, to) => 
+{
     calls.move.push([from, to])
     return { ok: true, message: "moved" }
   },
 })
 
 /** Answers from a script in order; running past the script denies, as an absent user would. */
-const scripted = (...answers: AccessChoice[]) => {
+const scripted = (...answers: AccessChoice[]) => 
+{
   const prompts: AccessPrompt[] = []
   const queue = [...answers]
-  const approve: AccessApprover = async (prompt) => {
+  const approve: AccessApprover = async (prompt) => 
+{
     prompts.push(prompt)
     return queue.shift()
   }
   return { prompts, approve }
 }
 
-const dispatcher = (root: string, approve: AccessApprover, calls: Calls, editor?: EditorSink) => {
+const dispatcher = (root: string, approve: AccessApprover, calls: Calls, editor?: EditorSink) => 
+{
   const store = new AccessStore(memento(), HOST)
   const view = new WorkspaceView(root, [], undefined, [], [], () =>
     store.grants().map((grant: AccessGrant) => ({ root: grant.root, real: grant.real, scope: grant.scope }))
@@ -90,13 +102,15 @@ const dispatcher = (root: string, approve: AccessApprover, calls: Calls, editor?
 const noCalls = (): Calls => ({ create: [], remove: [], move: [] })
 
 test("empty create_file content is rejected before write approval or creation", () =>
-  sandbox(async ({ root, outsideDir }) => {
+  sandbox(async ({ root, outsideDir }) => 
+{
     const target = path.join(outsideDir, "empty.txt")
     const { prompts, approve } = scripted(ONCE)
     const calls = noCalls()
     const { store, tools } = dispatcher(root, approve, calls)
 
-    for (const content of ["", null, undefined]) {
+    for (const content of ["", null, undefined]) 
+{
       const args: Record<string, unknown> = { path: target }
       if (content !== undefined) args.content = content
       const result = await tools.run({ name: "create_file", args })
@@ -109,7 +123,8 @@ test("empty create_file content is rejected before write approval or creation", 
   }))
 
 test("creating a file outside the workspace asks for write and writes once when approved", () =>
-  sandbox(async ({ root, outsideDir }) => {
+  sandbox(async ({ root, outsideDir }) => 
+{
     const target = path.join(outsideDir, "new.txt")
     const { prompts, approve } = scripted(ONCE)
     const calls = noCalls()
@@ -125,9 +140,11 @@ test("creating a file outside the workspace asks for write and writes once when 
   }))
 
 test("a read grant does not cover deleting the file", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const prompts: AccessPrompt[] = []
-    const approve: AccessApprover = async (prompt) => {
+    const approve: AccessApprover = async (prompt) => 
+{
       prompts.push(prompt)
       return prompt.access === "read" ? SESSION_READ : DENY
     }
@@ -144,7 +161,8 @@ test("a read grant does not cover deleting the file", () =>
   }))
 
 test("deleting an outside file, once approved, removes it once", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = scripted(ONCE)
     const calls = noCalls()
     const { tools } = dispatcher(root, approve, calls)
@@ -157,7 +175,8 @@ test("deleting an outside file, once approved, removes it once", () =>
   }))
 
 test("moving an outside file into the workspace checks its source only", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = scripted(ONCE)
     const calls = noCalls()
     const { tools } = dispatcher(root, approve, calls)
@@ -171,7 +190,8 @@ test("moving an outside file into the workspace checks its source only", () =>
   }))
 
 test("moving a workspace file to a denied outside destination moves nothing", () =>
-  sandbox(async ({ root, outsideDir }) => {
+  sandbox(async ({ root, outsideDir }) => 
+{
     const source = path.join(root, "inside.txt")
     const { prompts, approve } = scripted(DENY)
     const calls = noCalls()
@@ -186,7 +206,8 @@ test("moving a workspace file to a denied outside destination moves nothing", ()
   }))
 
 test("a move between outside folders checks both paths before moving, so a denied destination leaves the source alone", () =>
-  sandbox(async ({ root, otherDir, secret }) => {
+  sandbox(async ({ root, otherDir, secret }) => 
+{
     const { prompts, approve } = scripted(ONCE, DENY)
     const calls = noCalls()
     const { tools } = dispatcher(root, approve, calls)
@@ -213,7 +234,8 @@ const renamingEditor = (root: string, reach: string[], applied: string[][]): Edi
       _character: number,
       _newName: string,
       authorizeOutside?: (files: string[]) => Promise<string | undefined>
-    ) => {
+    ) => 
+{
       const outside = reach.filter((file) => !file.startsWith(`${root}${path.sep}`))
       const refusal = outside.length === 0 ? undefined : authorizeOutside ? await authorizeOutside(outside) : `outside ${outside[0]}`
       if (refusal) return { ok: false, message: refusal }
@@ -223,7 +245,8 @@ const renamingEditor = (root: string, reach: string[], applied: string[][]): Edi
   }) as unknown as EditorSink
 
 test("a rename of an outside symbol needs write approval for the target and for every outside file it reaches", () =>
-  sandbox(async ({ root, secret, sibling }) => {
+  sandbox(async ({ root, secret, sibling }) => 
+{
     fs.writeFileSync(secret, "export const widget = 1\n")
     const applied: string[][] = []
     const { prompts, approve } = scripted(ONCE, DENY)
@@ -239,7 +262,8 @@ test("a rename of an outside symbol needs write approval for the target and for 
   }))
 
 test("a rename that every reached outside file approves applies once", () =>
-  sandbox(async ({ root, secret, sibling }) => {
+  sandbox(async ({ root, secret, sibling }) => 
+{
     fs.writeFileSync(secret, "export const widget = 1\n")
     const applied: string[][] = []
     const { prompts, approve } = scripted(ONCE, ONCE)
@@ -253,11 +277,13 @@ test("a rename that every reached outside file approves applies once", () =>
   }))
 
 test("a read grant on a rename target does not allow the rename", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     fs.writeFileSync(secret, "export const widget = 1\n")
     const applied: string[][] = []
     const prompts: AccessPrompt[] = []
-    const approve: AccessApprover = async (prompt) => {
+    const approve: AccessApprover = async (prompt) => 
+{
       prompts.push(prompt)
       return prompt.access === "read" ? SESSION_READ : DENY
     }

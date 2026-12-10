@@ -18,8 +18,10 @@ import { dayOf, parseSince, summarizeUsage, UsageRecorder } from "../../gateway/
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-keys-test-"))
 
-suite("Gateway access keys", () => {
-  test("a key is shown once, stored as a hash, and verifies in constant time", () => {
+suite("Gateway access keys", () => 
+{
+  test("a key is shown once, stored as a hash, and verifies in constant time", () => 
+{
     const file = path.join(scratch, "a", "keys.json")
     const store = KeyStore.open(file)
     assert.deepStrictEqual(store.list(), [])
@@ -41,7 +43,8 @@ suite("Gateway access keys", () => {
     assert.ok(!KeyStore.looksLikeKey("shared-token"))
   })
 
-  test("names are validated and unique among active keys; revoking frees the name", () => {
+  test("names are validated and unique among active keys; revoking frees the name", () => 
+{
     const store = KeyStore.open(path.join(scratch, "b", "keys.json"))
     assert.throws(() => store.create("bad name!"), /not a valid key name/)
     const first = store.create("bob")
@@ -58,7 +61,8 @@ suite("Gateway access keys", () => {
     assert.strictEqual(store.list().length, 2)
   })
 
-  test("a store rereads the file when another process changed it", async () => {
+  test("a store rereads the file when another process changed it", async () => 
+{
     const file = path.join(scratch, "c", "keys.json")
     const writer = KeyStore.open(file)
     const reader = KeyStore.open(file, 0)
@@ -75,7 +79,8 @@ suite("Gateway access keys", () => {
     assert.deepStrictEqual(reader.list(), [])
   })
 
-  test("a malformed keys file is refused rather than treated as empty", () => {
+  test("a malformed keys file is refused rather than treated as empty", () => 
+{
     const file = path.join(scratch, "d", "keys.json")
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, "{ nope")
@@ -84,7 +89,8 @@ suite("Gateway access keys", () => {
     assert.throws(() => KeyStore.open(file), /not a twinny-server keys file/)
   })
 
-  test("the shared token is optional once keys exist, and can be retired", () => {
+  test("the shared token is optional once keys exist, and can be retired", () => 
+{
     const base = {
       providers: { local: { provider: "ollama" } },
       models: [{ alias: "a", provider: "local", model: "m", capabilities: ["fim"] }]
@@ -113,8 +119,10 @@ suite("Gateway access keys", () => {
   })
 })
 
-suite("Gateway usage records", () => {
-  test("token counts come from each dialect, and only when reported", () => {
+suite("Gateway usage records", () => 
+{
+  test("token counts come from each dialect, and only when reported", () => 
+{
     assert.deepStrictEqual(usageFromResponse({ response: "", done: true, prompt_eval_count: 5, eval_count: 7 }), {
       promptTokens: 5,
       completionTokens: 7
@@ -134,7 +142,8 @@ suite("Gateway usage records", () => {
     assert.strictEqual(usageFromEmbeddingResponse({}), undefined)
   })
 
-  test("records land in a per-day file and the summary groups them", async () => {
+  test("records land in a per-day file and the summary groups them", async () => 
+{
     const dir = path.join(scratch, "usage-a")
     const recorder = new UsageRecorder(dir, 30)
     recorder.start()
@@ -166,7 +175,8 @@ suite("Gateway usage records", () => {
     assert.strictEqual(summarizeUsage(dir, new Date(Date.now() + 60_000)).total.requests, 0)
   })
 
-  test("files past the retention are deleted, current ones kept", () => {
+  test("files past the retention are deleted, current ones kept", () => 
+{
     const dir = path.join(scratch, "usage-b")
     fs.mkdirSync(dir, { recursive: true })
     const today = dayOf(new Date())
@@ -179,7 +189,8 @@ suite("Gateway usage records", () => {
     assert.deepStrictEqual(fs.readdirSync(dir).sort(), [`${today}.jsonl`, "notes.txt"])
   })
 
-  test("periods parse as relative durations or dates", () => {
+  test("periods parse as relative durations or dates", () => 
+{
     const now = new Date("2026-09-14T12:00:00Z")
     assert.strictEqual(parseSince("7d", now).toISOString(), "2026-09-07T12:00:00.000Z")
     assert.strictEqual(parseSince("24h", now).toISOString(), "2026-09-13T12:00:00.000Z")

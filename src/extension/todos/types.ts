@@ -265,8 +265,10 @@ export interface TodoCreateOutcome {
   matchedBy?: "title" | "plan_overlap" | "plan_umbrella"
 }
 
-export class TodoConflictError extends Error {
-  constructor(message: string) {
+export class TodoConflictError extends Error 
+{
+  constructor(message: string) 
+{
     super(message)
     this.name = "TodoConflictError"
   }

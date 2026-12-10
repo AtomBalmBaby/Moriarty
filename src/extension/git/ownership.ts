@@ -163,7 +163,8 @@ export interface OwnershipTransition {
 }
 
 const RANK: Record<OwnershipConfidence, number> = { verified: 2, known: 1, uncertain: 0 }
-const weakest = (parts: OwnershipPart[]): OwnershipConfidence => {
+const weakest = (parts: OwnershipPart[]): OwnershipConfidence => 
+{
   let best: OwnershipConfidence = "verified"
   for (const part of parts) if (RANK[part.confidence] < RANK[best]) best = part.confidence
   return best
@@ -174,7 +175,8 @@ const weakest = (parts: OwnershipPart[]): OwnershipConfidence => {
  * snapshot compared. A fact that names one side only is `known`; what no host source can name stays
  * `unknown`, and nothing here raises a fact to `verified` by guessing the other side.
  */
-const confidenceOf = (fact: HostChangeFact): OwnershipConfidence => {
+const confidenceOf = (fact: HostChangeFact): OwnershipConfidence => 
+{
   if (fact.preDigest !== undefined && fact.postDigest !== undefined) return "verified"
   // The two trees are what the host read, so a snapshot that names one side still proves both.
   if (fact.beforeSnapshot !== undefined && fact.afterSnapshot !== undefined && (fact.preDigest !== undefined || fact.postDigest !== undefined)) return "verified"
@@ -202,9 +204,11 @@ export interface GitOwnershipIndex {
 }
 
 /** One index per conversation, seeded with that conversation's baseline. */
-export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershipIndex => {
+export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershipIndex => 
+{
   const starting = new Map<string, OwnershipPart>()
-  for (const entry of [...capture.baseline.staged, ...capture.baseline.unstaged]) {
+  for (const entry of [...capture.baseline.staged, ...capture.baseline.unstaged]) 
+{
     // A path the baseline found changed is not agent-owned by itself. It is named only when a host fact names it.
     starting.set(entry.path, { origin: "baseline", ownership: "unknown", confidence: "known", postDigest: entry.digest, at: capture.capturedAt })
   }
@@ -212,7 +216,8 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
   const transitions: OwnershipTransition[] = []
 
   /** Repository-relative, as git names the path; anything outside this session's repository is refused. */
-  const resolve = (named: string): string | GitRefusal => {
+  const resolve = (named: string): string | GitRefusal => 
+{
     if (!named) return refuse("git_ownership_no_path", "Ownership refused: no path was named", "The index answers for one path at a time, as the repository names it.")
     const absolute = path.isAbsolute(named) ? path.normalize(named) : path.resolve(capture.baseline.repositoryTop, named)
     const relative = path.relative(capture.baseline.repositoryTop, absolute)
@@ -221,14 +226,16 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
     return relative.split(path.sep).join("/")
   }
 
-  const partsOf = (relative: string): OwnershipPart[] => {
+  const partsOf = (relative: string): OwnershipPart[] => 
+{
     const start = starting.get(relative)
     const noted = facts.get(relative) ?? []
     return start === undefined ? [...noted] : [start, ...noted]
   }
 
   /** What the path holds now. A fact that proved it was emptied ends the chain of contributions to its current content: what it held before that stays history, and is not read as part of what the file holds now. A path nobody rebuilt after emptying still holds only the deletion, so its whole chain counts. */
-  const livingParts = (relative: string): { living: OwnershipPart[]; superseded: OwnershipPart[] } => {
+  const livingParts = (relative: string): { living: OwnershipPart[]; superseded: OwnershipPart[] } => 
+{
     const parts = partsOf(relative)
     let emptiedAt = -1
     for (let i = 0; i < parts.length; i++) if (provesAbsence(parts[i].postDigest)) emptiedAt = i
@@ -237,7 +244,8 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
     return { living: parts.slice(emptiedAt + 1), superseded: parts.slice(0, emptiedAt) }
   }
 
-  const answer = (relative: string): GitOwnershipChange | undefined => {
+  const answer = (relative: string): GitOwnershipChange | undefined => 
+{
     const parts = partsOf(relative)
     if (!parts.length) return undefined
     const { living, superseded } = livingParts(relative)
@@ -258,7 +266,8 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
     return change
   }
 
-  const claimRefusal = (change: GitOwnershipChange): ClaimDecision => {
+  const claimRefusal = (change: GitOwnershipChange): ClaimDecision => 
+{
     const history = change.superseded && change.superseded.length > 0 ? `; what the path held before it was emptied (${change.superseded.map((part) => `${part.origin}:${part.ownership}`).join(", ")}) is kept as history and is not claimed` : ""
     const chain = livingParts(change.path).living.map((part) => part.origin + ":" + part.ownership).join(", ")
     if (change.ownership === "mixed")
@@ -274,7 +283,8 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
     conversationId: capture.conversationId,
     sessionId: capture.baseline.id,
     repositoryTop: capture.baseline.repositoryTop,
-    note: (fact) => {
+    note: (fact) => 
+{
       if (fact.conversationId !== capture.conversationId)
         return refuse("git_ownership_other_conversation", `Ownership refused: the fact belongs to ${fact.conversationId}`, `This index is ${capture.conversationId}'s. A conversation may not re-own another conversation's baseline.`)
       // An approval or a denial says what the user allowed, not who wrote what. It names no change to a file,
@@ -297,7 +307,8 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
         (provesAbsence(fact.preDigest) && known.some((part) => provesAbsence(part.postDigest)))
       const gap = fact.preDigest !== undefined && !startedFromKnownState
       // A fact that names what the baseline already had says who made the starting change; it does not add one.
-      if (!gap && last?.origin === "baseline" && fact.preDigest === undefined && fact.postDigest === last.postDigest) {
+      if (!gap && last?.origin === "baseline" && fact.preDigest === undefined && fact.postDigest === last.postDigest) 
+{
         last.origin = provenance
         last.ownership = provenance === "source_save" ? "human" : OWNERSHIP_OF_PROVENANCE[provenance]
         transitions.push({ path: relative, from: before?.ownership ?? "clean", to: answer(relative)!.ownership, kind: "same_owner", origin: provenance, confidence: answer(relative)!.confidence })
@@ -305,11 +316,13 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
       }
       // A fact that names exactly the state the index already knew for this path confirms what was known.
       // It changed nothing, so it adds no contribution and cannot give the path a second owner.
-      if (!gap && last !== undefined && fact.postDigest !== undefined && fact.postDigest === last.postDigest) {
+      if (!gap && last !== undefined && fact.postDigest !== undefined && fact.postDigest === last.postDigest) 
+{
         transitions.push({ path: relative, from: before?.ownership ?? "clean", to: before!.ownership, kind: "same_owner", origin: provenance, confidence: before!.confidence })
         return before!
       }
-      if (gap) {
+      if (gap) 
+{
         // The file held something else before this fact, and no host source says who put it there.
         facts.set(relative, [...(facts.get(relative) ?? []), { origin: "unexplained", ownership: "unknown", confidence: "uncertain", at: last!.at, ...(last.postDigest !== undefined ? { postDigest: last.postDigest } : {}) }])
       }
@@ -332,19 +345,22 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
       transitions.push({ path: relative, from: before?.ownership ?? "clean", to: after.ownership, kind, origin: provenance, confidence: after.confidence })
       return after
     },
-    change: (pathOrFile) => {
+    change: (pathOrFile) => 
+{
       const relative = resolve(pathOrFile)
       return typeof relative === "string" ? answer(relative) : undefined
     },
     changes: () => [...new Set([...starting.keys(), ...facts.keys()])].sort().map((relative) => answer(relative)!).filter(Boolean),
-    claimFor: (pathOrFile) => {
+    claimFor: (pathOrFile) => 
+{
       const relative = resolve(pathOrFile)
       if (typeof relative !== "string") return relative
       const change = answer(relative)
       if (!change) return refuse("git_ownership_unknown", "Commit refused: ownership is unknown", `${relative} has no host fact and was not changed when the session started, so nothing here can say who owns it.`)
       return claimRefusal(change)
     },
-    splitFor: (pathOrFile) => {
+    splitFor: (pathOrFile) => 
+{
       const relative = resolve(pathOrFile)
       if (typeof relative !== "string") return relative
       const change = answer(relative)
@@ -353,7 +369,8 @@ export const createGitOwnershipIndex = (capture: GitSessionCapture): GitOwnershi
       // A whole-file host fact is sufficient to attribute the whole file. It does
       // not become mixed merely because the caller supplied an explicit patch;
       // the patch is validated separately against the actual working diff.
-      if (!hunks.length && change.ownership === "agent" && change.confidence !== "uncertain") {
+      if (!hunks.length && change.ownership === "agent" && change.confidence !== "uncertain") 
+{
         return { allowed: true, hunks: [] }
       }
       if (!hunks.length) return refuse("git_hunk_selection_required", "Commit refused: no hunk evidence for this file", `${change.path} is ${change.ownership}-owned and the edit evidence names no hunks for it, so it cannot be split. Choose an explicit authorship policy.`)
@@ -372,10 +389,12 @@ export interface GitOwnershipStore {
   indexes(): GitOwnershipIndex[]
 }
 
-export const createGitOwnershipStore = (baselines: GitBaselineStore): GitOwnershipStore => {
+export const createGitOwnershipStore = (baselines: GitBaselineStore): GitOwnershipStore => 
+{
   const indexes = new Map<string, GitOwnershipIndex>()
   return {
-    for: (conversationId) => {
+    for: (conversationId) => 
+{
       const known = indexes.get(conversationId)
       if (known) return known
       const capture = baselines.capturedFor(conversationId)

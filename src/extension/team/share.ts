@@ -37,16 +37,21 @@ interface StoredShare {
 }
 
 /** What this machine is called on the admin page. */
-const machineName = (): string => {
-  try {
+const machineName = (): string => 
+{
+  try 
+{
     return os.hostname().split(".")[0].slice(0, 64) || "vscode"
-  } catch {
+  }
+ catch 
+{
     return "vscode"
   }
 }
 
 /** The Ollama from settings, as the default thing to share. */
-const configuredOllama = (): TeamShareBackend => {
+const configuredOllama = (): TeamShareBackend => 
+{
   const config = workspace.getConfiguration("twinny")
   const hostname = config.get<string>("ollamaHostname") || "localhost"
   return {
@@ -58,7 +63,8 @@ const configuredOllama = (): TeamShareBackend => {
   }
 }
 
-const configuredSlots = (): number => {
+const configuredSlots = (): number => 
+{
   const slots = workspace.getConfiguration("twinny").get<number>("teamShareSlots")
   return Number.isInteger(slots) && slots! >= 1 && slots! <= 8 ? slots! : 2
 }
@@ -66,7 +72,8 @@ const configuredSlots = (): number => {
 const sameBackend = (a: TeamShareBackend | undefined, b: TeamShareBackend | undefined) =>
   !!a && !!b && a.provider === b.provider && a.apiHostname === b.apiHostname && a.apiPort === b.apiPort && a.apiProtocol === b.apiProtocol
 
-export class TeamShare implements Disposable {
+export class TeamShare implements Disposable 
+{
   private readonly _onDidChange = new EventEmitter<TeamShareStatus>()
   public readonly onDidChange: Event<TeamShareStatus> = this._onDidChange.event
   private readonly _lock: WindowLock
@@ -82,7 +89,8 @@ export class TeamShare implements Disposable {
     private readonly _context: ExtensionContext,
     /** Where the team is and who we are there; undefined when not connected to a team. */
     private readonly _session: () => Promise<SharerSession | undefined>
-  ) {
+  ) 
+{
     this._lock = new WindowLock({
       dir: _context.globalStorageUri.fsPath,
       name: LOCK_FILE,
@@ -90,28 +98,33 @@ export class TeamShare implements Disposable {
     })
   }
 
-  private get stored(): StoredShare {
+  private get stored(): StoredShare 
+{
     const value = this._context.globalState.get<StoredShare>(TEAM_SHARE_STORAGE_KEY)
     return value && typeof value === "object" ? value : { enabled: false }
   }
 
-  public get enabled(): boolean {
+  public get enabled(): boolean 
+{
     return this.stored.enabled === true
   }
 
-  public get backend(): TeamShareBackend {
+  public get backend(): TeamShareBackend 
+{
     return this.stored.backend ?? configuredOllama()
   }
 
   /** Called once on activation: resume sharing if it was on. */
-  public async autoStart(): Promise<void> {
+  public async autoStart(): Promise<void> 
+{
     if (!this.enabled) return
     await this.start().catch((error) =>
       logger.error(`team share failed to start: ${messageOf(error)}`)
     )
   }
 
-  public status(): TeamShareStatus {
+  public status(): TeamShareStatus 
+{
     const sharer = this._sharer?.status()
     return {
       available: this._availability?.available ?? false,
@@ -134,24 +147,34 @@ export class TeamShare implements Disposable {
    * minute; a status read while stale kicks off a fresh look and pushes
    * the answer when it lands.
    */
-  public refreshAvailability(force = false): Promise<void> {
+  public refreshAvailability(force = false): Promise<void> 
+{
     if (this._checking) return this._checking
     if (!force && this._availability && Date.now() - this._availability.at < AVAILABILITY_TTL_MS) return Promise.resolve()
-    this._checking = (async () => {
+    this._checking = (async () => 
+{
       const before = JSON.stringify(this._availability ?? null)
-      try {
+      try 
+{
         const session = await this._session()
-        if (!session) {
+        if (!session) 
+{
           this._availability = { at: Date.now(), available: false, wanted: [] }
-        } else {
+        }
+ else 
+{
           const client = new RemoteInferenceProvider({ baseUrl: session.url, token: session.token })
           const team = await client.team({ signal: AbortSignal.timeout(5_000) })
           this._availability = { at: Date.now(), available: !!team.sharing, wanted: team.sharing?.wanted ?? [] }
         }
-      } catch {
+      }
+ catch 
+{
         // Keep the last answer; the card will ask again later.
         if (!this._availability) this._availability = { at: Date.now() - AVAILABILITY_TTL_MS + 10_000, available: false, wanted: [] }
-      } finally {
+      }
+ finally 
+{
         this._checking = undefined
       }
       if (JSON.stringify(this._availability) !== before) this.changed()
@@ -160,7 +183,8 @@ export class TeamShare implements Disposable {
   }
 
   /** The local servers that answer, for the picker. */
-  public async discover(): Promise<TeamShareBackend[]> {
+  public async discover(): Promise<TeamShareBackend[]> 
+{
     const found = await discoverLocalServers()
     this._choices = found.map((server) => ({
       provider: server.provider,
@@ -174,12 +198,14 @@ export class TeamShare implements Disposable {
   }
 
   /** Switch sharing on. */
-  public async start(): Promise<TeamShareStatus> {
+  public async start(): Promise<TeamShareStatus> 
+{
     this._lastError = undefined
     await this.save({ ...this.stored, enabled: true })
     this.startPolling()
     if (this._sharer) return this.status()
-    if (!this._lock.acquire()) {
+    if (!this._lock.acquire()) 
+{
       this._runningElsewhere = true
       this.changed()
       return this.status()
@@ -190,7 +216,8 @@ export class TeamShare implements Disposable {
       session: this._session,
       machine: machineName(),
       backendKind: backend.provider,
-      listModels: async () => {
+      listModels: async () => 
+{
         const probe = providerForBackend(backend, "", "chat", { id: "team-share", label: "Team share" })
         const { models, error } = await listProviderModels(probe)
         if (error && !models.length) throw new Error(error)
@@ -206,9 +233,11 @@ export class TeamShare implements Disposable {
       slots: configuredSlots,
       log: { info: (message) => logger.info(message), warn: (message) => logger.warn(message) }
     })
-    sharer.on("change", () => {
+    sharer.on("change", () => 
+{
       const status = sharer.status()
-      if (status.refused && this._sharer === sharer) {
+      if (status.refused && this._sharer === sharer) 
+{
         // Told not to come back: the switch goes off so a restart does not retry forever.
         void this.stop(status.error)
         return
@@ -222,7 +251,8 @@ export class TeamShare implements Disposable {
   }
 
   /** Switch sharing off. `reason` is kept on the card until the next start. */
-  public async stop(reason?: string): Promise<TeamShareStatus> {
+  public async stop(reason?: string): Promise<TeamShareStatus> 
+{
     await this.save({ ...this.stored, enabled: false })
     this._runningElsewhere = false
     this.stopPolling()
@@ -232,34 +262,42 @@ export class TeamShare implements Disposable {
   }
 
   /** Which local server to share. Takes effect at once when sharing. */
-  public async setBackend(backend: TeamShareBackend): Promise<TeamShareStatus> {
+  public async setBackend(backend: TeamShareBackend): Promise<TeamShareStatus> 
+{
     if (sameBackend(backend, this.stored.backend)) return this.status()
     await this.save({ ...this.stored, backend })
-    if (this._sharer) {
+    if (this._sharer) 
+{
       this.stopSharer()
       await this.start()
-    } else {
+    }
+ else 
+{
       this.changed()
     }
     return this.status()
   }
 
   /** The team changed or was left: forget the old answer and follow the switch. */
-  public async teamChanged(): Promise<void> {
+  public async teamChanged(): Promise<void> 
+{
     this._availability = undefined
     await this.refreshAvailability(true)
     const session = await this._session()
-    if (!session) {
+    if (!session) 
+{
       if (this.enabled) await this.stop("You left the team.")
       return
     }
-    if (this._sharer) {
+    if (this._sharer) 
+{
       this.stopSharer()
       await this.start()
     }
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._disposed = true
     this.stopPolling()
     this.stopSharer()
@@ -270,27 +308,32 @@ export class TeamShare implements Disposable {
 
   private _lastError?: string
 
-  private stopSharer(reason?: string) {
+  private stopSharer(reason?: string) 
+{
     const sharer = this._sharer
     this._sharer = undefined
     this._lastError = reason
-    if (sharer) {
+    if (sharer) 
+{
       sharer.removeAllListeners()
       sharer.stop()
     }
     this._lock.release()
   }
 
-  private async save(value: StoredShare) {
+  private async save(value: StoredShare) 
+{
     await this._context.globalState.update(TEAM_SHARE_STORAGE_KEY, value)
   }
 
-  private startPolling() {
+  private startPolling() 
+{
     if (this._poll || this._disposed) return
     this._poll = setInterval(() => void this.poll(), LOCK_POLL_MS)
   }
 
-  private stopPolling() {
+  private stopPolling() 
+{
     if (this._poll) clearInterval(this._poll)
     this._poll = undefined
   }
@@ -299,11 +342,14 @@ export class TeamShare implements Disposable {
    * The sharing window stops when sharing was switched off elsewhere; a
    * waiting window starts once the lock is free.
    */
-  private async poll() {
+  private async poll() 
+{
     if (this._disposed) return
-    if (!this.enabled) {
+    if (!this.enabled) 
+{
       this.stopPolling()
-      if (this._sharer || this._runningElsewhere) {
+      if (this._sharer || this._runningElsewhere) 
+{
         this._runningElsewhere = false
         this.stopSharer()
         this.changed()
@@ -314,7 +360,8 @@ export class TeamShare implements Disposable {
     await this.start().catch(() => undefined)
   }
 
-  private changed() {
+  private changed() 
+{
     if (this._disposed) return
     this._onDidChange.fire(this.status())
   }

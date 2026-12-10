@@ -20,8 +20,10 @@ export interface KeyPair {
 
 export const createSeed = (): Buffer => randomBytes(SEED_BYTES)
 
-export const keyPairFromSeed = (seed: Buffer): KeyPair => {
-  if (seed.length !== SEED_BYTES) {
+export const keyPairFromSeed = (seed: Buffer): KeyPair => 
+{
+  if (seed.length !== SEED_BYTES) 
+{
     throw new Error(`An identity seed is ${SEED_BYTES} bytes`)
   }
   return DHT.keyPair(seed) as KeyPair
@@ -29,9 +31,11 @@ export const keyPairFromSeed = (seed: Buffer): KeyPair => {
 
 export const toHex = (bytes: Buffer): string => bytes.toString("hex")
 
-export const publicKeyFromHex = (hex: string): Buffer => {
+export const publicKeyFromHex = (hex: string): Buffer => 
+{
   const key = Buffer.from(hex.trim(), "hex")
-  if (key.length !== PUBLIC_KEY_BYTES) {
+  if (key.length !== PUBLIC_KEY_BYTES) 
+{
     throw new Error("Not a valid peer ID")
   }
   return key

@@ -130,24 +130,28 @@ export class CompletionProvider
     fileInteractionCache: FileInteractionCache,
     templateProvider: TemplateProvider,
     context: ExtensionContext
-  ) {
+  ) 
+{
     super(context)
     this._generations = generations
     this._fileInteractionCache = fileInteractionCache
     this._templateProvider = templateProvider
-    this._windowState = window.onDidChangeWindowState((state) => {
+    this._windowState = window.onDidChangeWindowState((state) => 
+{
       if (state.focused) this.warmModel("window focused")
     })
   }
 
   /** Loads the completion model ahead of the first keystroke, if it is set to. */
-  public warmModel(reason: string) {
+  public warmModel(reason: string) 
+{
     if (!this.config.get<boolean>("enabled", true)) return
     if (!this.config.get<boolean>("warmUpModel", true)) return
     void this._warmer.warm(reason)
   }
 
-  public dispose() {
+  public dispose() 
+{
     super.dispose()
     this._windowState.dispose()
     this._recentEdits.dispose()
@@ -158,7 +162,8 @@ export class CompletionProvider
     position: Position,
     context: InlineCompletionContext,
     token: CancellationToken
-  ): Promise<InlineCompletionItem[] | undefined> {
+  ): Promise<InlineCompletionItem[] | undefined> 
+{
     // Invalidate even when this invocation returns early or uses the cache.
     this.abortCompletion()
     if (token.isCancellationRequested) return
@@ -170,7 +175,8 @@ export class CompletionProvider
 
     const isManualTrigger =
       context.triggerKind === InlineCompletionTriggerKind.Invoke
-    if (!isManualTrigger && !this.config.get<boolean>("autoSuggestEnabled")) {
+    if (!isManualTrigger && !this.config.get<boolean>("autoSuggestEnabled")) 
+{
       return
     }
 
@@ -183,7 +189,8 @@ export class CompletionProvider
     let lineBefore = lineText.slice(0, position.character)
     let lineAfter = lineText.slice(position.character)
     const selected = context.selectedCompletionInfo
-    if (selected) {
+    if (selected) 
+{
       // IntelliSense is open. VS Code cancelled the plain request when the
       // widget appeared and asks again with the highlighted item; answering
       // as if that item were typed is the only way a completion shows now.
@@ -215,14 +222,17 @@ export class CompletionProvider
       prefixSuffix,
       scope
     )
-    if (continuation) {
+    if (continuation) 
+{
       logger.debug("FIM served from the previous suggestion (typed through)")
       return this.toInlineCompletion(continuation, position, selected)
     }
 
-    if (this.config.get<boolean>("completionCacheEnabled")) {
+    if (this.config.get<boolean>("completionCacheEnabled")) 
+{
       const cached = cache.getCache(prefixSuffix, cacheScope)
-      if (cached) {
+      if (cached) 
+{
         logger.debug("FIM served from the completion cache")
         return this.toInlineCompletion(cached, position, selected)
       }
@@ -231,7 +241,8 @@ export class CompletionProvider
     if (
       this._acceptedLastCompletion &&
       !this.config.get<boolean>("enableSubsequentCompletions", true)
-    ) {
+    ) 
+{
       return
     }
 
@@ -257,7 +268,8 @@ export class CompletionProvider
       token
     }
 
-    if (!isManualTrigger) {
+    if (!isManualTrigger) 
+{
       await this.debounce(this.config.get<number>("debounceWait", 300))
       if (this.isStale(request)) return
     }
@@ -265,7 +277,8 @@ export class CompletionProvider
     return this.complete(request)
   }
 
-  private isLanguageEnabled(languageId: string) {
+  private isLanguageEnabled(languageId: string) 
+{
     const enabledLanguages = this.config.get<Record<string, boolean>>(
       "enabledLanguages",
       {}
@@ -273,22 +286,28 @@ export class CompletionProvider
     return enabledLanguages[languageId] ?? enabledLanguages["*"] ?? true
   }
 
-  private debounce(ms: number) {
+  private debounce(ms: number) 
+{
     return new Promise<void>((resolve) => setTimeout(resolve, ms))
   }
 
-  private isStale(request: CompletionRequest) {
+  private isStale(request: CompletionRequest) 
+{
     return request.id !== this._requestId || request.token.isCancellationRequested ||
       request.document.version !== request.version
   }
 
   /** One request, as one run on the tracker: however it ends, the run ends. */
-  private async complete(request: CompletionRequest) {
+  private async complete(request: CompletionRequest) 
+{
     const run = this._generations.start("completion")
     this._run = run
-    try {
+    try 
+{
       return await this.completeWith(request, run)
-    } finally {
+    }
+ finally 
+{
       run.finish()
       if (this._run === run) this._run = null
     }
@@ -297,7 +316,8 @@ export class CompletionProvider
   private async completeWith(
     request: CompletionRequest,
     run: GenerationRun
-  ): Promise<InlineCompletionItem[] | undefined> {
+  ): Promise<InlineCompletionItem[] | undefined> 
+{
     const { document, position, prefixSuffix, provider, token } = request
 
     const elapsed = logger.timer()
@@ -341,7 +361,8 @@ export class CompletionProvider
     // Why the request was stopped, when it was: a timeout keeps what has
     // arrived, the editor moving on wants nothing.
     let stoppedBy: "timeout" | "editor" | undefined
-    const timeout = setTimeout(() => {
+    const timeout = setTimeout(() => 
+{
       logger.warn(
         `FIM #${request.id} gave up after ${FIM_STREAM_TIMEOUT_MS / 1000}s; ` +
           `keeping the ${stream.value.length} chars received`
@@ -349,7 +370,8 @@ export class CompletionProvider
       stoppedBy = "timeout"
       run.abort()
     }, FIM_STREAM_TIMEOUT_MS)
-    const cancellation = token.onCancellationRequested(() => {
+    const cancellation = token.onCancellationRequested(() => 
+{
       logger.debug(`FIM #${request.id} cancelled by the editor after ${elapsed()}`)
       stoppedBy = "editor"
       run.abort()
@@ -360,7 +382,8 @@ export class CompletionProvider
     // lines, reached the suffix) is normal and aborts to free the GPU; a
     // stream that ended by itself must not be reported as cancelled.
     let streamEnded = false
-    try {
+    try 
+{
       const chunks = inference.fim(
         this.buildFimRequest(
           prompt,
@@ -373,24 +396,33 @@ export class CompletionProvider
         { signal: run.signal }
       )
       let stoppedEarly = false
-      for await (const chunk of chunks) {
-        if (stream.push(chunk.text).done) {
+      for await (const chunk of chunks) 
+{
+        if (stream.push(chunk.text).done) 
+{
           stoppedEarly = true
           break
         }
       }
       streamEnded = !stoppedEarly
       completion = stream.finish()
-    } catch (error) {
-      if (isCancelled(error)) {
+    }
+ catch (error) 
+{
+      if (isCancelled(error)) 
+{
         completion = stoppedBy === "timeout" ? stream.finish() : ""
-      } else {
+      }
+ else 
+{
         logger.error(
           `FIM #${request.id} failed: ${describeProviderErrorPlain(error, provider)}`
         )
         if (error instanceof Error) notifyKnownErrors(error)
       }
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timeout)
       cancellation.dispose()
       if (!streamEnded) run.abort()
@@ -400,17 +432,20 @@ export class CompletionProvider
       `FIM #${request.id} ← ${elapsed()} · ${what}` +
       (stream.stoppedBy ? ` · ended by ${stream.stoppedBy}` : "")
 
-    if (this.isStale(request)) {
+    if (this.isStale(request)) 
+{
       logger.debug(outcome("dropped, the document moved on"))
       return
     }
-    if (!completion) {
+    if (!completion) 
+{
       logger.debug(outcome("nothing usable"))
       return
     }
 
     const editor = window.activeTextEditor
-    if (!editor || editor.document !== document) {
+    if (!editor || editor.document !== document) 
+{
       logger.debug(outcome("dropped, editor changed"))
       return
     }
@@ -428,13 +463,15 @@ export class CompletionProvider
       )
     )
     logger.block(`FIM #${request.id} raw`, completion)
-    if (formatted && formatted !== completion) {
+    if (formatted && formatted !== completion) 
+{
       logger.block(`FIM #${request.id} formatted`, formatted)
     }
 
     if (!formatted) return
 
-    if (this.config.get<boolean>("completionCacheEnabled")) {
+    if (this.config.get<boolean>("completionCacheEnabled")) 
+{
       cache.setCache(prefixSuffix, formatted, request.cacheScope)
     }
 
@@ -451,15 +488,18 @@ export class CompletionProvider
     text: string,
     position: Position,
     selected?: SelectedCompletionInfo
-  ) {
+  ) 
+{
     this.lastCompletionText = text
-    if (selected) {
+    if (selected) 
+{
       return [new InlineCompletionItem(selected.text + text, selected.range)]
     }
     return [new InlineCompletionItem(text, new Range(position, position))]
   }
 
-  private getFirstNonBlankLine(text: string) {
+  private getFirstNonBlankLine(text: string) 
+{
     return (
       text
         .split("\n")
@@ -471,12 +511,16 @@ export class CompletionProvider
   private async getNodeAtCursor(
     document: TextDocument,
     position: Position
-  ): Promise<SyntaxNode | null> {
-    try {
+  ): Promise<SyntaxNode | null> 
+{
+    try 
+{
       const parser = await getParser(document.uri.fsPath)
       if (!parser) return null
       return getNodeAtPosition(parser.parse(document.getText()), position)
-    } catch {
+    }
+ catch 
+{
       return null
     }
   }
@@ -489,7 +533,8 @@ export class CompletionProvider
     prefixSuffix: PrefixSuffix,
     wordFragment = "",
     context?: FimStructuredContext
-  ): FimRequest {
+  ): FimRequest 
+{
     const messages = getFimChat(
       provider.modelName,
       provider.fimTemplate,
@@ -510,7 +555,8 @@ export class CompletionProvider
     }
   }
 
-  private getPromptHeader(languageId: string, uri: Uri) {
+  private getPromptHeader(languageId: string, uri: Uri) 
+{
     const lang = supportedLanguages[languageId as keyof typeof supportedLanguages]
     if (!lang) return ""
 
@@ -529,7 +575,8 @@ export class CompletionProvider
    */
   private async getContextFiles(
     currentDocument: TextDocument
-  ): Promise<FimContextFile[]> {
+  ): Promise<FimContextFile[]> 
+{
     this._fileInteractionCache.addOpenFilesWithPriority()
     const halfWindow = Math.floor(FIM_CONTEXT_WINDOW_LINES / 2)
 
@@ -537,7 +584,8 @@ export class CompletionProvider
       currentDocument
     ).map((path) => ({ path, focusLine: halfWindow }))
 
-    for (const interaction of this._fileInteractionCache.getAll()) {
+    for (const interaction of this._fileInteractionCache.getAll()) 
+{
       const filePath = interaction.name
       if (!filePath || candidates.some((c) => c.path === filePath)) continue
       const activeLines = interaction.activeLines
@@ -553,14 +601,18 @@ export class CompletionProvider
     const files: FimContextFile[] = []
     let budget = FIM_MAX_CONTEXT_CHARS
 
-    for (const candidate of candidates) {
+    for (const candidate of candidates) 
+{
       if (files.length >= FIM_MAX_CONTEXT_FILES || budget <= 0) break
       if (candidate.path === currentDocument.fileName) continue
 
       let document: TextDocument
-      try {
+      try 
+{
         document = await workspace.openTextDocument(Uri.file(candidate.path))
-      } catch {
+      }
+ catch 
+{
         continue
       }
 
@@ -579,7 +631,8 @@ export class CompletionProvider
     return files
   }
 
-  private async getPrompt(request: CompletionRequest) {
+  private async getPrompt(request: CompletionRequest) 
+{
     const { document, provider } = request
     const prefixSuffix = request.wordFragment
       ? {
@@ -610,16 +663,19 @@ export class CompletionProvider
     // hole matters most, so the broader file windows come first, then what
     // the user just changed, then the definitions of the names being used
     // and the signature at the cursor.
-    if (this.config.get<boolean>("recentEditsEnabled", true)) {
+    if (this.config.get<boolean>("recentEditsEnabled", true)) 
+{
       const recent = this._recentEdits.get(document, request.position.line)
       if (recent) contextFiles.push(recent)
     }
     contextFiles.push(...definitions)
-    if (lspContext) {
+    if (lspContext) 
+{
       contextFiles.push({ name: "IntelliSense context", text: lspContext })
     }
 
-    if (contextFiles.length) {
+    if (contextFiles.length) 
+{
       logger.debug(
         `FIM #${request.id} context: ` +
           contextFiles
@@ -628,7 +684,8 @@ export class CompletionProvider
       )
     }
 
-    if (provider.fimTemplate === FIM_TEMPLATE_FORMAT.custom) {
+    if (provider.fimTemplate === FIM_TEMPLATE_FORMAT.custom) 
+{
       const context = contextFiles
         .map((file) => `// File: ${file.name}\n${file.text}`)
         .join("\n\n")
@@ -642,7 +699,8 @@ export class CompletionProvider
           language: languageId
         }
       )
-      if (template) {
+      if (template) 
+{
         return {
           prompt: template,
           context: {
@@ -675,7 +733,8 @@ export class CompletionProvider
       repoName
     }
 
-    if (provider.repositoryLevel) {
+    if (provider.repositoryLevel) 
+{
       return {
         prompt: getFimTemplateRepositoryLevel(
           templateArgs,
@@ -693,15 +752,18 @@ export class CompletionProvider
   }
 
   /** Called by the activation code once the editor has inserted a suggestion. */
-  public setAcceptedLastCompletion(value: boolean) {
+  public setAcceptedLastCompletion(value: boolean) 
+{
     this._acceptedLastCompletion = value
     if (value) this._lastSuggestion = undefined
   }
 
   /** The editor moved on (cursor moved, stop pressed): drop whatever is in flight. */
-  public abortCompletion() {
+  public abortCompletion() 
+{
     this._requestId++
-    if (this._run) {
+    if (this._run) 
+{
       logger.debug(`FIM #${this._requestId - 1} aborted: the cursor moved or generation was stopped`)
       this._run.abort()
     }

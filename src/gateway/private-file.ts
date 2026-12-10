@@ -11,7 +11,8 @@ import path from "node:path"
 export const writePrivateFile = (
   file: string,
   data: string | Uint8Array
-): void => {
+): void => 
+{
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const tmp = `${file}.${process.pid}.tmp`
   fs.writeFileSync(tmp, data, { mode: 0o600 })

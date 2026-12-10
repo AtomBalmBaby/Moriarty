@@ -6,24 +6,31 @@ import { webviewDebugLog } from "./debug";
 import { bridge } from "./messaging";
 import { ToolInfo, ToolInventoryDialog } from "./tool-inventory-dialog";
 
-export const ToolPicker: React.FC = () => {
+export const ToolPicker: React.FC = () => 
+{
   const [inventory, setInventory] = useState<ToolInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showDialog, setShowDialog] = useState(false);
 
-  useEffect(() => {
-    const fetchInventory = async () => {
-      try {
+  useEffect(() => 
+{
+    const fetchInventory = async () => 
+{
+      try 
+{
         const data = await bridge.request(EVENT_NAME.twinnyToolInventory);
         setInventory(data ?? []);
-      } catch (e) {
+      }
+ catch (e) 
+{
         setError(e instanceof Error ? e.message : String(e));
       }
     };
     fetchInventory();
   }, []);
 
-  const handleConfirm = (selected: ToolInfo[]) => {
+  const handleConfirm = (selected: ToolInfo[]) => 
+{
     webviewDebugLog("Selected tools", selected);
   };
 

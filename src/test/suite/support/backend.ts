@@ -28,19 +28,24 @@ export const STALL = "STALL"
 export const NO_TOOLS = "NOTOOLS"
 
 export const startBackend = (): Promise<Backend> =>
-  new Promise((resolve) => {
+  new Promise((resolve) => 
+{
     const requests: BackendRequest[] = []
-    const server = http.createServer((req, res) => {
+    const server = http.createServer((req, res) => 
+{
       let text = ""
       req.on("data", (chunk) => (text += chunk))
-      req.on("end", () => {
+      req.on("end", () => 
+{
         // Listings answer the gateway's health probes; they are not inference.
-        if (req.url === "/api/tags") {
+        if (req.url === "/api/tags") 
+{
           res.writeHead(200, { "Content-Type": "application/json" })
           res.end(JSON.stringify({ models: [{ name: "backend-coder:7b" }, { name: "backend-embed" }] }))
           return
         }
-        if (req.url === "/v1/models") {
+        if (req.url === "/v1/models") 
+{
           res.writeHead(404).end()
           return
         }
@@ -54,12 +59,14 @@ export const startBackend = (): Promise<Backend> =>
         }
         requests.push(entry)
         let finished = false
-        res.on("close", () => {
+        res.on("close", () => 
+{
           if (!finished) entry.cancelled = true
         })
         const stalls = JSON.stringify(body).includes(STALL)
 
-        if (req.url === "/api/generate") {
+        if (req.url === "/api/generate") 
+{
           res.writeHead(200, { "Content-Type": "application/x-ndjson" })
           res.write(`${JSON.stringify({ response: "def", done: false })}\n`)
           if (stalls) return
@@ -70,8 +77,10 @@ export const startBackend = (): Promise<Backend> =>
           )
           return
         }
-        if (req.url === "/v1/chat/completions") {
-          if (Array.isArray(body.tools) && JSON.stringify(body).includes(NO_TOOLS)) {
+        if (req.url === "/v1/chat/completions") 
+{
+          if (Array.isArray(body.tools) && JSON.stringify(body).includes(NO_TOOLS)) 
+{
             finished = true
             res.writeHead(400, { "Content-Type": "application/json" })
             res.end(JSON.stringify({ error: { message: `${String(body.model)} does not support tools` } }))
@@ -88,7 +97,8 @@ export const startBackend = (): Promise<Backend> =>
             })}\n\n`
           const messages = (Array.isArray(body.messages) ? body.messages : []) as Array<{ role?: string }>
           // Offered tools and not yet answered by one: read a file, or call whatever comes first.
-          if (Array.isArray(body.tools) && body.tools.length && !messages.some((m) => m.role === "tool")) {
+          if (Array.isArray(body.tools) && body.tools.length && !messages.some((m) => m.role === "tool")) 
+{
             const names = (body.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name)
             const tool = names.includes("read_file") ? "read_file" : names[0]
             const frame = (delta: Record<string, unknown>, finish: string | null, usage?: Record<string, number>) =>
@@ -118,7 +128,8 @@ export const startBackend = (): Promise<Backend> =>
           res.end("data: [DONE]\n\n")
           return
         }
-        if (req.url === "/api/embed") {
+        if (req.url === "/api/embed") 
+{
           const inputs = Array.isArray(body.input) ? body.input : [body.input]
           finished = true
           res.writeHead(200, { "Content-Type": "application/json" })
@@ -129,12 +140,14 @@ export const startBackend = (): Promise<Backend> =>
         res.writeHead(404).end()
       })
     })
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, "127.0.0.1", () => 
+{
       resolve({
         port: (server.address() as AddressInfo).port,
         requests,
         close: () =>
-          new Promise((done) => {
+          new Promise((done) => 
+{
             const closable = server as unknown as { closeAllConnections?: () => void }
             closable.closeAllConnections?.()
             server.close(() => done())

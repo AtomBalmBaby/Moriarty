@@ -43,11 +43,13 @@ export const stripAnsi = (text: string): string => text.replace(ANSI, "")
 export const tailOutput = (
   output: string,
   { maxChars = MAX_OUTPUT_CHARS, maxLines = MAX_OUTPUT_LINES } = {}
-): string => {
+): string => 
+{
   const lines = stripAnsi(output).replace(/\s+$/, "").split("\n")
   let kept = lines.slice(-maxLines)
   let text = kept.join("\n")
-  while (text.length > maxChars && kept.length > 1) {
+  while (text.length > maxChars && kept.length > 1) 
+{
     kept = kept.slice(Math.ceil(kept.length / 4))
     text = kept.join("\n")
   }
@@ -72,14 +74,18 @@ const LIBRARY = /(^|[\\/])(node_modules|site-packages|\.venv|venv|dist|out|build
  * File references in an output, in order of appearance, deduplicated. Paths
  * under dependency and build folders are dropped: the fix is never there.
  */
-export const extractFileLocations = (output: string): FileLocation[] => {
+export const extractFileLocations = (output: string): FileLocation[] => 
+{
   const found: FileLocation[] = []
   const seen = new Set<string>()
   const text = stripAnsi(output)
-  for (const pattern of LOCATION_PATTERNS) {
-    for (const match of text.matchAll(pattern)) {
+  for (const pattern of LOCATION_PATTERNS) 
+{
+    for (const match of text.matchAll(pattern)) 
+{
       const path = match[1].replace(/^\.\//, "")
-      if (NOT_CODE.test(path) || LIBRARY.test(path) || path.startsWith("<")) {
+      if (NOT_CODE.test(path) || LIBRARY.test(path) || path.startsWith("<")) 
+{
         continue
       }
       const line = Number(match[2])
@@ -101,7 +107,8 @@ export const runFailed = (run: TerminalRun): boolean =>
     : /\b(error|exception|traceback|failed|fatal|panic)\b/i.test(run.output)
 
 /** The block an `@terminal` mention puts in the prompt. */
-export const formatTerminalRun = (run: TerminalRun): string => {
+export const formatTerminalRun = (run: TerminalRun): string => 
+{
   const status =
     run.exitCode === undefined
       ? ""
@@ -126,7 +133,8 @@ export const formatTerminalRun = (run: TerminalRun): string => {
  * the first fenced block if there is one, else the first line that looks
  * like a command, and strip a leading prompt marker.
  */
-export const extractShellCommand = (reply: string): string => {
+export const extractShellCommand = (reply: string): string => 
+{
   const text = reply.trim()
   const fence = /```[a-zA-Z]*\n([\s\S]*?)\n?```/.exec(text)
   const candidate = (fence ? fence[1] : text)

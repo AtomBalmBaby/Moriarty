@@ -9,8 +9,10 @@ import { deadline, noAnswer, timeoutSignal } from "../../common/deadline"
 
 const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-suite("Deadline", () => {
-  test("fires after its time with the platform's reason, or the caller's", async () => {
+suite("Deadline", () => 
+{
+  test("fires after its time with the platform's reason, or the caller's", async () => 
+{
     const plain = deadline(10)
     assert.strictEqual(plain.signal.aborted, false)
     await tick(30)
@@ -23,7 +25,8 @@ suite("Deadline", () => {
     assert.strictEqual((named.signal.reason as Error).message, "No answer within 0.01 s.")
   })
 
-  test("answered() stops the clock; the parent still cuts in until done()", async () => {
+  test("answered() stops the clock; the parent still cuts in until done()", async () => 
+{
     const parent = new AbortController()
     const made = deadline(10, { parent: parent.signal })
     made.answered()
@@ -41,7 +44,8 @@ suite("Deadline", () => {
     assert.strictEqual(finished.signal.aborted, false, "after done() nothing reaches it")
   })
 
-  test("a parent already aborted is forwarded at once, reason and all", () => {
+  test("a parent already aborted is forwarded at once, reason and all", () => 
+{
     const parent = new AbortController()
     parent.abort(new Error("gone"))
     const made = deadline(1_000, { parent: parent.signal })
@@ -50,7 +54,8 @@ suite("Deadline", () => {
     made.done()
   })
 
-  test("timeoutSignal tidies up after itself on either trigger", async () => {
+  test("timeoutSignal tidies up after itself on either trigger", async () => 
+{
     const parent = new AbortController()
     const byParent = timeoutSignal(1_000, { parent: parent.signal })
     parent.abort(new Error("plugin stopped"))

@@ -150,7 +150,8 @@ export interface CommandEvidenceOptions {
 
 const keyOf = (event: CommandEvidenceEvent): string => `${event.type}:${event.stream ?? "control"}:${event.sequence}`
 
-const retentionOf = (outcome: StoredOutcome | undefined, failure: EvidenceFailure | undefined): EvidenceExecutionRecord["retentionState"] => {
+const retentionOf = (outcome: StoredOutcome | undefined, failure: EvidenceFailure | undefined): EvidenceExecutionRecord["retentionState"] => 
+{
   if (failure || outcome?.state === "storage_error") return "storage_error"
   if (!outcome) return "inaccessible"
   if (outcome.streams.some((stream) => stream.gapReason === "eviction")) return "evicted"
@@ -159,7 +160,8 @@ const retentionOf = (outcome: StoredOutcome | undefined, failure: EvidenceFailur
   return "recorded"
 }
 
-export class CommandEvidenceAdapter implements EvidenceAdapter {
+export class CommandEvidenceAdapter implements EvidenceAdapter 
+{
   private readonly writer: CommandEvidenceWriter
   private readonly storeScope: (scope: ManagedCommandScope) => CaptureScope
   private readonly toolName: string
@@ -167,7 +169,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   private readonly now: () => string
   private readonly tracked = new Map<string, Tracking>()
 
-  constructor(options: CommandEvidenceOptions) {
+  constructor(options: CommandEvidenceOptions) 
+{
     this.writer = options.writer
     this.storeScope = options.storeScope ?? ((scope) => ({ projectId: scope.projectId }))
     this.toolName = options.toolName ?? "run_command"
@@ -176,14 +179,16 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** Records one execution and writes the pending record before any byte arrives. */
-  async recordStarted(execution: EngineExecutionRecord): Promise<ObservationId> {
+  async recordStarted(execution: EngineExecutionRecord): Promise<ObservationId> 
+{
     const tracked = this.track(execution)
     const outcome = await this.writer.pending(this.measured(tracked, "accepted", false), this.storeScope(tracked.scope))
     return outcome.observationId as ObservationId
   }
 
   /** One chunk, in arrival order, with the byte range the store can prove. */
-  async appendChunk(executionId: ExecutionId, chunk: OutputChunk): Promise<void> {
+  async appendChunk(executionId: ExecutionId, chunk: OutputChunk): Promise<void> 
+{
     const tracked = this.tracked.get(executionId)
     if (!tracked) return this.reportFailure(executionId, { stage: "append_chunk", reason: `the chunk names an execution this adapter never recorded (${executionId})`, retryable: false })
     tracked.launched = true
@@ -211,10 +216,14 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     tracked.events.push(event)
     tracked.seenKeys.add(keyOf(event))
     // A binding that cannot append per event keeps the ordered bytes until finalization; nothing is written twice.
-    if (this.writer.mode === "per_event") {
-      try {
+    if (this.writer.mode === "per_event") 
+{
+      try 
+{
         await this.writer.event(event, this.measured(tracked, tracked.state, true), this.storeScope(tracked.scope))
-      } catch (error) {
+      }
+ catch (error) 
+{
         await this.reportFailure(executionId, { stage: "append_chunk", reason: error instanceof Error ? error.message : String(error), retryable: true })
       }
     }
@@ -222,7 +231,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** One lifecycle transition, in order. A duplicate arrival is suppressed; a late sequence is reported. */
-  async recordLifecycle(event: ExecutionLifecycleEvent): Promise<void> {
+  async recordLifecycle(event: ExecutionLifecycleEvent): Promise<void> 
+{
     const tracked = this.tracked.get(event.executionId)
     if (!tracked) return this.reportFailure(event.executionId, { stage: "record_lifecycle", reason: `the event names an execution this adapter never recorded (${event.executionId})`, retryable: false })
     if (!Number.isInteger(event.sequence) || event.sequence < 0)
@@ -245,17 +255,24 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
       this.reportFailure(event.executionId, { stage: "record_lifecycle", reason: `event ${event.type} at sequence ${event.sequence} arrived after sequence ${highest}; the order received is reported as it happened`, retryable: false })
     tracked.events.push(recorded)
     // A terminal state is only what the engine said it is; nothing here turns a silence into an exit.
-    if (event.type !== "output") { tracked.state = event.type; if (event.type !== "accepted" && event.type !== "queued") tracked.launched = true }
+    if (event.type !== "output") 
+{
+ tracked.state = event.type; if (event.type !== "accepted" && event.type !== "queued") tracked.launched = true 
+}
     if (event.exitCode !== undefined) tracked.exitCode = event.exitCode
     if (event.signal !== undefined) tracked.signal = event.signal
     if (event.terminationReason !== undefined) tracked.terminationReason = event.terminationReason
     if (event.exitCode === undefined && event.signal === undefined && event.terminationReason === undefined && tracked.streams.size > 0 && event.type === "exited")
       this.reportFailure(event.executionId, { stage: "record_lifecycle", reason: "an exited event carries no exit code, signal or termination reason; it is recorded as the state it is, never as success", retryable: false })
     if (event.chunk) return this.appendChunk(event.executionId, event.chunk)
-    if (this.writer.mode === "per_event") {
-      try {
+    if (this.writer.mode === "per_event") 
+{
+      try 
+{
         await this.writer.event(recorded, this.measured(tracked, tracked.state, true), this.storeScope(tracked.scope))
-      } catch (error) {
+      }
+ catch (error) 
+{
         await this.reportFailure(event.executionId, { stage: "record_lifecycle", reason: error instanceof Error ? error.message : String(error), retryable: true })
       }
     }
@@ -263,7 +280,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** A refusal or a denied approval is an attempt: recorded with no process and no exit code it did not earn. */
-  async recordRefusal(input: CommandEvidenceInput & { at?: string }, reason: string): Promise<CommandEvidenceRecord> {
+  async recordRefusal(input: CommandEvidenceInput & { at?: string }, reason: string): Promise<CommandEvidenceRecord> 
+{
     const at = input.at ?? this.now()
     const tracked = this.track({ ...input, startedAt: at })
     const scope = this.storeScope(tracked.scope)
@@ -274,7 +292,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** A host input write is control metadata, never output bytes. */
-  async recordInputWrite(executionId: ExecutionId, write: { kind: "stdin_write" | "stdin_close"; byteCount: number; result: string; at: string }): Promise<void> {
+  async recordInputWrite(executionId: ExecutionId, write: { kind: "stdin_write" | "stdin_close"; byteCount: number; result: string; at: string }): Promise<void> 
+{
     const tracked = this.tracked.get(executionId)
     if (!tracked) return this.reportFailure(executionId, { stage: "record_lifecycle", reason: `the input write names an execution this adapter never recorded (${executionId})`, retryable: false })
     const seq = tracked.inputEvents.length
@@ -283,7 +302,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     return undefined
   }
 
-  async recordOwnership(executionId: ExecutionId, observations: readonly { observationId: string }[]): Promise<void> {
+  async recordOwnership(executionId: ExecutionId, observations: readonly { observationId: string }[]): Promise<void> 
+{
     const tracked = this.tracked.get(executionId)
     if (!tracked) return this.reportFailure(executionId, { stage: "record_lifecycle", reason: `the ownership observation names an execution this adapter never recorded (${executionId})`, retryable: false })
     for (const observation of observations) tracked.ownershipObservationIds.push(observation.observationId as ObservationId)
@@ -296,7 +316,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     evidenceRefs: readonly EvidenceRef[]
     capture: ResultCapture
     capturedComplete: CaptureCompleteness
-  }): Promise<CommandEvidenceRecord> {
+  }): Promise<CommandEvidenceRecord> 
+{
     const tracked = this.tracked.get(executionId)
     if (!tracked) throw new Error(`cannot finalize ${executionId}: the adapter never recorded its invocation`)
     if (tracked.finalized) return this.recordFrom(tracked, tracked.finalizedOutcome)
@@ -308,11 +329,14 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     if (final.execution.signal !== undefined) tracked.signal = final.execution.signal
     if (final.execution.terminationReason !== undefined) tracked.terminationReason = final.execution.terminationReason
     let settled: StoredOutcome | undefined
-    try {
+    try 
+{
       const measured = this.measured(tracked, tracked.state, tracked.launched)
       measured.capture = final.capture
       settled = await this.writer.settle(measured, scope)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const failure = { executionId, stage: "finalize" as const, reason: error instanceof Error ? error.message : String(error), retryable: true, at: this.now() }
       tracked.failures.push(failure)
       return this.recordFrom(tracked, undefined, failure)
@@ -323,7 +347,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     return this.recordFrom(tracked, settled)
   }
 
-  async reportFailure(executionId: ExecutionId, failure: { stage: "record_start" | "append_chunk" | "record_lifecycle" | "finalize"; reason: string; retryable: boolean }): Promise<void> {
+  async reportFailure(executionId: ExecutionId, failure: { stage: "record_start" | "append_chunk" | "record_lifecycle" | "finalize"; reason: string; retryable: boolean }): Promise<void> 
+{
     const tracked = this.tracked.get(executionId)
     if (!tracked) throw new Error(`storage failure for ${executionId}: ${failure.reason}`)
     tracked.failures.push({ executionId, ...failure, at: this.now() })
@@ -331,7 +356,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** Reads back what the store holds for one execution. This does not run the command again. */
-  async retrieve(executionId: ExecutionId): Promise<CommandEvidenceRecord | undefined> {
+  async retrieve(executionId: ExecutionId): Promise<CommandEvidenceRecord | undefined> 
+{
     const tracked = this.tracked.get(executionId)
     if (!tracked) return undefined
     const outcome = await this.writer.read(this.storeScope(tracked.scope), tracked.invocationId)
@@ -339,11 +365,13 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** The events as the adapter received them, in arrival order. */
-  events(executionId: ExecutionId): CommandEvidenceEvent[] {
+  events(executionId: ExecutionId): CommandEvidenceEvent[] 
+{
     return (this.tracked.get(executionId)?.events ?? []).slice()
   }
 
-  private track(input: CommandEvidenceInput): Tracking {
+  private track(input: CommandEvidenceInput): Tracking 
+{
     const existing = this.tracked.get(input.executionId)
     if (existing) return existing
     const tracked: Tracking = {
@@ -359,7 +387,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     return tracked
   }
 
-  private view(tracked: Tracking, name: OutputStream | "payload"): StreamView {
+  private view(tracked: Tracking, name: OutputStream | "payload"): StreamView 
+{
     const seen = tracked.streams.get(name)
     if (seen) return seen
     const created: StreamView = { arrived: 0, accepted: 0, chunks: [] }
@@ -368,7 +397,8 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
   }
 
   /** What the adapter measured for one execution, in the shape the existing byte store accepts. */
-  private measured(tracked: Tracking, status: ExecutionState, executed: boolean): CapturedResult {
+  private measured(tracked: Tracking, status: ExecutionState, executed: boolean): CapturedResult 
+{
     const arrived = [...tracked.streams.values()].reduce((sum, view) => sum + view.arrived, 0)
     const accepted = [...tracked.streams.values()].reduce((sum, view) => sum + view.accepted, 0)
     const buffers: Record<OutputStream, Buffer | undefined> = { stdout: undefined, stderr: undefined, terminal: undefined }
@@ -396,10 +426,12 @@ export class CommandEvidenceAdapter implements EvidenceAdapter {
     }
   }
 
-  private recordFrom(tracked: Tracking, outcome: StoredOutcome | undefined, failure?: EvidenceFailure): CommandEvidenceRecord {
+  private recordFrom(tracked: Tracking, outcome: StoredOutcome | undefined, failure?: EvidenceFailure): CommandEvidenceRecord 
+{
     const reported = failure ?? tracked.failures.at(-1)
     const refs: EvidenceRef[] = outcome ? [{ kind: "observation", id: outcome.observationId }] : []
-    for (const stream of outcome?.streams ?? []) {
+    for (const stream of outcome?.streams ?? []) 
+{
       // No reference is reported for content the store does not hold.
       if (stream.blobId) refs.push({ kind: stream.stream === "payload" ? "snapshot" : stream.stream, id: stream.blobId })
     }

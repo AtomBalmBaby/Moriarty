@@ -21,7 +21,8 @@ export interface ManagedSessionManagerOptions {
   ) => ChildProcessTransport
 }
 
-export class ManagedSessionManager {
+export class ManagedSessionManager 
+{
   private readonly sessions = new Map<SessionId, ShellSessionRecord>()
   private readonly transports = new Map<SessionId, ChildProcessTransport>()
   private readonly experimentalSessionIds = new Set<SessionId>()
@@ -31,24 +32,32 @@ export class ManagedSessionManager {
   private creationQueue: Promise<void> = Promise.resolve()
   private readonly failedLifecycleSessionIds = new Set<SessionId>()
 
-  constructor(options: ManagedSessionManagerOptions) {
+  constructor(options: ManagedSessionManagerOptions) 
+{
     this.config = options.config
     this.transportFactory = options.transportFactory
     this.engineCancelCoordinator = options.engineCancelCoordinator
   }
 
-  setEngineCancelCoordinator(coordinator: (sessionId: SessionId) => Promise<readonly EngineExecutionRecord[]>): void {
+  setEngineCancelCoordinator(coordinator: (sessionId: SessionId) => Promise<readonly EngineExecutionRecord[]>): void 
+{
     this.engineCancelCoordinator = coordinator
   }
 
-  async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> {
+  async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> 
+{
     let release!: () => void
     const previous = this.creationQueue
-    this.creationQueue = new Promise(resolve => { release = resolve })
+    this.creationQueue = new Promise(resolve => 
+{
+ release = resolve 
+})
     await previous
-    try {
+    try 
+{
     const matching = await this.list(spec.scope)
-    if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency && !spec.temporary) {
+    if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency && !spec.temporary) 
+{
       throw new Error("Experimental session concurrency is disabled")
     }
     const implicit = matching.find(session =>
@@ -63,7 +72,8 @@ export class ManagedSessionManager {
       session.scope.securityContextId === spec.scope.securityContextId)
     if (projectSessions.length >= this.config.maxSessionsPerProject ||
         conversationSessions.length >= this.config.maxSessionsPerConversation ||
-        [...this.sessions.values()].filter(session => this.isActiveSession(session)).length >= this.config.maxConcurrentSessions) {
+        [...this.sessions.values()].filter(session => this.isActiveSession(session)).length >= this.config.maxConcurrentSessions) 
+{
       throw new Error("Managed shell session limit reached")
     }
     const id = `session-${cryptoRandomId()}` as SessionId
@@ -83,27 +93,34 @@ export class ManagedSessionManager {
     if (spec.allowExperimentalConcurrency) this.experimentalSessionIds.add(id)
     const factory = this.transportFactory ?? ((sessionId, sessionCwd, env, shell) =>
       new LinuxPersistentShellTransport(sessionId, sessionCwd, env, shell))
-    try {
+    try 
+{
       const transport = factory(id, record.cwd, spec.env, spec.shell)
       this.transports.set(id, transport)
       this.sessions.set(id, { ...record, state: "idle", updatedAt: new Date().toISOString() })
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.sessions.set(id, { ...record, state: "failed", updatedAt: new Date().toISOString() })
       this.experimentalSessionIds.delete(id)
       this.failedLifecycleSessionIds.delete(id)
       throw error
     }
     return this.sessions.get(id)!
-    } finally {
+    }
+ finally 
+{
       release()
     }
   }
 
-  async get(sessionId: SessionId): Promise<ShellSessionRecord | undefined> {
+  async get(sessionId: SessionId): Promise<ShellSessionRecord | undefined> 
+{
     return this.sessions.get(sessionId)
   }
 
-  async list(scope: ManagedCommandScope): Promise<ShellSessionRecord[]> {
+  async list(scope: ManagedCommandScope): Promise<ShellSessionRecord[]> 
+{
     return [...this.sessions.values()].filter(session =>
       session.scope.projectId === scope.projectId &&
       session.scope.conversationId === scope.conversationId &&
@@ -112,18 +129,22 @@ export class ManagedSessionManager {
       (session.state === "idle" || session.state === "running"))
   }
 
-  async reset(sessionId: SessionId): Promise<ShellSessionRecord> {
+  async reset(sessionId: SessionId): Promise<ShellSessionRecord> 
+{
     const record = this.sessions.get(sessionId)
     if (!record) throw new Error(`Unknown session ${sessionId}`)
     if (record.state === "closed" || record.state === "closing" ||
-        record.state === "failed" || record.state === "resetting") {
+        record.state === "failed" || record.state === "resetting") 
+{
       throw new Error(`Session ${sessionId} is not resettable`)
     }
     this.sessions.set(sessionId, { ...record, state: "resetting", updatedAt: new Date().toISOString() })
     const transport = this.transports.get(sessionId)
-    try {
+    try 
+{
       const cleanup = await transport?.close()
-      if (cleanup === "unresolved") {
+      if (cleanup === "unresolved") 
+{
         this.failedLifecycleSessionIds.add(sessionId)
         this.sessions.set(sessionId, {
           ...record,
@@ -133,7 +154,8 @@ export class ManagedSessionManager {
         })
         throw new Error(`Session ${sessionId} transport cleanup is unresolved`)
       }
-      if (this.sessions.get(sessionId)?.state !== "resetting") {
+      if (this.sessions.get(sessionId)?.state !== "resetting") 
+{
         throw new Error(`Session ${sessionId} changed during reset`)
       }
       this.transports.delete(sessionId)
@@ -149,12 +171,16 @@ export class ManagedSessionManager {
       this.transports.set(sessionId, factory(sessionId, reset.cwd, undefined, record.shell))
       this.sessions.set(sessionId, reset)
       return reset
-    } catch (error) {
+    }
+ catch (error) 
+{
       const current = this.sessions.get(sessionId)
-      if (current?.state === "closing" || current?.state === "closed") {
+      if (current?.state === "closing" || current?.state === "closed") 
+{
         throw error
       }
-      if (this.transports.has(sessionId) && transport) {
+      if (this.transports.has(sessionId) && transport) 
+{
         this.failedLifecycleSessionIds.add(sessionId)
         this.sessions.set(sessionId, {
           ...record,
@@ -162,7 +188,9 @@ export class ManagedSessionManager {
           activeExecutionId: undefined,
           updatedAt: new Date().toISOString()
         })
-      } else {
+      }
+ else 
+{
         this.failedLifecycleSessionIds.delete(sessionId)
         this.sessions.set(sessionId, {
           ...record,
@@ -175,14 +203,17 @@ export class ManagedSessionManager {
     }
   }
 
-  async close(sessionId: SessionId, reason: "requested" | "conversation_closed" | "host_shutdown"): Promise<void> {
+  async close(sessionId: SessionId, reason: "requested" | "conversation_closed" | "host_shutdown"): Promise<void> 
+{
     void reason
     const record = this.sessions.get(sessionId)
     if (!record) return
     this.sessions.set(sessionId, { ...record, state: "closing", updatedAt: new Date().toISOString() })
-    try {
+    try 
+{
       const cleanup = await this.transports.get(sessionId)?.close()
-      if (cleanup === "unresolved") {
+      if (cleanup === "unresolved") 
+{
         this.failedLifecycleSessionIds.add(sessionId)
         this.sessions.set(sessionId, {
           ...record,
@@ -195,7 +226,9 @@ export class ManagedSessionManager {
       this.transports.delete(sessionId)
       this.failedLifecycleSessionIds.delete(sessionId)
       this.sessions.set(sessionId, { ...record, state: "closed", activeExecutionId: undefined, updatedAt: new Date().toISOString() })
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.failedLifecycleSessionIds.add(sessionId)
       this.sessions.set(sessionId, {
         ...record,
@@ -207,10 +240,12 @@ export class ManagedSessionManager {
     }
   }
 
-  async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> {
+  async cancelSession(sessionId: SessionId): Promise<readonly EngineExecutionRecord[]> 
+{
     const record = this.sessions.get(sessionId)
     if (!record) return []
-    if (this.engineCancelCoordinator) {
+    if (this.engineCancelCoordinator) 
+{
       const cancelled = await this.engineCancelCoordinator(sessionId)
       return cancelled
     }
@@ -219,11 +254,13 @@ export class ManagedSessionManager {
     return []
   }
 
-  transport(sessionId: SessionId): ChildProcessTransport | undefined {
+  transport(sessionId: SessionId): ChildProcessTransport | undefined 
+{
     return this.transports.get(sessionId)
   }
 
-  update(sessionId: SessionId, patch: Partial<ShellSessionRecord>): ShellSessionRecord {
+  update(sessionId: SessionId, patch: Partial<ShellSessionRecord>): ShellSessionRecord 
+{
     const current = this.sessions.get(sessionId)
     if (!current) throw new Error(`Unknown session ${sessionId}`)
     const updated = { ...current, ...patch, updatedAt: new Date().toISOString() }
@@ -231,14 +268,16 @@ export class ManagedSessionManager {
     return updated
   }
 
-  private isActiveSession(session: ShellSessionRecord): boolean {
+  private isActiveSession(session: ShellSessionRecord): boolean 
+{
     if (session.state === "closed") return false
     if (session.state === "failed") return this.failedLifecycleSessionIds.has(session.sessionId)
     return true
   }
 }
 
-function cryptoRandomId(): string {
+function cryptoRandomId(): string 
+{
   return `${process.pid.toString(36)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 

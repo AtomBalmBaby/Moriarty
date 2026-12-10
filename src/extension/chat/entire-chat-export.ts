@@ -21,17 +21,23 @@ const describe = (error: unknown) =>
 export const deliverEntireChat = async (
   { action, markdown }: EntireChatExportRequest,
   deps: EntireChatExportDeps
-): Promise<void> => {
-  if (!markdown.trim()) {
+): Promise<void> => 
+{
+  if (!markdown.trim()) 
+{
     deps.notify("error", EMPTY_CHAT_MESSAGE)
     return
   }
   const text = deps.redact(markdown)
-  if (action === "copy") {
-    try {
+  if (action === "copy") 
+{
+    try 
+{
       await deps.writeClipboard(text)
       deps.notify("info", "Entire chat copied to the clipboard.")
-    } catch (error) {
+    }
+ catch (error) 
+{
       deps.notify(
         "error",
         `Could not copy the chat to the clipboard: ${describe(error)}`
@@ -39,10 +45,13 @@ export const deliverEntireChat = async (
     }
     return
   }
-  try {
+  try 
+{
     const location = await deps.saveMarkdown(text)
     if (location) deps.notify("info", `Entire chat saved to ${location}.`)
-  } catch (error) {
+  }
+ catch (error) 
+{
     deps.notify("error", `Could not save the chat: ${describe(error)}`)
   }
 }

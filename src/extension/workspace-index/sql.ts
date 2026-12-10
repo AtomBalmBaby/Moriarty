@@ -19,9 +19,11 @@ const DEFAULT_PAGE_SIZE = 50
 
 const preparedStatements = new WeakMap<Database, Map<string, Statement>>()
 
-const prepare = (database: Database, sql: string): Statement => {
+const prepare = (database: Database, sql: string): Statement => 
+{
   let cache = preparedStatements.get(database)
-  if (!cache) {
+  if (!cache) 
+{
     cache = new Map<string, Statement>()
     preparedStatements.set(database, cache)
   }
@@ -43,7 +45,8 @@ export const get = <T>(database: Database, sql: string, values: SqlValue[] = [])
 export const rows = <T>(database: Database, sql: string, values: SqlValue[] = []): T[] =>
   prepare(database, sql).all(values) as T[]
 
-export const exec = (database: Database, sql: string): void => {
+export const exec = (database: Database, sql: string): void => 
+{
   database.exec(sql)
 }
 
@@ -52,10 +55,13 @@ export const exec = (database: Database, sql: string): void => {
  * back when it throws, and a closure that returns a promise is rolled back and
  * rejected, exactly as `SqliteFile.write` refuses asynchronous work.
  */
-export const transaction = <T>(database: Database, work: () => T): T => {
-  const execute = database.transaction(() => {
+export const transaction = <T>(database: Database, work: () => T): T => 
+{
+  const execute = database.transaction(() => 
+{
     const result = work()
-    if (result && typeof (result as { then?: unknown }).then === "function") {
+    if (result && typeof (result as { then?: unknown }).then === "function") 
+{
       throw new Error("index transactions must complete synchronously")
     }
     return result
@@ -74,15 +80,18 @@ export const eachRow = async <T extends { uri: string }>(
   values: SqlValue[],
   visit: (row: T) => void,
   pageSize = DEFAULT_PAGE_SIZE
-): Promise<number> => {
+): Promise<number> => 
+{
   if (!Number.isInteger(pageSize) || pageSize < 1) throw new RangeError("pageSize must be a positive integer")
   const statement = prepare(database, `SELECT * FROM (${sql}) WHERE uri > ? ORDER BY uri LIMIT ?`)
   let visited = 0
   let cursor = ""
   let page = statement.all([...values, cursor, pageSize]) as T[]
-  for (;;) {
+  for (;;) 
+{
     if (page.length === 0) break
-    for (const row of page) {
+    for (const row of page) 
+{
       visited += 1
       cursor = row.uri
       visit(row)

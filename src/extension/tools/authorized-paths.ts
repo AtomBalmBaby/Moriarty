@@ -16,9 +16,11 @@ import path from "path"
  * `home`. Relative entries, blank entries and a filesystem root are dropped,
  * because authorizing the whole disk is not a folder grant.
  */
-export const normalizeAuthorizedRoots = (entries: readonly string[], home = os.homedir()): string[] => {
+export const normalizeAuthorizedRoots = (entries: readonly string[], home = os.homedir()): string[] => 
+{
   const roots: string[] = []
-  for (const entry of entries) {
+  for (const entry of entries) 
+{
     const written = entry.trim()
     if (!written) continue
   const expanded = written === "~" ? home : /^[~][\\/]/.test(written) ? path.resolve(path.join(home, written.slice(1))) : written
@@ -35,15 +37,18 @@ export const normalizeAuthorizedRoots = (entries: readonly string[], home = os.h
  * compared as whole segments, so `/etc2` is not under `/etc`. Undefined when
  * no root covers the path. Pure: no filesystem access.
  */
-export const authorizedRootOf = (absolute: string, roots: readonly string[]): string | undefined => {
+export const authorizedRootOf = (absolute: string, roots: readonly string[]): string | undefined => 
+{
   if (!path.isAbsolute(absolute)) return undefined
   const target = path.resolve(absolute)
   let longest: string | undefined
-  for (const entry of roots) {
+  for (const entry of roots) 
+{
     if (!path.isAbsolute(entry)) continue
     const root = path.resolve(entry)
     const within = path.relative(root, target)
-    if (within === "" || (!path.isAbsolute(within) && !within.startsWith(".."))) {
+    if (within === "" || (!path.isAbsolute(within) && !within.startsWith(".."))) 
+{
       if (!longest || longest.length < root.length) longest = root
     }
   }

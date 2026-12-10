@@ -55,7 +55,8 @@ const isAbsolutePosix = (value: string): boolean =>
   isFilesystemRoot(value) || value.startsWith("/") || /^[A-Za-z]:\/(?![/])/.test(value)
 
 /** The filesystem root a POSIX absolute path hangs from: "/" or a drive root like "C:/". */
-const filesystemRootOf = (absolute: string): string => {
+const filesystemRootOf = (absolute: string): string => 
+{
   const drive = absolute.match(/^[A-Za-z]:(?=\/)/)
   return drive ? `${drive[0]}/` : "/"
 }
@@ -65,7 +66,8 @@ const filesystemRootOf = (absolute: string): string => {
  * and a trailing separator is dropped — except on a filesystem root, which keeps
  * its own.
  */
-export const toPosixPath = (value: string): string => {
+export const toPosixPath = (value: string): string => 
+{
   const normalized = path.posix.normalize(value.replace(/\\/g, "/"))
   return isFilesystemRoot(normalized) ? normalized : normalized.replace(/\/+$/, "")
 }
@@ -74,20 +76,23 @@ export const toPosixPath = (value: string): string => {
  * The home for a database file: a database inside `.twinny/` belongs to the
  * folder that holds that folder, otherwise to its own directory.
  */
-export const homePathOfDatabase = (databasePath: string): string => {
+export const homePathOfDatabase = (databasePath: string): string => 
+{
   const directory = path.posix.dirname(toPosixPath(databasePath))
   return path.posix.basename(directory) === ".twinny" ? path.posix.dirname(directory) : directory
 }
 
 /** Whole-segment containment, so /p2/x is not under /p. */
-const insideRoot = (locator: string, absolute: string): boolean => {
+const insideRoot = (locator: string, absolute: string): boolean => 
+{
   if (locator === absolute) return true
   const boundary = locator.endsWith("/") ? locator : `${locator}/`
   return absolute.startsWith(boundary)
 }
 
 /** The path inside a root that already contains the absolute path. */
-const pathWithinRoot = (locator: string, absolute: string): string => {
+const pathWithinRoot = (locator: string, absolute: string): string => 
+{
   if (locator === absolute) return "."
   return absolute.slice(locator.length).replace(/^\/+/, "") || "."
 }
@@ -113,11 +118,13 @@ const recordOf = (row: SourceRootRow): SourceRootRecord => ({
  * `source_root` table and turns absolute paths into (root, root-relative path)
  * identities and canonical paths.
  */
-export class SourceRoots {
+export class SourceRoots 
+{
   private readonly database: Database
   private readonly homeLocator: string
 
-  constructor(database: Database, homePath: string) {
+  constructor(database: Database, homePath: string) 
+{
     this.database = database
     const home = toPosixPath(homePath)
     if (!isAbsolutePosix(home)) throw new Error(`The project home ${homePath} is not an absolute path`)
@@ -125,39 +132,49 @@ export class SourceRoots {
   }
 
   /** The home root: created on first use, and moved with the project folder while its id is kept. */
-  home(): SourceRootRecord {
+  home(): SourceRootRecord 
+{
     const existing = this.rowWhere("kind = 'home'")
     if (!existing) return this.insert("home", this.homeLocator, path.posix.basename(this.homeLocator))
     if (existing.locator === this.homeLocator) return recordOf(existing)
-    try {
+    try 
+{
       this.database.prepare("UPDATE source_root SET locator = ?, last_bound_at = ? WHERE root_id = ?")
         .run(this.homeLocator, now(), existing.root_id)
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw this.locatorConflict(this.homeLocator, error)
     }
     return this.byId(existing.root_id)!
   }
 
   /** Idempotent by (host, locator); the home locator always answers with the home root. */
-  register(locator: string, label: string): SourceRootRecord {
+  register(locator: string, label: string): SourceRootRecord 
+{
     const root = toPosixPath(locator)
     if (!isAbsolutePosix(root)) throw new Error(`The resource root ${locator} is not an absolute path`)
     if (root === this.homeLocator) return this.home()
     const existing = this.rowWhere("host = ? AND locator = ?", "", root)
     if (existing) return recordOf(existing)
-    try {
+    try 
+{
       return this.insert("workspace", root, label)
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw this.locatorConflict(root, error)
     }
   }
 
   /** The longest home or workspace root containing the path, else the external filesystem root. */
-  locate(absolutePath: string): SourceLocation {
+  locate(absolutePath: string): SourceLocation 
+{
     const target = toPosixPath(absolutePath)
     if (!isAbsolutePosix(target)) throw new Error(`${absolutePath} is not an absolute path, so it cannot be located in a root`)
     let match: SourceRootRecord | undefined
-    for (const row of this.rowsWhere("kind <> 'external'")) {
+    for (const row of this.rowsWhere("kind <> 'external'")) 
+{
       if (!insideRoot(row.locator, target)) continue
       const candidate = recordOf(row)
       if (!match || match.locator.length < candidate.locator.length) match = candidate
@@ -166,7 +183,8 @@ export class SourceRoots {
     return { rootId: root.rootId, path: pathWithinRoot(root.locator, target) }
   }
 
-  absolutePath(location: SourceLocation): string {
+  absolutePath(location: SourceLocation): string 
+{
     const root = this.byId(location.rootId)
     if (!root) throw new Error(`Unknown source root ${location.rootId}`)
     return path.posix.join(root.locator, location.path)
@@ -176,14 +194,16 @@ export class SourceRoots {
    * Canonical paths are decided on the absolute path, so a workspace root nested
    * under the home still answers with a home-relative string.
    */
-  canonicalPath(location: SourceLocation): string {
+  canonicalPath(location: SourceLocation): string 
+{
     const absolute = this.absolutePath(location)
     const home = this.home()
     return insideRoot(home.locator, absolute) ? pathWithinRoot(home.locator, absolute) : absolute
   }
 
   /** An absolute canonical path is located; a relative one is resolved against the home first. */
-  fromCanonical(canonical: string): SourceLocation {
+  fromCanonical(canonical: string): SourceLocation 
+{
     const value = toPosixPath(canonical)
     if (isAbsolutePosix(value)) return this.locate(value)
     return this.locate(path.posix.join(this.home().locator, value))
@@ -195,16 +215,19 @@ export class SourceRoots {
     sources: readonly ObservedSourceReference[],
     hits: readonly { readonly path: string; readonly line?: number }[],
     createdAt: string
-  ): void {
+  ): void 
+{
     let ordinal = 0
-    for (const source of sources) {
+    for (const source of sources) 
+{
       if (!source.path.trim()) continue
       const location = this.fromCanonical(source.path.trim())
       this.database.prepare(
         "INSERT INTO observation_source(observation_id, ordinal, root_id, path, role, start_line, end_line, total_lines, content_hash, observed_version, editor_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       ).run(observationId, ordinal++, location.rootId, location.path, source.role ?? "read", source.startLine ?? null, source.endLine ?? null, source.totalLines ?? null, source.contentHash ?? null, source.observedVersion ?? "disk", source.editorVersion ?? null, createdAt)
     }
-    for (const hit of hits) {
+    for (const hit of hits) 
+{
       if (!hit.path.trim()) continue
       const location = this.fromCanonical(hit.path.trim())
       this.database.prepare(
@@ -213,19 +236,22 @@ export class SourceRoots {
     }
   }
 
-  byId(rootId: string): SourceRootRecord | undefined {
+  byId(rootId: string): SourceRootRecord | undefined 
+{
     const row = this.rowWhere("root_id = ?", rootId)
     return row ? recordOf(row) : undefined
   }
 
   /** The single external root, created on first use, is the filesystem root. */
-  private externalRoot(absolute: string): SourceRootRecord {
+  private externalRoot(absolute: string): SourceRootRecord 
+{
     const locator = filesystemRootOf(absolute)
     const existing = this.rowWhere("kind = 'external' AND host = ? AND locator = ?", "", locator)
     return existing ? recordOf(existing) : this.insert("external", locator, "filesystem")
   }
 
-  private insert(kind: SourceRootKind, locator: string, label: string): SourceRootRecord {
+  private insert(kind: SourceRootKind, locator: string, label: string): SourceRootRecord 
+{
     const created = now()
     const rootId = randomUUID()
     this.database.prepare(
@@ -235,21 +261,25 @@ export class SourceRoots {
   }
 
   /** The plan's message for a locator two roots cannot share. */
-  private locatorConflict(locator: string, error: unknown): Error {
-    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) {
+  private locatorConflict(locator: string, error: unknown): Error 
+{
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) 
+{
       const clash = this.rowWhere("host = ? AND locator = ?", "", locator)
       if (clash) return new Error(`The project folder ${locator} is already registered as a ${clash.kind} root of this database`)
     }
     return error instanceof Error ? error : new Error(String(error))
   }
 
-  private rowsWhere(where: string, ...values: (string | number | null)[]): SourceRootRow[] {
+  private rowsWhere(where: string, ...values: (string | number | null)[]): SourceRootRow[] 
+{
     return this.database
       .prepare(`SELECT root_id, kind, host, locator, label FROM source_root WHERE ${where}`)
       .all(...values) as SourceRootRow[]
   }
 
-  private rowWhere(where: string, ...values: (string | number | null)[]): SourceRootRow | undefined {
+  private rowWhere(where: string, ...values: (string | number | null)[]): SourceRootRow | undefined 
+{
     return this.database
       .prepare(`SELECT root_id, kind, host, locator, label FROM source_root WHERE ${where}`)
       .get(...values) as SourceRootRow | undefined

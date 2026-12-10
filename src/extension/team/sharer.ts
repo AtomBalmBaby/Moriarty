@@ -87,15 +87,20 @@ const DEFAULT_RECONNECT = { minMs: 1_000, maxMs: 30_000 }
 const DEFAULT_MODEL_POLL_MS = 60_000
 
 /** How a handshake failure reads on the share card. */
-export const describeHandshakeFailure = (error: unknown): string => {
-  if (error instanceof WebSocketHandshakeError) {
-    if (error.status === 401 || error.status === 403) {
+export const describeHandshakeFailure = (error: unknown): string => 
+{
+  if (error instanceof WebSocketHandshakeError) 
+{
+    if (error.status === 401 || error.status === 403) 
+{
       return `The gateway refused your key (HTTP ${error.status}). Reconnect to the team from the Providers tab.`
     }
-    if (error.status === 404) {
+    if (error.status === 404) 
+{
       return "The gateway has no team pool configured. Ask your admin to add a \"Team members' computers\" provider."
     }
-    if (error.status) {
+    if (error.status) 
+{
       return `The gateway did not accept the sharing connection (HTTP ${error.status}). If a reverse proxy sits in front, enable WebSocket upgrades for ${peerRoutePath()}.`
     }
     return error.message
@@ -103,7 +108,8 @@ export const describeHandshakeFailure = (error: unknown): string => {
   return toInferenceError(error).message
 }
 
-export class Sharer extends EventEmitter {
+export class Sharer extends EventEmitter 
+{
   private _state: TeamShareState = "off"
   private _socket?: WebSocketConnection
   private _models: PeerModel[] = []
@@ -120,15 +126,18 @@ export class Sharer extends EventEmitter {
   private readonly _jobs = new Map<string, RunningJob>()
   private _generation = 0
 
-  constructor(private readonly _options: SharerOptions) {
+  constructor(private readonly _options: SharerOptions) 
+{
     super()
   }
 
-  public get state(): TeamShareState {
+  public get state(): TeamShareState 
+{
     return this._state
   }
 
-  public status(): SharerStatus {
+  public status(): SharerStatus 
+{
     return {
       state: this._state,
       models: this._models.map((model) => model.id),
@@ -141,7 +150,8 @@ export class Sharer extends EventEmitter {
   }
 
   /** Connects, and keeps reconnecting until `stop()`. Resolves once the first attempt has settled. */
-  public async start(): Promise<void> {
+  public async start(): Promise<void> 
+{
     if (this._state !== "off") return
     this._refused = false
     this._error = undefined
@@ -152,10 +162,12 @@ export class Sharer extends EventEmitter {
   }
 
   /** Drops the connection and forgets nothing; a later `start()` begins afresh. */
-  public stop(): void {
+  public stop(): void 
+{
     this._generation++
     this.clearTimers()
-    for (const [id, job] of this._jobs) {
+    for (const [id, job] of this._jobs) 
+{
       job.controller.abort(new InferenceError("cancelled", "Sharing stopped."))
       clearTimeout(job.timer)
       this._jobs.delete(id)
@@ -167,12 +179,16 @@ export class Sharer extends EventEmitter {
   }
 
   /** Re-reads the local model list and announces a change. */
-  public async refreshModels(): Promise<void> {
+  public async refreshModels(): Promise<void> 
+{
     let models: PeerModel[]
-    try {
+    try 
+{
       models = await this._options.listModels()
       this._backendOk = true
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._backendOk = false
       this._options.log?.warn(
         `team share: local server is not answering: ${toInferenceError(error).message}`
@@ -191,11 +207,13 @@ export class Sharer extends EventEmitter {
 
   /* ------------------------------------------------------------------------ */
 
-  private async connect(generation: number): Promise<void> {
+  private async connect(generation: number): Promise<void> 
+{
     if (generation !== this._generation) return
     const session = await this._options.session()
     if (generation !== this._generation) return
-    if (!session) {
+    if (!session) 
+{
       this._error = "Connect to a team first."
       this._refused = true
       this.setState("off")
@@ -204,19 +222,23 @@ export class Sharer extends EventEmitter {
     await this.refreshModels()
     if (generation !== this._generation) return
     let socket: WebSocketConnection
-    try {
+    try 
+{
       socket = await (this._options.dial ?? dialWebSocket)(
         `${session.url}${peerRoutePath()}`,
         {
           Authorization: `Bearer ${session.token}`
         }
       )
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (generation !== this._generation) return
       this._error = describeHandshakeFailure(error)
       const status =
         error instanceof WebSocketHandshakeError ? error.status : undefined
-      if (status === 401 || status === 403 || status === 404) {
+      if (status === 401 || status === 403 || status === 404) 
+{
         this._refused = true
         this._options.log?.warn(`team share: ${this._error}`)
         this.setState("off")
@@ -225,7 +247,8 @@ export class Sharer extends EventEmitter {
       this.scheduleReconnect(generation)
       return
     }
-    if (generation !== this._generation) {
+    if (generation !== this._generation) 
+{
       socket.close(1000, "Superseded.")
       return
     }
@@ -251,31 +274,39 @@ export class Sharer extends EventEmitter {
     this.touch()
   }
 
-  private onFrame(generation: number, text: string) {
+  private onFrame(generation: number, text: string) 
+{
     if (generation !== this._generation) return
     this.touch()
     let frame: GatewayToPeerFrame
-    try {
+    try 
+{
       frame = parseGatewayFrame(text)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._options.log?.warn(
         `team share: ${error instanceof PeerProtocolError ? error.message : String(error)}`
       )
       this._socket?.close(PEER_CLOSE.protocol, "Malformed frame.")
       return
     }
-    switch (frame.type) {
+    switch (frame.type) 
+{
       case "welcome":
         this._wanted = frame.wanted
         this._slots = frame.slots
         this._attempt = 0
-        if (this._state !== "online") {
+        if (this._state !== "online") 
+{
           this.setState("online")
           this._options.log?.info(
             `team share: online, offering ${this._models.length} model(s); the team wants ${frame.wanted.join(", ") || "nothing yet"}`
           )
           this.startModelPolling(generation)
-        } else {
+        }
+ else 
+{
           this.emit("change", this.status())
         }
         return
@@ -301,14 +332,16 @@ export class Sharer extends EventEmitter {
     id: string,
     capability: InferenceCapability,
     request: { model: string }
-  ) {
+  ) 
+{
     const refuse = (error: InferenceError) =>
       this.send({
         type: "error",
         id,
         error: { kind: error.kind, message: error.message }
       })
-    if (this._jobs.size >= this._slots) {
+    if (this._jobs.size >= this._slots) 
+{
       refuse(
         new InferenceError(
           "rate-limited",
@@ -317,7 +350,8 @@ export class Sharer extends EventEmitter {
       )
       return
     }
-    if (!this._models.some((model) => model.id === request.model)) {
+    if (!this._models.some((model) => model.id === request.model)) 
+{
       refuse(
         new InferenceError(
           "model-unavailable",
@@ -339,12 +373,15 @@ export class Sharer extends EventEmitter {
     )
     this._jobs.set(id, { controller, timer })
     const started = Date.now()
-    try {
+    try 
+{
       const result = await runInferenceJob({
         capability,
         input: request,
-        route: (model, job) => {
-          if (!this._models.some((entry) => entry.id === model)) {
+        route: (model, job) => 
+{
+          if (!this._models.some((entry) => entry.id === model)) 
+{
             throw new InferenceError(
               "model-unavailable",
               `${model} is not offered by this computer.`
@@ -353,7 +390,8 @@ export class Sharer extends EventEmitter {
           return this._options.route(model, job)
         },
         signal: controller.signal,
-        chunk: (chunk) => {
+        chunk: (chunk) => 
+{
           if (generation !== this._generation || this._socket?.closed) return
           return this._socket?.send(
             encodePeerFrame({ type: "chunk", id, chunk })
@@ -361,7 +399,8 @@ export class Sharer extends EventEmitter {
         }
       })
       if (generation !== this._generation) return
-      if (result.outcome === "ok") {
+      if (result.outcome === "ok") 
+{
         this._served++
         this.send({
           type: "done",
@@ -369,7 +408,9 @@ export class Sharer extends EventEmitter {
           ...(result.usage ? { usage: result.usage } : {}),
           ...(result.response ? { response: result.response } : {})
         })
-      } else {
+      }
+ else 
+{
         const error =
           result.error ??
           new InferenceError("inference-failure", "The job failed.")
@@ -379,26 +420,31 @@ export class Sharer extends EventEmitter {
       this._options.log?.info(
         `team share: ${capability} ${request.model} ${result.outcome}${result.kind ? ` (${result.kind})` : ""} in ${Date.now() - started} ms`
       )
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timer)
       this._jobs.delete(id)
       this.emit("change", this.status())
     }
   }
 
-  private onClosed(generation: number, code: number, reason: string) {
+  private onClosed(generation: number, code: number, reason: string) 
+{
     if (generation !== this._generation) return
     this._socket = undefined
     this.stopModelPolling()
     if (this._silenceTimer) clearTimeout(this._silenceTimer)
-    for (const [id, job] of this._jobs) {
+    for (const [id, job] of this._jobs) 
+{
       job.controller.abort(
         new InferenceError("cancelled", "The gateway connection closed.")
       )
       clearTimeout(job.timer)
       this._jobs.delete(id)
     }
-    if (code === PEER_CLOSE.revoked || code === PEER_CLOSE.notConfigured) {
+    if (code === PEER_CLOSE.revoked || code === PEER_CLOSE.notConfigured) 
+{
       this._refused = true
       this._error =
         code === PEER_CLOSE.revoked
@@ -415,14 +461,16 @@ export class Sharer extends EventEmitter {
     this.scheduleReconnect(generation)
   }
 
-  private scheduleReconnect(generation: number) {
+  private scheduleReconnect(generation: number) 
+{
     if (generation !== this._generation) return
     const { minMs, maxMs } = this._options.reconnect ?? DEFAULT_RECONNECT
     const base = Math.min(maxMs, minMs * 2 ** Math.min(this._attempt, 10))
     const delay = Math.round(base * (0.75 + Math.random() * 0.5))
     this._attempt++
     this.setState("reconnecting")
-    this._reconnectTimer = setTimeout(() => {
+    this._reconnectTimer = setTimeout(() => 
+{
       this._reconnectTimer = undefined
       void this.connect(generation)
     }, delay)
@@ -430,12 +478,14 @@ export class Sharer extends EventEmitter {
   }
 
   /** The gateway pings every 15 s; twice that with nothing at all means the link is dead. */
-  private touch() {
+  private touch() 
+{
     if (this._silenceTimer) clearTimeout(this._silenceTimer)
     const socket = this._socket
     if (!socket) return
     this._silenceTimer = setTimeout(
-      () => {
+      () => 
+{
         if (this._socket !== socket) return
         this._options.log?.warn(
           "team share: no word from the gateway; reconnecting"
@@ -447,21 +497,25 @@ export class Sharer extends EventEmitter {
     this._silenceTimer.unref?.()
   }
 
-  private startModelPolling(generation: number) {
+  private startModelPolling(generation: number) 
+{
     this.stopModelPolling()
-    this._modelTimer = setInterval(() => {
+    this._modelTimer = setInterval(() => 
+{
       if (generation !== this._generation) return
       void this.refreshModels()
     }, this._options.modelPollMs ?? DEFAULT_MODEL_POLL_MS)
     this._modelTimer.unref?.()
   }
 
-  private stopModelPolling() {
+  private stopModelPolling() 
+{
     if (this._modelTimer) clearInterval(this._modelTimer)
     this._modelTimer = undefined
   }
 
-  private clearTimers() {
+  private clearTimers() 
+{
     if (this._reconnectTimer) clearTimeout(this._reconnectTimer)
     this._reconnectTimer = undefined
     if (this._silenceTimer) clearTimeout(this._silenceTimer)
@@ -469,11 +523,13 @@ export class Sharer extends EventEmitter {
     this.stopModelPolling()
   }
 
-  private send(frame: PeerToGatewayFrame) {
+  private send(frame: PeerToGatewayFrame) 
+{
     void this._socket?.send(encodePeerFrame(frame))
   }
 
-  private setState(state: TeamShareState) {
+  private setState(state: TeamShareState) 
+{
     this._state = state
     this.emit("change", this.status())
   }

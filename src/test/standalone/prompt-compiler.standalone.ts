@@ -5,16 +5,20 @@ import { logger } from "../../common/logger"
 import { parsePromptCompilerResponse, PromptCompiler } from "../../extension/chat/prompt-compiler"
 import type { RoleInference, RoleResolution } from "../../extension/chat/role-inference"
 
-const captureLogs = async <T>(run: () => Promise<T>) => {
+const captureLogs = async <T>(run: () => Promise<T>) => 
+{
   const records: string[] = []
   const { info, warn, debug, trace } = logger
   logger.info = (message) => records.push(message)
   logger.warn = (message) => records.push(message)
   logger.debug = (message) => records.push(message)
   logger.trace = (message) => records.push(message)
-  try {
+  try 
+{
     return { result: await run(), records }
-  } finally {
+  }
+ finally 
+{
     logger.info = info
     logger.warn = warn
     logger.debug = debug
@@ -35,12 +39,15 @@ const endpoint = (infer: RoleInference): RoleResolution => ({
 const options = { systemPrompt: async () => "SYSTEM" }
 
 /** Resolves when told to, honouring the abort signal like a real provider. */
-const deferred = () => {
+const deferred = () => 
+{
   let release!: (value: string) => void
   const calls: Array<{ user: string; signal: AbortSignal }> = []
-  const infer: RoleInference = ({ user }, { signal }) => {
+  const infer: RoleInference = ({ user }, { signal }) => 
+{
     calls.push({ user, signal })
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => 
+{
       release = resolve
       signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true })
     })
@@ -48,7 +55,8 @@ const deferred = () => {
   return { infer, calls, release: (value: string) => release(value) }
 }
 
-test("the compiler response must be exactly {prompt}", () => {
+test("the compiler response must be exactly {prompt}", () => 
+{
   assert.deepEqual(parsePromptCompilerResponse("{\"prompt\":\"  Do it well.  \"}"), { prompt: "Do it well." })
   assert.deepEqual(parsePromptCompilerResponse("<think>x</think>```json\n{\"prompt\":\"Do it\"}\n```"), { prompt: "Do it" })
   assert.ok(parsePromptCompilerResponse("{\"prompt\":\"x\",\"plan\":{}}").error)
@@ -56,18 +64,24 @@ test("the compiler response must be exactly {prompt}", () => {
   assert.ok(parsePromptCompilerResponse("not json").error)
 })
 
-test("disabled, it calls no provider", async () => {
+test("disabled, it calls no provider", async () => 
+{
   let resolved = 0
-  const compiler = new PromptCompiler({ enabled: () => false, resolve: () => { resolved++; return { ok: false, error: "x" } } })
+  const compiler = new PromptCompiler({ enabled: () => false, resolve: () => 
+{
+ resolved++; return { ok: false, error: "x" } 
+} })
   assert.deepEqual(await compiler.compile({ requestId: "r", prompt: "draft" }, options), { requestId: "r", status: "disabled" })
   assert.equal(resolved, 0)
 })
 
-test("compiles exactly once and returns only the text, traced as prompt_compiler", async () => {
+test("compiles exactly once and returns only the text, traced as prompt_compiler", async () => 
+{
   const requests: Array<{ system: string; user: string }> = []
   const compiler = new PromptCompiler({
     enabled: () => true,
-    resolve: () => endpoint(async (request) => {
+    resolve: () => endpoint(async (request) => 
+{
       requests.push(request)
       return JSON.stringify({ prompt: "Compiled draft" })
     })
@@ -86,7 +100,8 @@ test("compiles exactly once and returns only the text, traced as prompt_compiler
   assert.deepEqual(compiler.activeRequestIds, [])
 })
 
-test("an empty draft, missing provider, bad response, or provider error fails visibly", async () => {
+test("an empty draft, missing provider, bad response, or provider error fails visibly", async () => 
+{
   const ok = new PromptCompiler({ enabled: () => true, resolve: () => endpoint(async () => "{}") })
   assert.equal((await ok.compile({ requestId: "e", prompt: "   " }, options)).status, "failed")
 
@@ -101,7 +116,10 @@ test("an empty draft, missing provider, bad response, or provider error fails vi
 
   const failing = new PromptCompiler({
     enabled: () => true,
-    resolve: () => endpoint(async () => { throw new Error("ChatGPT Plan could not use the connected ChatGPT session. Sign in again.") })
+    resolve: () => endpoint(async () => 
+{
+ throw new Error("ChatGPT Plan could not use the connected ChatGPT session. Sign in again.") 
+})
   })
   const failed = await captureLogs(() => failing.compile({ requestId: "f", prompt: "draft" }, options))
   assert.deepEqual(failed.result, {
@@ -111,7 +129,8 @@ test("an empty draft, missing provider, bad response, or provider error fails vi
   })
 })
 
-test("a timeout fails with a clear message and aborts the provider request", async () => {
+test("a timeout fails with a clear message and aborts the provider request", async () => 
+{
   const slow = deferred()
   const compiler = new PromptCompiler({ enabled: () => true, resolve: () => endpoint(slow.infer), timeoutMs: 20 })
   const { result } = await captureLogs(() => compiler.compile({ requestId: "t", prompt: "draft" }, options))
@@ -120,10 +139,12 @@ test("a timeout fails with a clear message and aborts the provider request", asy
   assert.equal(slow.calls[0].signal.aborted, true)
 })
 
-test("user cancellation aborts the request and reports cancelled", async () => {
+test("user cancellation aborts the request and reports cancelled", async () => 
+{
   const slow = deferred()
   const compiler = new PromptCompiler({ enabled: () => true, resolve: () => endpoint(slow.infer) })
-  const { result, records } = await captureLogs(async () => {
+  const { result, records } = await captureLogs(async () => 
+{
     const running = compiler.compile({ requestId: "c", prompt: "draft" }, options)
     await new Promise((resolve) => setImmediate(resolve))
     assert.deepEqual(compiler.activeRequestIds, ["c"])
@@ -138,10 +159,12 @@ test("user cancellation aborts the request and reports cancelled", async () => {
   assert.deepEqual(events.filter((event) => event.event === "operation.terminal").map((event) => event.state), ["cancelled"])
 })
 
-test("a newer compilation supersedes the older; duplicates are refused", async () => {
+test("a newer compilation supersedes the older; duplicates are refused", async () => 
+{
   const slow = deferred()
   const compiler = new PromptCompiler({ enabled: () => true, resolve: () => endpoint(slow.infer) })
-  await captureLogs(async () => {
+  await captureLogs(async () => 
+{
     const first = compiler.compile({ requestId: "a", prompt: "first" }, options)
     await new Promise((resolve) => setImmediate(resolve))
     const duplicate = await compiler.compile({ requestId: "a", prompt: "first" }, options)
@@ -155,14 +178,19 @@ test("a newer compilation supersedes the older; duplicates are refused", async (
   assert.equal(slow.calls.length, 2)
 })
 
-test("a late answer after cancellation is not returned as compiled", async () => {
+test("a late answer after cancellation is not returned as compiled", async () => 
+{
   let release!: (value: string) => void
   // A provider that ignores the abort signal and answers anyway.
   const compiler = new PromptCompiler({
     enabled: () => true,
-    resolve: () => endpoint(() => new Promise((resolve) => { release = resolve }))
+    resolve: () => endpoint(() => new Promise((resolve) => 
+{
+ release = resolve 
+}))
   })
-  const { result } = await captureLogs(async () => {
+  const { result } = await captureLogs(async () => 
+{
     const running = compiler.compile({ requestId: "late", prompt: "draft" }, options)
     await new Promise((resolve) => setImmediate(resolve))
     compiler.cancel("late", "user")
@@ -172,12 +200,16 @@ test("a late answer after cancellation is not returned as compiled", async () =>
   assert.deepEqual(result, { requestId: "late", status: "cancelled" })
 })
 
-test("trace mode receives the request only when asked", async () => {
+test("trace mode receives the request only when asked", async () => 
+{
   const traced: Array<{ requestId: string }> = []
   const compiler = new PromptCompiler({ enabled: () => true, resolve: () => endpoint(async () => "{\"prompt\":\"x\"}") })
   await captureLogs(() => compiler.compile({ requestId: "n", prompt: "draft" }, options))
   assert.equal(traced.length, 0)
-  await captureLogs(() => compiler.compile({ requestId: "y", prompt: "draft" }, { ...options, trace: async (record) => { traced.push(record) } }))
+  await captureLogs(() => compiler.compile({ requestId: "y", prompt: "draft" }, { ...options, trace: async (record) => 
+{
+ traced.push(record) 
+} }))
   assert.equal(traced.length, 1)
   assert.equal(traced[0].requestId, "y")
 })

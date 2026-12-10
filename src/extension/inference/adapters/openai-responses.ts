@@ -52,7 +52,8 @@ export async function* responsesChat(
   config: TwinnyProvider,
   request: ChatRequest,
   options?: InferenceOptions
-): AsyncGenerator<ChatChunk> {
+): AsyncGenerator<ChatChunk> 
+{
   const { instructions, input } = toResponsesInput(request.messages)
   const reasoningEffort = normalizeReasoningEffort(
     config.provider,
@@ -104,7 +105,8 @@ export async function* responsesChat(
   })
   let state = "consumer-stopped"
   let failure: unknown
-  try {
+  try 
+{
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -122,18 +124,21 @@ export async function* responsesChat(
     const preparing = new Map<string, ChatToolCall>()
     const text: string[] = []
     const reasoning: string[] = []
-    for await (const event of responseEvents(response.body)) {
+    for await (const event of responseEvents(response.body)) 
+{
       attempt.firstResponse(event.type)
       diagnosticEvent("transport", "provider.raw_event", {
         operationId: trace.operationId,
         requestId: trace.requestId,
         step: trace.toolLoopStep
       }, { event })
-      if (options?.signal?.aborted) {
+      if (options?.signal?.aborted) 
+{
         state = "cancelled"
         return
       }
-      switch (event.type) {
+      switch (event.type) 
+{
         // A refusal is the model's answer too; left out, the reply would be blank.
         case "response.output_text.delta":
         case "response.refusal.delta":
@@ -153,7 +158,8 @@ export async function* responsesChat(
           if (event.delta) reasoning.push(event.delta)
           break
         case "response.output_item.added":
-          if (event.item?.type === "function_call") {
+          if (event.item?.type === "function_call") 
+{
             const item = event.item as typeof event.item & { id?: string }
             const id = item.call_id || item.id || `call_${preparing.size}`
             const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
@@ -170,7 +176,8 @@ export async function* responsesChat(
         case "response.function_call_arguments.delta":
           {
             const argumentEvent = event as typeof event & { item_id?: string }
-            if (typeof argumentEvent.item_id === "string" && typeof argumentEvent.delta === "string") {
+            if (typeof argumentEvent.item_id === "string" && typeof argumentEvent.delta === "string") 
+{
               const id = argumentEvent.item_id
               const existing = preparing.get(id) ?? { id, name: "", arguments: "" }
               existing.arguments += argumentEvent.delta
@@ -183,7 +190,8 @@ export async function* responsesChat(
           }
           break
         case "response.output_item.done":
-          if (event.item?.type === "function_call" && event.item.name) {
+          if (event.item?.type === "function_call" && event.item.name) 
+{
             const rawArguments = event.item.arguments ?? ""
             diagnosticEvent("transport", "provider.tool_call.delta", {
               operationId: trace.operationId,
@@ -214,7 +222,8 @@ export async function* responsesChat(
               }
             : undefined
           if (text.length) yield { content: text.join("") }
-          if (reasoning.length) {
+          if (reasoning.length) 
+{
             yield { content: "", reasoning: reasoning.join("") }
           }
           const finishReason: ChatFinishReason = "stop"
@@ -254,11 +263,15 @@ export async function* responsesChat(
       }
     }
     throw new Error("The response ended without response.completed.")
-  } catch (error) {
+  }
+ catch (error) 
+{
     state = options?.signal?.aborted ? "cancelled" : "failed"
     failure = error
     throw error
-  } finally {
+  }
+ finally 
+{
     if (options?.signal?.aborted && state === "consumer-stopped")
       state = "cancelled"
     attempt.finish(state, failure)

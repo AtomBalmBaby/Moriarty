@@ -58,7 +58,8 @@ const SECTION_ICONS: Record<ProviderType, string> = {
 }
 
 /** A blank draft for the custom form: any OpenAI-compatible server, on the usual local port. */
-const blankProvider = (type: ProviderType): TwinnyProvider => {
+const blankProvider = (type: ProviderType): TwinnyProvider => 
+{
   const defaults = getEndpointDefaults(
     DEFAULT_PROVIDER_FORM_VALUES.provider,
     type
@@ -94,7 +95,8 @@ interface ProvidersProps {
   onDone?: () => void
 }
 
-export const Providers = ({ onDone }: ProvidersProps) => {
+export const Providers = ({ onDone }: ProvidersProps) => 
+{
   const { t } = useTranslation()
   const [view, setView] = useState<View>({ name: "list" })
   // Set when the gallery was opened from the welcome, so saving the first
@@ -112,7 +114,8 @@ export const Providers = ({ onDone }: ProvidersProps) => {
   useServerEvent(PROVIDER_EVENT_NAME.getTeamPolicy, (state) =>
     setPolicy(state ?? null)
   )
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(PROVIDER_EVENT_NAME.getTeamPolicy)
       .then((state) => setPolicy(state ?? null))
@@ -120,26 +123,33 @@ export const Providers = ({ onDone }: ProvidersProps) => {
   }, [])
   // An invite link opened in VS Code: shown as it arrives, or collected on
   // mount when the link was opened before this tab existed.
-  const showTeamOpen = (open: TeamOpen | null) => {
+  const showTeamOpen = (open: TeamOpen | null) => 
+{
     if (open) setView({ name: "team", open })
   }
-  useServerEvent(PROVIDER_EVENT_NAME.openTeam, (open) => {
+  useServerEvent(PROVIDER_EVENT_NAME.openTeam, (open) => 
+{
     showTeamOpen(open)
     // Collected, so a later mount does not show it twice.
     bridge.request(PROVIDER_EVENT_NAME.takeTeamOpen).catch(() => undefined)
   })
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(PROVIDER_EVENT_NAME.takeTeamOpen)
       .then(showTeamOpen)
       .catch(() => undefined)
   }, [])
-  const leaveTeam = async () => {
+  const leaveTeam = async () => 
+{
     setLeaving(true)
-    try {
+    try 
+{
       await bridge.request(PROVIDER_EVENT_NAME.leaveTeam)
       setPolicy(null)
-    } finally {
+    }
+ finally 
+{
       setLeaving(false)
       setConfirmingLeave(false)
     }
@@ -169,9 +179,11 @@ export const Providers = ({ onDone }: ProvidersProps) => {
         isP2pProvider(p.provider) && p.deviceId === device.id && p.type === type
     )
 
-  const jobsFor = (device: P2pDeviceStatus): DeviceJobs => {
+  const jobsFor = (device: P2pDeviceStatus): DeviceJobs => 
+{
     const jobs = {} as DeviceJobs
-    for (const type of PROVIDER_TYPES) {
+    for (const type of PROVIDER_TYPES) 
+{
       const existing = deviceProviderFor(device, type)
       jobs[type] = existing
         ? {
@@ -189,37 +201,46 @@ export const Providers = ({ onDone }: ProvidersProps) => {
    * it opens the form so the model can be changed. The form only appears
    * up front when the device lists nothing to pick from.
    */
-  const assignDevice = async (device: P2pDeviceStatus, type: ProviderType) => {
+  const assignDevice = async (device: P2pDeviceStatus, type: ProviderType) => 
+{
     const existing = deviceProviderFor(device, type)
-    if (existing) {
+    if (existing) 
+{
       if (activeProviders[type]?.id === existing.id) openForm(existing)
       else setActiveProvider(type, existing)
       return
     }
     const draft = deviceProvider(device, type)
     const model = pickModel(device.models, type)
-    if (!model) {
+    if (!model) 
+{
       openForm(draft)
       return
     }
     const result = await saveProvider({ ...draft, modelName: model })
-    if (result.success && result.provider) {
+    if (result.success && result.provider) 
+{
       setActiveProvider(type, result.provider)
-    } else {
+    }
+ else 
+{
       openForm(draft)
     }
   }
 
-  const runTest = async (provider: TwinnyProvider) => {
+  const runTest = async (provider: TwinnyProvider) => 
+{
     setTesting((current) => new Set(current).add(provider.id))
-    setResults((current) => {
+    setResults((current) => 
+{
       const next = { ...current }
       delete next[provider.id]
       return next
     })
     const result = await testProvider(provider)
     setResults((current) => ({ ...current, [provider.id]: result }))
-    setTesting((current) => {
+    setTesting((current) => 
+{
       const next = new Set(current)
       next.delete(provider.id)
       return next
@@ -231,18 +252,21 @@ export const Providers = ({ onDone }: ProvidersProps) => {
     setView({ name: "form", provider })
   const closeView = () => setView({ name: "list" })
 
-  const finishSetup = () => {
+  const finishSetup = () => 
+{
     fromWelcome.current = false
     emit(EVENT_NAME.twinnyHideBackButton)
     onDone?.()
   }
 
-  const chooseFromWelcome = (type: ProviderType) => {
+  const chooseFromWelcome = (type: ProviderType) => 
+{
     fromWelcome.current = true
     openGallery(type)
   }
 
-  if (view.name === "team") {
+  if (view.name === "team") 
+{
     return (
       <div className={styles.page}>
         <ConnectTeam
@@ -262,7 +286,8 @@ export const Providers = ({ onDone }: ProvidersProps) => {
     )
   }
 
-  if (view.name === "gallery") {
+  if (view.name === "gallery") 
+{
     return (
       <div className={styles.page}>
         <PresetGallery
@@ -276,16 +301,19 @@ export const Providers = ({ onDone }: ProvidersProps) => {
     )
   }
 
-  if (view.name === "form") {
+  if (view.name === "form") 
+{
     return (
       <div className={styles.page}>
         <ProviderForm
           initial={view.provider}
           onClose={closeView}
-          onSaved={(saved) => {
+          onSaved={(saved) => 
+{
             // A fresh test result for what was just saved is more useful than
             // a stale one for what it used to be.
-            setResults((current) => {
+            setResults((current) => 
+{
               const next = { ...current }
               delete next[saved.id]
               return next
@@ -301,7 +329,8 @@ export const Providers = ({ onDone }: ProvidersProps) => {
   // so the toolbar (import, in particular) is still reachable.
   const empty = Object.keys(providers).length === 0
 
-  const renderSection = (type: ProviderType) => {
+  const renderSection = (type: ProviderType) => 
+{
     // Device-backed providers live on their device card, not here.
     const list = getProvidersByType(type)
       .filter((p) => !isP2pProvider(p.provider))
@@ -421,7 +450,8 @@ export const Providers = ({ onDone }: ProvidersProps) => {
           </VSCodeButton>
           <VSCodeButton
             appearance="primary"
-            onClick={() => {
+            onClick={() => 
+{
               setConfirmingReset(false)
               setResults({})
               resetProviders()
@@ -439,7 +469,8 @@ export const Providers = ({ onDone }: ProvidersProps) => {
         <Welcome
           onChoose={chooseFromWelcome}
           onImport={triggerImportProviders}
-          onUsed={(created) => {
+          onUsed={(created) => 
+{
             if (created.some((p) => p.type === "chat")) finishSetup()
           }}
         />

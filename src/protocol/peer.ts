@@ -175,8 +175,10 @@ export type GatewayToPeerFrame =
 /*  Parsing                                                                   */
 /* -------------------------------------------------------------------------- */
 
-export class PeerProtocolError extends Error {
-  constructor(message: string) {
+export class PeerProtocolError extends Error 
+{
+  constructor(message: string) 
+{
     super(message)
     this.name = "PeerProtocolError"
   }
@@ -188,29 +190,37 @@ const MAX_MODELS = 500
 const MAX_ID_CHARS = 64
 const MAX_ERROR_MESSAGE_CHARS = 400
 
-const parseJson = (text: string): Record<string, unknown> => {
+const parseJson = (text: string): Record<string, unknown> => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch {
+  }
+ catch 
+{
     throw new PeerProtocolError("A frame was not JSON.")
   }
-  if (!isRecord(parsed) || typeof parsed.type !== "string") {
+  if (!isRecord(parsed) || typeof parsed.type !== "string") 
+{
     throw new PeerProtocolError("A frame had no type.")
   }
   return parsed
 }
 
-const requireId = (frame: Record<string, unknown>): string => {
+const requireId = (frame: Record<string, unknown>): string => 
+{
   const id = frame.id
-  if (typeof id !== "string" || !id || id.length > MAX_ID_CHARS) {
+  if (typeof id !== "string" || !id || id.length > MAX_ID_CHARS) 
+{
     throw new PeerProtocolError(`A ${String(frame.type)} frame had no job id.`)
   }
   return id
 }
 
 /** A machine or model name as it may appear on the admin page: trimmed, bounded, one line. */
-const cleanName = (value: unknown, max: number): string | undefined => {
+const cleanName = (value: unknown, max: number): string | undefined => 
+{
   if (typeof value !== "string") return undefined
   const text = value
     .replace(/[\r\n\t]+/g, " ")
@@ -219,12 +229,14 @@ const cleanName = (value: unknown, max: number): string | undefined => {
   return text || undefined
 }
 
-export const parsePeerModels = (value: unknown): PeerModel[] => {
+export const parsePeerModels = (value: unknown): PeerModel[] => 
+{
   if (!Array.isArray(value))
     throw new PeerProtocolError("\"models\" must be a list.")
   const models: PeerModel[] = []
   const seen = new Set<string>()
-  for (const entry of value.slice(0, MAX_MODELS)) {
+  for (const entry of value.slice(0, MAX_MODELS)) 
+{
     if (!isRecord(entry)) continue
     const id = cleanName(entry.id, MAX_MODEL_CHARS)
     if (!id || seen.has(id)) continue
@@ -234,15 +246,18 @@ export const parsePeerModels = (value: unknown): PeerModel[] => {
   return models
 }
 
-const parseSlots = (value: unknown, fallback: number): number => {
+const parseSlots = (value: unknown, fallback: number): number => 
+{
   if (value === undefined) return fallback
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) 
+{
     throw new PeerProtocolError("\"slots\" must be a whole number of at least 1.")
   }
   return Math.min(value, MAX_PEER_SLOTS)
 }
 
-const parseUsage = (value: unknown): InferenceUsage | undefined => {
+const parseUsage = (value: unknown): InferenceUsage | undefined => 
+{
   if (value === undefined || value === null) return undefined
   if (!isRecord(value))
     throw new PeerProtocolError("\"usage\" must be an object.")
@@ -261,11 +276,13 @@ const parseUsage = (value: unknown): InferenceUsage | undefined => {
 }
 
 /** The tool calls a sharer's model made; anything not shaped like one is refused. */
-const parseToolCalls = (value: unknown): ChatToolCall[] | undefined => {
+const parseToolCalls = (value: unknown): ChatToolCall[] | undefined => 
+{
   if (value === undefined || value === null) return undefined
   if (!Array.isArray(value))
     throw new PeerProtocolError("\"toolCalls\" must be a list.")
-  const calls = value.map((call) => {
+  const calls = value.map((call) => 
+{
     if (
       !isRecord(call) ||
       typeof call.id !== "string" ||
@@ -278,13 +295,15 @@ const parseToolCalls = (value: unknown): ChatToolCall[] | undefined => {
   return calls.length ? calls : undefined
 }
 
-const parseChunk = (value: unknown): FimChunk | ChatChunk => {
+const parseChunk = (value: unknown): FimChunk | ChatChunk => 
+{
   if (!isRecord(value))
     throw new PeerProtocolError("\"chunk\" must be an object.")
   const usage = parseUsage(value.usage)
   if (typeof value.text === "string")
     return { text: value.text, ...(usage ? { usage } : {}) }
-  if (typeof value.content === "string") {
+  if (typeof value.content === "string") 
+{
     const toolCalls = parseToolCalls(value.toolCalls)
     return {
       content: value.content,
@@ -297,15 +316,18 @@ const parseChunk = (value: unknown): FimChunk | ChatChunk => {
   throw new PeerProtocolError("\"chunk\" carries neither text nor content.")
 }
 
-const parseEmbeddingResponse = (value: unknown): EmbeddingResponse => {
+const parseEmbeddingResponse = (value: unknown): EmbeddingResponse => 
+{
   if (!isRecord(value) || !Array.isArray(value.vectors))
     throw new PeerProtocolError("\"response\" has no vectors.")
   const vectors: number[][] = []
-  for (const vector of value.vectors) {
+  for (const vector of value.vectors) 
+{
     if (
       !Array.isArray(vector) ||
       !vector.every((n) => typeof n === "number" && Number.isFinite(n))
-    ) {
+    ) 
+{
       throw new PeerProtocolError("\"response\" has a malformed vector.")
     }
     vectors.push(vector as number[])
@@ -315,11 +337,14 @@ const parseEmbeddingResponse = (value: unknown): EmbeddingResponse => {
 }
 
 /** What the gateway accepts from a sharer. Anything else is a protocol error. */
-export const parsePeerFrame = (text: string): PeerToGatewayFrame => {
+export const parsePeerFrame = (text: string): PeerToGatewayFrame => 
+{
   const frame = parseJson(text)
-  switch (frame.type) {
+  switch (frame.type) 
+{
     case "hello": {
-      if (frame.protocol !== PEER_PROTOCOL_VERSION) {
+      if (frame.protocol !== PEER_PROTOCOL_VERSION) 
+{
         throw new PeerProtocolError(
           `Peer protocol ${String(frame.protocol)} is not supported; this gateway speaks ${PEER_PROTOCOL_VERSION}.`
         )
@@ -372,7 +397,8 @@ export const parsePeerFrame = (text: string): PeerToGatewayFrame => {
         !isRecord(error) ||
         !isInferenceErrorKind(error.kind) ||
         typeof error.message !== "string"
-      ) {
+      ) 
+{
         throw new PeerProtocolError("An error frame had no error kind.")
       }
       return {
@@ -394,11 +420,14 @@ export const parsePeerFrame = (text: string): PeerToGatewayFrame => {
 }
 
 /** What a sharer accepts from the gateway. Jobs are re-validated in full. */
-export const parseGatewayFrame = (text: string): GatewayToPeerFrame => {
+export const parseGatewayFrame = (text: string): GatewayToPeerFrame => 
+{
   const frame = parseJson(text)
-  switch (frame.type) {
+  switch (frame.type) 
+{
     case "welcome": {
-      if (frame.protocol !== PEER_PROTOCOL_VERSION) {
+      if (frame.protocol !== PEER_PROTOCOL_VERSION) 
+{
         throw new PeerProtocolError(
           `The gateway speaks peer protocol ${String(frame.protocol)}; this extension speaks ${PEER_PROTOCOL_VERSION}.`
         )
@@ -426,9 +455,12 @@ export const parseGatewayFrame = (text: string): GatewayToPeerFrame => {
       // `parseRequest` refuses unknown fields, so nothing about this
       // machine's servers can be smuggled in on a job.
       let request: FimRequest | ChatRequest | EmbeddingRequest
-      try {
+      try 
+{
         request = parseRequest(frame.capability, frame.request)
-      } catch (error) {
+      }
+ catch (error) 
+{
         throw new PeerProtocolError(
           messageOf(error)
         )

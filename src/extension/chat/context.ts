@@ -47,10 +47,13 @@ import { searchTeamContext } from "./team-context"
 import { ContextSource, withoutSources } from "./turn"
 
 /** The user's question before this one, for a follow-up to lean on. */
-const previousQuestion = (history: ChatCompletionMessage[]): string | undefined => {
-  for (let i = history.length - 1; i >= 0; i--) {
+const previousQuestion = (history: ChatCompletionMessage[]): string | undefined => 
+{
+  for (let i = history.length - 1; i >= 0; i--) 
+{
     const message = history[i]
-    if (message.role === USER && typeof message.content === "string") {
+    if (message.role === USER && typeof message.content === "string") 
+{
       return withoutSources(message.content)
     }
   }
@@ -61,11 +64,14 @@ const previousQuestion = (history: ChatCompletionMessage[]): string | undefined 
 const previousSourceFiles = (
   history: ChatCompletionMessage[],
   root: string | undefined
-): string[] => {
+): string[] => 
+{
   if (!root) return []
-  for (let i = history.length - 1; i >= 0; i--) {
+  for (let i = history.length - 1; i >= 0; i--) 
+{
     const hits = history[i].context?.hits
-    if (hits?.length) {
+    if (hits?.length) 
+{
       return [...new Set(hits.map((hit) => path.join(root, hit.path)))]
     }
   }
@@ -80,7 +86,8 @@ const previousSourceFiles = (
 /** Hits asked of the team gateway's shared index per question. */
 const DEFAULT_TEAM_CONTEXT_COUNT = 6
 
-export class ChatContextBuilder {
+export class ChatContextBuilder 
+{
   private readonly _instructions: PromptInstructionResolver
 
   constructor(
@@ -88,17 +95,20 @@ export class ChatContextBuilder {
     private readonly _bridge: ExtensionBridge,
     private readonly _templates: TemplateProvider,
     private readonly _search: WorkspaceSearch | undefined
-  ) {
+  ) 
+{
     this._instructions = new PromptInstructionResolver(_context)
   }
 
-  private globalSetting<T>(key: string): T | undefined {
+  private globalSetting<T>(key: string): T | undefined 
+{
     return this._context.globalState.get<T>(
       `${EVENT_NAME.twinnyGlobalContext}-${key}`
     )
   }
 
-  public async systemPromptSnapshot() {
+  public async systemPromptSnapshot() 
+{
     const instructions = await this._instructions.resolve("chat")
     const team = currentTeamPolicy()?.systemPrompt?.trim()
     return {
@@ -108,7 +118,8 @@ export class ChatContextBuilder {
     }
   }
 
-  public async systemPrompt(): Promise<string> {
+  public async systemPrompt(): Promise<string> 
+{
     return (await this.systemPromptSnapshot()).prompt
   }
 
@@ -117,7 +128,8 @@ export class ChatContextBuilder {
     template: string,
     language: CodeLanguageDetails,
     fallbackSelection?: string
-  ) {
+  ) 
+{
     const editor = window.activeTextEditor
     const selection =
       editor?.document.getText(editor.selection) || fallbackSelection || ""
@@ -137,21 +149,25 @@ export class ChatContextBuilder {
     question: string,
     sources: ReadonlySet<ContextSource>,
     history: ChatCompletionMessage[] = []
-  ): Promise<string | null> {
+  ): Promise<string | null> 
+{
     let combined = ""
 
-    if (sources.has("problems")) {
+    if (sources.has("problems")) 
+{
       const problems = getProblemsContext()
       if (problems) combined += `${problems}\n\n`
     }
 
-    if (sources.has("git")) {
+    if (sources.has("git")) 
+{
       const root = workspace.workspaceFolders?.[0]?.uri.fsPath
       const git = root ? await getGitContext(root) : undefined
       combined += `${git ?? "Git: the workspace is not a git repository."}\n\n`
     }
 
-    if (sources.has("terminal")) {
+    if (sources.has("terminal")) 
+{
       const run = terminalHistory.last()
       combined += `${run ? formatTerminalRun(run) : `Terminal: ${NO_TERMINAL_OUTPUT}`}\n\n`
     }
@@ -180,7 +196,8 @@ export class ChatContextBuilder {
     question: string,
     mentioned: boolean,
     history: ChatCompletionMessage[]
-  ): Promise<string | null> {
+  ): Promise<string | null> 
+{
     if (!question) return null
     const automatic = this.globalSetting<boolean>(
       EXTENSION_CONTEXT_NAME.twinnyWorkspaceAutoContext
@@ -204,9 +221,11 @@ export class ChatContextBuilder {
 
     // The team's shared index, when connected to one that has it, is asked alongside.
     const teamHits = searchTeamContext(query, DEFAULT_TEAM_CONTEXT_COUNT)
-    if (!this._search?.available) {
+    if (!this._search?.available) 
+{
       const fromTeam = await teamHits
-      if (!fromTeam.length) {
+      if (!fromTeam.length) 
+{
         if (mentioned) send()
         return null
       }
@@ -229,7 +248,8 @@ export class ChatContextBuilder {
       maxChars: DEFAULT_WORKSPACE_CONTEXT_CHARS,
       focus,
       expandChars: DEFAULT_WORKSPACE_HIT_CHARS,
-      onProgress: (progress) => {
+      onProgress: (progress) => 
+{
         report.stage = progress.stage
         if (progress.stage === "reranking") report.candidates = progress.candidates
         send()
@@ -280,9 +300,11 @@ export class ChatContextBuilder {
    * Where the user is working, hottest first: the active editor, the other
    * visible ones, the files behind the last answer, then every open file.
    */
-  private focusFiles(previous: string[]): string[] {
+  private focusFiles(previous: string[]): string[] 
+{
     const files: string[] = []
-    const add = (uri: { scheme: string; fsPath: string } | undefined) => {
+    const add = (uri: { scheme: string; fsPath: string } | undefined) => 
+{
       if (uri?.scheme === "file") files.push(uri.fsPath)
     }
     add(window.activeTextEditor?.document.uri)
@@ -292,7 +314,8 @@ export class ChatContextBuilder {
     return [...new Set(files)]
   }
 
-  private describeHit(hit: Hit): string {
+  private describeHit(hit: Hit): string 
+{
     return `${workspace.asRelativePath(hit.file)}:${hit.startLine + 1}-${hit.endLine + 1}`
   }
 
@@ -302,7 +325,8 @@ export class ChatContextBuilder {
     sources: ReadonlySet<ContextSource>,
     mentions: MentionType[] = [],
     history: ChatCompletionMessage[] = []
-  ): Promise<string> {
+  ): Promise<string> 
+{
     const editor = window.activeTextEditor
     const selection = editor?.document.getText(editor.selection)
 
@@ -327,12 +351,15 @@ export class ChatContextBuilder {
   private async loadContextEntries(
     mentions: MentionType[],
     items: AnyContextItem[]
-  ): Promise<ContextEntry[]> {
+  ): Promise<ContextEntry[]> 
+{
     const entries: ContextEntry[] = []
 
-    for (const mention of mentions) {
+    for (const mention of mentions) 
+{
       if (!mention.path || TOP_LEVEL_MENTIONS.has(mention.path)) continue
-      if (isSymbolRef(mention.path)) {
+      if (isSymbolRef(mention.path)) 
+{
         const entry = await readSymbolEntry(mention.path)
         if (entry) entries.push(entry)
         continue
@@ -342,10 +369,14 @@ export class ChatContextBuilder {
       if (content !== undefined) entries.push({ path: mentionPath, content })
     }
 
-    for (const item of items) {
-      if (item.category === "selection" && "selectionRange" in item) {
+    for (const item of items) 
+{
+      if (item.category === "selection" && "selectionRange" in item) 
+{
         entries.push(await this.loadSelectionEntry(item))
-      } else if (item.category === "files" && item.path) {
+      }
+ else if (item.category === "files" && item.path) 
+{
         const content = await this.readWorkspaceFile(item.path)
         if (content !== undefined) entries.push({ path: item.path, content })
       }
@@ -361,12 +392,14 @@ export class ChatContextBuilder {
    */
   private async loadSelectionEntry(
     item: SelectionContextItem
-  ): Promise<ContextEntry> {
+  ): Promise<ContextEntry> 
+{
     const { startLine, endLine } = item.selectionRange
     const range = { startLine, endLine }
     const text = await this.readWorkspaceFile(item.path)
     const lines = text?.split("\n")
-    if (!lines || endLine >= lines.length) {
+    if (!lines || endLine >= lines.length) 
+{
       return { path: item.path, content: item.content, range }
     }
     return {
@@ -385,7 +418,8 @@ export class ChatContextBuilder {
    */
   private async readWorkspaceFile(
     filePath: string
-  ): Promise<string | undefined> {
+  ): Promise<string | undefined> 
+{
     const candidates = workspacePathCandidates(
       filePath,
       (workspace.workspaceFolders ?? []).map((folder) => ({
@@ -395,7 +429,8 @@ export class ChatContextBuilder {
     ).map((candidate) => path.normalize(candidate))
     if (!candidates.length) return undefined
 
-    for (const fullPath of candidates) {
+    for (const fullPath of candidates) 
+{
       const open = workspace.textDocuments.find(
         (document) => document.uri.fsPath === fullPath
       )
@@ -403,10 +438,14 @@ export class ChatContextBuilder {
     }
 
     let lastError: unknown
-    for (const fullPath of candidates) {
-      try {
+    for (const fullPath of candidates) 
+{
+      try 
+{
         return await fs.readFile(fullPath, "utf-8")
-      } catch (error) {
+      }
+ catch (error) 
+{
         lastError = error
       }
     }

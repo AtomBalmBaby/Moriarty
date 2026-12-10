@@ -1,5 +1,5 @@
 /**
- * The "Twinny" output channel.
+ * The "Moriarty" output channel.
  *
  * Built on VS Code's log channel, so every line carries a timestamp and a
  * level, and the panel's own level picker (or "Developer: Set Log Level…")
@@ -18,11 +18,15 @@ import { redactSecrets } from "./secret-shield"
  * no VS Code around. There the channel is stderr, warnings and errors
  * only: what a request carried is never written by a headless process.
  */
-const loadVsCode = (): typeof VsCode | undefined => {
-  try {
+const loadVsCode = (): typeof VsCode | undefined => 
+{
+  try 
+{
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("vscode") as typeof VsCode
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -51,8 +55,10 @@ const MAX_BLOCK_CHARS = 8000
 
 export const redact = redactSecrets
 
-const describe = (error: unknown): string => {
-  if (error instanceof Error) {
+const describe = (error: unknown): string => 
+{
+  if (error instanceof Error) 
+{
     const cause = (error as Error & { cause?: unknown }).cause
     const causeText = cause instanceof Error ? ` (${cause.message})` : ""
     return `${error.message}${causeText}`
@@ -69,7 +75,8 @@ export const formatCount = (n: number): string =>
   n >= 10_000 ? `${(n / 1000).toFixed(1)}k` : String(n)
 
 /** A block cut to size, every line indented so it reads as one entry. */
-const indent = (text: string, max = MAX_BLOCK_CHARS): string => {
+const indent = (text: string, max = MAX_BLOCK_CHARS): string => 
+{
   const cut =
     text.length > max
       ? `${text.slice(0, max)}\n… ${formatCount(text.length - max)} more characters`
@@ -80,22 +87,26 @@ const indent = (text: string, max = MAX_BLOCK_CHARS): string => {
     .join("\n")
 }
 
-export class Logger {
+export class Logger 
+{
   private static instance: Logger
   private readonly channel: LogSink
 
-  private constructor() {
+  private constructor() 
+{
     this.channel = vscode
-      ? vscode.window.createOutputChannel("Twinny", { log: true })
+      ? vscode.window.createOutputChannel("Moriarty", { log: true })
       : headlessSink()
   }
 
-  public static getInstance(): Logger {
+  public static getInstance(): Logger 
+{
     if (!Logger.instance) Logger.instance = new Logger()
     return Logger.instance
   }
 
-  private get enabled() {
+  private get enabled() 
+{
     if (!vscode) return false
     return vscode.workspace
       .getConfiguration("twinny")
@@ -103,19 +114,23 @@ export class Logger {
   }
 
   /** Bring the channel into view. */
-  public show() {
+  public show() 
+{
     this.channel.show(true)
   }
 
-  public info(message: string) {
+  public info(message: string) 
+{
     if (this.enabled) this.channel.info(redact(message))
   }
 
-  public warn(message: string) {
+  public warn(message: string) 
+{
     this.channel.warn(redact(message))
   }
 
-  public error(message: string | Error, error?: unknown) {
+  public error(message: string | Error, error?: unknown) 
+{
     const text =
       typeof message === "string"
         ? error === undefined
@@ -127,23 +142,27 @@ export class Logger {
   }
 
   /** Detail worth having when something is wrong: prompts, replies, bodies. */
-  public debug(message: string) {
+  public debug(message: string) 
+{
     if (this.enabled) this.channel.debug(redact(message))
   }
 
   /** Transport internals: headers, first bytes, stream cleanup. Shown only at trace level. */
-  public trace(message: string) {
+  public trace(message: string) 
+{
     if (this.enabled) this.channel.trace(redact(message))
   }
 
   /** A titled block of text at debug level: a prompt, a reply, a request body. */
-  public block(title: string, text: string) {
+  public block(title: string, text: string) 
+{
     if (!this.enabled || !text) return
     this.channel.debug(`${redact(title)}\n${indent(redact(text))}`)
   }
 
   /** Start a stopwatch; the returned function gives elapsed time as text. */
-  public timer(): () => string {
+  public timer(): () => string 
+{
     const started = Date.now()
     return () => formatMs(Date.now() - started)
   }

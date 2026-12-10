@@ -54,40 +54,49 @@ const hashOf = (line: string): string => sha256(line)
 
 const monthOf = (iso: string): string => iso.slice(0, 7)
 
-export class AuditLog {
+export class AuditLog 
+{
   /** The hash of the last line written, so the chain continues across calls. */
   private _last: string | undefined
 
   constructor(
     public readonly dir: string,
     private readonly _now: () => number = Date.now
-  ) {}
+  ) 
+{}
 
-  public static open(dir: string, now?: () => number): AuditLog {
+  public static open(dir: string, now?: () => number): AuditLog 
+{
     const log = new AuditLog(dir, now)
     log._last = log.lastHash()
     return log
   }
 
-  private files(): string[] {
+  private files(): string[] 
+{
     let names: string[]
-    try {
+    try 
+{
       names = fs.readdirSync(this.dir)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
       throw error
     }
     return names.filter((name) => FILE_PATTERN.test(name)).sort()
   }
 
-  private lastHash(): string {
+  private lastHash(): string 
+{
     const files = this.files()
     if (files.length === 0) return GENESIS
     const lines = fs.readFileSync(path.join(this.dir, files[files.length - 1]), "utf8").split("\n").filter(Boolean)
     return lines.length ? hashOf(lines[lines.length - 1]) : GENESIS
   }
 
-  public record(entry: Omit<AuditEntry, "ts" | "prev"> & { ts?: string }): AuditEntry {
+  public record(entry: Omit<AuditEntry, "ts" | "prev"> & { ts?: string }): AuditEntry 
+{
     const full: AuditEntry = {
       ts: entry.ts ?? new Date(this._now()).toISOString(),
       action: entry.action,
@@ -105,20 +114,26 @@ export class AuditLog {
   }
 
   /** Newest first. */
-  public query(query: AuditQuery = {}): AuditEntry[] {
+  public query(query: AuditQuery = {}): AuditEntry[] 
+{
     const limit = query.limit ?? 200
     const out: AuditEntry[] = []
     const files = this.files().reverse()
-    for (const file of files) {
+    for (const file of files) 
+{
       const month = file.slice(0, 7)
       if (query.since && month < monthOf(query.since.toISOString())) break
       if (query.until && month > monthOf(query.until.toISOString())) continue
       const lines = fs.readFileSync(path.join(this.dir, file), "utf8").split("\n").filter(Boolean).reverse()
-      for (const line of lines) {
+      for (const line of lines) 
+{
         let entry: AuditEntry
-        try {
+        try 
+{
           entry = JSON.parse(line) as AuditEntry
-        } catch {
+        }
+ catch 
+{
           continue
         }
         if (query.since && entry.ts < query.since.toISOString()) continue
@@ -133,23 +148,30 @@ export class AuditLog {
   }
 
   /** Every line in order, as text, for an export. */
-  public export(): string {
+  public export(): string 
+{
     return this.files()
       .map((file) => fs.readFileSync(path.join(this.dir, file), "utf8"))
       .join("")
   }
 
   /** Walks the chain from the first line; the first break is reported. */
-  public verify(): AuditVerification {
+  public verify(): AuditVerification 
+{
     let prev = GENESIS
     let entries = 0
-    for (const file of this.files()) {
+    for (const file of this.files()) 
+{
       const lines = fs.readFileSync(path.join(this.dir, file), "utf8").split("\n").filter(Boolean)
-      for (let i = 0; i < lines.length; i++) {
+      for (let i = 0; i < lines.length; i++) 
+{
         let entry: AuditEntry
-        try {
+        try 
+{
           entry = JSON.parse(lines[i]) as AuditEntry
-        } catch {
+        }
+ catch 
+{
           return { ok: false, entries, brokenAt: { file, line: i + 1, reason: "not JSON" } }
         }
         if (entry.prev !== prev)

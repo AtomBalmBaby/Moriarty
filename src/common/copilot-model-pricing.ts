@@ -48,7 +48,8 @@ const finite = (value: unknown): number | undefined =>
  * - a missing cached-read price is not treated as zero and is ordered after
  *   a reported cached-read price only when input and output are otherwise equal.
  */
-export const copilotKnownCost = (billing: CopilotPricingBilling | undefined): CopilotKnownCost | undefined => {
+export const copilotKnownCost = (billing: CopilotPricingBilling | undefined): CopilotKnownCost | undefined => 
+{
   if (!billing?.unit) return undefined
   const input = finite(billing.perMillion?.input)
   const output = finite(billing.perMillion?.output)
@@ -65,7 +66,8 @@ export const copilotKnownCost = (billing: CopilotPricingBilling | undefined): Co
 const costUnitLabel = (unit: "ai_credits" | "nano_aiu"): string =>
   unit === "nano_aiu" ? "nano AIU" : "AI credits"
 
-export const copilotCompactCost = (billing: CopilotPricingBilling | undefined): string | undefined => {
+export const copilotCompactCost = (billing: CopilotPricingBilling | undefined): string | undefined => 
+{
   const cost = copilotKnownCost(billing)
   if (!cost) return undefined
   const cache = cost.cacheRead !== undefined ? ` · cache ${cost.cacheRead}` : ""
@@ -75,7 +77,8 @@ export const copilotCompactCost = (billing: CopilotPricingBilling | undefined): 
 export const copilotPricingTooltip = (
   billing: CopilotPricingBilling | undefined,
   context?: { total?: number; prompt?: number; output?: number }
-): string => {
+): string => 
+{
   const lines: string[] = []
   if (billing?.unit) lines.push(`Billing unit: ${costUnitLabel(billing.unit)}`)
   if (billing?.batchSize !== undefined) lines.push(`Provider batch size: ${billing.batchSize}`)
@@ -113,7 +116,8 @@ export const copilotEffectiveContext = (
 const compareKnownCost = (
   left: CopilotKnownCost,
   right: CopilotKnownCost
-): number => {
+): number => 
+{
   if (left.unit !== right.unit) return 0
   if (left.input !== right.input) return left.input - right.input
   if (left.output !== right.output) return left.output - right.output
@@ -121,7 +125,8 @@ const compareKnownCost = (
   const rightCache = right.cacheRead
   if (leftCache === undefined && rightCache !== undefined) return 1
   if (leftCache !== undefined && rightCache === undefined) return -1
-  if (leftCache !== undefined && rightCache !== undefined && leftCache !== rightCache) {
+  if (leftCache !== undefined && rightCache !== undefined && leftCache !== rightCache) 
+{
     return leftCache - rightCache
   }
   return 0
@@ -131,15 +136,21 @@ export const sortCopilotModels = (
   models: CopilotModelDescriptor[],
   contextWindows?: Record<string, { total?: number; prompt?: number; output?: number }>
 ): CopilotModelDescriptor[] =>
-  [...models].sort((left, right) => {
+  [...models].sort((left, right) => 
+{
     const leftCost = copilotKnownCost(left.billing)
     const rightCost = copilotKnownCost(right.billing)
-    if (leftCost && rightCost) {
+    if (leftCost && rightCost) 
+{
       const costComparison = compareKnownCost(leftCost, rightCost)
       if (costComparison !== 0) return costComparison
-    } else if (leftCost && !rightCost) {
+    }
+ else if (leftCost && !rightCost) 
+{
       return -1
-    } else if (!leftCost && rightCost) {
+    }
+ else if (!leftCost && rightCost) 
+{
       return 1
     }
     const leftContext = copilotEffectiveContext(left, contextWindows?.[left.id]) ?? -1
@@ -155,8 +166,10 @@ export const selectLowestCopilotModel = (
   models: CopilotModelDescriptor[],
   minimumContextTokens = 65536,
   contextWindows?: Record<string, { total?: number; prompt?: number; output?: number }>
-): CopilotModelDescriptor | undefined => {
-  const eligible = models.filter((model) => {
+): CopilotModelDescriptor | undefined => 
+{
+  const eligible = models.filter((model) => 
+{
     if (model.capabilities?.length && !model.capabilities.includes("chat")) return false
     const context = copilotEffectiveContext(model, contextWindows?.[model.id])
     return context !== undefined && context >= minimumContextTokens

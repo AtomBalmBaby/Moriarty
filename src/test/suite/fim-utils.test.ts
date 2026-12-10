@@ -22,25 +22,31 @@ const openDocument = (content: string, language = "typescript") =>
 const endOfLine = (document: vscode.TextDocument, line: number) =>
   document.lineAt(line).range.end
 
-suite("FIM utilities", () => {
-  suiteTeardown(async () => {
+suite("FIM utilities", () => 
+{
+  suiteTeardown(async () => 
+{
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
   })
 
-  suite("safeParseJsonResponse", () => {
-    test("parses plain JSON lines", () => {
+  suite("safeParseJsonResponse", () => 
+{
+    test("parses plain JSON lines", () => 
+{
       assert.deepStrictEqual(safeParseJsonResponse("{\"response\":\"x\"}"), {
         response: "x"
       })
     })
 
-    test("strips the SSE data prefix without truncating the payload", () => {
+    test("strips the SSE data prefix without truncating the payload", () => 
+{
       const line = "data: {\"choices\":[{\"text\":\"const data: string\"}]}"
       const parsed = safeParseJsonResponse(line)
       assert.strictEqual(parsed?.choices[0].text, "const data: string")
     })
 
-    test("ignores [DONE], blanks and malformed lines", () => {
+    test("ignores [DONE], blanks and malformed lines", () => 
+{
       assert.strictEqual(safeParseJsonResponse("data: [DONE]"), undefined)
       assert.strictEqual(safeParseJsonResponse(""), undefined)
       assert.strictEqual(safeParseJsonResponse(": keep-alive"), undefined)
@@ -48,11 +54,13 @@ suite("FIM utilities", () => {
     })
   })
 
-  suite("getFimDataFromProvider", () => {
+  suite("getFimDataFromProvider", () => 
+{
     const chunk = (partial: Partial<StreamResponse>) =>
       partial as StreamResponse
 
-    test("reads each provider's native field", () => {
+    test("reads each provider's native field", () => 
+{
       assert.strictEqual(
         getFimDataFromProvider(API_PROVIDERS.Ollama, chunk({ response: "a" })),
         "a"
@@ -77,7 +85,8 @@ suite("FIM utilities", () => {
       )
     })
 
-    test("falls back to any known shape when the provider type is off", () => {
+    test("falls back to any known shape when the provider type is off", () => 
+{
       assert.strictEqual(
         getFimDataFromProvider(
           API_PROVIDERS.Ollama,
@@ -91,7 +100,8 @@ suite("FIM utilities", () => {
       )
     })
 
-    test("returns undefined for chunks without text", () => {
+    test("returns undefined for chunks without text", () => 
+{
       assert.strictEqual(getFimDataFromProvider(API_PROVIDERS.Ollama, undefined), undefined)
       assert.strictEqual(
         getFimDataFromProvider(API_PROVIDERS.OpenAI, chunk({ choices: [] as never })),
@@ -104,7 +114,8 @@ suite("FIM utilities", () => {
     })
   })
 
-  suite("createStreamRequestBodyFim", () => {
+  suite("createStreamRequestBodyFim", () => 
+{
     const options = {
       model: "m",
       numPredictFim: 128,
@@ -113,7 +124,8 @@ suite("FIM utilities", () => {
       stop: ["<a>", "<b>", "<c>", "<d>", "<e>"]
     }
 
-    test("sends stop sequences to Ollama inside options", () => {
+    test("sends stop sequences to Ollama inside options", () => 
+{
       const body = createStreamRequestBodyFim(API_PROVIDERS.Ollama, "p", options)
       assert.deepStrictEqual(body, {
         model: "m",
@@ -124,7 +136,8 @@ suite("FIM utilities", () => {
       })
     })
 
-    test("Mistral's completion endpoint gets the model in the body, like the other hosted APIs", () => {
+    test("Mistral's completion endpoint gets the model in the body, like the other hosted APIs", () => 
+{
       const body = createStreamRequestBodyFim(API_PROVIDERS.Mistral, "p", options)
       assert.deepStrictEqual(body, {
         model: "m",
@@ -136,7 +149,8 @@ suite("FIM utilities", () => {
       })
     })
 
-    test("names the model for llama.cpp, whose router mode refuses a request without one", () => {
+    test("names the model for llama.cpp, whose router mode refuses a request without one", () => 
+{
       const body = createStreamRequestBodyFim(API_PROVIDERS.LlamaCpp, "p", options)
       assert.deepStrictEqual(body, {
         model: "m",
@@ -150,14 +164,16 @@ suite("FIM utilities", () => {
       assert.strictEqual("model" in unnamed, false)
     })
 
-    test("caps stop sequences for hosted OpenAI-style APIs", () => {
+    test("caps stop sequences for hosted OpenAI-style APIs", () => 
+{
       const body = createStreamRequestBodyFim(API_PROVIDERS.OpenRouter, "p", options)
       assert.deepStrictEqual(body.stop, ["<a>", "<b>", "<c>", "<d>"])
       const local = createStreamRequestBodyFim(API_PROVIDERS.LMStudio, "p", options)
       assert.deepStrictEqual(local.stop, options.stop)
     })
 
-    test("omits max_tokens for OpenAI-style APIs when unlimited", () => {
+    test("omits max_tokens for OpenAI-style APIs when unlimited", () => 
+{
       const body = createStreamRequestBodyFim(API_PROVIDERS.LMStudio, "p", {
         ...options,
         numPredictFim: -1
@@ -174,8 +190,10 @@ suite("FIM utilities", () => {
     })
   })
 
-  suite("getIsMiddleOfWord", () => {
-    test("is true only between two word characters", async () => {
+  suite("getIsMiddleOfWord", () => 
+{
+    test("is true only between two word characters", async () => 
+{
       const document = await openDocument("foo bar")
       assert.strictEqual(getIsMiddleOfWord(document, new vscode.Position(0, 1)), true)
       assert.strictEqual(getIsMiddleOfWord(document, new vscode.Position(0, 3)), false)
@@ -185,41 +203,49 @@ suite("FIM utilities", () => {
     })
   })
 
-  suite("getShouldUseMultiline", () => {
+  suite("getShouldUseMultiline", () => 
+{
     const decide = (
       document: vscode.TextDocument,
       position: vscode.Position,
       multilineEnabled = true
     ) => getShouldUseMultiline({ document, position, node: null, multilineEnabled })
 
-    test("is false when multiline is disabled", async () => {
+    test("is false when multiline is disabled", async () => 
+{
       const document = await openDocument("function foo() {\n")
       assert.strictEqual(decide(document, endOfLine(document, 0), false), false)
     })
 
-    test("is true on a blank line", async () => {
+    test("is true on a blank line", async () => 
+{
       const document = await openDocument("function foo() {\n  \n}")
       assert.strictEqual(decide(document, endOfLine(document, 1)), true)
     })
 
-    test("is true after a block opener", async () => {
+    test("is true after a block opener", async () => 
+{
       const document = await openDocument("function foo() {\nconst x = [\nconst y =\nif (x):")
-      for (let line = 0; line < document.lineCount; line++) {
+      for (let line = 0; line < document.lineCount; line++) 
+{
         assert.strictEqual(decide(document, endOfLine(document, line)), true, `line ${line}`)
       }
     })
 
-    test("is false at the end of a complete statement", async () => {
+    test("is false at the end of a complete statement", async () => 
+{
       const document = await openDocument("const x = foo.bar")
       assert.strictEqual(decide(document, endOfLine(document, 0)), false)
     })
 
-    test("is false when there is code after the cursor", async () => {
+    test("is false when there is code after the cursor", async () => 
+{
       const document = await openDocument("foo(| bar)")
       assert.strictEqual(decide(document, new vscode.Position(0, 4)), false)
     })
 
-    test("is false inside strings and comments", async () => {
+    test("is false inside strings and comments", async () => 
+{
       const document = await openDocument("const s = `")
       const node = { type: "template_string" } as never
       assert.strictEqual(
@@ -234,29 +260,36 @@ suite("FIM utilities", () => {
     })
   })
 
-  suite("trimToLineBoundary", () => {
-    test("keeps short text as is", () => {
+  suite("trimToLineBoundary", () => 
+{
+    test("keeps short text as is", () => 
+{
       assert.strictEqual(trimToLineBoundary("a\nb", 100, "start"), "a\nb")
     })
 
-    test("drops leading lines to fit the budget", () => {
+    test("drops leading lines to fit the budget", () => 
+{
       assert.strictEqual(trimToLineBoundary("aaaa\nbbbb\ncccc", 9, "start"), "cccc")
       assert.strictEqual(trimToLineBoundary("aaaa\nbbbb\ncccc", 10, "start"), "bbbb\ncccc")
     })
 
-    test("drops trailing lines to fit the budget", () => {
+    test("drops trailing lines to fit the budget", () => 
+{
       assert.strictEqual(trimToLineBoundary("aaaa\nbbbb\ncccc", 9, "end"), "aaaa\n")
       assert.strictEqual(trimToLineBoundary("aaaa\nbbbb\ncccc", 10, "end"), "aaaa\nbbbb\n")
     })
 
-    test("falls back to a hard cut on a single long line", () => {
+    test("falls back to a hard cut on a single long line", () => 
+{
       assert.strictEqual(trimToLineBoundary("abcdefgh", 3, "start"), "fgh")
       assert.strictEqual(trimToLineBoundary("abcdefgh", 3, "end"), "abc")
     })
   })
 
-  suite("getPrefixSuffix", () => {
-    test("splits the document around the cursor", async () => {
+  suite("getPrefixSuffix", () => 
+{
+    test("splits the document around the cursor", async () => 
+{
       const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`)
       const document = await openDocument(lines.join("\n"))
       const position = new vscode.Position(20, 4)
@@ -267,7 +300,8 @@ suite("FIM utilities", () => {
       assert.strictEqual(suffix.split("\n").length, 3)
     })
 
-    test("gives the spare lines to the other side near the document edges", async () => {
+    test("gives the spare lines to the other side near the document edges", async () => 
+{
       const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`)
       const document = await openDocument(lines.join("\n"))
       const top = getPrefixSuffix(10, document, new vscode.Position(1, 0))

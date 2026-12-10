@@ -36,7 +36,8 @@ const rowOf = (
   scope: CommitScopeReading[],
   agentWork: boolean,
   options: { tagging?: boolean; email?: string; human?: { name: string; email: string }; gitConfig?: Record<string, string>; hostInstruction?: { name?: string; email?: string }; explicitChoice?: boolean; environment?: Record<string, string | undefined> } = {}
-): { state: string; attribution?: { author: unknown; committer: unknown; coAuthors: unknown[] }; refusal?: { code: string } } => {
+): { state: string; attribution?: { author: unknown; committer: unknown; coAuthors: unknown[] }; refusal?: { code: string } } => 
+{
   const config: GitProjectConfig = {
     ...DEFAULT_GIT_PROJECT_CONFIG,
     workflow: { mode: "local-commits", plainCommit: "commit-only" },
@@ -59,7 +60,8 @@ const rowOf = (
   return answer.state === "resolved" ? { state: "resolved", attribution: answer.attribution } : { state: "refused", refusal: answer.refusal }
 }
 
-test("clean work, only this session's: Moriarty authors and the configured identity commits", () => {
+test("clean work, only this session's: Moriarty authors and the configured identity commits", () => 
+{
   const answer = rowOf([{ path: "src/a.ts", ownership: "agent", confidence: "verified" }], true, { email: MORIARTY.email, human: HUMAN, gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" } })
   assert.equal(answer.state, "resolved", JSON.stringify(answer.refusal))
   assert.deepEqual(answer.attribution?.author, MORIARTY)
@@ -67,7 +69,8 @@ test("clean work, only this session's: Moriarty authors and the configured ident
   assert.deepEqual(answer.attribution?.coAuthors, [])
 })
 
-test("dirty work that is only pre-existing: the known human stays the author and configured identity commits", () => {
+test("dirty work that is only pre-existing: the known human stays the author and configured identity commits", () => 
+{
   const answer = rowOf([{ path: "src/a.ts", ownership: "human", confidence: "known" }], false, { email: MORIARTY.email, human: HUMAN, gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" } })
   assert.equal(answer.state, "resolved", JSON.stringify(answer.refusal))
   assert.deepEqual(answer.attribution?.author, HUMAN)
@@ -75,7 +78,8 @@ test("dirty work that is only pre-existing: the known human stays the author and
   assert.deepEqual(answer.attribution?.coAuthors, [])
 })
 
-test("mixed prepared scope names the human author and Moriarty as co-author", () => {
+test("mixed prepared scope names the human author and Moriarty as co-author", () => 
+{
   const answer = rowOf([{ path: "src/a.ts", ownership: "mixed", confidence: "verified" }], true, { email: MORIARTY.email, human: HUMAN, gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" } })
   assert.equal(answer.state, "resolved", JSON.stringify(answer.refusal))
   assert.deepEqual(answer.attribution?.author, HUMAN)
@@ -83,7 +87,8 @@ test("mixed prepared scope names the human author and Moriarty as co-author", ()
   assert.deepEqual(answer.attribution?.coAuthors, [MORIARTY])
 })
 
-test("unknown ownership without Moriarty work conservatively uses the configured identity", () => {
+test("unknown ownership without Moriarty work conservatively uses the configured identity", () => 
+{
   const answer = rowOf([{ path: "src/a.ts", ownership: "unknown", confidence: "uncertain" }], false, { email: MORIARTY.email, gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" } })
   assert.equal(answer.state, "resolved", JSON.stringify(answer.refusal))
   assert.deepEqual(answer.attribution?.author, { name: "Zoe Config", email: "zoe@example.com" })
@@ -91,7 +96,8 @@ test("unknown ownership without Moriarty work conservatively uses the configured
   assert.deepEqual(answer.attribution?.coAuthors, [])
 })
 
-test("explicit commit scope uses the configured Git identity for unproven work", () => {
+test("explicit commit scope uses the configured Git identity for unproven work", () => 
+{
   const answer = rowOf(
     [{ path: "src/a.ts", ownership: "unknown", confidence: "known" }],
     false,
@@ -107,7 +113,8 @@ test("explicit commit scope uses the configured Git identity for unproven work",
   assert.deepEqual(answer.attribution?.coAuthors, [])
 })
 
-test("tagging off names Moriarty nowhere and signs the commit with the normal configured identity", () => {
+test("tagging off names Moriarty nowhere and signs the commit with the normal configured identity", () => 
+{
   const answer = rowOf([{ path: "src/a.ts", ownership: "agent", confidence: "verified" }], true, { tagging: false, gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" } })
   assert.equal(answer.state, "resolved", JSON.stringify(answer.refusal))
   assert.deepEqual(answer.attribution?.author, { name: "Zoe Config", email: "zoe@example.com" })
@@ -117,19 +124,22 @@ test("tagging off names Moriarty nowhere and signs the commit with the normal co
   assert.equal(nothing.refusal?.code, "git_identity_not_configured")
 })
 
-test("a missing Moriarty email uses the documented Moriarty default", () => {
+test("a missing Moriarty email uses the documented Moriarty default", () => 
+{
   const missing = rowOf([{ path: "src/a.ts", ownership: "agent", confidence: "verified" }], true, { environment: {}, gitConfig: { "user.name": "Zoe Config", "user.email": "zoe@example.com" } })
   assert.equal(missing.state, "resolved", JSON.stringify(missing.refusal))
   assert.deepEqual(missing.attribution?.author, { name: "Moriarty", email: "moriarty@vandebelt.org" })
 })
 
-test("one trailer per human identity, de-duplicated case-insensitively, and Moriarty is never its own co-author", () => {
+test("one trailer per human identity, de-duplicated case-insensitively, and Moriarty is never its own co-author", () => 
+{
   const trailers = coAuthorTrailers([HUMAN, { name: "ada human", email: "ADA@EXAMPLE.COM" }, MORIARTY], true, true)
   assert.deepEqual(trailers, ["Co-authored-by: Ada Human <ada@example.com>"])
   assert.deepEqual(coAuthorTrailers([HUMAN], false, false), [], "a tagging-off commit carries no trailer at all")
 })
 
-test("a commit in a scratch repository carries the identities the matrix decided", async () => {
+test("a commit in a scratch repository carries the identities the matrix decided", async () => 
+{
   const base = scratch("git-attribution-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -172,7 +182,8 @@ test("a commit in a scratch repository carries the identities the matrix decided
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("explicit commit scope commits unproven changes with the repository's configured identity", async () => {
+test("explicit commit scope commits unproven changes with the repository's configured identity", async () => 
+{
   const base = scratch("git-explicit-configured-identity-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -223,7 +234,8 @@ test("explicit commit scope commits unproven changes with the repository's confi
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("prepare_commit does not reference an observation that has not been recorded yet", async () => {
+test("prepare_commit does not reference an observation that has not been recorded yet", async () => 
+{
   const base = scratch("git-observation-lifecycle-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -287,7 +299,8 @@ test("prepare_commit does not reference an observation that has not been recorde
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("committing only existing work names the human as author and Moriarty as committer on the commit itself", async () => {
+test("committing only existing work names the human as author and Moriarty as committer on the commit itself", async () => 
+{
   const base = scratch("git-attribution-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -333,7 +346,8 @@ test("committing only existing work names the human as author and Moriarty as co
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("explicit existing-work scope survives interruption and cross-conversation commit for unknown untracked files", async () => {
+test("explicit existing-work scope survives interruption and cross-conversation commit for unknown untracked files", async () => 
+{
   const base = scratch("git-attribution-recovery-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -402,7 +416,8 @@ test("explicit existing-work scope survives interruption and cross-conversation 
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("persistent evidence reconciles previous-conversation edits and moves without matching unrelated identical content", async () => {
+test("persistent evidence reconciles previous-conversation edits and moves without matching unrelated identical content", async () => 
+{
   const base = scratch("git-persistent-evidence-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -476,7 +491,8 @@ test("persistent evidence reconciles previous-conversation edits and moves witho
     policy: { approved: true }
   })
 
-  for (const relative of ["previous.ts", "moved.ts"]) {
+  for (const relative of ["previous.ts", "moved.ts"]) 
+{
     const prepared = await service.prepareCommit(
       { paths: [relative], message: `persisted ${relative}` },
       OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(repo), paths: [relative] }]),

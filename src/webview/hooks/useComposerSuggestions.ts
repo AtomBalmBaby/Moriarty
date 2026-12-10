@@ -33,7 +33,8 @@ const messageText = (message: ChatCompletionMessage) =>
         .join(" ")
 
 /** The draft when the cursor is at its very end, else undefined. */
-const draftAtEnd = (editor: Editor): string | undefined => {
+const draftAtEnd = (editor: Editor): string | undefined => 
+{
   const { state } = editor
   const { selection, doc } = state
   if (!selection.empty || selection.from !== doc.content.size - 1) return undefined
@@ -61,7 +62,8 @@ export const useComposerSuggestions = ({
   messages,
   promptHistoryRef,
   busyRef
-}: Options) => {
+}: Options) => 
+{
   const [enabled, setEnabled] = useState(true)
   const timerRef = useRef<ReturnType<typeof setTimeout>>()
   const requestRef = useRef(0)
@@ -70,7 +72,8 @@ export const useComposerSuggestions = ({
   const messagesRef = useRef(messages)
   messagesRef.current = messages
 
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key: "chatSuggestions" })
       .then(({ value }) => setEnabled(value !== false))
@@ -79,9 +82,11 @@ export const useComposerSuggestions = ({
 
   // Rebuilt when the user has sent something, which is when it learns.
   const wordModelRef = useRef<{ turns: number; model: WordModel }>()
-  const wordModel = () => {
+  const wordModel = () => 
+{
     const turns = messagesRef.current.filter((m) => m.role === USER)
-    if (wordModelRef.current?.turns !== turns.length) {
+    if (wordModelRef.current?.turns !== turns.length) 
+{
       wordModelRef.current = {
         turns: turns.length,
         model: buildWordModel([
@@ -93,19 +98,23 @@ export const useComposerSuggestions = ({
     return wordModelRef.current.model
   }
 
-  const askModel = useCallback(async (draft: string) => {
+  const askModel = useCallback(async (draft: string) => 
+{
     const id = ++requestRef.current
     const recent = messagesRef.current
       .filter((m) => m.role === USER || m.role === ASSISTANT)
       .slice(-RECENT_MESSAGES)
       .map((m) => ({ role: m.role, content: messageText(m) }))
     let completion = ""
-    try {
+    try 
+{
       completion = await bridge.request(EVENT_NAME.twinnyComposerSuggest, {
         draft,
         recent
       })
-    } catch {
+    }
+ catch 
+{
       return
     }
     const editor = editorRef.current
@@ -116,20 +125,23 @@ export const useComposerSuggestions = ({
   }, [editorRef])
 
   /** Called on every change to the draft. */
-  const update = useCallback(() => {
+  const update = useCallback(() => 
+{
     const editor = editorRef.current
     clearTimeout(timerRef.current)
     if (!editor || !enabled) return
     const draft = draftAtEnd(editor)
     // Typing past the cursor, or at an @ the mention list owns.
-    if (draft === undefined || !draft.trim() || /(^|\s)@\S*$/.test(draft)) {
+    if (draft === undefined || !draft.trim() || /(^|\s)@\S*$/.test(draft)) 
+{
       requestRef.current++
       guessRef.current = ""
       return
     }
 
     const guess = guessRef.current
-    if (guess.length > draft.length && guess.startsWith(draft)) {
+    if (guess.length > draft.length && guess.startsWith(draft)) 
+{
       // Typed (or accepted) along the model's guess: the rest still stands.
       editor.commands.setGhostText(guess.slice(draft.length))
       return
@@ -142,13 +154,15 @@ export const useComposerSuggestions = ({
 
     const hasExchange = messagesRef.current.some((m) => m.role === ASSISTANT)
     if (!hasExchange || busyRef.current || !wantsModelSuggestion(draft)) return
-    timerRef.current = setTimeout(() => {
+    timerRef.current = setTimeout(() => 
+{
       if (!busyRef.current) void askModel(draft)
     }, MODEL_DELAY_MS)
   }, [askModel, busyRef, editorRef, enabled])
 
   /** Drops any pending guess, as when the draft is sent or replaced. */
-  const reset = useCallback(() => {
+  const reset = useCallback(() => 
+{
     clearTimeout(timerRef.current)
     requestRef.current++
     guessRef.current = ""

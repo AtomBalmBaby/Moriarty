@@ -67,15 +67,18 @@ const maskStrings = (text: string) =>
  * without keywords, very short names or the contents of strings. The end
  * is where the cursor is, so the names the user just typed come first.
  */
-export const scanIdentifiers = (text: string): IdentifierAt[] => {
+export const scanIdentifiers = (text: string): IdentifierAt[] => 
+{
   const seen = new Set<string>()
   const found: IdentifierAt[] = []
-  for (const match of maskStrings(text).matchAll(/[A-Za-z_$][\w$]*/g)) {
+  for (const match of maskStrings(text).matchAll(/[A-Za-z_$][\w$]*/g)) 
+{
     const name = match[0]
     if (name.length < 3 || KEYWORDS.has(name.toLowerCase())) continue
     found.push({ name, offset: match.index ?? 0 })
   }
-  return found.reverse().filter((item) => {
+  return found.reverse().filter((item) => 
+{
     if (seen.has(item.name)) return false
     seen.add(item.name)
     return true
@@ -92,10 +95,12 @@ export interface DefinitionSource {
 const COMMENT_LINE = /^\s*(\/\/|\/\*|\*|#)/
 
 /** Where a comment block right above `line` starts, or `line` itself. */
-const withLeadingComment = (lines: string[], line: number, maxChars: number, used: number) => {
+const withLeadingComment = (lines: string[], line: number, maxChars: number, used: number) => 
+{
   let start = line
   let chars = used
-  while (start > 0 && COMMENT_LINE.test(lines[start - 1])) {
+  while (start > 0 && COMMENT_LINE.test(lines[start - 1])) 
+{
     chars += lines[start - 1].length + 1
     if (chars > maxChars) break
     start--
@@ -114,18 +119,21 @@ export const definitionText = (
   source: DefinitionSource,
   line: number,
   maxChars = DEFINITION_CHARS
-): { text: string; startLine: number; endLine: number } | undefined => {
+): { text: string; startLine: number; endLine: number } | undefined => 
+{
   const { lines, root } = source
   if (line < 0 || line >= lines.length) return undefined
   const range = root && enclosingRange(root, lines, line, line, maxChars)
   let start = range ? range[0] : line
   let end = range ? range[1] : line
-  if (!range) {
+  if (!range) 
+{
     while (
       end + 1 < lines.length &&
       end - start + 1 < FALLBACK_LINES &&
       lines[end + 1].trim() !== ""
-    ) {
+    ) 
+{
       end++
     }
   }
@@ -165,7 +173,8 @@ const targetOf = (definition: Definition): { uri: Uri; line: number } =>
  * definitions the prompt already shows because they sit in the prefix or
  * suffix of the current file.
  */
-export class DefinitionContext {
+export class DefinitionContext 
+{
   private readonly _cache = new Map<string, { files: Found[]; at: number }>()
   private _pending = false
 
@@ -175,7 +184,8 @@ export class DefinitionContext {
     /** Lines of the current file already in the prompt, inclusive. */
     visibleLines: [number, number],
     token: CancellationToken
-  ): Promise<FimContextFile[]> {
+  ): Promise<FimContextFile[]> 
+{
     if (this._pending || token.isCancellationRequested) return []
     const from = new Position(Math.max(0, position.line - SCAN_LINES + 1), 0)
     const text = document.getText(new Range(from, position))
@@ -184,7 +194,8 @@ export class DefinitionContext {
     if (!identifiers.length) return []
 
     this._pending = true
-    try {
+    try 
+{
       const lookups = identifiers.map((identifier) =>
         this.lookup(document, document.positionAt(base + identifier.offset), identifier.name, visibleLines)
       )
@@ -199,7 +210,8 @@ export class DefinitionContext {
       const files: FimContextFile[] = []
       const shown: Found[] = []
       let remaining = TOTAL_CHARS
-      for (const found of settled.flat()) {
+      for (const found of settled.flat()) 
+{
         const overlaps = shown.some(
           (other) =>
             other.uri === found.uri &&
@@ -212,7 +224,9 @@ export class DefinitionContext {
         files.push({ name: found.name, text: found.text })
       }
       return files
-    } finally {
+    }
+ finally 
+{
       this._pending = false
     }
   }
@@ -222,13 +236,15 @@ export class DefinitionContext {
     position: Position,
     name: string,
     visibleLines: [number, number]
-  ): Promise<Found[]> {
+  ): Promise<Found[]> 
+{
     const key = `${document.uri.toString()}\n${name}`
     const cached = this._cache.get(key)
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.files
 
     let files: Found[] = []
-    try {
+    try 
+{
       const definitions =
         (await commands.executeCommand<Definition[]>(
           "vscode.executeDefinitionProvider",
@@ -236,47 +252,61 @@ export class DefinitionContext {
           position
         )) || []
       const first = definitions[0]
-      if (first) {
+      if (first) 
+{
         const target = targetOf(first)
         const inPrompt =
           target.uri.toString() === document.uri.toString() &&
           target.line >= visibleLines[0] &&
           target.line <= visibleLines[1]
-        if (!inPrompt) {
+        if (!inPrompt) 
+{
           const file = await this.read(target.uri, target.line)
           if (file) files = [file]
         }
       }
-    } catch {
+    }
+ catch 
+{
       files = []
     }
     this.remember(key, files)
     return files
   }
 
-  private async read(uri: Uri, line: number): Promise<Found | undefined> {
+  private async read(uri: Uri, line: number): Promise<Found | undefined> 
+{
     let target: TextDocument
-    try {
+    try 
+{
       target = await workspace.openTextDocument(uri)
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
     const lines = target.getText().split("\n")
     const source: DefinitionSource = { lines }
     let dispose = () => undefined as void
-    if (target.lineCount <= PARSE_LINE_LIMIT) {
-      try {
+    if (target.lineCount <= PARSE_LINE_LIMIT) 
+{
+      try 
+{
         const parser = await getParser(uri.fsPath)
         const tree = parser?.parse(target.getText())
-        if (tree) {
+        if (tree) 
+{
           source.root = tree.rootNode
           dispose = () => tree.delete()
         }
-      } catch {
+      }
+ catch 
+{
         // No grammar or a parse failure: the line window below still works.
       }
     }
-    try {
+    try 
+{
       const definition = definitionText(source, line)
       if (!definition) return undefined
       return {
@@ -286,13 +316,17 @@ export class DefinitionContext {
         startLine: definition.startLine,
         endLine: definition.endLine
       }
-    } finally {
+    }
+ finally 
+{
       dispose()
     }
   }
 
-  private remember(key: string, files: Found[]) {
-    if (this._cache.size >= CACHE_SIZE) {
+  private remember(key: string, files: Found[]) 
+{
+    if (this._cache.size >= CACHE_SIZE) 
+{
       const oldest = this._cache.keys().next().value
       if (oldest !== undefined) this._cache.delete(oldest)
     }

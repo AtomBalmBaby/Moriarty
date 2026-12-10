@@ -11,15 +11,19 @@ export interface BatchCoordinatorOptions {
   engine: ManagedExecutionEngine
 }
 
-export class BatchCoordinator {
-  constructor(private readonly engine: ManagedExecutionEngine) {}
+export class BatchCoordinator 
+{
+  constructor(private readonly engine: ManagedExecutionEngine) 
+{}
 
-  async execute(request: BatchRequest): Promise<BatchResult> {
+  async execute(request: BatchRequest): Promise<BatchResult> 
+{
     let sessionId = request.sessionId
     const executions: EngineExecutionRecord[] = []
     let stoppedAtSequence: number | undefined
 
-    for (let sequence = 0; sequence < request.commands.length; sequence++) {
+    for (let sequence = 0; sequence < request.commands.length; sequence++) 
+{
       const result = await this.engine.start({
         invocationId: request.invocationId,
         scope: request.scope,
@@ -32,11 +36,13 @@ export class BatchCoordinator {
         batch: { batchId: request.batchId, sequence },
         authorization: request.authorization
       })
-      if ("state" in result) {
+      if ("state" in result) 
+{
         sessionId = result.sessionId
         executions.push(result)
         let settled = result
-        if (!settled.state || !["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(settled.state)) {
+        if (!settled.state || !["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(settled.state)) 
+{
           await this.engine.wait({
             invocationId: request.invocationId,
             scope: request.scope,
@@ -47,15 +53,19 @@ export class BatchCoordinator {
           settled = await this.engine.status(result.executionId)
           executions[executions.length - 1] = settled
         }
-        if (request.stopOnFailure && settled.state !== "exited") {
+        if (request.stopOnFailure && settled.state !== "exited") 
+{
           stoppedAtSequence = sequence
           break
         }
-        if (request.stopOnFailure && settled.exitCode !== 0) {
+        if (request.stopOnFailure && settled.exitCode !== 0) 
+{
           stoppedAtSequence = sequence
           break
         }
-      } else {
+      }
+ else 
+{
         const claim = result
         sessionId = claim.sessionId
         executions.push(await this.engine.status(claim.executionId))
@@ -75,10 +85,13 @@ export class BatchCoordinator {
     }
   }
 
-  async cancel(batchId: BatchId): Promise<BatchResult> {
+  async cancel(batchId: BatchId): Promise<BatchResult> 
+{
     const records = this.engine.registryRecordsForBatch(batchId)
-    for (const record of records) {
-      if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(record.state)) {
+    for (const record of records) 
+{
+      if (!["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"].includes(record.state)) 
+{
         await this.engine.cancel(record.executionId)
       }
     }

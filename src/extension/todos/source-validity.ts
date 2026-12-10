@@ -129,7 +129,8 @@ export interface ClassifiedSourceReference extends CheckedSourceReference {
 }
 
 /** What a state reports as a class, with recorded context only. `unverifiable` has no class of its own: it is `unknown`. */
-export const validityClassOf = (state: SourceValidity | undefined, context: ClassificationContext = {}): ValidityClass => {
+export const validityClassOf = (state: SourceValidity | undefined, context: ClassificationContext = {}): ValidityClass => 
+{
   if (context.supersededBy) return "superseded"
   if (context.eventOnly) return "historical"
   // A change the host performed or saved is verified, so it invalidates at once. A change only detected by a
@@ -144,14 +145,16 @@ export const validityClassOf = (state: SourceValidity | undefined, context: Clas
 const REASON_OF_STATE: Partial<Record<SourceValidity, StaleReason>> = { stale: "source_modified", invalid: "source_deleted" }
 
 /** The class's reason. A superseded record and an unknown one are not stale, so they carry no notice reason. */
-export const staleReasonOf = (state: SourceValidity, context: ClassificationContext = {}): StaleReason | undefined => {
+export const staleReasonOf = (state: SourceValidity, context: ClassificationContext = {}): StaleReason | undefined => 
+{
   if (context.event?.reason) return context.event.reason
   if (context.dependency && context.dependencyClass !== undefined && context.dependencyClass !== "current") return "dependency_invalidated"
   return REASON_OF_STATE[state]
 }
 
 /** The notice for one classified reference. Only a stale record gets one, and only when both the record and its original hash are named. */
-export const staleNoticeOf = (reference: CheckedSourceReference, context: ClassificationContext = {}): StaleNotice | undefined => {
+export const staleNoticeOf = (reference: CheckedSourceReference, context: ClassificationContext = {}): StaleNotice | undefined => 
+{
   if (validityClassOf(reference.validity, context) !== "stale" || reference.contentHash === undefined) return undefined
   const observationId = reference.observationId ?? context.observationId
   if (observationId === undefined) return undefined
@@ -164,12 +167,14 @@ export interface ClassAggregate {
   unknown?: number
 }
 
-export const aggregateClass = (references: readonly ClassifiedSourceReference[]): ClassAggregate => {
+export const aggregateClass = (references: readonly ClassifiedSourceReference[]): ClassAggregate => 
+{
   const unknown = references.filter((reference) => reference.class === "unknown").length
   if (!references.length) return { ...(unknown ? { unknown } : {}) }
   // The order stays invalid over stale over valid, reported through the classes those states map to. `unknown`
   // is counted beside it and folded in only when nothing stronger was decided.
-  for (const entry of ["stale", "superseded", "historical", "current"] as ValidityClass[]) {
+  for (const entry of ["stale", "superseded", "historical", "current"] as ValidityClass[]) 
+{
     if (references.some((reference) => reference.class === entry)) return { class: entry, ...(unknown ? { unknown } : {}) }
   }
   return { class: "unknown", ...(unknown ? { unknown } : {}) }
@@ -211,9 +216,11 @@ export type SourceValidityDecider = "source-boundary"
 const DECIDED_BY: SourceValidityDecider = "source-boundary"
 
 /** invalid beats stale beats valid; nothing invalid or stale can be reported for unreadable references. */
-export const aggregateValidity = (references: readonly CheckedSourceReference[]): SourceValidity | undefined => {
+export const aggregateValidity = (references: readonly CheckedSourceReference[]): SourceValidity | undefined => 
+{
   if (!references.length) return undefined
-  for (const state of ["invalid", "stale", "valid", "unverifiable"] as SourceValidity[]) {
+  for (const state of ["invalid", "stale", "valid", "unverifiable"] as SourceValidity[]) 
+{
     const found = references.find((reference) => reference.validity === state)
     if (found) return found.validity
   }
@@ -224,21 +231,26 @@ export const aggregateValidity = (references: readonly CheckedSourceReference[])
  * The boundary. It is stateless apart from the roots and the host's source, and it caches nothing
  * across calls: each call reads the authoritative source, which is what §2.6 requires.
  */
-export class SourceValidityBoundary {
-  constructor(private readonly options: SourceBoundaryOptions = {}) {}
+export class SourceValidityBoundary 
+{
+  constructor(private readonly options: SourceBoundaryOptions = {}) 
+{}
 
   /** The recorded context this boundary reads through, when the repository gave it one. It is a report, not a decider. */
-  recorded(): RecordedContextSource | undefined {
+  recorded(): RecordedContextSource | undefined 
+{
     return this.options.recorded
   }
 
   /** The class for a state this boundary already decided, from recorded context only. */
-  classOf(state: SourceValidity, context: ClassificationContext = {}): ValidityClass {
+  classOf(state: SourceValidity, context: ClassificationContext = {}): ValidityClass 
+{
     return validityClassOf(state, context)
   }
 
   /** One reference, checked against the source its role and version name. */
-  async check(reference: RecordedSourceReference, cache?: Map<string, SourceRead>): Promise<CheckedSourceReference> {
+  async check(reference: RecordedSourceReference, cache?: Map<string, SourceRead>): Promise<CheckedSourceReference> 
+{
     const canonical = reference.path.trim()
     const checked = { ...reference, path: canonical }
     if (!canonical) return { ...checked, checkedAgainst: reference.observedVersion, persistedSource: true, validity: "unverifiable", decidedBy: DECIDED_BY, reason: "the reference names no path" }
@@ -249,12 +261,16 @@ export class SourceValidityBoundary {
     if ("missing" in read) return { ...result, validity: "invalid", reason: "the file the reference names no longer exists" }
     if ("error" in read) return { ...result, validity: "unverifiable", reason: `the current source could not be read: ${read.error}` }
     let matches = false
-    try {
+    try 
+{
       matches = await verifyContentFingerprint(read.text, reference.contentHash)
-    } catch (error) {
+    }
+ catch (error) 
+{
       return { ...result, validity: "unverifiable", reason: `the recorded fingerprint is not a valid fingerprint: ${error instanceof Error ? error.message : String(error)}` }
     }
-    if (matches) {
+    if (matches) 
+{
       return { ...result, validity: "valid", reason: from === "buffer" ? "the recorded fingerprint matches the text the editor has open" : "the recorded fingerprint matches the current source" }
     }
     return { ...result, validity: "stale", reason: "the file exists with content that no longer matches the recorded fingerprint" }
@@ -264,15 +280,18 @@ export class SourceValidityBoundary {
    * The boundary as a reader for the paths that need the text itself, such as the criterion reconciler:
    * the same authoritative source validity is decided against, so no path reads a file a second way.
    */
-  reader(): SourceTextReader {
-    return async (canonical: string) => {
+  reader(): SourceTextReader 
+{
+    return async (canonical: string) => 
+{
       const text = await this.read(canonical, "disk")
       return "text" in text ? text.text : undefined
     }
   }
 
   /** Every reference of one result, with the aggregate the plan defines for it. */
-  async assess(references: readonly RecordedSourceReference[]): Promise<SourceValidityAssessment> {
+  async assess(references: readonly RecordedSourceReference[]): Promise<SourceValidityAssessment> 
+{
     const cache = new Map<string, SourceRead>()
     const checked: CheckedSourceReference[] = []
     for (const reference of references) checked.push(await this.check(reference, cache))
@@ -284,7 +303,8 @@ export class SourceValidityBoundary {
    * arrived with latency is reported as `unknown` here, and this read is what reconciles it, so the answer after
    * it reports the state the source actually shows.
    */
-  async classify(reference: RecordedSourceReference, context: ClassificationContext = {}, cache?: Map<string, SourceRead>): Promise<ClassifiedSourceReference> {
+  async classify(reference: RecordedSourceReference, context: ClassificationContext = {}, cache?: Map<string, SourceRead>): Promise<ClassifiedSourceReference> 
+{
     const checked = await this.check(reference, cache)
     const classified: ClassifiedSourceReference = { ...checked, ...(context.observationId === undefined ? {} : { observationId: context.observationId }), class: validityClassOf(checked.validity, context) }
     if (context.event && !context.event.reconciled && checked.validity !== "unverifiable") this.options.recorded?.reconcile?.(reference)
@@ -293,18 +313,22 @@ export class SourceValidityBoundary {
   }
 
   /** Every reference of one record, classified through the context this repository's index recorded for it. */
-  async classifyRecord(references: readonly RecordedSourceReference[], observationId?: string, visited = new Set<string>()): Promise<ClassifiedAssessment> {
-    if (references.length === 0) {
+  async classifyRecord(references: readonly RecordedSourceReference[], observationId?: string, visited = new Set<string>()): Promise<ClassifiedAssessment> 
+{
+    if (references.length === 0) 
+{
       // A record that names no file reference is an event or a run: it stays history. Its currency is unknown
       // unless an operation established it, so nothing here makes it current.
       return { references: [], class: validityClassOf(undefined, { eventOnly: true }) }
     }
     const cache = new Map<string, SourceRead>()
     const checked: ClassifiedSourceReference[] = []
-    for (const reference of references) {
+    for (const reference of references) 
+{
       const context = this.options.recorded?.context(reference, observationId) ?? {}
       const source = context.dependency?.sourceObservationId
-      if (source !== undefined && observationId !== undefined && !visited.has(source)) {
+      if (source !== undefined && observationId !== undefined && !visited.has(source)) 
+{
         visited.add(source)
         const decided = await this.classifyRecord(this.options.recorded?.referencesFor?.(source) ?? [], source, visited)
         context.dependencyClass = decided.class ?? "unknown"
@@ -320,28 +344,38 @@ export class SourceValidityBoundary {
    * otherwise the saved file. The same read is shared by every reference of one call, so a consumer
    * that needs both the text and the state reads a file once.
    */
-  async read(canonical: string, observedVersion: ObservedVersion = "disk", cache?: Map<string, SourceRead>): Promise<SourceRead> {
+  async read(canonical: string, observedVersion: ObservedVersion = "disk", cache?: Map<string, SourceRead>): Promise<SourceRead> 
+{
     // A host reader is asked once per path, so the text and the state of one path come from one read.
     const key = this.options.readText ? canonical : `${canonical}:${observedVersion}`
     if (cache?.has(key)) return cache.get(key)!
     let read: SourceRead
-    if (this.options.readText) {
-      try {
+    if (this.options.readText) 
+{
+      try 
+{
         const text = await this.options.readText(canonical)
         // A host reader answers undefined for an absent file and for an unreadable one alike, so it cannot
         // name the missing case; that stays on the existing error path.
         read = text === undefined ? { error: "the host source could not be read" } : { text, from: observedVersion }
-      } catch (error) {
+      }
+ catch (error) 
+{
         read = { error: `the host source could not be read: ${error instanceof Error ? error.message : String(error)}` }
       }
-    } else {
+    }
+ else 
+{
       const absolute = this.resolve(canonical)
       if (absolute === undefined) read = { error: "the reference cannot be resolved to a resource root" }
-      else if (observedVersion === "buffer") {
+      else if (observedVersion === "buffer") 
+{
         const open = this.options.openDocument?.(absolute)
         // The buffer has closed, so the saved file decides this reference.
         read = open ? { text: open.text, from: "buffer", editorVersion: open.version } : await this.readFromDisk(absolute)
-      } else {
+      }
+ else 
+{
         read = await this.readFromDisk(absolute)
       }
     }
@@ -350,8 +384,10 @@ export class SourceValidityBoundary {
   }
 
   /** Reads the saved file at the absolute path the reference resolves to. */
-  private async readFromDisk(absolute: string): Promise<SourceRead> {
-    try {
+  private async readFromDisk(absolute: string): Promise<SourceRead> 
+{
+    try 
+{
       const stat = await fs.stat(absolute)
       if (!stat.isFile()) return { error: `${absolute} is not a file` }
       if (stat.size > MAX_SOURCE_BYTES) return { error: `${absolute} is larger than ${MAX_SOURCE_BYTES} bytes` }
@@ -360,18 +396,24 @@ export class SourceValidityBoundary {
       // The tools hash decoded text with the byte-order mark stripped, so the same read decides validity.
       const text = buffer.toString("utf8")
       return { text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, from: "disk" }
-    } catch (error) {
+    }
+ catch (error) 
+{
       return isMissing(error) ? { missing: true } : { error: error instanceof Error ? error.message : String(error) }
     }
   }
 
   /** A reference is identified by its root and root-relative path (§2.2), so the boundary resolves it the same way the writer did. */
-  private resolve(canonical: string): string | undefined {
+  private resolve(canonical: string): string | undefined 
+{
     const roots = this.options.roots
     if (!roots) return undefined
-    try {
+    try 
+{
       return roots.absolutePath(roots.fromCanonical(canonical))
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }

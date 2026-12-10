@@ -11,7 +11,8 @@ import type { AccessApprover, AccessChoice, AccessPrompt } from "../tools/access
 
 type ChoiceItem = vscode.QuickPickItem & { choice: AccessChoice }
 
-const choiceItems = (prompt: AccessPrompt): ChoiceItem[] => {
+const choiceItems = (prompt: AccessPrompt): ChoiceItem[] => 
+{
   const noun = prompt.isDirectory ? "this directory" : "file"
   const exact = (lifetime: "once" | "session" | "always") => ({
     description: prompt.path,
@@ -39,12 +40,14 @@ const choiceItems = (prompt: AccessPrompt): ChoiceItem[] => {
  * cancelling, or a missing editor all resolve to undefined, which the
  * preflight treats as a denial.
  */
-export const chatAccessApprover: AccessApprover = async (prompt, signal) => {
+export const chatAccessApprover: AccessApprover = async (prompt, signal) => 
+{
   if (signal?.aborted) return undefined
   const source = new vscode.CancellationTokenSource()
   const cancel = () => source.cancel()
   signal?.addEventListener("abort", cancel)
-  try {
+  try 
+{
     const verb = prompt.access === "write" ? "change" : "read"
     const reached = prompt.real ? ` It really leads to ${prompt.real}.` : ""
     const picked = await vscode.window.showQuickPick(choiceItems(prompt), {
@@ -53,15 +56,19 @@ export const chatAccessApprover: AccessApprover = async (prompt, signal) => {
       ignoreFocusOut: true
     }, source.token)
     return picked?.choice
-  } finally {
+  }
+ finally 
+{
     signal?.removeEventListener("abort", cancel)
     source.dispose()
   }
 }
 
 /** Lists the always grants for this host and returns those the user picks to revoke. */
-export const pickAlwaysGrantsToRevoke = async (grants: AccessGrant[]): Promise<AccessGrant[] | undefined> => {
-  if (!grants.length) {
+export const pickAlwaysGrantsToRevoke = async (grants: AccessGrant[]): Promise<AccessGrant[] | undefined> => 
+{
+  if (!grants.length) 
+{
     await vscode.window.showInformationMessage("Twinny has no always-allowed file access to revoke.")
     return undefined
   }

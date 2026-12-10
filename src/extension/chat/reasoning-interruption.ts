@@ -44,8 +44,10 @@ export interface ReasoningInterruptionConfigReading {
 /** Parses the project-owned reasoningInterruption section without reading or exposing secrets. */
 export const parseReasoningInterruptionConfig = (
   reading: DocumentReading
-): ReasoningInterruptionConfigReading => {
-  if (reading.state === "invalid") {
+): ReasoningInterruptionConfigReading => 
+{
+  if (reading.state === "invalid") 
+{
     return {
       config: { ...DEFAULT_REASONING_INTERRUPTION_CONFIG },
       problem: { path: reading.path, reason: reading.reason }
@@ -53,7 +55,8 @@ export const parseReasoningInterruptionConfig = (
   }
   const given = reading.reading.document.reasoningInterruption
   if (given === undefined) return { config: { ...DEFAULT_REASONING_INTERRUPTION_CONFIG } }
-  if (!given || typeof given !== "object" || Array.isArray(given)) {
+  if (!given || typeof given !== "object" || Array.isArray(given)) 
+{
     return {
       config: { ...DEFAULT_REASONING_INTERRUPTION_CONFIG },
       problem: {
@@ -66,25 +69,33 @@ export const parseReasoningInterruptionConfig = (
   let uninterruptedSeconds = DEFAULT_REASONING_INTERRUPTION_UNINTERRUPTED_SECONDS
   let prompt = DEFAULT_REASONING_INTERRUPTION_PROMPT
   let problem: string | undefined
-  if (value.uninterruptedSeconds !== undefined) {
+  if (value.uninterruptedSeconds !== undefined) 
+{
     if (
       typeof value.uninterruptedSeconds !== "number" ||
       !Number.isSafeInteger(value.uninterruptedSeconds) ||
       value.uninterruptedSeconds < 0
-    ) {
+    ) 
+{
       uninterruptedSeconds = 0
       problem = "reasoningInterruption.uninterruptedSeconds must be a non-negative whole number of seconds"
-    } else {
+    }
+ else 
+{
       uninterruptedSeconds = value.uninterruptedSeconds
     }
   }
-  if (value.prompt !== undefined) {
-    if (typeof value.prompt !== "string" || value.prompt.trim().length === 0 || value.prompt.length > 4000) {
+  if (value.prompt !== undefined) 
+{
+    if (typeof value.prompt !== "string" || value.prompt.trim().length === 0 || value.prompt.length > 4000) 
+{
       prompt = DEFAULT_REASONING_INTERRUPTION_PROMPT
       problem = problem
         ? `${problem}; reasoningInterruption.prompt must contain 1 to 4000 characters`
         : "reasoningInterruption.prompt must contain 1 to 4000 characters"
-    } else {
+    }
+ else 
+{
       prompt = value.prompt.trim()
     }
   }
@@ -100,9 +111,11 @@ export interface NaturalReasoningBoundary {
 }
 
 /** Finds the next complete paragraph or sentence without treating partial output as a boundary. */
-export const findNaturalReasoningBoundary = (text: string): NaturalReasoningBoundary | undefined => {
+export const findNaturalReasoningBoundary = (text: string): NaturalReasoningBoundary | undefined => 
+{
   const paragraph = text.indexOf("\n\n")
-  if (paragraph >= 0) {
+  if (paragraph >= 0) 
+{
     return { index: paragraph + 2, kind: "paragraph" }
   }
   const match = /[.!?](?:["')\]}]+)?(?:[ \t]+|\r?\n|$)/.exec(text)
@@ -116,14 +129,17 @@ export type ReasoningInterruptionDecision =
   | { kind: "dispatch"; metrics: ReasoningInterruptionMetrics }
 
 /** A cooperative interruption is a host request to end this inference attempt, never a stop/cancel request. */
-export class CooperativeReasoningInterrupt extends Error {
-  constructor() {
+export class CooperativeReasoningInterrupt extends Error 
+{
+  constructor() 
+{
     super("cooperative reasoning interruption")
     this.name = "CooperativeReasoningInterrupt"
   }
 }
 
-export class CooperativeReasoningMonitor {
+export class CooperativeReasoningMonitor 
+{
   private config: ReasoningInterruptionConfig
   private reasoningStartedMs?: number
   private thresholdReachedMs?: number
@@ -144,14 +160,18 @@ export class CooperativeReasoningMonitor {
   constructor(
     config: ReasoningInterruptionConfig,
     private readonly clock: () => number = Date.now
-  ) {
+  ) 
+{
     this.config = { ...config }
   }
 
-  public updateConfig(config: ReasoningInterruptionConfig): ReasoningInterruptionDecision {
+  public updateConfig(config: ReasoningInterruptionConfig): ReasoningInterruptionDecision 
+{
     this.config = { ...config }
-    if (this.config.uninterruptedSeconds === 0) {
-      if (!this.dispatched) {
+    if (this.config.uninterruptedSeconds === 0) 
+{
+      if (!this.dispatched) 
+{
         this.cancelled = true
         this.opportunityActive = false
       }
@@ -161,7 +181,8 @@ export class CooperativeReasoningMonitor {
     return this.evaluate()
   }
 
-  public beginOpportunity() {
+  public beginOpportunity() 
+{
     this.reasoningStartedMs = undefined
     this.thresholdReachedMs = undefined
     this.thresholdReasoningLength = undefined
@@ -179,7 +200,8 @@ export class CooperativeReasoningMonitor {
     this.continuationActive = false
   }
 
-  public beginContinuation() {
+  public beginContinuation() 
+{
     this.reasoningStartedMs = undefined
     this.thresholdReachedMs = undefined
     this.thresholdReasoningLength = undefined
@@ -190,12 +212,15 @@ export class CooperativeReasoningMonitor {
     this.continuationActive = true
   }
 
-  public inContinuation(): boolean {
+  public inContinuation(): boolean 
+{
     return this.continuationActive
   }
 
-  public recordPrefill(_processed: number, total: number, cached: number, timeMs: number) {
-    if (this.continuationActive || this.dispatched) {
+  public recordPrefill(_processed: number, total: number, cached: number, timeMs: number) 
+{
+    if (this.continuationActive || this.dispatched) 
+{
       this.promptTokensAfter = Math.max(this.promptTokensAfter ?? 0, total)
       this.cachedPromptTokensAfter = Math.max(this.cachedPromptTokensAfter ?? 0, cached)
       this.additionalPrefillMs = Math.max(this.additionalPrefillMs ?? 0, timeMs)
@@ -205,13 +230,16 @@ export class CooperativeReasoningMonitor {
     this.cachedPromptTokensBefore = Math.max(this.cachedPromptTokensBefore, cached)
   }
 
-  public recordPromptUsage(promptTokens: number) {
+  public recordPromptUsage(promptTokens: number) 
+{
     if (this.continuationActive || this.dispatched) this.promptTokensAfter = Math.max(this.promptTokensAfter ?? 0, promptTokens)
     else this.promptTokensBefore = Math.max(this.promptTokensBefore, promptTokens)
   }
 
-  public protectToolOrResponse() {
-    if (!this.dispatched) {
+  public protectToolOrResponse() 
+{
+    if (!this.dispatched) 
+{
       this.cancelled = true
       this.opportunityActive = false
       this.reasoningStartedMs = undefined
@@ -219,21 +247,26 @@ export class CooperativeReasoningMonitor {
     }
   }
 
-  public recordContinuationReasoning(text: string) {
+  public recordContinuationReasoning(text: string) 
+{
     if ((!this.dispatched && !this.continuationActive) || !text.trim()) return
     this.reasoningResumesCoherently = true
   }
 
-  public recordContinuationContent(text: string) {
+  public recordContinuationContent(text: string) 
+{
     if ((!this.dispatched && !this.continuationActive) || !text.trim()) return
     this.commentaryProduced = true
-    if (this.reasoningResumesCoherently === undefined) {
+    if (this.reasoningResumesCoherently === undefined) 
+{
       this.reasoningResumesCoherently = false
     }
   }
 
-  public observeReasoning(text: string): ReasoningInterruptionDecision {
-    if (!this.opportunityActive || this.dispatched || this.config.uninterruptedSeconds === 0) {
+  public observeReasoning(text: string): ReasoningInterruptionDecision 
+{
+    if (!this.opportunityActive || this.dispatched || this.config.uninterruptedSeconds === 0) 
+{
       return this.cancelled ? { kind: "cancelled" } : { kind: "none" }
     }
     if (this.reasoningStartedMs === undefined) this.reasoningStartedMs = this.clock()
@@ -241,8 +274,10 @@ export class CooperativeReasoningMonitor {
     return this.evaluate()
   }
 
-  private evaluate(): ReasoningInterruptionDecision {
-    if (this.dispatched || this.config.uninterruptedSeconds === 0 || this.reasoningStartedMs === undefined) {
+  private evaluate(): ReasoningInterruptionDecision 
+{
+    if (this.dispatched || this.config.uninterruptedSeconds === 0 || this.reasoningStartedMs === undefined) 
+{
       return { kind: "none" }
     }
     const now = this.clock()
@@ -285,7 +320,8 @@ export class CooperativeReasoningMonitor {
     return { kind: "dispatch", metrics }
   }
 
-  public metrics(): ReasoningInterruptionMetrics {
+  public metrics(): ReasoningInterruptionMetrics 
+{
     return {
       reasoningDurationMs: this.reasoningStartedMs !== undefined
         ? Math.max(0, this.clock() - this.reasoningStartedMs)

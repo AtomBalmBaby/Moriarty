@@ -76,7 +76,8 @@ const ICONS: Record<string, { viewBox: string; path: string; color?: string }> =
 }
 
 /** A plugin's mark, in its brand colour where it has one; nothing for plugins without one. */
-export const PluginIcon = ({ id, size = 16 }: { id: string; size?: number }) => {
+export const PluginIcon = ({ id, size = 16 }: { id: string; size?: number }) => 
+{
   const icon = ICONS[id]
   if (!icon) return null
   return (
@@ -98,17 +99,24 @@ interface PluginsPageProps {
   onNavigate: (view: "plan") => void
 }
 
-export const PluginsPage = ({ plugins, licensed, onToggle, people, onShare, onOpen, onNavigate }: PluginsPageProps) => {
+export const PluginsPage = ({ plugins, licensed, onToggle, people, onShare, onOpen, onNavigate }: PluginsPageProps) => 
+{
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | undefined>()
-  const toggle = async (plugin: PluginSummary) => {
+  const toggle = async (plugin: PluginSummary) => 
+{
     setBusy(plugin.id)
     setError(undefined)
-    try {
+    try 
+{
       await onToggle(plugin.id, !plugin.enabled)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
@@ -218,7 +226,8 @@ export const PageSkeleton = ({ tiles = 4, rows = 5, title }: { tiles?: number; r
 
 /** The page an enabled plugin shows; plugins without one say so. */
 /** A plugin's own page; `member` for a developer it is shared with, who sees only what they may use. */
-export const PluginPage = ({ id, apiKey, member = false }: { id: string; apiKey: string; member?: boolean }) => {
+export const PluginPage = ({ id, apiKey, member = false }: { id: string; apiKey: string; member?: boolean }) => 
+{
   if (id === "github" || id === "gitlab" || id === "gitea" || id === "bitbucket") return <PullsPanel host={id} apiKey={apiKey} member={member} />
   if (member) return <div className="empty">This plugin has no page for developers.</div>
   if (id === "backups") return <BackupsPanel apiKey={apiKey} />

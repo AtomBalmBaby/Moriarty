@@ -33,18 +33,21 @@ export const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|\[::1\])
  * localhost may still forward to a hosted API); an HTTP server does unless
  * it listens on loopback.
  */
-export const leavesMachine = (provider: TwinnyProvider): boolean => {
+export const leavesMachine = (provider: TwinnyProvider): boolean => 
+{
   if (
     HOSTED_PROVIDERS.includes(provider.provider) ||
     provider.provider === API_PROVIDERS.ChatGPTPlan ||
     provider.provider === API_PROVIDERS.Copilot
-  ) {
+  ) 
+{
     return true
   }
   if (
     provider.provider === API_PROVIDERS.TwinnyP2P ||
     provider.provider === API_PROVIDERS.TwinnyRemote
-  ) {
+  ) 
+{
     return true
   }
   const host = (provider.apiHostname || "localhost").trim()
@@ -61,11 +64,15 @@ export const shouldShield = (provider: TwinnyProvider, mode: SecretShieldMode) =
  * not give it (a private key has line breaks). Text that is not JSON is
  * changed whole.
  */
-export const mapJsonStrings = (json: string, change: (text: string) => string): string => {
+export const mapJsonStrings = (json: string, change: (text: string) => string): string => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(json)
-  } catch {
+  }
+ catch 
+{
     return change(json)
   }
   const walk = (value: unknown): unknown =>
@@ -86,7 +93,8 @@ type CallsMessage = { tool_calls?: { function: { name: string; arguments: string
  * arguments were written with placeholders and restored for the tool, so
  * they hold real values again and are redacted like any other text.
  */
-const redactToolCalls = (shield: SecretShield, message: ChatMessage): ChatMessage => {
+const redactToolCalls = (shield: SecretShield, message: ChatMessage): ChatMessage => 
+{
   const calls = (message as CallsMessage).tool_calls
   if (!Array.isArray(calls) || !calls.length) return message
   return {
@@ -102,9 +110,11 @@ const redactToolCalls = (shield: SecretShield, message: ChatMessage): ChatMessag
 }
 
 const redactMessages = (shield: SecretShield, messages: ChatMessage[]): ChatMessage[] =>
-  messages.map((original) => {
+  messages.map((original) => 
+{
     const message = redactToolCalls(shield, original)
-    if (typeof message.content === "string") {
+    if (typeof message.content === "string") 
+{
       return { ...message, content: shield.redact(message.content) }
     }
     if (!Array.isArray(message.content)) return message
@@ -137,7 +147,8 @@ const tell = (
   what: string,
   provider: TwinnyProvider,
   options?: InferenceOptions
-) => {
+) => 
+{
   if (!shield.withheld) return
   const report = shield.report()
   logger.info(
@@ -152,7 +163,8 @@ export const shieldClient = (
   provider: TwinnyProvider
 ): InferenceClient => ({
   ...client,
-  fim: (request, options) => {
+  fim: (request, options) => 
+{
     const shield = new SecretShield()
     const shielded = {
       ...request,
@@ -165,9 +177,11 @@ export const shieldClient = (
     tell(shield, "completion", provider, options)
     const chunks = client.fim(shielded, options)
     if (!shield.withheld) return chunks
-    return (async function* () {
+    return (async function* () 
+{
       const restore = shield.restoreStream()
-      for await (const chunk of chunks) {
+      for await (const chunk of chunks) 
+{
         const text = restore.push(chunk.text)
         if (text || chunk.usage) yield { ...chunk, text }
       }
@@ -175,15 +189,18 @@ export const shieldClient = (
       if (rest) yield { text: rest }
     })()
   },
-  chat: (request, options) => {
+  chat: (request, options) => 
+{
     const shield = new SecretShield()
     const shielded = { ...request, messages: redactMessages(shield, request.messages) }
     tell(shield, "chat", provider, options)
     const chunks = client.chat(shielded, options)
     if (!shield.withheld) return chunks
-    return (async function* () {
+    return (async function* () 
+{
       const restore = shield.restoreStream()
-      for await (const chunk of chunks) {
+      for await (const chunk of chunks) 
+{
         const content = restore.push(chunk.content)
         // A tool is given the real value, as the reader of a reply is: an
         // edit that names a placeholder has to find the text in the file.
@@ -195,7 +212,8 @@ export const shieldClient = (
           ...call,
           arguments: mapJsonStrings(call.arguments, (text) => shield.restore(text))
         }))
-        if (content || chunk.usage || chunk.promptProgress || chunk.reasoning || chunk.finishReason || toolCalls || toolCallPreparations) {
+        if (content || chunk.usage || chunk.promptProgress || chunk.reasoning || chunk.finishReason || toolCalls || toolCallPreparations) 
+{
           yield { ...chunk, content, ...(toolCalls ? { toolCalls } : {}), ...(toolCallPreparations ? { toolCallPreparations } : {}) }
         }
       }
@@ -203,7 +221,8 @@ export const shieldClient = (
       if (rest) yield { content: rest }
     })()
   },
-  embeddings: (request, options) => {
+  embeddings: (request, options) => 
+{
     const shield = new SecretShield()
     const input = Array.isArray(request.input)
       ? request.input.map((text) => shield.redact(text))

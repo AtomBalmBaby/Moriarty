@@ -35,10 +35,12 @@ const fakeContext = {
   subscriptions: []
 } as unknown as vscode.ExtensionContext
 
-suite("Live completion provider", function () {
+suite("Live completion provider", function () 
+{
   this.timeout(60000)
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
   })
 
@@ -46,7 +48,8 @@ suite("Live completion provider", function () {
     content: string,
     position: vscode.Position,
     language = "javascript"
-  ) => {
+  ) => 
+{
     const document = await vscode.workspace.openTextDocument({
       content,
       language
@@ -70,7 +73,8 @@ suite("Live completion provider", function () {
     return typeof text === "string" ? text : text?.value ?? ""
   }
 
-  test("completes a function body", async function () {
+  test("completes a function body", async function () 
+{
     if (!LIVE) this.skip()
     const text = await complete(
       "function add(a, b) {\n}\n",
@@ -80,7 +84,8 @@ suite("Live completion provider", function () {
     assert.ok(text.includes("a + b"), text)
   })
 
-  test("completes inside empty quotes", async function () {
+  test("completes inside empty quotes", async function () 
+{
     if (!LIVE) this.skip()
     const content =
       "// copies the right .env file for the environment\n" +
@@ -92,7 +97,8 @@ suite("Live completion provider", function () {
     assert.ok(text.length > 0 && !text.includes("\n"), text)
   })
 
-  test("completes inside a string with code after the cursor", async function () {
+  test("completes inside a string with code after the cursor", async function () 
+{
     if (!LIVE) this.skip()
     const text = await complete(
       "const name = \"Ada\"\nconsole.log(\"Hello, \")\n",
@@ -102,7 +108,8 @@ suite("Live completion provider", function () {
     assert.ok(!text.includes("\n"), text)
   })
 
-  test("completes at end of file", async function () {
+  test("completes at end of file", async function () 
+{
     if (!LIVE) this.skip()
     const text = await complete(
       "// Returns true when n is prime\n",

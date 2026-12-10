@@ -20,7 +20,8 @@ import {
 } from "../../common/tool-output"
 import { workspaceTools } from "../../extension/tools/workspace"
 
-test("read_file output comes back as the file slice, with a real tool's output", async () => {
+test("read_file output comes back as the file slice, with a real tool's output", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-out-"))
   fs.writeFileSync(path.join(root, "a.ts"), Array.from({ length: 200 }, (_, i) => `const x${i + 1} = ${i + 1}`).join("\n"))
   const { output } = await workspaceTools(root).run({ name: "read_file", args: { path: "a.ts", start_line: "10" } })
@@ -34,7 +35,8 @@ test("read_file output comes back as the file slice, with a real tool's output",
   assert.strictEqual(parseReadFile("b.ts (lines 1–2 of 2)\n1: x\n2: y")?.code, "x\ny")
 })
 
-test("a command's diff is recognised and classified line by line", () => {
+test("a command's diff is recognised and classified line by line", () => 
+{
   const run = parseCommandRun("$ git diff\n(exit code 0)\ndiff --git a/x.ts b/x.ts\nindex 1..2 100644\n--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")!
   assert.deepStrictEqual([run.command, run.status, run.isDiff], ["git diff", "exit code 0", true])
   assert.deepStrictEqual(classifyDiff(run.output).map((l) => l.kind), ["meta", "meta", "meta", "meta", "hunk", "context", "del", "add"])
@@ -42,7 +44,8 @@ test("a command's diff is recognised and classified line by line", () => {
   assert.deepStrictEqual([plain.isDiff, plain.output], [false, "3 failing"])
 })
 
-test("edit_file shows find as removed lines and replace as added", () => {
+test("edit_file shows find as removed lines and replace as added", () => 
+{
   assert.deepStrictEqual(replacementDiff("a\nb", "c\n"), [
     { kind: "del", text: "-a" },
     { kind: "del", text: "-b" },
@@ -50,7 +53,8 @@ test("edit_file shows find as removed lines and replace as added", () => {
   ])
 })
 
-test("search hits and located lines keep their paths and lines", () => {
+test("search hits and located lines keep their paths and lines", () => 
+{
   const hits = parseSearchHits("src/a.ts:3-5 (relevance 0.91)\nconst a = 1\nconst b = 2\n\nsrc/b.ts:1-1 (relevance 0.30)\n… (not shown; read_file it)")
   assert.deepStrictEqual(hits, [
     { path: "src/a.ts", startLine: 3, endLine: 5, relevance: "0.91", code: "const a = 1\nconst b = 2" },
@@ -77,7 +81,8 @@ test("search hits and located lines keep their paths and lines", () => {
   ])
 })
 
-test("languages come from file names", () => {
+test("languages come from file names", () => 
+{
   assert.deepStrictEqual(
     ["a.ts", "b.tsx", "c.py", "Dockerfile", "d.yml", "e.md", "f.unknown", "g"].map(languageForPath),
     ["typescript", "tsx", "python", "docker", "yaml", "markdown", "text", "text"]
@@ -87,7 +92,8 @@ test("languages come from file names", () => {
  * The existing header parsers keep reading today's output, and an envelope that names the observation it is an
  * account of does not change how today's headers parse.
  */
-test("the header parsers still read a real tool's output when the envelope carries the observation id", async () => {
+test("the header parsers still read a real tool's output when the envelope carries the observation id", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-out-envelope-"))
   fs.writeFileSync(path.join(root, "a.ts"), "one\ntwo\nthree\n")
   const real = await workspaceTools(root).run({ name: "read_file", args: { path: "a.ts" } })

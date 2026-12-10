@@ -20,7 +20,8 @@ import { WorkspaceView } from "../../extension/tools/view"
 import { ToolResult, workspaceTools } from "../../extension/tools/workspace"
 import { WorkspaceIntelligenceIndex } from "../../extension/workspace-index"
 
-suite("Native file access outside the workspace, in the extension host", function () {
+suite("Native file access outside the workspace, in the extension host", function () 
+{
   this.timeout(60000)
 
   let scratch = ""
@@ -29,7 +30,8 @@ suite("Native file access outside the workspace, in the extension host", functio
   let logFile = ""
   let text = ""
 
-  setup(() => {
+  setup(() => 
+{
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-file-access-"))
     root = path.join(scratch, "workspace")
     outside = path.join(scratch, "outside")
@@ -43,15 +45,18 @@ suite("Native file access outside the workspace, in the extension host", functio
     fs.writeFileSync(path.join(scratch, "outside-twin", "twin.log"), "twin\n")
   })
 
-  teardown(() => {
+  teardown(() => 
+{
     fs.rmSync(scratch, { recursive: true, force: true })
   })
 
-  const memory = (): GrantMemento => {
+  const memory = (): GrantMemento => 
+{
     const data = new Map<string, unknown>()
     return {
       get: <T>(key: string) => data.get(key) as T | undefined,
-      update: async (key: string, value: unknown) => {
+      update: async (key: string, value: unknown) => 
+{
         data.set(key, value)
       }
     }
@@ -64,13 +69,15 @@ suite("Native file access outside the workspace, in the extension host", functio
    * With `writes`, changes go through the real editor edit sink, applying without a further question. The
    * host defaults to the one the edit service checks, so an approved write can reach the editor.
    */
-  const harness = (choose: Choose, stored?: GrantMemento, host = currentAccessHostKey(), writes = false, runEditCommand?: EditCommandRunner, withEditor = false) => {
+  const harness = (choose: Choose, stored?: GrantMemento, host = currentAccessHostKey(), writes = false, runEditCommand?: EditCommandRunner, withEditor = false) => 
+{
     const store = new AccessStore(stored, host)
     const view = new WorkspaceView(root, [], undefined, [], [], () =>
       store.grants().map((grant: AccessGrant) => ({ root: grant.root, real: grant.real, scope: grant.scope }))
     )
     const asked: AccessPrompt[] = []
-    const approve: AccessApprover = async (prompt, signal) => {
+    const approve: AccessApprover = async (prompt, signal) => 
+{
       asked.push(prompt)
       return choose(prompt, signal)
     }
@@ -81,9 +88,11 @@ suite("Native file access outside the workspace, in the extension host", functio
   }
 
   // VS Code ignores a workspace-folder change until the previous one is confirmed, so each change is awaited.
-  const updateWorkspaceFolders = async (start: number, deleteCount: number, ...folders: Array<{ uri: vscode.Uri; name: string }>) => {
+  const updateWorkspaceFolders = async (start: number, deleteCount: number, ...folders: Array<{ uri: vscode.Uri; name: string }>) => 
+{
     let subscription: vscode.Disposable | undefined
-    const confirmed = new Promise<void>((resolve) => {
+    const confirmed = new Promise<void>((resolve) => 
+{
       subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => resolve())
     })
     const changed = vscode.workspace.updateWorkspaceFolders(start, deleteCount, ...folders)
@@ -98,7 +107,8 @@ suite("Native file access outside the workspace, in the extension host", functio
   const once: AccessChoice = { target: "exact", lifetime: "once" }
   const sessionFile: AccessChoice = { target: "exact", lifetime: "session" }
 
-  test("a /tmp log is asked for once, the same read resumes, and it returns the whole-file hash", async () => {
+  test("a /tmp log is asked for once, the same read resumes, and it returns the whole-file hash", async () => 
+{
     const h = harness(() => once)
     const result = await read(h.tools, logFile, { start_line: "2", end_line: "2" })
     assert.equal(h.asked.length, 1)
@@ -110,14 +120,16 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.ok(result.output.includes("total_lines: 3"))
   })
 
-  test("a once grant lapses when its call ends, so the next read asks again", async () => {
+  test("a once grant lapses when its call ends, so the next read asks again", async () => 
+{
     const h = harness(() => once)
     await read(h.tools, logFile)
     await read(h.tools, logFile)
     assert.equal(h.asked.length, 2)
   })
 
-  test("a session grant covers later reads in the same host session, and not a new session", async () => {
+  test("a session grant covers later reads in the same host session, and not a new session", async () => 
+{
     const h = harness(() => sessionFile)
     assert.ok(!(await read(h.tools, logFile)).failed)
     assert.ok(!(await read(h.tools, logFile)).failed)
@@ -129,7 +141,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(restarted.asked.length, 1, "a new session asks again")
   })
 
-  test("a file grant does not cover a neighbour, and a folder grant covers descendants but not a similarly named sibling", async () => {
+  test("a file grant does not cover a neighbour, and a folder grant covers descendants but not a similarly named sibling", async () => 
+{
     const file = harness(() => sessionFile)
     await read(file.tools, logFile)
     await read(file.tools, path.join(outside, "other.log"))
@@ -146,13 +159,15 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(folder.asked.length, 2, "a sibling with the same prefix is asked for")
   })
 
-  test("deny, a thrown approver and an unexpected answer each refuse the read", async () => {
+  test("deny, a thrown approver and an unexpected answer each refuse the read", async () => 
+{
     const denied = harness(() => "deny")
     const refused = await read(denied.tools, logFile)
     assert.ok(refused.failed)
     assert.ok(refused.output.includes("not granted"), refused.output)
 
-    const thrown = harness(() => {
+    const thrown = harness(() => 
+{
       throw new Error("no window")
     })
     assert.ok((await read(thrown.tools, logFile)).failed)
@@ -161,7 +176,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.ok((await read(unexpected.tools, logFile)).failed)
   })
 
-  test("always grants persist for this host, and a revoke makes the next read ask again", async () => {
+  test("always grants persist for this host, and a revoke makes the next read ask again", async () => 
+{
     const stored = memory()
     const first = harness(() => ({ target: "exact", lifetime: "always" }), stored)
     assert.ok(!(await read(first.tools, logFile)).failed)
@@ -176,7 +192,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(afterRevoke.asked.length, 1)
   })
 
-  test("an always grant made on one host does not apply on another", async () => {
+  test("an always grant made on one host does not apply on another", async () => 
+{
     const stored = memory()
     const local = harness(() => ({ target: "exact", lifetime: "always" }), stored, "local|machine")
     await read(local.tools, logFile)
@@ -192,7 +209,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     args: { path: file, expected_hash: hash, edits: [{ operation: "replace", start_line: 2, end_line: 2, content: ["second, edited"] }] }
   })
 
-  test("approved outside writes reach the real editor edit sink, and each applies once", async () => {
+  test("approved outside writes reach the real editor edit sink, and each applies once", async () => 
+{
     const h = harness(() => folderSession, undefined, currentAccessHostKey(), true)
     const before = await read(h.tools, logFile)
     assert.ok(!before.failed, before.output)
@@ -214,7 +232,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(h.asked.filter((prompt) => prompt.access === "write").length, 1, "the folder grant covers the later writes without asking again")
   })
 
-  test("a denied outside write never reaches the real editor edit sink", async () => {
+  test("a denied outside write never reaches the real editor edit sink", async () => 
+{
     const h = harness((prompt) => (prompt.access === "read" ? folderSession : "deny"), undefined, currentAccessHostKey(), true)
     assert.ok(!(await read(h.tools, logFile)).failed)
 
@@ -232,7 +251,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(fs.existsSync(path.join(outside, "moved.log")), false)
   })
 
-  test("a move is refused whole when either outside path is denied, so nothing moves", async () => {
+  test("a move is refused whole when either outside path is denied, so nothing moves", async () => 
+{
     const twin = path.join(scratch, "outside-twin")
     const deniedDestination = harness((prompt) => (prompt.path.startsWith(twin + path.sep) ? "deny" : folderSession), undefined, currentAccessHostKey(), true)
     const movedAway = await deniedDestination.tools.run({ name: "move_file", args: { from: logFile, to: path.join(twin, "moved.log") } })
@@ -248,7 +268,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(fs.existsSync(path.join(outside, "moved.log")), false)
   })
 
-  test("a protected path outside the workspace is refused for reads and writes, with no prompt", async () => {
+  test("a protected path outside the workspace is refused for reads and writes, with no prompt", async () => 
+{
     const config = path.join(outside, ".git", "config")
     fs.mkdirSync(path.dirname(config))
     fs.writeFileSync(config, "[remote]\nsecret = yes\n")
@@ -264,7 +285,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(fs.existsSync(path.join(outside, ".git", "hooks", "post")), false)
   })
 
-  test("a symlink inside an approved folder that leads out of it is refused with no prompt, and no write goes through it", async () => {
+  test("a symlink inside an approved folder that leads out of it is refused with no prompt, and no write goes through it", async () => 
+{
     const target = path.join(scratch, "outside-twin", "twin.log")
     fs.writeFileSync(target, "escaped-content-marker\n")
     const h = harness(() => folderSession, undefined, currentAccessHostKey(), true)
@@ -288,10 +310,12 @@ suite("Native file access outside the workspace, in the extension host", functio
    * A lookup answers what it verified; it grants nothing. The hash it names is not a write authorization,
    * and it is not a guarantee: the fingerprint is checked again at write time.
    */
-  suite("a lookup grants nothing", () => {
+  suite("a lookup grants nothing", () => 
+{
     const hashOf = (text: string): string => (text.match(/content_hash: ([^\s;]+)/) ?? ["", ""])[1]
 
-    test("a lookup cannot be used to obtain a current hash for an edit that would otherwise fail its expected_hash check", async () => {
+    test("a lookup cannot be used to obtain a current hash for an edit that would otherwise fail its expected_hash check", async () => 
+{
       const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-lookup-grants-"))
       const storage = resolveProjectTodoStorage([{ scheme: "file", fsPath: scratch }])
       const databasePath = await prepareProjectTodoStorage(storage)
@@ -346,13 +370,15 @@ suite("Native file access outside the workspace, in the extension host", functio
   })
   const publicOutcome = (value: unknown) => value as { ok: boolean; message: string } | undefined
 
-  const activateExtension = async () => {
+  const activateExtension = async () => 
+{
     const extension = vscode.extensions.getExtension("rjmacarthy.twinny")
     assert.ok(extension, "the extension under test is loaded")
     await extension.activate()
   }
 
-  test("public chat file commands refuse outside paths without a verified write, even with a session grant", async () => {
+  test("public chat file commands refuse outside paths without a verified write, even with a session grant", async () => 
+{
     await activateExtension()
     const h = harness(() => folderSession, undefined, currentAccessHostKey(), true)
     assert.ok(!(await read(h.tools, logFile)).failed, "the session grant is in place")
@@ -367,22 +393,26 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(fs.readFileSync(logFile, "utf8"), text)
   })
 
-  test("a forged write token is refused by the public commands", async () => {
+  test("a forged write token is refused by the public commands", async () => 
+{
     await activateExtension()
     const made = path.join(outside, "forged.txt")
     const forgeries: unknown[] = [{}, Object.create(OperationAuthorization.prototype)]
 
-    for (const forged of forgeries) {
+    for (const forged of forgeries) 
+{
       const created = publicOutcome(await vscode.commands.executeCommand("twinny.chatFileCreate", made, "forged\n", "apply", forged))
       assert.equal(created?.ok, false)
     }
     assert.equal(fs.existsSync(made), false)
   })
 
-  test("a captured write token is single-use: replaying it through a public command is refused", async () => {
+  test("a captured write token is single-use: replaying it through a public command is refused", async () => 
+{
     await activateExtension()
     const commands: unknown[][] = []
-    const recording: EditCommandRunner = (command, ...args) => {
+    const recording: EditCommandRunner = (command, ...args) => 
+{
       commands.push([command, ...args])
       return vscode.commands.executeCommand(command, ...args)
     }
@@ -400,7 +430,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(fs.existsSync(made), false)
   })
 
-  test("an approved external read never enters the workspace index, and an in-folder control does", async function () {
+  test("an approved external read never enters the workspace index, and an in-folder control does", async function () 
+{
     this.timeout(120000)
     const external = path.join(outside, "external-secret.log")
     fs.writeFileSync(external, "externalOnlyToken\n")
@@ -408,7 +439,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-file-access-storage-"))
     const originalFolders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
     let index: WorkspaceIntelligenceIndex | undefined
-    try {
+    try 
+{
       assert.equal(await updateWorkspaceFolders(0, originalFolders.length, { uri: vscode.Uri.file(root), name: "access-root" }), true)
       const h = harness(() => sessionFile)
 
@@ -422,14 +454,17 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.ok((await index.search({ query: "positiveControlToken", mode: "literal" }, root)).total > 0, "control: the file inside the folder is indexed")
       assert.equal((await index.search({ query: "externalOnlyToken", mode: "literal" }, root)).total, 0, "the approved external file is not indexed")
       assert.equal((await index.search({ query: "external-secret", mode: "path" }, root)).total, 0, "nor is it indexed by its path")
-    } finally {
+    }
+ finally 
+{
       index?.dispose()
       await updateWorkspaceFolders(0, vscode.workspace.workspaceFolders?.length ?? 0, ...originalFolders)
       fs.rmSync(storage, { recursive: true, force: true })
     }
   })
 
-  suite("deletion and move through the editor", () => {
+  suite("deletion and move through the editor", () => 
+{
     const workspaceApi = vscode.workspace as unknown as { applyEdit: (edit: vscode.WorkspaceEdit) => Thenable<boolean> }
     const filesConfig = vscode.workspace.getConfiguration("files")
     let original: (edit: vscode.WorkspaceEdit) => Thenable<boolean>
@@ -437,23 +472,27 @@ suite("Native file access outside the workspace, in the extension host", functio
     let handedOff = 0
 
     // The test host has no trash on this filesystem, so deletes run with trash off. Production behavior is unchanged.
-    setup(async () => {
+    setup(async () => 
+{
       original = workspaceApi.applyEdit
       handedOff = 0
       originalTrash = filesConfig.inspect("enableTrash")?.globalValue
       await filesConfig.update("enableTrash", false, vscode.ConfigurationTarget.Global)
-      workspaceApi.applyEdit = (edit) => {
+      workspaceApi.applyEdit = (edit) => 
+{
         handedOff += 1
         return original.call(vscode.workspace, edit)
       }
     })
 
-    teardown(async () => {
+    teardown(async () => 
+{
       workspaceApi.applyEdit = original
       await filesConfig.update("enableTrash", originalTrash, vscode.ConfigurationTarget.Global)
     })
 
-    test("an approved outside delete is handed to the editor once and removes the file from disk", async () => {
+    test("an approved outside delete is handed to the editor once and removes the file from disk", async () => 
+{
       const target = path.join(outside, "other.log")
       const h = harness(() => folderSession, undefined, currentAccessHostKey(), true)
       const deleted = await h.tools.run({ name: "delete_file", args: { path: target } })
@@ -462,7 +501,8 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.equal(fs.existsSync(target), false)
     })
 
-    test("an unapproved outside delete or move is refused before the editor is asked, and changes nothing", async () => {
+    test("an unapproved outside delete or move is refused before the editor is asked, and changes nothing", async () => 
+{
       const view = new WorkspaceView(root, [], undefined, [], [], () => [])
       const sink = editorEdits(view, "apply", async () => true)
       const removed = await sink.remove(path.join(outside, "other.log"))
@@ -474,10 +514,12 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.equal(fs.readFileSync(logFile, "utf8"), text)
       assert.equal(fs.existsSync(path.join(outside, "moved.log")), false)
     })
-    test("an unapproved outside edit, line edit or create is refused before its file is copied for a checkpoint", async () => {
+    test("an unapproved outside edit, line edit or create is refused before its file is copied for a checkpoint", async () => 
+{
       const copied: string[] = []
       const checkpoints = {
-        capture: async (files: string[]) => {
+        capture: async (files: string[]) => 
+{
           copied.push(...files)
         },
         markChanged: async () => undefined,
@@ -501,12 +543,14 @@ suite("Native file access outside the workspace, in the extension host", functio
     })
   })
 
-  suite("rename through the editor", () => {
+  suite("rename through the editor", () => 
+{
     let provider: vscode.Disposable | undefined
     let renames = 0
     let twin = ""
 
-    setup(async () => {
+    setup(async () => 
+{
       renames = 0
       twin = path.join(scratch, "outside-twin", "twin.log")
       fs.writeFileSync(logFile, "alpha = 1\n")
@@ -516,7 +560,8 @@ suite("Native file access outside the workspace, in the extension host", functio
       provider = vscode.languages.registerRenameProvider(
         { scheme: "file" },
         {
-          provideRenameEdits(document, position, newName) {
+          provideRenameEdits(document, position, newName) 
+{
             renames += 1
             const edit = new vscode.WorkspaceEdit()
             const range = document.getWordRangeAtPosition(position)
@@ -528,12 +573,14 @@ suite("Native file access outside the workspace, in the extension host", functio
       )
     })
 
-    teardown(async () => {
+    teardown(async () => 
+{
       provider?.dispose()
       await vscode.commands.executeCommand("workbench.action.closeAllEditors")
     })
 
-    test("a rename is refused whole when a file it would reach outside the workspace is denied, and changes nothing", async () => {
+    test("a rename is refused whole when a file it would reach outside the workspace is denied, and changes nothing", async () => 
+{
       const h = harness((prompt) => (prompt.path === twin ? "deny" : folderSession), undefined, currentAccessHostKey(), true, undefined, true)
       const renamed = await h.tools.run({ name: "rename_symbol", args: { path: logFile, symbol: "alpha", new_name: "beta" } })
       assert.equal(renamed.failed, true, renamed.output)
@@ -542,7 +589,8 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.equal(fs.readFileSync(twin, "utf8"), "alpha = 2\n")
     })
 
-    test("an approved rename reaches the real editor sink and renames each file once", async () => {
+    test("an approved rename reaches the real editor sink and renames each file once", async () => 
+{
       const h = harness(() => folderSession, undefined, currentAccessHostKey(), true, undefined, true)
       const renamed = await h.tools.run({ name: "rename_symbol", args: { path: logFile, symbol: "alpha", new_name: "beta" } })
       assert.ok(!renamed.failed, renamed.output)
@@ -552,22 +600,27 @@ suite("Native file access outside the workspace, in the extension host", functio
     })
   })
 
-  suite("the VS Code prompt", () => {
+  suite("the VS Code prompt", () => 
+{
     const window = vscode.window as unknown as { showQuickPick: unknown }
     let original: unknown
 
-    setup(() => {
+    setup(() => 
+{
       original = window.showQuickPick
     })
 
-    teardown(() => {
+    teardown(() => 
+{
       window.showQuickPick = original
     })
 
-    test("offers the seven choices for a file, with Deny last and Read access shown in the title", async () => {
+    test("offers the seven choices for a file, with Deny last and Read access shown in the title", async () => 
+{
       let labels: string[] = []
       let options: vscode.QuickPickOptions | undefined
-      window.showQuickPick = async (items: readonly vscode.QuickPickItem[], opts: vscode.QuickPickOptions) => {
+      window.showQuickPick = async (items: readonly vscode.QuickPickItem[], opts: vscode.QuickPickOptions) => 
+{
         labels = items.map((item) => item.label)
         options = opts
         return undefined
@@ -588,9 +641,11 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.ok(result.failed, "a dismissed prompt denies")
     })
 
-    test("a directory uses this directory for its exact choices", async () => {
+    test("a directory uses this directory for its exact choices", async () => 
+{
       let labels: string[] = []
-      window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => {
+      window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => 
+{
         labels = items.map((item) => item.label)
         return undefined
       }
@@ -600,7 +655,8 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.ok(labels.includes("Always allow this directory"))
     })
 
-    test("choosing Allow file for session resumes the read and keeps the grant", async () => {
+    test("choosing Allow file for session resumes the read and keeps the grant", async () => 
+{
       window.showQuickPick = async (items: readonly vscode.QuickPickItem[]) => items.find((item) => item.label === "Allow file for session")
       const h = harness((prompt, signal) => chatAccessApprover(prompt, signal))
       const result = await read(h.tools, logFile)
@@ -610,7 +666,8 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.equal(h.asked.length, 1)
     })
 
-    test("a cancelled prompt denies and never resumes the read", async () => {
+    test("a cancelled prompt denies and never resumes the read", async () => 
+{
       window.showQuickPick = (_items: readonly vscode.QuickPickItem[], _options: vscode.QuickPickOptions, token?: vscode.CancellationToken) =>
         new Promise((resolve) => token?.onCancellationRequested(() => resolve(undefined)))
       const controller = new AbortController()
@@ -621,8 +678,10 @@ suite("Native file access outside the workspace, in the extension host", functio
       assert.ok(result.output.includes("not granted"), result.output)
     })
 
-    test("unavailable UI denies rather than hanging", async () => {
-      window.showQuickPick = async () => {
+    test("unavailable UI denies rather than hanging", async () => 
+{
+      window.showQuickPick = async () => 
+{
         throw new Error("no window available")
       }
       const h = harness((prompt, signal) => chatAccessApprover(prompt, signal))

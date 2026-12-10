@@ -22,8 +22,10 @@ import { signedInPageLink } from "../../protocol/types"
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-page-links-test-"))
 
-suite("Page links", () => {
-  test("a code opens once, for the key that asked", () => {
+suite("Page links", () => 
+{
+  test("a code opens once, for the key that asked", () => 
+{
     const links = new PageLinks()
     const made = links.mint("tsk_key", "alice")
     assert.match(made.code, /^[0-9a-f]{64}$/)
@@ -32,19 +34,22 @@ suite("Page links", () => {
     assert.strictEqual(links.size, 0)
   })
 
-  test("a code is gone after a minute; a malformed or unknown one opens nothing", () => {
+  test("a code is gone after a minute; a malformed or unknown one opens nothing", () => 
+{
     let clock = 1_000_000
     const links = new PageLinks(() => clock)
     const made = links.mint("tsk_key", "alice")
     assert.strictEqual(new Date(made.expiresAt).getTime(), clock + PAGE_LINK_TTL_MS)
     clock += PAGE_LINK_TTL_MS
     assert.strictEqual(links.open(made.code), undefined)
-    for (const code of [undefined, 7, "", "not-hex", "a".repeat(63), "A".repeat(64), "a".repeat(64)]) {
+    for (const code of [undefined, 7, "", "not-hex", "a".repeat(63), "A".repeat(64), "a".repeat(64)]) 
+{
       assert.strictEqual(links.open(code), undefined, String(code))
     }
   })
 
-  test("one name keeps a handful of codes, and the whole store stays bounded", () => {
+  test("one name keeps a handful of codes, and the whole store stays bounded", () => 
+{
     let clock = 1_000_000
     const links = new PageLinks(() => clock++)
     const alice = Array.from({ length: MAX_PAGE_LINKS_PER_NAME + 1 }, () => links.mint("tsk_a", "alice").code)
@@ -55,12 +60,14 @@ suite("Page links", () => {
     assert.strictEqual(links.size, MAX_PAGE_LINKS)
   })
 
-  test("the link puts the code in the fragment, with a view only when it looks like one", () => {
+  test("the link puts the code in the fragment, with a view only when it looks like one", () => 
+{
     assert.strictEqual(signedInPageLink("https://gw.example/", "abc"), "https://gw.example/admin#link=abc")
     assert.strictEqual(signedInPageLink("https://gw.example", "abc", "plugin:github"), "https://gw.example/admin#link=abc&view=plugin%3Agithub")
     assert.strictEqual(signedInPageLink("https://gw.example", "abc", "plugin:../x"), "https://gw.example/admin#link=abc")
     assert.strictEqual(signedInPageLink("https://gw.example", "abc", undefined, { github: "rj-macarthy" }), "https://gw.example/admin#link=abc&github=rj-macarthy")
-    for (const bad of ["-lead", "trail-", "two--hyphens", "has space", "a".repeat(40)]) {
+    for (const bad of ["-lead", "trail-", "two--hyphens", "has space", "a".repeat(40)]) 
+{
       assert.strictEqual(signedInPageLink("https://gw.example", "abc", undefined, { github: bad }), "https://gw.example/admin#link=abc", bad)
     }
   })
@@ -72,7 +79,8 @@ interface Reply {
 }
 
 const request = (url: string, method: string, key: string | undefined, body?: unknown): Promise<Reply> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const target = new URL(url)
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request(
@@ -86,7 +94,8 @@ const request = (url: string, method: string, key: string | undefined, body?: un
           ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {})
         }
       },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
@@ -99,7 +108,8 @@ const request = (url: string, method: string, key: string | undefined, body?: un
 
 const message = (reply: Reply) => String((reply.body.error as { message?: string } | undefined)?.message ?? "")
 
-suite("Gateway page links (in process)", function () {
+suite("Gateway page links (in process)", function () 
+{
   this.timeout(20_000)
   const dir = path.join(scratch, "gateway")
   const token = "shared-token-for-the-team"
@@ -110,7 +120,8 @@ suite("Gateway page links (in process)", function () {
   let admin: string
   let developer: string
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const config = parseGatewayConfig(
       {
         listen: { host: "127.0.0.1", port: 0 },
@@ -130,11 +141,13 @@ suite("Gateway page links (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
   })
 
-  test("VS Code asks with the developer's key; the page trades the code for that key, once", async () => {
+  test("VS Code asks with the developer's key; the page trades the code for that key, once", async () => 
+{
     const link = await new RemoteInferenceProvider({ baseUrl: url, token: developer }).pageLink()
     assert.match(link.code, /^[0-9a-f]{64}$/)
     const opened = await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: link.code })
@@ -150,13 +163,15 @@ suite("Gateway page links (in process)", function () {
     assert.ok(!joined.includes(developer.split("_")[2]), "the key is not logged")
   })
 
-  test("an admin's key gets a link too", async () => {
+  test("an admin's key gets a link too", async () => 
+{
     const link = await new RemoteInferenceProvider({ baseUrl: url, token: admin }).pageLink()
     const opened = await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: link.code })
     assert.deepStrictEqual(opened.body, { key: admin, name: "operator" })
   })
 
-  test("no key, a wrong key or the shared token gets no link", async () => {
+  test("no key, a wrong key or the shared token gets no link", async () => 
+{
     assert.strictEqual((await request(`${url}/twinny/v1/page-link`, "POST", undefined, {})).status, 401)
     assert.strictEqual((await request(`${url}/twinny/v1/page-link`, "POST", "tsk_00000000_" + "0".repeat(64), {})).status, 401)
     const shared = await request(`${url}/twinny/v1/page-link`, "POST", token, {})
@@ -164,14 +179,16 @@ suite("Gateway page links (in process)", function () {
     assert.match(message(shared), /shared token does not open the gateway's page/)
   })
 
-  test("both routes are POST only, and a garbage code opens nothing", async () => {
+  test("both routes are POST only, and a garbage code opens nothing", async () => 
+{
     assert.strictEqual((await request(`${url}/twinny/v1/page-link`, "GET", developer)).status, 405)
     assert.strictEqual((await request(`${url}/twinny/v1/page-link/open`, "GET", undefined)).status, 405)
     assert.strictEqual((await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: "nope" })).status, 410)
     assert.strictEqual((await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, {})).status, 410)
   })
 
-  test("a key revoked between asking and opening is refused with the reason", async () => {
+  test("a key revoked between asking and opening is refused with the reason", async () => 
+{
     const made = keys.create("leaver")
     const link = await new RemoteInferenceProvider({ baseUrl: url, token: made.key }).pageLink()
     keys.revoke(made.record.id)

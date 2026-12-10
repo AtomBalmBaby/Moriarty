@@ -24,8 +24,10 @@ const candidate = (file: string, startLine: number, endLine = startLine): Candid
   endLine
 })
 
-suite("Embeddings: ranking", () => {
-  test("reciprocal rank fusion favours chunks found by both retrievers", () => {
+suite("Embeddings: ranking", () => 
+{
+  test("reciprocal rank fusion favours chunks found by both retrievers", () => 
+{
     const a = candidate("a.ts", 0)
     const b = candidate("b.ts", 0)
     const c = candidate("c.ts", 0)
@@ -36,19 +38,22 @@ suite("Embeddings: ranking", () => {
     assert.strictEqual(fused.length, 3)
   })
 
-  test("fusion tolerates an empty list", () => {
+  test("fusion tolerates an empty list", () => 
+{
     const a = candidate("a.ts", 0)
     assert.deepStrictEqual(fuseRankings([[a], []]), [a])
     assert.deepStrictEqual(fuseRankings([[], []]), [])
   })
 
-  test("sigmoid maps logits to probabilities", () => {
+  test("sigmoid maps logits to probabilities", () => 
+{
     assert.ok(Math.abs(sigmoid(0) - 0.5) < 1e-9)
     assert.ok(sigmoid(5) > 0.99)
     assert.ok(sigmoid(-5) < 0.01)
   })
 
-  test("adjacent hits from one file merge into a single block", () => {
+  test("adjacent hits from one file merge into a single block", () => 
+{
     const source = Array.from({ length: 10 }, (_, i) => `line ${i}`)
     const hits: Hit[] = [
       { file: "a.ts", content: "line 0\nline 1", startLine: 0, endLine: 1, score: 0.4 },
@@ -65,7 +70,8 @@ suite("Embeddings: ranking", () => {
     assert.strictEqual(merged[0].score, 0.6, "sorted by score after merging")
   })
 
-  test("budget keeps the best hits that fit", () => {
+  test("budget keeps the best hits that fit", () => 
+{
     const hits: Hit[] = [
       { file: "a", content: "x".repeat(50), startLine: 0, endLine: 0, score: 0.9 },
       { file: "b", content: "x".repeat(80), startLine: 0, endLine: 0, score: 0.8 },
@@ -77,9 +83,11 @@ suite("Embeddings: ranking", () => {
     )
   })
 
-  test("keyword query keeps identifiers and splits them into words", () => {
+  test("keyword query keeps identifiers and splits them into words", () => 
+{
     const query = keywordQuery("where does fetchModelEmbedding call getProviderOrigin?")
-    for (const word of ["fetchmodelembedding", "fetch", "model", "embedding", "provider", "origin"]) {
+    for (const word of ["fetchmodelembedding", "fetch", "model", "embedding", "provider", "origin"]) 
+{
       assert.ok(query.split(" ").includes(word), `${word} in "${query}"`)
     }
     assert.ok(!query.includes("?"))
@@ -92,10 +100,12 @@ suite("Embeddings: ranking", () => {
     assert.ok(keywordQuery("utf8Decoder").split(" ").includes("utf8"))
   })
 
-  test("keyword text splits identifiers the same way as the query", () => {
+  test("keyword text splits identifiers the same way as the query", () => 
+{
     const text = keywordText("const statusBar = new StatusBarItem(MAX_FILE_BYTES)")
     const words = text.split(" ")
-    for (const word of ["statusbar", "status", "bar", "statusbaritem", "item", "max", "file", "bytes"]) {
+    for (const word of ["statusbar", "status", "bar", "statusbaritem", "item", "max", "file", "bytes"]) 
+{
       assert.ok(words.includes(word), `${word} in "${text}"`)
     }
     // A plain word is stored once, not once whole and once as its only part.
@@ -103,9 +113,11 @@ suite("Embeddings: ranking", () => {
     assert.ok(words.every((word) => word === word.toLowerCase()))
   })
 
-  test("path keywords make a file findable by its name", () => {
+  test("path keywords make a file findable by its name", () => 
+{
     const words = pathKeywords("src/extension/status-bar.ts").split(" ")
-    for (const word of ["src", "extension", "status", "bar", "ts"]) {
+    for (const word of ["src", "extension", "status", "bar", "ts"]) 
+{
       assert.ok(words.includes(word), `${word} in "${words}"`)
     }
     const nested = pathKeywords("src/main/bridge/heimdall/heimdall.contract.ts").split(" ")
@@ -113,13 +125,16 @@ suite("Embeddings: ranking", () => {
     assert.ok(pathKeywords("src/main/csp.ts").split(" ").includes("csp"))
   })
 
-  test("sql strings escape quotes", () => {
+  test("sql strings escape quotes", () => 
+{
     assert.strictEqual(sqlString("it's"), "'it''s'")
   })
 })
 
-suite("Embeddings: embedder", () => {
-  test("reads every server dialect in input order", () => {
+suite("Embeddings: embedder", () => 
+{
+  test("reads every server dialect in input order", () => 
+{
     assert.deepStrictEqual(
       vectorsFromResponse({ data: [{ index: 1, embedding: [2] }, { index: 0, embedding: [1] }] }),
       [[1], [2]]
@@ -129,33 +144,39 @@ suite("Embeddings: embedder", () => {
     assert.deepStrictEqual(vectorsFromResponse({}), [])
   })
 
-  test("adds task prefixes only for models trained with them", () => {
+  test("adds task prefixes only for models trained with them", () => 
+{
     assert.strictEqual(withTaskPrefix("nomic-embed-text", "query", "q"), "search_query: q")
     assert.strictEqual(withTaskPrefix("nomic-embed-text", "document", "d"), "search_document: d")
     assert.strictEqual(withTaskPrefix("all-minilm", "query", "q"), "q")
   })
 })
 
-suite("Embeddings: follow-up questions", () => {
-  test("a message with almost nothing to search is a follow-up", () => {
+suite("Embeddings: follow-up questions", () => 
+{
+  test("a message with almost nothing to search is a follow-up", () => 
+{
     assert.ok(isFollowUp("why?"))
     assert.ok(isFollowUp("and how is it tested?"))
     assert.ok(isFollowUp("what about caching"))
     assert.ok(isFollowUp("explain this"))
   })
 
-  test("a short message with a pronoun leans on the last one", () => {
+  test("a short message with a pronoun leans on the last one", () => 
+{
     assert.ok(isFollowUp("does that use a cache"))
     assert.ok(isFollowUp("where is it called from"))
   })
 
-  test("a short but self-contained question stands alone", () => {
+  test("a short but self-contained question stands alone", () => 
+{
     assert.ok(!isFollowUp("where is the login handled"))
     assert.ok(!isFollowUp("fix the bug in parseConfig"))
     assert.ok(!isFollowUp("how does the embedding indexer decide what to skip"))
   })
 
-  test("the search text carries the previous question only for a follow-up", () => {
+  test("the search text carries the previous question only for a follow-up", () => 
+{
     assert.strictEqual(
       searchQuery("and how is it tested?", "how does the indexer work"),
       "how does the indexer work\nand how is it tested?"
@@ -168,7 +189,8 @@ suite("Embeddings: follow-up questions", () => {
     assert.strictEqual(searchQuery("  why?  ", "   "), "why?")
   })
 
-  test("merging keeps a kind only when both sides share it", () => {
+  test("merging keeps a kind only when both sides share it", () => 
+{
     const hit = (startLine: number, endLine: number, kind?: "imports"): Hit => ({
       file: "a.ts",
       content: "",

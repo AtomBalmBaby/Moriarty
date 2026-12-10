@@ -6,7 +6,8 @@ const execAsync = util.promisify(exec)
 const MAX_BUFFER = 32 * 1024 * 1024
 
 /** Run git in a folder and return stdout; throws on a non-zero exit. */
-export const runGit = async (cwd: string, args: string): Promise<string> => {
+export const runGit = async (cwd: string, args: string): Promise<string> => 
+{
   const { stdout } = await execAsync(`git ${args}`, {
     cwd,
     maxBuffer: MAX_BUFFER
@@ -48,7 +49,8 @@ export interface GitHubRemote {
  * accepts: https, ssh (`git@github.com:o/r.git`), or `ssh://git@github.com/o/r`.
  * Undefined for non-GitHub remotes.
  */
-export const parseGitHubRemote = (url: string): GitHubRemote | undefined => {
+export const parseGitHubRemote = (url: string): GitHubRemote | undefined => 
+{
   const match =
     /(?:^|[/@])github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(url.trim())
   if (!match) return undefined
@@ -58,12 +60,14 @@ export const parseGitHubRemote = (url: string): GitHubRemote | undefined => {
 /** The GitHub project this checkout pushes to, if its remote is on GitHub. */
 export const getGitHubRemote = async (
   cwd: string
-): Promise<GitHubRemote | undefined> => {
+): Promise<GitHubRemote | undefined> => 
+{
   const origin = await tryGit(cwd, "remote get-url origin")
   if (origin?.trim()) return parseGitHubRemote(origin)
   // No origin: take the first remote that is on GitHub.
   const remotes = (await tryGit(cwd, "remote -v")) || ""
-  for (const line of remotes.split("\n")) {
+  for (const line of remotes.split("\n")) 
+{
     const url = line.split(/\s+/)[1]
     const parsed = url && parseGitHubRemote(url)
     if (parsed) return parsed
@@ -74,7 +78,8 @@ export const getGitHubRemote = async (
 /** `origin/main` or similar, from the remote's HEAD when git knows it. */
 const getRemoteDefaultBranch = async (
   cwd: string
-): Promise<string | undefined> => {
+): Promise<string | undefined> => 
+{
   const ref = await tryGit(cwd, "symbolic-ref --quiet refs/remotes/origin/HEAD")
   const name = ref?.trim().replace(/^refs\/remotes\//, "")
   return name || undefined
@@ -87,13 +92,15 @@ const getRemoteDefaultBranch = async (
  */
 export const detectBaseBranch = async (
   cwd: string
-): Promise<string | undefined> => {
+): Promise<string | undefined> => 
+{
   const current = await getCurrentBranch(cwd)
   const remoteDefault = await getRemoteDefaultBranch(cwd)
   const candidates = remoteDefault
     ? [remoteDefault, ...BASE_CANDIDATES]
     : BASE_CANDIDATES
-  for (const candidate of candidates) {
+  for (const candidate of candidates) 
+{
     const short = candidate.replace(/^origin\//, "")
     if (short === current) continue
     const exists = await tryGit(cwd, `rev-parse --verify --quiet ${candidate}`)
@@ -103,7 +110,8 @@ export const detectBaseBranch = async (
 }
 
 /** Staged and unstaged changes to tracked files, in one diff. */
-export const getWorkingTreeDiff = async (cwd: string): Promise<string> => {
+export const getWorkingTreeDiff = async (cwd: string): Promise<string> => 
+{
   const hasHead = await tryGit(cwd, "rev-parse --verify --quiet HEAD")
   if (hasHead?.trim()) return runGit(cwd, "diff HEAD")
   // No commits yet: only the index can be diffed.
@@ -120,7 +128,8 @@ export const getBranchDiff = async (
 export const countChangedFiles = async (
   cwd: string,
   args: string
-): Promise<number> => {
+): Promise<number> => 
+{
   const out = await tryGit(cwd, `diff --name-only ${args}`)
   if (out === undefined) return 0
   return out.split("\n").filter((line) => line.trim()).length

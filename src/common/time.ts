@@ -5,7 +5,8 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago", then a date. */
-export const formatRelativeTime = (timestamp: number, now = Date.now()) => {
+export const formatRelativeTime = (timestamp: number, now = Date.now()) => 
+{
   const elapsed = Math.max(0, now - timestamp)
   if (elapsed < MINUTE) return "just now"
   if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`
@@ -16,7 +17,8 @@ export const formatRelativeTime = (timestamp: number, now = Date.now()) => {
 
 export type DateBucket = "today" | "yesterday" | "this-week" | "older"
 
-const startOfDay = (time: number) => {
+const startOfDay = (time: number) => 
+{
   const date = new Date(time)
   date.setHours(0, 0, 0, 0)
   return date.getTime()
@@ -26,7 +28,8 @@ const startOfDay = (time: number) => {
 export const getDateBucket = (
   timestamp: number | undefined,
   now = Date.now()
-): DateBucket => {
+): DateBucket => 
+{
   if (!timestamp) return "older"
   const today = startOfDay(now)
   if (timestamp >= today) return "today"
@@ -38,7 +41,8 @@ export const getDateBucket = (
 export const DATE_BUCKETS: DateBucket[] = ["today", "yesterday", "this-week", "older"]
 
 /** "1m 05s" / "42s" for a duration in ms. */
-export const formatDuration = (ms: number) => {
+export const formatDuration = (ms: number) => 
+{
   const seconds = Math.round(ms / 1000)
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)

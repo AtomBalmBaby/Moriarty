@@ -24,7 +24,8 @@ const PENDING_STATES = ["accepted", "queued", "starting", "running"]
 
 const digestOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex")
 
-const encodingOf = (bytes: Buffer): "utf8" | "bytes" | "mixed" => {
+const encodingOf = (bytes: Buffer): "utf8" | "bytes" | "mixed" => 
+{
   if (!Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)) return "bytes"
   return bytes.includes(0) ? "mixed" : "utf8"
 }
@@ -77,13 +78,15 @@ export interface MemoryEvidenceWriter extends CommandEvidenceWriter {
 }
 
 /** The deterministic fixture writer; every number it reports is one it measured itself. */
-export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryEvidenceWriter => {
+export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryEvidenceWriter => 
+{
   const policy = options.policy ?? { maxProjectBytes: 64_000_000, maxBlobBytes: 2_000_000, evictionOrder: "oldest_unfavourited_first", redactionMode: "presentation_only", enabled: true }
   const outcomes = new Map<string, MemoryOutcome>()
   const events: CommandEvidenceEvent[] = []
   let counter = 0
 
-  const streamOf = (outcome: MemoryOutcome, name: EvidenceStream): MemoryStream => {
+  const streamOf = (outcome: MemoryOutcome, name: EvidenceStream): MemoryStream => 
+{
     const seen = outcome.streams.get(name)
     if (seen) return seen
     const created: MemoryStream = { name, arrived: 0, retained: 0, bytes: Buffer.alloc(0), coverage: [], chunks: 0, redaction: "none" }
@@ -94,12 +97,14 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
   const storedBytesOf = (outcome: MemoryOutcome): number => [...outcome.streams.values()].reduce((sum, entry) => sum + entry.retained, 0)
 
   /** One stream's receipt, measured in arrival order: what arrived and what was kept are separate facts. */
-  const receive = (outcome: MemoryOutcome, name: EvidenceStream, bytes: Buffer, seq: number, at: string): void => {
+  const receive = (outcome: MemoryOutcome, name: EvidenceStream, bytes: Buffer, seq: number, at: string): void => 
+{
     const stream = streamOf(outcome, name)
     const start = stream.arrived
     stream.arrived += bytes.length
     stream.chunks += 1
-    if (!policy.enabled) {
+    if (!policy.enabled) 
+{
       stream.gapReason = "storage_limit"
       return
     }
@@ -107,7 +112,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     if (
       containsProviderCredential(text) ||
       (policy.redactionMode === "exclude_raw_secrets" && redactEvidence(text) !== text)
-    ) {
+    ) 
+{
       stream.gapReason = "redaction"
       stream.redaction = "excluded_by_policy"
       return
@@ -115,7 +121,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     // The same arithmetic the project store applies: the cap bounds what is kept, it does not discard the chunk.
     const room = Math.min(Math.max(policy.maxProjectBytes - storedBytesOf(outcome), 0), policy.maxBlobBytes - stream.retained)
     const retained = Math.min(bytes.length, Math.max(room, 0))
-    if (retained <= 0) {
+    if (retained <= 0) 
+{
       stream.gapReason = "storage_limit"
       return
     }
@@ -127,7 +134,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     void at
   }
 
-  const viewOf = (outcome: MemoryOutcome): StoredStreamState[] => [...outcome.streams.values()].map((entry) => {
+  const viewOf = (outcome: MemoryOutcome): StoredStreamState[] => [...outcome.streams.values()].map((entry) => 
+{
     const state: StoredStreamState = {
       stream: entry.name,
       storageKind: "inline",
@@ -148,7 +156,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     return state
   })
 
-  const shapeOf = (outcome: MemoryOutcome): StoredOutcome => {
+  const shapeOf = (outcome: MemoryOutcome): StoredOutcome => 
+{
     const arrived = [...outcome.streams.values()].reduce((sum, entry) => sum + entry.arrived, 0)
     const retained = storedBytesOf(outcome)
     const state: StoredOutcome = {
@@ -175,7 +184,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     return state
   }
 
-  const open = (captured: CaptureLike, scope: CaptureScope): MemoryOutcome => {
+  const open = (captured: CaptureLike, scope: CaptureScope): MemoryOutcome => 
+{
     const key = captured.invocationId
     const existing = outcomes.get(key)
     if (existing) return existing
@@ -199,12 +209,14 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
     outcomes,
     events,
     bytesOf: (invocationId, stream) => outcomes.get(invocationId)?.streams.get(stream)?.bytes ?? Buffer.alloc(0),
-    async pending(captured, scope) {
+    async pending(captured, scope) 
+{
       const failure = options.failOn?.("pending")
       if (failure) throw failure
       return shapeOf(open(captured, scope))
     },
-    async event(event, captured, scope) {
+    async event(event, captured, scope) 
+{
       const failure = options.failOn?.("event")
       if (failure) throw failure
       const outcome = open(captured, scope)
@@ -212,7 +224,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       if (!seen) events.push(event)
       if (event.bytes && event.bytes.length > 0) receive(outcome, event.stream ?? "payload", event.bytes, event.sequence, event.at)
     },
-    async settle(captured, scope) {
+    async settle(captured, scope) 
+{
       const failure = options.failOn?.("settle")
       if (failure) throw failure
       const outcome = open(captured, scope)
@@ -233,7 +246,8 @@ export const memoryEvidenceWriter = (options: MemoryWriterOptions = {}): MemoryE
       if ([...outcome.streams.values()].some((entry) => entry.gapReason === "storage_error")) outcome.reason = "a write could not happen"
       return shapeOf(outcome)
     },
-    async read(_scope, invocationId) {
+    async read(_scope, invocationId) 
+{
       const outcome = outcomes.get(invocationId)
       return outcome ? shapeOf(outcome) : undefined
     }
@@ -257,16 +271,20 @@ type CaptureLike = {
  */
 export const storeEvidenceWriter = (store: ProjectEvidenceStore): CommandEvidenceWriter => ({
   mode: "per_event",
-  async pending(captured, scope) {
+  async pending(captured, scope) 
+{
     return store.beginPending({ ...captured, chunks: [] }, scope)
   },
-  async event(event, captured, scope) {
+  async event(event, captured, scope) 
+{
     await store.appendEvent(event, captured, scope)
   },
-  async settle(captured, scope) {
+  async settle(captured, scope) 
+{
     return store.record(captured, scope)
   },
-  async read(scope, invocationId) {
+  async read(scope, invocationId) 
+{
     return store.pending(invocationId, scope)
   }
 })

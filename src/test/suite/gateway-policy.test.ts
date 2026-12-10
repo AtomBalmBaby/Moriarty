@@ -27,19 +27,25 @@ import { generateSigningKeys, issueLicense } from "./support/sign-license"
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-policy-test-"))
 
 const request = (target: string, method: string, token: string | undefined, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: Record<string, unknown>; text: string }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const url = new URL(target)
     const req = http.request(
       { host: url.hostname, port: url.port, path: url.pathname + url.search, method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json", ...headers } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
-        res.on("end", () => {
+        res.on("end", () => 
+{
           let parsed: Record<string, unknown> = {}
-          try {
+          try 
+{
             parsed = text ? (JSON.parse(text.split("\n")[0]) as Record<string, unknown>) : {}
-          } catch {
+          }
+ catch 
+{
             // NDJSON or nothing.
           }
           resolve({ status: res.statusCode ?? 0, body: parsed, text })
@@ -50,8 +56,10 @@ const request = (target: string, method: string, token: string | undefined, body
     req.end(body === undefined ? undefined : JSON.stringify(body))
   })
 
-suite("Routing rules", () => {
-  test("globs and routing rules", () => {
+suite("Routing rules", () => 
+{
+  test("globs and routing rules", () => 
+{
     assert.ok(globMatch("payments-*", "Payments-Api"))
     assert.ok(!globMatch("payments-*", "billing"))
     assert.ok(globMatch("*", "anything"))
@@ -68,7 +76,8 @@ suite("Routing rules", () => {
   })
 })
 
-suite("Policy configuration", () => {
+suite("Policy configuration", () => 
+{
   const base = {
     listen: { host: "127.0.0.1", port: 0 },
     auth: { tokenEnv: null, keysFile: path.join(scratch, "cfg", "keys.json"), licenseFile: path.join(scratch, "cfg", "license") },
@@ -77,7 +86,8 @@ suite("Policy configuration", () => {
     models: [{ alias: "coder", provider: "local", model: "x", capabilities: ["chat"] }]
   }
 
-  test("parses the system prompt and routing, and keeps routing from extensions", () => {
+  test("parses the system prompt and routing, and keeps routing from extensions", () => 
+{
     const config = parseGatewayConfig(
       {
         ...base,
@@ -94,12 +104,17 @@ suite("Policy configuration", () => {
     assert.strictEqual(policyForExtensions({ routing: [{ workspace: "x", localOnly: true }] }), undefined)
   })
 
-  test("refuses what would do nothing or point nowhere", () => {
-    const problems = (policy: unknown): string[] => {
-      try {
+  test("refuses what would do nothing or point nowhere", () => 
+{
+    const problems = (policy: unknown): string[] => 
+{
+      try 
+{
         parseGatewayConfig({ ...base, policy }, providerRegistry.providerIds())
         return []
-      } catch (error) {
+      }
+ catch (error) 
+{
         return (error as { problems?: string[] }).problems ?? [String(error)]
       }
     }
@@ -108,7 +123,8 @@ suite("Policy configuration", () => {
     assert.ok(problems({ quotas: { default: { requestsPerDay: 1 } } }).some((p) => /quotas/.test(p)), "unknown key is named")
   })
 
-  test("agent rules are parsed, tidied and sent to extensions", () => {
+  test("agent rules are parsed, tidied and sent to extensions", () => 
+{
     const config = parseGatewayConfig(
       {
         ...base,
@@ -122,12 +138,17 @@ suite("Policy configuration", () => {
     assert.strictEqual(empty.policy, undefined, "rules that tighten nothing are left out")
   })
 
-  test("agent rules that are not rules are refused by name", () => {
-    const problems = (agent: unknown): string[] => {
-      try {
+  test("agent rules that are not rules are refused by name", () => 
+{
+    const problems = (agent: unknown): string[] => 
+{
+      try 
+{
         parseGatewayConfig({ ...base, policy: { agent } }, providerRegistry.providerIds())
         return []
-      } catch (error) {
+      }
+ catch (error) 
+{
         return (error as { problems?: string[] }).problems ?? [String(error)]
       }
     }
@@ -142,7 +163,8 @@ suite("Policy configuration", () => {
   })
 })
 
-suite("Policy enforced by the gateway (in process)", function () {
+suite("Policy enforced by the gateway (in process)", function () 
+{
   this.timeout(20_000)
   let server: GatewayServer
   let url: string
@@ -150,10 +172,13 @@ suite("Policy enforced by the gateway (in process)", function () {
   let backend: http.Server
   let backendUrl: string
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     // A stand-in OpenAI-compatible backend, so a request can complete.
-    backend = http.createServer((req, res) => {
-      if (req.url === "/v1/models" || req.url === "/api/tags") {
+    backend = http.createServer((req, res) => 
+{
+      if (req.url === "/v1/models" || req.url === "/api/tags") 
+{
         res.writeHead(200, { "Content-Type": "application/json" })
         return res.end(JSON.stringify({ data: [{ id: "x" }], models: [{ name: "x" }] }))
       }
@@ -204,12 +229,14 @@ suite("Policy enforced by the gateway (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
     backend.close()
   })
 
-  test("with agent rules set, an agent request from an extension that does not follow them is refused, and others pass", async () => {
+  test("with agent rules set, an agent request from an extension that does not follow them is refused, and others pass", async () => 
+{
     const chat = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
       request(`${url}/twinny/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }], ...body }, headers)
     const tools = [{ name: "read_file", description: "Reads.", parameters: { type: "object", properties: {} } }]
@@ -238,7 +265,8 @@ suite("Policy enforced by the gateway (in process)", function () {
     assert.strictEqual((await chat({})).status, 200, "a plain chat is served from any client")
   })
 
-  test("routing rules keep a workspace off hosted models; the team payload carries the prompt but not the rules", async () => {
+  test("routing rules keep a workspace off hosted models; the team payload carries the prompt but not the rules", async () => 
+{
     const team = await request(`${url}/twinny/v1/team`, "GET", alice)
     assert.strictEqual(team.status, 200)
     const policy = team.body.policy as Record<string, unknown>

@@ -110,14 +110,17 @@ export interface RemoteRequestOutcome {
 
 
 const readBody = (req: IncomingMessage, maxBytes: number): Promise<unknown> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const chunks: Buffer[] = []
     let size = 0
     let overflowed = false
-    req.on("data", (chunk: Buffer) => {
+    req.on("data", (chunk: Buffer) => 
+{
       if (overflowed) return
       size += chunk.length
-      if (size > maxBytes) {
+      if (size > maxBytes) 
+{
         // Rejected now, but the rest is drained so the 413 can be read
         // before the connection goes; nothing more is kept.
         overflowed = true
@@ -127,19 +130,24 @@ const readBody = (req: IncomingMessage, maxBytes: number): Promise<unknown> =>
       }
       chunks.push(chunk)
     })
-    req.on("end", () => {
+    req.on("end", () => 
+{
       if (overflowed) return
       const text = Buffer.concat(chunks as Uint8Array[]).toString("utf8")
-      try {
+      try 
+{
         resolve(text ? JSON.parse(text) : {})
-      } catch {
+      }
+ catch 
+{
         reject(new RemoteRequestError("the body is not JSON."))
       }
     })
     req.on("error", (error) => reject(new RemoteRequestError(error.message)))
   })
 
-const sendJson = (res: ServerResponse, status: number, value: unknown) => {
+const sendJson = (res: ServerResponse, status: number, value: unknown) => 
+{
   const text = JSON.stringify(value)
   res.writeHead(status, {
     "Content-Type": "application/json",
@@ -149,7 +157,8 @@ const sendJson = (res: ServerResponse, status: number, value: unknown) => {
   res.end(text)
 }
 
-const sendError = (res: ServerResponse, error: InferenceError): number => {
+const sendError = (res: ServerResponse, error: InferenceError): number => 
+{
   const status =
     isRemoteRequestError(error) && error.status ? error.status : statusForKind(error.kind)
   sendJson(res, status, toErrorBody(error))
@@ -162,16 +171,20 @@ const sendError = (res: ServerResponse, error: InferenceError): number => {
  * handling takes over from there).
  */
 const writeLine = (res: ServerResponse, value: unknown): Promise<void> =>
-  new Promise((resolve) => {
-    if (res.destroyed || res.writableEnded) {
+  new Promise((resolve) => 
+{
+    if (res.destroyed || res.writableEnded) 
+{
       resolve()
       return
     }
-    if (res.write(`${JSON.stringify(value)}\n`)) {
+    if (res.write(`${JSON.stringify(value)}\n`)) 
+{
       resolve()
       return
     }
-    const done = () => {
+    const done = () => 
+{
       res.removeListener("drain", done)
       res.removeListener("close", done)
       resolve()
@@ -185,9 +198,11 @@ export const handleRemoteRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
   options: RemoteHandlerOptions
-): Promise<RemoteRequestOutcome> => {
+): Promise<RemoteRequestOutcome> => 
+{
   const wanted = methodForRoute(route)
-  if (req.method !== wanted) {
+  if (req.method !== wanted) 
+{
     res.setHeader("Allow", wanted)
     const status = sendError(
       res,
@@ -196,26 +211,38 @@ export const handleRemoteRequest = async (
     return { route, outcome: "error", kind: "inference-failure", status }
   }
 
-  if (route === "models" || route === "whoami" || route === "status" || route === "team") {
-    try {
+  if (route === "models" || route === "whoami" || route === "status" || route === "team") 
+{
+    try 
+{
       let body: RemoteModelsResponse | RemoteIdentity | RemoteStatus | RemoteTeam
-      if (route === "team") {
+      if (route === "team") 
+{
         if (!options.team) throw new RemoteRequestError("This gateway does not publish team defaults. Ask your admin to update it.", 404)
         body = { protocol: REMOTE_PROTOCOL_VERSION, ...options.team() }
-      } else if (route === "models") {
+      }
+ else if (route === "models") 
+{
         body = { protocol: REMOTE_PROTOCOL_VERSION, models: await options.models() }
-      } else if (route === "whoami") {
-        if (!options.identity) {
+      }
+ else if (route === "whoami") 
+{
+        if (!options.identity) 
+{
           throw new RemoteRequestError("this gateway does not say who you are.", 404)
         }
         body = { protocol: REMOTE_PROTOCOL_VERSION, ...options.identity }
-      } else {
+      }
+ else 
+{
         if (!options.status) throw new RemoteRequestError("this gateway has no status route.", 404)
         body = { protocol: REMOTE_PROTOCOL_VERSION, ...(await options.status()) }
       }
       sendJson(res, 200, body)
       return { route, outcome: "ok", status: 200 }
-    } catch (error) {
+    }
+ catch (error) 
+{
       const failure = toInferenceError(error)
       const status = sendError(res, failure)
       return { route, outcome: "error", kind: failure.kind, status }
@@ -230,7 +257,8 @@ const runInference = async (
   req: IncomingMessage,
   res: ServerResponse,
   options: RemoteHandlerOptions
-): Promise<RemoteRequestOutcome> => {
+): Promise<RemoteRequestOutcome> => 
+{
   const route: RemoteRoute = capability
 
   // The client hanging up ends the job like the host's signal does.
@@ -240,12 +268,14 @@ const runInference = async (
   if (outer?.aborted) forward()
   else outer?.addEventListener("abort", forward, { once: true })
   let finished = false
-  const onClose = () => {
+  const onClose = () => 
+{
     if (!finished) controller.abort(new RequesterGone())
   }
   res.on("close", onClose)
 
-  const report = (result: JobResult, status: number): RemoteRequestOutcome => {
+  const report = (result: JobResult, status: number): RemoteRequestOutcome => 
+{
     finished = true
     outer?.removeEventListener("abort", forward)
     res.removeListener("close", onClose)
@@ -263,9 +293,11 @@ const runInference = async (
     }
   }
 
-  const fail = (result: JobResult): RemoteRequestOutcome => {
+  const fail = (result: JobResult): RemoteRequestOutcome => 
+{
     const failure = result.error ?? new InferenceError("inference-failure", "The job failed.")
-    if (!res.headersSent) {
+    if (!res.headersSent) 
+{
       if (res.destroyed) return report(result, 499)
       const status = sendError(res, failure)
       return report(result, status)
@@ -277,9 +309,12 @@ const runInference = async (
   }
 
   let body: unknown
-  try {
+  try 
+{
     body = await readBody(req, options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
-  } catch (error) {
+  }
+ catch (error) 
+{
     const failure = terminalError(error, controller.signal)
     return fail({ outcome: failure.kind === "cancelled" ? "cancelled" : "error", error: failure, kind: failure.kind })
   }
@@ -293,8 +328,10 @@ const runInference = async (
     route: options.route,
     signal: controller.signal,
     capture: options.capture,
-    chunk: async (chunk) => {
-      if (!res.headersSent) {
+    chunk: async (chunk) => 
+{
+      if (!res.headersSent) 
+{
         res.writeHead(200, {
           "Content-Type": REMOTE_STREAM_CONTENT_TYPE,
           "Cache-Control": "no-store",
@@ -307,11 +344,13 @@ const runInference = async (
   })
 
   if (result.outcome !== "ok") return fail(result)
-  if (capability === "embeddings") {
+  if (capability === "embeddings") 
+{
     sendJson(res, 200, result.response)
     return report(result, 200)
   }
-  if (!res.headersSent) {
+  if (!res.headersSent) 
+{
     res.writeHead(200, {
       "Content-Type": REMOTE_STREAM_CONTENT_TYPE,
       "Cache-Control": "no-store"

@@ -46,12 +46,16 @@ export interface TeamPluginsUi {
  * The GitHub login VS Code is signed in with, if any. Reading accounts
  * shows nothing and asks for nothing; with several accounts, the first.
  */
-const githubLogin = async (): Promise<string | undefined> => {
-  try {
+const githubLogin = async (): Promise<string | undefined> => 
+{
+  try 
+{
     const accounts = await authentication.getAccounts("github")
     const login = accounts[0]?.label
     return login && GITHUB_LOGIN_PATTERN.test(login) ? login : undefined
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -59,7 +63,8 @@ const githubLogin = async (): Promise<string | undefined> => {
 const editorUi: TeamPluginsUi = {
   openExternal: (target) => env.openExternal(target),
   notify: (message, ...actions) => window.showInformationMessage(message, ...actions),
-  names: async () => {
+  names: async () => 
+{
     const github = await githubLogin()
     return github ? { github } : {}
   }
@@ -75,7 +80,8 @@ const missingRoute = (error: unknown): boolean =>
 export const listNames = (names: string[]): string =>
   names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
 
-export class TeamPlugins implements Disposable {
+export class TeamPlugins implements Disposable 
+{
   private readonly _onDidChange = new EventEmitter<TeamPluginsStatus>()
   public readonly onDidChange: Event<TeamPluginsStatus> = this._onDidChange.event
   private _status: TeamPluginsStatus = EMPTY
@@ -89,23 +95,28 @@ export class TeamPlugins implements Disposable {
     /** Where the team is and the key that speaks for this developer there. */
     private readonly _session: () => Promise<TeamSession | undefined>,
     private readonly _ui: TeamPluginsUi = editorUi
-  ) {
+  ) 
+{
     this._timers.push(setTimeout(() => void this.refresh(true), FIRST_LOOK_MS))
     this._timers.push(setInterval(() => void this.refresh(true), POLL_MS))
-    this._focus = window.onDidChangeWindowState((state) => {
+    this._focus = window.onDidChangeWindowState((state) => 
+{
       if (state.focused) void this.refresh(false, FOCUS_LOOK_MS)
     })
   }
 
-  public status(): TeamPluginsStatus {
+  public status(): TeamPluginsStatus 
+{
     return this._status
   }
 
   /** Looks at the gateway again when the last look is older than `maxAgeMs`, or now when forced. */
-  public refresh(force = false, maxAgeMs = LISTING_TTL_MS): Promise<void> {
+  public refresh(force = false, maxAgeMs = LISTING_TTL_MS): Promise<void> 
+{
     if (this._checking) return this._checking
     if (!force && Date.now() - this._checkedAt < maxAgeMs) return Promise.resolve()
-    this._checking = this.look().finally(() => {
+    this._checking = this.look().finally(() => 
+{
       this._checking = undefined
       this._checkedAt = Date.now()
     })
@@ -113,7 +124,8 @@ export class TeamPlugins implements Disposable {
   }
 
   /** The team changed or was left: forget the old answer. */
-  public async teamChanged(): Promise<void> {
+  public async teamChanged(): Promise<void> 
+{
     this._checkedAt = 0
     await this.refresh(true)
   }
@@ -125,24 +137,31 @@ export class TeamPlugins implements Disposable {
    * the page can fill in who they are there; the page never overwrites a
    * name already set.
    */
-  public async open(pluginId?: string): Promise<boolean> {
+  public async open(pluginId?: string): Promise<boolean> 
+{
     const team = await this._session()
-    if (!team) {
+    if (!team) 
+{
       void window.showInformationMessage("Connect to your team's gateway first: its plugins open with your team key.")
       return false
     }
-    if (!isPersonalKey(team.token)) {
+    if (!isPersonalKey(team.token)) 
+{
       void window.showWarningMessage("Your team connection uses the shared token, which does not open the gateway's page. Ask your admin for a key of your own and connect with it.")
       return false
     }
     const view = pluginId ? `plugin:${pluginId}` : undefined
     const client = new RemoteInferenceProvider({ baseUrl: team.url, token: team.token })
-    try {
+    try 
+{
       const [link, names] = await Promise.all([client.pageLink(), this._ui.names().catch((): PageLinkNames => ({}))])
       return await this._ui.openExternal(Uri.parse(signedInPageLink(team.url, link.code, view, names), true))
-    } catch (error) {
+    }
+ catch (error) 
+{
       // A gateway from before page links: the key goes on the clipboard for one paste.
-      if (missingRoute(error)) {
+      if (missingRoute(error)) 
+{
         await env.clipboard.writeText(team.token)
         await this._ui.openExternal(Uri.parse(gatewayPageLink(team.url)))
         void window.showInformationMessage("Your team key is on the clipboard: paste it into the page to sign in, then copy something else over it. Updating the gateway lets this open signed in.")
@@ -153,7 +172,8 @@ export class TeamPlugins implements Disposable {
     }
   }
 
-  public dispose() {
+  public dispose() 
+{
     for (const timer of this._timers) clearTimeout(timer)
     this._focus.dispose()
     this._onDidChange.dispose()
@@ -161,17 +181,21 @@ export class TeamPlugins implements Disposable {
 
   /* ------------------------------------------------------------------------ */
 
-  private async look(): Promise<void> {
+  private async look(): Promise<void> 
+{
     const team = await this._session().catch(() => undefined)
     if (!team) return this.set(EMPTY)
     if (!isPersonalKey(team.token)) return this.set({ ...EMPTY, sharedToken: true, gateway: team.url })
     const client = new RemoteInferenceProvider({ baseUrl: team.url, token: team.token })
-    try {
+    try 
+{
       const [identity, plugins] = await Promise.all([client.whoami(), client.sharedPlugins()])
       const admin = identity.admin === true
       this.set({ available: true, sharedToken: false, admin, gateway: team.url, plugins })
       if (!admin) this.announce(team.url, plugins)
-    } catch (error) {
+    }
+ catch (error) 
+{
       // A gateway with no plugins, or from before sharing, has none to list; the page still opens.
       const missing = missingRoute(error) || (isInferenceError(error) && error.status === 403)
       this.set({ available: true, sharedToken: false, admin: false, gateway: team.url, plugins: [], ...(missing ? {} : { error: messageOf(error) }) })
@@ -179,14 +203,16 @@ export class TeamPlugins implements Disposable {
     }
   }
 
-  private set(next: TeamPluginsStatus) {
+  private set(next: TeamPluginsStatus) 
+{
     const changed = JSON.stringify(next) !== JSON.stringify(this._status)
     this._status = next
     if (changed) this._onDidChange.fire(next)
   }
 
   /** Tells the developer once about each plugin newly shared with them on this gateway. */
-  private announce(gateway: string, plugins: TeamPluginsStatus["plugins"]) {
+  private announce(gateway: string, plugins: TeamPluginsStatus["plugins"]) 
+{
     const seenByGateway = this._context.globalState.get<Record<string, string[]>>(TEAM_PLUGINS_SEEN_STORAGE_KEY) ?? {}
     const seen = new Set(seenByGateway[gateway] ?? [])
     const fresh = plugins.filter((plugin) => !seen.has(plugin.id))
@@ -197,7 +223,8 @@ export class TeamPlugins implements Disposable {
     const names = listNames(fresh.map((plugin) => plugin.name))
     void this._ui
       .notify(`Your team shared ${names} with you on the gateway. Open it signed in, no key needed.`, open)
-      .then((choice) => {
+      .then((choice) => 
+{
         if (choice === open) void this.open(fresh[0].id)
       })
   }

@@ -10,10 +10,14 @@ const MAX_OUTPUT_CHARS = 300
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-const parseJson = (text: string): { value: unknown } | undefined => {
-  try {
+const parseJson = (text: string): { value: unknown } | undefined => 
+{
+  try 
+{
     return { value: JSON.parse(text) }
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -23,10 +27,12 @@ const parseJson = (text: string): { value: unknown } | undefined => {
  * text replaced by its length. JSON held in a string is shaped as well, since
  * a tool's `edits` argument arrives that way. Source text never appears.
  */
-export const shapeOf = (key: string, value: unknown, depth = 0): unknown => {
+export const shapeOf = (key: string, value: unknown, depth = 0): unknown => 
+{
   if (value === undefined) return "undefined"
   if (value === null || typeof value === "number" || typeof value === "boolean") return value
-  if (typeof value === "string") {
+  if (typeof value === "string") 
+{
     if (CONTROL_KEYS.has(key)) return value.slice(0, 24)
     const trimmed = value.trim()
     const container = /^[[{]/.test(trimmed) && depth < MAX_DEPTH ? parseJson(trimmed) : undefined
@@ -34,11 +40,13 @@ export const shapeOf = (key: string, value: unknown, depth = 0): unknown => {
     return `<${value.length} chars>`
   }
   if (depth >= MAX_DEPTH) return `<${Array.isArray(value) ? "array" : typeof value}>`
-  if (Array.isArray(value)) {
+  if (Array.isArray(value)) 
+{
     const shown = value.slice(0, MAX_SHOWN_ITEMS).map((item) => shapeOf("", item, depth + 1))
     return value.length > MAX_SHOWN_ITEMS ? [...shown, `<${value.length - MAX_SHOWN_ITEMS} more items>`] : shown
   }
-  if (typeof value === "object") {
+  if (typeof value === "object") 
+{
     return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, shapeOf(name, item, depth + 1)]))
   }
   return `<${typeof value}>`
@@ -60,14 +68,18 @@ const sameValue = (left: unknown, right: unknown): boolean => JSON.stringify(lef
  * key by key. A value dropped, a value whose type changed in transit, and keys
  * lost either way are what a model that "sent" a call can still be wrong about.
  */
-export const describeMismatch = (sent: Record<string, unknown>, received: ToolArguments): string[] => {
+export const describeMismatch = (sent: Record<string, unknown>, received: ToolArguments): string[] => 
+{
   const notes: string[] = []
-  for (const [key, value] of Object.entries(sent)) {
-    if ((value === null || value === undefined) && !(key in received)) {
+  for (const [key, value] of Object.entries(sent)) 
+{
+    if ((value === null || value === undefined) && !(key in received)) 
+{
       notes.push(`${key}: sent as ${value}, not received`)
       continue
     }
-    if (!(key in received)) {
+    if (!(key in received)) 
+{
       notes.push(`${key}: sent, not received`)
       continue
     }
@@ -77,7 +89,8 @@ export const describeMismatch = (sent: Record<string, unknown>, received: ToolAr
       ? `${key}: changed between sent and received`
       : `${key}: sent as ${jsonType(value)}, received as ${jsonType(got)}`)
   }
-  for (const key of Object.keys(received)) {
+  for (const key of Object.keys(received)) 
+{
     if (!(key in sent)) notes.push(`${key}: received, not sent`)
   }
   return notes
@@ -106,13 +119,15 @@ export interface ToolFailure {
 }
 
 /** The sent arguments as an object, or why they are not one. A text call written whole carries its arguments inside it. */
-const parseSent = (text: string, detail?: string): { value: Record<string, unknown> } | { problem: string } => {
+const parseSent = (text: string, detail?: string): { value: Record<string, unknown> } | { problem: string } => 
+{
   const body = text.trim().replace(/^```[\w-]*\s*/, "").replace(/\s*```$/, "")
   const parsed = parseJson(body)
   if (!parsed) return { problem: `not JSON (${text.length} chars${detail ? `; ${detail}` : ""})` }
   let value = parsed.value
   if (isObject(value) && "name" in value && "arguments" in value) value = value.arguments
-  if (typeof value === "string") {
+  if (typeof value === "string") 
+{
     const inner = parseJson(value)
     value = inner ? inner.value : value
   }
@@ -120,7 +135,8 @@ const parseSent = (text: string, detail?: string): { value: Record<string, unkno
   return { value }
 }
 
-const oneLine = (text: string) => {
+const oneLine = (text: string) => 
+{
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length > MAX_OUTPUT_CHARS ? `${flat.slice(0, MAX_OUTPUT_CHARS)}… (${flat.length - MAX_OUTPUT_CHARS} more characters)` : flat
 }
@@ -131,25 +147,33 @@ const oneLine = (text: string) => {
  * output. Source text stays out of it. The full request and output follow at
  * debug level, when logging is on.
  */
-export const logToolFailure = (failure: ToolFailure): void => {
+export const logToolFailure = (failure: ToolFailure): void => 
+{
   const origin = [failure.mode, failure.provider].filter(Boolean).join(", ")
   const lines = [`tool failed · ${failure.name} (${origin}) · call ${failure.callId ?? "none"}, step ${failure.id} · ${failure.summary}`]
 
   let sent: Record<string, unknown> | undefined
-  if (failure.sent === undefined) {
+  if (failure.sent === undefined) 
+{
     lines.push("    sent: nothing recorded")
-  } else {
+  }
+ else 
+{
     const read = parseSent(failure.sent, failure.detail)
-    if ("value" in read) {
+    if ("value" in read) 
+{
       sent = read.value
       lines.push(`    sent: ${JSON.stringify(shapeOf("", sent))}`)
-    } else {
+    }
+ else 
+{
       lines.push(`    sent: ${read.problem}`)
     }
   }
 
   lines.push(`    received: ${failure.received ? JSON.stringify(shapeOf("", failure.received)) : "not read as a call"}`)
-  if (sent && failure.received) {
+  if (sent && failure.received) 
+{
     for (const note of describeMismatch(sent, failure.received)) lines.push(`    mismatch: ${note}`)
   }
   lines.push(`    output: ${oneLine(failure.output)}`)

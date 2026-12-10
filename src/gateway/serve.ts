@@ -105,21 +105,25 @@ export interface ServeArgs {
   demo?: boolean
 }
 
-const parsePort = (value: string | undefined, from: string): number => {
+const parsePort = (value: string | undefined, from: string): number => 
+{
   const port = Number(value)
   if (!value || !Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error(`${from} needs a port number between 0 and 65535.`)
   return port
 }
 
-export const parseServeArgs = (argv: string[]): ServeArgs | "help" => {
+export const parseServeArgs = (argv: string[]): ServeArgs | "help" => 
+{
   let config: string | undefined
   let port: number | undefined
   let host: string | undefined
   let demo = false
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
-    switch (arg) {
+    switch (arg) 
+{
       case "--config":
       case "-c": {
         const value = argv[++i]
@@ -146,15 +150,18 @@ export const parseServeArgs = (argv: string[]): ServeArgs | "help" => {
       case "-h":
         return "help"
       default:
-        if (arg.startsWith("--config=")) {
+        if (arg.startsWith("--config=")) 
+{
           config = arg.slice("--config=".length)
           break
         }
-        if (arg.startsWith("--port=")) {
+        if (arg.startsWith("--port=")) 
+{
           port = parsePort(arg.slice("--port=".length), "--port")
           break
         }
-        if (arg.startsWith("--host=") && arg.length > "--host=".length) {
+        if (arg.startsWith("--host=") && arg.length > "--host=".length) 
+{
           host = arg.slice("--host=".length)
           break
         }
@@ -191,7 +198,8 @@ export interface ServeIo {
  * terminal; on a pipe, under systemd or in a container both stay plain and
  * the log keeps its `name=value` format.
  */
-export const defaultServeIo = (): ServeIo => {
+export const defaultServeIo = (): ServeIo => 
+{
   const tui = new Tui()
   const prettyLog = tui.colour && !!process.stderr.isTTY
   return {
@@ -205,8 +213,10 @@ export const defaultServeIo = (): ServeIo => {
   }
 }
 
-export const codeForConfigError = (error: GatewayConfigError): number => {
-  switch (error.code) {
+export const codeForConfigError = (error: GatewayConfigError): number => 
+{
+  switch (error.code) 
+{
     case "missing-env":
       return EXIT_CODE.missingEnv
     case "unsupported-provider":
@@ -242,15 +252,20 @@ const describeConfig = (config: GatewayConfig): string[] => [
 export const runServe = async (
   argv: string[],
   io: ServeIo = defaultServeIo()
-): Promise<number> => {
+): Promise<number> => 
+{
   let args: ServeArgs | "help"
-  try {
+  try 
+{
     args = parseServeArgs(argv)
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
-  if (args === "help") {
+  if (args === "help") 
+{
     io.out(SERVE_HELP)
     return EXIT_CODE.ok
   }
@@ -258,14 +273,17 @@ export const runServe = async (
   // Where to listen can come from the process, so one configuration serves
   // several instances behind a reverse proxy.
   let listen: { port?: number; host?: string }
-  try {
+  try 
+{
     const envPort = io.env.TWINNY_PORT?.trim()
     listen = {
       port:
         args.port ?? (envPort ? parsePort(envPort, "TWINNY_PORT") : undefined),
       host: args.host ?? (io.env.TWINNY_HOST?.trim() || undefined)
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
@@ -281,7 +299,8 @@ export const runServe = async (
   let sharedToken = false
   let peers: PeerRegistry
   let plugins: PluginHost
-  try {
+  try 
+{
     // The pool is an adapter like any other, registered before the
     // configuration names it. Its registry fills in as teammates connect.
     let currentConfig: () => GatewayConfig = () => config
@@ -290,7 +309,8 @@ export const runServe = async (
       log,
       wanted: () => teamWantedModels(currentConfig()),
       configured: () => hasTeamPool(currentConfig()),
-      keyActive: (name) => {
+      keyActive: (name) => 
+{
         const store = currentKeys()
         store.refresh()
         return store.active().some((record) => record.name === name)
@@ -304,7 +324,8 @@ export const runServe = async (
       server: SERVER_VERSION,
       log: (event, fields) => log.info({ event, ...fields })
     })
-    if (opened.legacy || opened.migrated.length) {
+    if (opened.legacy || opened.migrated.length) 
+{
       log.info({
         event: "data.format",
         code: opened.format,
@@ -336,7 +357,8 @@ export const runServe = async (
     currentKeys = () => keys
     const licensedForRecording = () =>
       license.current().features.includes("recording")
-    try {
+    try 
+{
       recorder = new Recorder({
         store: openRecordingStore(config.recording.store, config.recording.dir),
         settings: config.recording,
@@ -344,7 +366,9 @@ export const runServe = async (
         log: (event, fields) => log.info({ event, ...fields })
       })
       recorder.start()
-    } catch (error) {
+    }
+ catch (error) 
+{
       io.err(
         `Recording is unavailable: ${messageOf(error)}`
       )
@@ -404,13 +428,17 @@ export const runServe = async (
       version: SERVER_VERSION
     })
     plugins.events.on((event) => metrics.pluginEvent(event.type))
-  } catch (error) {
-    if (error instanceof GatewayConfigError) {
+  }
+ catch (error) 
+{
+    if (error instanceof GatewayConfigError) 
+{
       io.err(`Cannot start the gateway (${error.code}):`)
       for (const problem of error.problems) io.err(`  - ${problem}`)
       return codeForConfigError(error)
     }
-    if (error instanceof DataFormatError) {
+    if (error instanceof DataFormatError) 
+{
       io.err(`Cannot start the gateway (data-format): ${error.message}`)
       return EXIT_CODE.data
     }
@@ -421,10 +449,13 @@ export const runServe = async (
   }
 
   let address
-  try {
+  try 
+{
     address = await server.start()
     plugins.start()
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(
       `Cannot start the gateway: ${messageOf(error)}`
     )
@@ -441,14 +472,16 @@ export const runServe = async (
       ? `  admin:    ${address.url}${ADMIN_PATH} (DEMO: opens read-only without a key; admin keys still sign in)`
       : `  admin:    ${address.url}${ADMIN_PATH} (admin keys; a developer's key opens the plugins shared with them)`
   )
-  if (demo) {
+  if (demo) 
+{
     io.out(
       `  demo:     guest keys last ${demo.guestTtlMs / 60_000} min and hold no seat; up to ${demo.maxGuests} guests, ${demo.invitesPerHour} invites per address an hour` +
         (config.limits.maxOutputTokens === undefined
           ? ""
           : `, ${config.limits.maxOutputTokens} output tokens a request`)
     )
-    if (config.limits.maxOutputTokens === undefined || !config.limits.perKey) {
+    if (config.limits.maxOutputTokens === undefined || !config.limits.perKey) 
+{
       io.out(
         "  note:     a public demo should set limits.maxOutputTokens and limits.perKey, or guests can spend freely on your backend."
       )
@@ -465,7 +498,8 @@ export const runServe = async (
   io.out(
     `  usage:    ${config.usage.dir} (kept ${config.usage.retentionDays} days)`
   )
-  if (recorder) {
+  if (recorder) 
+{
     const summary = recorder.summary()
     const on = (["chat", "fim", "embeddings"] as const).filter(
       (r) => summary.settings[r]
@@ -483,7 +517,8 @@ export const runServe = async (
     plan.status === "expiring" ||
     plan.status === "grace" ||
     plan.status === "expired"
-  ) {
+  ) 
+{
     io.out(`  note:     ${plan.message}`)
     log.warn({
       event: "license.notice",
@@ -492,19 +527,22 @@ export const runServe = async (
       used: plan.used
     })
   }
-  if (plan.unseated.length) {
+  if (plan.unseated.length) 
+{
     io.out(
       `  note:     ${plan.unseated.length} key${plan.unseated.length === 1 ? " has" : "s have"} no seat and will be refused: ${plan.unseated.join(", ")}.`
     )
     log.warn({ event: "license.unseated", keys: plan.unseated.length })
   }
-  if (sharedToken && activeKeys > 0) {
+  if (sharedToken && activeKeys > 0) 
+{
     io.out(
       "  note:     the shared token is still accepted; set auth.tokenEnv to null once every developer has a key."
     )
     log.warn({ event: "auth.shared-token-active", keys: activeKeys })
   }
-  if (address.host !== "127.0.0.1" && address.host !== "::1") {
+  if (address.host !== "127.0.0.1" && address.host !== "::1") 
+{
     io.out(
       "  note:     bound to a non-loopback address; use HTTPS (a reverse proxy or tunnel) across untrusted networks."
     )
@@ -523,8 +561,10 @@ export const runServe = async (
   // Whether the backends answer, printed after the banner so a slow one
   // never delays "listening". A backend that is down is not a config
   // error: its aliases fail per request until it is back.
-  void server.routes.checkBackends().then(({ backends }) => {
-    for (const backend of backends) {
+  void server.routes.checkBackends().then(({ backends }) => 
+{
+    for (const backend of backends) 
+{
       const pool =
         config.providers[backend.provider]?.provider === TEAM_PROVIDER_KIND
       io.out(
@@ -544,9 +584,11 @@ export const runServe = async (
     }
   })
 
-  return new Promise<number>((resolve) => {
+  return new Promise<number>((resolve) => 
+{
     let stopping = false
-    const stop = (signal: NodeJS.Signals) => {
+    const stop = (signal: NodeJS.Signals) => 
+{
       if (stopping) return
       stopping = true
       io.signals.off("SIGINT", stop)
@@ -559,7 +601,8 @@ export const runServe = async (
       })
       // Whatever a backend does, the process ends: the grace, then the
       // second `stop()` allows itself, then a little more.
-      const hard = setTimeout(() => {
+      const hard = setTimeout(() => 
+{
         log.error({ event: "gateway.forced-exit" })
         resolve(EXIT_CODE.failure)
       }, config.limits.shutdownGraceMs + 3_000)
@@ -569,7 +612,8 @@ export const runServe = async (
         .then(() => plugins.stop())
         .then(() => usage.stop())
         .then(() => recorder?.stop())
-        .then(() => {
+        .then(() => 
+{
           clearTimeout(hard)
           log.info({ event: "gateway.stopped" })
           resolve(EXIT_CODE.ok)

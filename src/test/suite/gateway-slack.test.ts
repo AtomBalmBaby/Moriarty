@@ -18,12 +18,15 @@ import { slackHost, slackPayload, SlackPlugin, WebhookStore } from "../../gatewa
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-slack-test-"))
 
-const fakeSlack = async (): Promise<{ url: string; posts: Array<{ path: string; body: { text: string } }>; failNext: { status: number } | null; close: () => void }> => {
+const fakeSlack = async (): Promise<{ url: string; posts: Array<{ path: string; body: { text: string } }>; failNext: { status: number } | null; close: () => void }> => 
+{
   const state = { posts: [] as Array<{ path: string; body: { text: string } }>, failNext: null as { status: number } | null }
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => 
+{
     let text = ""
     for await (const chunk of req) text += chunk
-    if (state.failNext) {
+    if (state.failNext) 
+{
       const { status } = state.failNext
       state.failNext = null
       res.writeHead(status)
@@ -37,13 +40,16 @@ const fakeSlack = async (): Promise<{ url: string; posts: Array<{ path: string; 
   const url = await new Promise<string>((resolve) => server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as { port: number }).port}`)))
   return {
     url,
-    get posts() {
+    get posts() 
+{
       return state.posts
     },
-    get failNext() {
+    get failNext() 
+{
       return state.failNext
     },
-    set failNext(value) {
+    set failNext(value) 
+{
       state.failNext = value
     },
     close: () => server.close()
@@ -53,10 +59,12 @@ const fakeSlack = async (): Promise<{ url: string; posts: Array<{ path: string; 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150))
 const req = (method: string, route: string, body: Record<string, unknown> = {}) => ({ method, path: route, query: new URLSearchParams(), body: async () => body, principal: "op" })
 
-suite("Slack plugin", function () {
+suite("Slack plugin", function () 
+{
   this.timeout(20_000)
 
-  test("webhooks are kept secret, events reach the channels that want them, and a test posts at once", async () => {
+  test("webhooks are kept secret, events reach the channels that want them, and a test posts at once", async () => 
+{
     const slack = await fakeSlack()
     const bus = new PluginEventBus()
     const dir = path.join(scratch, "slack")
@@ -64,7 +72,8 @@ suite("Slack plugin", function () {
     const context: PluginContext = { dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, events: bus }
     const plugin = new SlackPlugin(context, slackHost, 0)
     plugin.start()
-    try {
+    try 
+{
       const bad = await plugin.handle(req("POST", "webhooks", { name: "#eng", url: "not a url" })).catch((e: PluginError) => e)
       assert.ok(bad instanceof Error && /webhook URL/.test(bad.message))
       const unknown = await plugin.handle(req("POST", "webhooks", { name: "#eng", url: `${slack.url}/services/T/B/x`, events: ["nope"] })).catch((e: PluginError) => e)
@@ -112,13 +121,16 @@ suite("Slack plugin", function () {
       assert.strictEqual(slack.posts[slack.posts.length - 1].path, "/services/T/B/all", "the other channel still does")
       assert.strictEqual((await plugin.handle(req("DELETE", `webhooks/${ops.id}`))).status, 200)
       assert.strictEqual(WebhookStore.open(path.join(dir, "webhooks.json")).all().length, 1)
-    } finally {
+    }
+ finally 
+{
       await plugin.stop()
       slack.close()
     }
   })
 
-  test("backend health is polled and only changes are reported", async () => {
+  test("backend health is polled and only changes are reported", async () => 
+{
     const bus = new PluginEventBus()
     const seen: string[] = []
     bus.on((event) => seen.push(`${event.type}:${event.title}`))
@@ -138,7 +150,8 @@ suite("Slack plugin", function () {
     await plugin.stop()
   })
 
-  test("the pulls plugin reports reviews, new pulls and newly failing checks on the bus", async () => {
+  test("the pulls plugin reports reviews, new pulls and newly failing checks on the bus", async () => 
+{
     const bus = new PluginEventBus()
     const seen: Array<{ type: string; title: string; text: string }> = []
     bus.on((event) => seen.push({ type: event.type, title: event.title, text: event.text }))
@@ -148,7 +161,8 @@ suite("Slack plugin", function () {
       embeddingAliases: () => [],
       embed: async () => [],
       active: () => 0,
-      async *chat() {
+      async *chat() 
+{
         yield "## Summary\nSwaps the loop for a batch call.\n\n## Issues\n- none\n\n## Verdict\n**Request changes** - the retry is missing."
       }
     }
@@ -208,7 +222,8 @@ suite("Slack plugin", function () {
     await plugin.stop()
   })
 
-  test("verdict and summary are read from a review's sections", () => {
+  test("verdict and summary are read from a review's sections", () => 
+{
     assert.strictEqual(verdictOf("## Verdict\nApprove: it is fine."), "approve")
     assert.strictEqual(verdictOf("## Verdict\n*Request changes* because…"), "request changes")
     assert.strictEqual(verdictOf("## Verdict\nComment"), "comment")

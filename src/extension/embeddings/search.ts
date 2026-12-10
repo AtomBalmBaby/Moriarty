@@ -85,7 +85,8 @@ export interface ParsedFile {
 /** Parses a file for expansion; undefined when there is no grammar for it. */
 export type FileParser = (file: string, text: string) => Promise<ParsedFile | undefined>
 
-const parseWithTreeSitter: FileParser = async (file, text) => {
+const parseWithTreeSitter: FileParser = async (file, text) => 
+{
   const parser = await getParser(file)
   if (!parser) return undefined
   const tree = parser.parse(text)
@@ -108,21 +109,25 @@ export { Hit }
  * 4. Tidy. Adjacent hits from one file become one block, and the result is
  *    cut to a character budget so the prompt stays a prompt.
  */
-export class WorkspaceSearch {
+export class WorkspaceSearch 
+{
   private readonly _reportedParseErrors = new Set<string>()
   constructor(
     private readonly _db: EmbeddingDatabase,
     private readonly _embedder: Embedder,
     private readonly _reranker: Reranker,
     private readonly _parse: FileParser = parseWithTreeSitter
-  ) {}
+  ) 
+{}
 
   /** Whether a search can return anything right now. */
-  public get available(): boolean {
+  public get available(): boolean 
+{
     return this._db.hasIndex
   }
 
-  public async search(query: string, options: SearchOptions): Promise<Hit[]> {
+  public async search(query: string, options: SearchOptions): Promise<Hit[]> 
+{
     return (await this.searchDetailed(query, options)).hits
   }
 
@@ -130,7 +135,8 @@ export class WorkspaceSearch {
   public async searchDetailed(
     query: string,
     options: SearchOptions
-  ): Promise<SearchResult> {
+  ): Promise<SearchResult> 
+{
     const text = query.trim()
     const empty: SearchResult = { hits: [], candidates: 0, nearMisses: [] }
     if (!text || !this.available) return empty
@@ -162,7 +168,8 @@ export class WorkspaceSearch {
       .slice(0, NEAR_MISS_LIMIT)
 
     const sources = new Map<string, string[] | undefined>()
-    for (const file of new Set(kept.map((hit) => hit.file))) {
+    for (const file of new Set(kept.map((hit) => hit.file))) 
+{
       sources.set(file, await this.readLines(file))
     }
     const { widened, imports } = await this.widen(kept, sources, options.expandChars)
@@ -193,10 +200,14 @@ export class WorkspaceSearch {
   private async embedQuery(
     text: string,
     notes: string[]
-  ): Promise<number[] | undefined> {
-    try {
+  ): Promise<number[] | undefined> 
+{
+    try 
+{
       return await this._embedder.embedOne(text, "query")
-    } catch (error) {
+    }
+ catch (error) 
+{
       // Keyword search still works when the embedding server is down.
       logger.error(`Semantic search skipped: ${error}`)
       notes.push("The embedding server did not answer, so only keywords were matched.")
@@ -208,14 +219,16 @@ export class WorkspaceSearch {
     text: string,
     candidates: Candidate[],
     notes: string[]
-  ): Promise<Hit[]> {
+  ): Promise<Hit[]> 
+{
     const scores = await this._reranker.rerank(
       text,
       candidates.map(
         (candidate) => `${workspace.asRelativePath(candidate.file)}\n${candidate.content}`
       )
     )
-    if (!scores) {
+    if (!scores) 
+{
       // No reranker: trust the fused order and let every candidate through
       // by giving it a score above any sane threshold.
       notes.push("The reranker is unavailable, so scores are retrieval order.")
@@ -236,7 +249,8 @@ export class WorkspaceSearch {
     hits: Hit[],
     sources: Map<string, string[] | undefined>,
     maxChars: number | undefined
-  ): Promise<{ widened: Hit[]; imports: Map<string, Hit> }> {
+  ): Promise<{ widened: Hit[]; imports: Map<string, Hit> }> 
+{
     const imports = new Map<string, Hit>()
     if (!maxChars) return { widened: hits, imports }
 
@@ -244,16 +258,20 @@ export class WorkspaceSearch {
     const byFile = new Map<string, Hit[]>()
     for (const hit of hits) byFile.set(hit.file, [...(byFile.get(hit.file) || []), hit])
 
-    for (const [file, fileHits] of byFile) {
+    for (const [file, fileHits] of byFile) 
+{
       const lines = sources.get(file)
       const parsed = lines && (await this.parseSafely(file, lines.join("\n")))
-      if (!lines || !parsed) {
+      if (!lines || !parsed) 
+{
         widened.push(...fileHits)
         continue
       }
-      try {
+      try 
+{
         const slice = ([from, to]: [number, number]) => lines.slice(from, to + 1).join("\n")
-        for (const hit of fileHits) {
+        for (const hit of fileHits) 
+{
           const range = enclosingRange(parsed.root, lines, hit.startLine, hit.endLine, maxChars)
           widened.push(
             range
@@ -262,7 +280,8 @@ export class WorkspaceSearch {
           )
         }
         const range = importRange(parsed.root, lines, IMPORT_CHARS)
-        if (range) {
+        if (range) 
+{
           imports.set(file, {
             file,
             startLine: range[0],
@@ -272,20 +291,27 @@ export class WorkspaceSearch {
             kind: "imports"
           })
         }
-      } finally {
+      }
+ finally 
+{
         parsed.dispose()
       }
     }
     return { widened, imports }
   }
 
-  private async parseSafely(file: string, text: string): Promise<ParsedFile | undefined> {
-    try {
+  private async parseSafely(file: string, text: string): Promise<ParsedFile | undefined> 
+{
+    try 
+{
       return await this._parse(file, text)
-    } catch (error) {
+    }
+ catch (error) 
+{
       // One missing grammar fails every file of that language; say it once.
       const message = messageOf(error)
-      if (!this._reportedParseErrors.has(message)) {
+      if (!this._reportedParseErrors.has(message)) 
+{
         this._reportedParseErrors.add(message)
         logger.warn(`Could not parse ${file} to widen hits (hits stay as chunks): ${message}`)
       }
@@ -294,12 +320,16 @@ export class WorkspaceSearch {
   }
 
   /** Current lines of a file: the editor buffer when open, else the disk. */
-  private async readLines(file: string): Promise<string[] | undefined> {
+  private async readLines(file: string): Promise<string[] | undefined> 
+{
     const open = workspace.textDocuments.find((document) => document.uri.fsPath === file)
     if (open) return open.getText().split("\n")
-    try {
+    try 
+{
       return (await fs.readFile(file, "utf-8")).split("\n")
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }

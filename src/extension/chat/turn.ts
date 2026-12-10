@@ -36,10 +36,12 @@ type HtmlNode = { type: string; name?: string; data?: string; children?: HtmlNod
 
 const textOf = (nodes: HtmlNode[] = []): string =>
   nodes
-    .map((node) => {
+    .map((node) => 
+{
       if (node.type === "text") return node.data ?? ""
       if (node.type !== "tag") return ""
-      switch (node.name) {
+      switch (node.name) 
+{
         case "br":
           return "\n"
         case "img":
@@ -56,13 +58,15 @@ const textOf = (nodes: HtmlNode[] = []): string =>
     .join("")
 
 /** The composer's HTML as the plain text the user meant. */
-export const composerText = (html: string): string => {
+export const composerText = (html: string): string => 
+{
   const body = cheerio.load(html)("body").get(0) as unknown as HtmlNode | undefined
   return textOf(body?.children).replace(/\n{3,}/g, "\n\n").trim()
 }
 
 /** A user turn's text as the model reads it: Markdown as written, legacy HTML as plain text. */
-const userText = (message: ChatCompletionMessage): string => {
+const userText = (message: ChatCompletionMessage): string => 
+{
   const content = typeof message.content === "string" ? message.content : ""
   return message.contentFormat === "markdown" ? content : composerText(content)
 }
@@ -72,9 +76,11 @@ const userText = (message: ChatCompletionMessage): string => {
  * the prompt a feature recorded for a user turn, a user turn as plain
  * text, a reply as it was shown.
  */
-const modelText = (message: ChatCompletionMessage): string => {
+const modelText = (message: ChatCompletionMessage): string => 
+{
   const content = typeof message.content === "string" ? message.content : ""
-  if (message.role === ASSISTANT) {
+  if (message.role === ASSISTANT) 
+{
     // A reply goes back as it was shown, whatever else was recorded with
     // it. One stopped before any text (its tools ran, and their notes say
     // what they did) still takes its turn: a blank one is refused by some
@@ -91,7 +97,8 @@ const STOPPED_REPLY = "(This reply was stopped before any text was written.)"
 const toApiMessage = (
   message: ChatCompletionMessage,
   text: string
-): ChatCompletionMessage => {
+): ChatCompletionMessage => 
+{
   const images =
     message.images?.map((img) => ({
       type: "image_url" as const,
@@ -138,9 +145,11 @@ const NEW_MESSAGE_HEADER = "[The user's new message:]"
  * The replies a Continue carries on: the assistant replies after the latest real request, joined by the continuation
  * messages between them. Returns their indexes, not counting the last message, which is the continuation itself.
  */
-const continuedIndexes = (messages: ChatCompletionMessage[]): Set<number> => {
+const continuedIndexes = (messages: ChatCompletionMessage[]): Set<number> => 
+{
   const indexes = new Set<number>()
-  for (let i = messages.length - 2; i >= 0; i--) {
+  for (let i = messages.length - 2; i >= 0; i--) 
+{
     const message = messages[i]
     if (message.role === ASSISTANT) indexes.add(i)
     else if (message.role === USER && isContinuationText(message.prompt ?? userText(message))) continue
@@ -159,7 +168,8 @@ export const buildChatTurn = async (
   messages: ChatCompletionMessage[],
   context: TurnContext,
   options: { continuing?: boolean } = {}
-): Promise<ChatCompletionMessage[]> => {
+): Promise<ChatCompletionMessage[]> => 
+{
   const continued = options.continuing ? continuedIndexes(messages) : new Set<number>()
   const history = messages
     .slice(0, -1)
@@ -179,7 +189,8 @@ export const buildChatTurn = async (
   // The last reply's notes; when it failed after its tools ran, the error
   // message came after it, and the notes are on the reply before that.
   let notes: string | undefined
-  for (let i = resumed; i >= 0 && messages[i].role === ASSISTANT && !notes && !transcribed; i--) {
+  for (let i = resumed; i >= 0 && messages[i].role === ASSISTANT && !notes && !transcribed; i--) 
+{
     notes = messages[i].toolNotes?.trim() || undefined
   }
   // The notes go before the question and the question's own context after
@@ -187,7 +198,8 @@ export const buildChatTurn = async (
   const asked = `${question}\n\n${extra.trim()}`.trim()
   return [
     { role: SYSTEM, content: await context.systemPrompt() },
-    ...history.flatMap(({ message, text }, index) => {
+    ...history.flatMap(({ message, text }, index) => 
+{
       const transcript = continued.has(index) ? message.toolTranscript : undefined
       return transcript?.length ? [...transcript, toApiMessage(message, text)] : [toApiMessage(message, text)]
     }),

@@ -16,9 +16,9 @@ export const DEFAULT_AGENT_STEPS = 30
 export const AGENT_STEP_PRESETS = [12, 20, 30, 40]
 export const ASSISTANT = "assistant"
 /** The line an automatic continuation's reply opens with: where one run ends and the next picks up. */
-export const CONTINUATION_PREFIX = "Twinny · continuing automatically\n\n"
+export const CONTINUATION_PREFIX = "Moriarty · continuing automatically\n\n"
 export const USER = "user"
-export const TWINNY = "twinny"
+export const TWINNY = "Moriarty"
 export const SYSTEM = "system"
 export const YOU = "You"
 export const EMPTY_MESAGE = "Sorry, I don’t understand. Please try again."

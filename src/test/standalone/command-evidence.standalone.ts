@@ -4,13 +4,13 @@
  * read-only access service. Every test runs on a scratch project under /tmp; nothing in the repository tree or
  * the developer's project database is touched, and no test reruns a command to read what was already stored.
  */
-import assert from "node:assert/strict"
 import BetterSqlite from "better-sqlite3"
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { spawn } from "node:child_process"
 import { test } from "node:test"
 
 import { recordToolResult } from "../../extension/chat/tool-evidence"
@@ -19,7 +19,7 @@ import { ProjectEvidenceStore, type StoredOutcome } from "../../extension/todos/
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage, SqliteFile } from "../../extension/todos/sqlite"
 import type { EvidenceAccess } from "../../extension/todos/types"
-import { CommandCapture, type CommandCaptureFacts, captureNotes, readCommandOutput } from "../../extension/tools/command-evidence"
+import { captureNotes, CommandCapture, type CommandCaptureFacts, readCommandOutput } from "../../extension/tools/command-evidence"
 import type { ToolCall } from "../../extension/tools/protocol"
 import type { ToolResult } from "../../extension/tools/workspace"
 import { workspaceTools } from "../../extension/tools/workspace"
@@ -34,25 +34,34 @@ interface ScratchProject {
   scope: { projectFingerprint: string; conversationId: string; writer: string }
 }
 
-const accessEvents = (project: ScratchProject, operation: string): number => {
+const accessEvents = (project: ScratchProject, operation: string): number => 
+{
   const database = new BetterSqlite(project.databasePath, { fileMustExist: true })
-  try {
+  try 
+{
     return (database.prepare("SELECT COUNT(*) AS n FROM evidence_access_events WHERE operation = ?").get(operation) as { n: number }).n
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
-const ioEvents = (project: ScratchProject, kind: string): { byte_count: number }[] => {
+const ioEvents = (project: ScratchProject, kind: string): { byte_count: number }[] => 
+{
   const database = new BetterSqlite(project.databasePath, { fileMustExist: true })
-  try {
+  try 
+{
     return database.prepare("SELECT byte_count FROM evidence_io_events WHERE kind = ?").all(kind) as { byte_count: number }[]
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
 
 
-const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => {
+const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(root)
@@ -61,7 +70,8 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
   const conversation = prefix.replace(/[^a-z]/g, "")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], {}, { hostKey: "stage10-host" })
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: conversation, writer: conversation }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     await run({
@@ -69,7 +79,9 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
       store: new ProjectEvidenceStore(new SqliteFile(databasePath), createPolicySource(root), root),
       access: await repository.evidenceAccess(scope), databasePath, scope
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
@@ -79,7 +91,8 @@ const streamOf = (outcome: StoredOutcome, name: "stdout" | "stderr" | "terminal"
   outcome.streams.find((state) => state.stream === name)
 
 /** One real run: the pipes are attached at the moment the process starts, and each arrival is recorded on its own stream. */
-const runPipes = async (project: ScratchProject, options: { command: string; executionId?: string; maxCaptureBytes?: number }): Promise<CommandCaptureFacts> => {
+const runPipes = async (project: ScratchProject, options: { command: string; executionId?: string; maxCaptureBytes?: number }): Promise<CommandCaptureFacts> => 
+{
   const capture = new CommandCapture({
     command: options.command,
     cwd: project.root,
@@ -87,7 +100,8 @@ const runPipes = async (project: ScratchProject, options: { command: string; exe
     captureMode: "pipes",
     maxCaptureBytes: options.maxCaptureBytes
   })
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve) => 
+{
     const child = spawn(options.command, { shell: "/bin/bash", cwd: project.root, stdio: ["ignore", "pipe", "pipe"] })
     capture.launch()
     child.stdout?.on("data", (bytes: Buffer) => capture.record("stdout", bytes))
@@ -110,7 +124,8 @@ const resultOf = (facts: CommandCaptureFacts, output = ""): ToolResult => ({
   capture: facts
 })
 
-const recordRun = async (project: ScratchProject, call: ToolCall, result: ToolResult, invocationId?: string): Promise<StoredOutcome> => {
+const recordRun = async (project: ScratchProject, call: ToolCall, result: ToolResult, invocationId?: string): Promise<StoredOutcome> => 
+{
   const id = invocationId ?? result.capture?.executionId ?? "call"
   await recordToolResult({ repository: project.repository, scope: project.scope }, call, result, { invocationId: id, executionId: result.capture?.executionId })
   // The record for this call, not whichever observation happens to come first.
@@ -119,8 +134,10 @@ const recordRun = async (project: ScratchProject, call: ToolCall, result: ToolRe
   return outcome!
 }
 
-test("a command that exits 0 with content on stderr, and one that exits 7 with nothing on stderr, are recorded as what they were", async () => {
-  await withProject("stage10-exits-", async (project) => {
+test("a command that exits 0 with content on stderr, and one that exits 7 with nothing on stderr, are recorded as what they were", async () => 
+{
+  await withProject("stage10-exits-", async (project) => 
+{
     const clean = await runPipes(project, { command: "printf 'warned\\n' >&2; exit 0" })
     assert.equal(clean.state, "exited")
     assert.equal(clean.exitCode, 0)
@@ -139,8 +156,10 @@ test("a command that exits 0 with content on stderr, and one that exits 7 with n
   })
 })
 
-test("stdout-only, stderr-only and no-output runs give each stream its own state, and no stream is invented for bytes that never arrived", async () => {
-  await withProject("stage10-streams-", async (project) => {
+test("stdout-only, stderr-only and no-output runs give each stream its own state, and no stream is invented for bytes that never arrived", async () => 
+{
+  await withProject("stage10-streams-", async (project) => 
+{
     const onlyOut = await runPipes(project, { command: "printf 'only stdout\\n'; exit 3" })
     assert.deepEqual(onlyOut.streams.map((stream) => stream.stream), ["stdout"])
     assert.equal(onlyOut.streams[0].capturedComplete, "complete")
@@ -160,8 +179,10 @@ test("stdout-only, stderr-only and no-output runs give each stream its own state
   })
 })
 
-test("byte ranges and offsets across chunk boundaries round-trip, and reading them back returns what exists without running the command again", async () => {
-  await withProject("stage10-ranges-", async (project) => {
+test("byte ranges and offsets across chunk boundaries round-trip, and reading them back returns what exists without running the command again", async () => 
+{
+  await withProject("stage10-ranges-", async (project) => 
+{
     let calls = 0
     const capture = new CommandCapture({ command: "printf aaa; printf bbbb; printf ccc", cwd: project.root, executionId: "exec-ranges", captureMode: "pipes", maxCaptureBytes: 200 })
     capture.launch()
@@ -176,7 +197,10 @@ test("byte ranges and offsets across chunk boundaries round-trip, and reading th
     assert.deepEqual(out.chunks.map((chunk) => [chunk.seq, chunk.byteStart, chunk.byteEnd]), [[0, 0, 3], [1, 3, 6], [2, 6, 8]])
     assert.equal(out.coverage[1].fromByte, 3, "the second chunk starts where the first ended")
 
-    const tools = workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => { calls += 1; return { ran: true, output: "", exitCode: 0, capture: facts } } } })
+    const tools = workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => 
+{
+ calls += 1; return { ran: true, output: "", exitCode: 0, capture: facts } 
+} } })
     const result = await tools.run({ name: "run_command", args: { command: facts.command } })
     const stored = await recordRun(project, { name: "run_command", args: { command: facts.command } }, result, "ranges-call")
     assert.equal(calls, 1)
@@ -190,8 +214,10 @@ test("byte ranges and offsets across chunk boundaries round-trip, and reading th
   })
 })
 
-test("binary and invalid UTF-8 bytes round-trip losslessly or are recorded as excluded", async () => {
-  await withProject("stage10-binary-", async (project) => {
+test("binary and invalid UTF-8 bytes round-trip losslessly or are recorded as excluded", async () => 
+{
+  await withProject("stage10-binary-", async (project) => 
+{
     const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x4e])
     const capture = new CommandCapture({ command: "printf binary", cwd: project.root, executionId: "exec-binary", captureMode: "pipes" })
     capture.launch()
@@ -212,8 +238,10 @@ test("binary and invalid UTF-8 bytes round-trip losslessly or are recorded as ex
   })
 })
 
-test("a head truncated by the capture bound is reported as capture_limit, not as a complete record", async () => {
-  await withProject("stage10-bound-", async (project) => {
+test("a head truncated by the capture bound is reported as capture_limit, not as a complete record", async () => 
+{
+  await withProject("stage10-bound-", async (project) => 
+{
     const capture = new CommandCapture({ command: "big output", cwd: project.root, executionId: "exec-bound", captureMode: "pipes", maxCaptureBytes: 100 })
     capture.launch()
     capture.record("stdout", Buffer.alloc(60, 97))
@@ -237,8 +265,10 @@ test("a head truncated by the capture bound is reported as capture_limit, not as
   })
 })
 
-test("a merged transcript stays one terminal stream; stdout and stderr cannot be invented for it", async () => {
-  await withProject("stage10-merged-", async (project) => {
+test("a merged transcript stays one terminal stream; stdout and stderr cannot be invented for it", async () => 
+{
+  await withProject("stage10-merged-", async (project) => 
+{
     const capture = new CommandCapture({ command: "echo merged", cwd: project.root, executionId: "exec-merged", captureMode: "terminal_merged" })
     capture.launch()
     capture.record("terminal", Buffer.from("line one\nline two\n"))
@@ -253,8 +283,10 @@ test("a merged transcript stays one terminal stream; stdout and stderr cannot be
   })
 })
 
-test("a refused command records an attempt with executed false and no exit code", async () => {
-  await withProject("stage10-refused-", async (project) => {
+test("a refused command records an attempt with executed false and no exit code", async () => 
+{
+  await withProject("stage10-refused-", async (project) => 
+{
     const capture = new CommandCapture({ command: "rm -rf build", cwd: project.root, executionId: "exec-refused", captureMode: "pipes" })
     capture.notExecuted("unknown")
     const facts = capture.facts()
@@ -273,8 +305,10 @@ test("a refused command records an attempt with executed false and no exit code"
   })
 })
 
-test("a timeout is never recorded as exit 0; the terminal state that was reached stands", async () => {
-  await withProject("stage10-timeout-", async (project) => {
+test("a timeout is never recorded as exit 0; the terminal state that was reached stands", async () => 
+{
+  await withProject("stage10-timeout-", async (project) => 
+{
     const capture = new CommandCapture({ command: "sleep 30", cwd: project.root, executionId: "exec-timeout", captureMode: "pipes" })
     capture.launch()
     capture.record("stdout", Buffer.from("started\n"))
@@ -291,8 +325,10 @@ test("a timeout is never recorded as exit 0; the terminal state that was reached
   })
 })
 
-test("control events are recorded as metadata, not as output bytes", async () => {
-  await withProject("stage10-events-", async (project) => {
+test("control events are recorded as metadata, not as output bytes", async () => 
+{
+  await withProject("stage10-events-", async (project) => 
+{
     const capture = new CommandCapture({ command: "cat", cwd: project.root, executionId: "exec-cat", captureMode: "pipes" })
     capture.launch()
     capture.record("stdout", Buffer.from("echo\n"))
@@ -307,8 +343,10 @@ test("control events are recorded as metadata, not as output bytes", async () =>
   })
 })
 
-test("one call is one execution: a second run is refused rather than recorded as another execution", async () => {
-  await withProject("stage10-oncelaunch-", async (project) => {
+test("one call is one execution: a second run is refused rather than recorded as another execution", async () => 
+{
+  await withProject("stage10-oncelaunch-", async (project) => 
+{
     const capture = new CommandCapture({ command: "echo once", cwd: project.root, executionId: "exec-once", captureMode: "pipes" })
     capture.launch()
     capture.record("stdout", Buffer.from("once\n"))
@@ -324,8 +362,10 @@ test("one call is one execution: a second run is refused rather than recorded as
   })
 })
 
-test("text in the output cannot change an execution's identity or its terminal state", async () => {
-  await withProject("stage10-spoofed-", async (project) => {
+test("text in the output cannot change an execution's identity or its terminal state", async () => 
+{
+  await withProject("stage10-spoofed-", async (project) => 
+{
     const capture = new CommandCapture({ command: "echo spoof", cwd: project.root, executionId: "exec-spoofed", captureMode: "pipes" })
     capture.launch()
     // Hostile output that reads like a completion notice, a hash and an execution id.
@@ -341,8 +381,10 @@ test("text in the output cannot change an execution's identity or its terminal s
   })
 })
 
-test("the same command run twice gives two different execution ids", async () => {
-  await withProject("stage10-twice-", async (project) => {
+test("the same command run twice gives two different execution ids", async () => 
+{
+  await withProject("stage10-twice-", async (project) => 
+{
     const first = await runPipes(project, { command: "echo one" })
     const second = await runPipes(project, { command: "echo one" })
     assert.notEqual(first.executionId, second.executionId)
@@ -353,8 +395,10 @@ test("the same command run twice gives two different execution ids", async () =>
   })
 })
 
-test("bytes the capture could not take get no retained flag, hash or ID", async () => {
-  await withProject("stage10-phantom-", async (project) => {
+test("bytes the capture could not take get no retained flag, hash or ID", async () => 
+{
+  await withProject("stage10-phantom-", async (project) => 
+{
     const capture = new CommandCapture({ command: "big run", cwd: project.root, executionId: "exec-phantom", captureMode: "pipes", maxCaptureBytes: 10 })
     capture.launch()
     capture.record("stdout", Buffer.alloc(20, 97))
@@ -371,15 +415,20 @@ test("bytes the capture could not take get no retained flag, hash or ID", async 
   })
 })
 
-test("retrieving command output through Stage 2 writes an access event without rerunning the tool", async () => {
-  await withProject("stage10-event-", async (project) => {
+test("retrieving command output through Stage 2 writes an access event without rerunning the tool", async () => 
+{
+  await withProject("stage10-event-", async (project) => 
+{
     let calls = 0
     const capture = new CommandCapture({ command: "npm test", cwd: project.root, executionId: "exec-event", captureMode: "pipes" })
     capture.launch()
     capture.record("stdout", Buffer.from("1 passing\n", "utf8"))
     capture.settle({ exitCode: 0, terminationReason: "exit" })
     const facts = capture.facts()
-    const tools = workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => { calls += 1; return { ran: true, output: "", capture: facts } } } })
+    const tools = workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => 
+{
+ calls += 1; return { ran: true, output: "", capture: facts } 
+} } })
     await tools.run({ name: "run_command", args: { command: "npm test" } })
     const stored = await recordRun(project, { name: "run_command", args: { command: "npm test" } }, resultOf(facts), "event-call")
     const page = await project.access.range(stored.observationId, { stream: "stdout", startByte: 0, endByte: 9 })
@@ -392,8 +441,10 @@ test("retrieving command output through Stage 2 writes an access event without r
   })
 })
 
-test("a denied or foreign lookup names no restricted execution", async () => {
-  await withProject("stage10-denied-", async (project) => {
+test("a denied or foreign lookup names no restricted execution", async () => 
+{
+  await withProject("stage10-denied-", async (project) => 
+{
     const capture = new CommandCapture({ command: "echo private", cwd: project.root, executionId: "exec-denied", captureMode: "pipes" })
     capture.launch()
     capture.record("stdout", Buffer.from("private\n", "utf8"))
@@ -405,31 +456,39 @@ test("a denied or foreign lookup names no restricted execution", async () => {
     const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: otherRoot }]))
     const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [otherRoot], {}, { hostKey: "stage10-denied-other" })
     const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${otherRoot}`]), conversationId: "other", writer: "other" }
-    try {
+    try 
+{
       await repository.initialize()
       await repository.getList(scope)
       const access = await repository.evidenceAccess(scope)
       const denied = await access.find({ executionId: capture.facts().executionId, limit: 5 })
       assert.equal(denied.length, 0, "another project cannot see this execution")
-    } finally {
+    }
+ finally 
+{
       repository.close()
       fs.rmSync(other, { recursive: true, force: true })
     }
   })
 })
 
-test("an unrecorded run has no execution id to point back at", async () => {
-  await withProject("stage10-unrecorded-", async (project) => {
+test("an unrecorded run has no execution id to point back at", async () => 
+{
+  await withProject("stage10-unrecorded-", async (project) => 
+{
     const capture = new CommandCapture({ command: "echo never", cwd: project.root, captureMode: "pipes" })
     assert.equal(capture.facts().executionId, undefined, "identity is recorded only when the call was made")
     assert.equal(capture.facts().executed, false)
   })
 })
 
-test("three commands that share one session keep their own invocation, execution and retrieval identities", async () => {
-  await withProject("stage10-session-", async (project) => {
+test("three commands that share one session keep their own invocation, execution and retrieval identities", async () => 
+{
+  await withProject("stage10-session-", async (project) => 
+{
     const texts = ["first\n", "second\n", "third\n"]
-    const captures = texts.map((text, index) => {
+    const captures = texts.map((text, index) => 
+{
       const capture = new CommandCapture({ command: `echo ${text}`, cwd: project.root, sessionId: "shared-shell", executionId: `exec-session-${index}`, captureMode: "pipes" })
       capture.launch()
       capture.record("stdout", Buffer.from(text))
@@ -437,14 +496,16 @@ test("three commands that share one session keep their own invocation, execution
       return capture
     })
     const stored = []
-    for (const [index, capture] of captures.entries()) {
+    for (const [index, capture] of captures.entries()) 
+{
       const outcome = await recordRun(project, { name: "run_command", args: { command: capture.facts().command } }, resultOf(capture.facts()), `session-call-${index}`)
       assert.equal(outcome.sessionId, "shared-shell", "the session reference is carried as provenance, not as the record identity")
       assert.equal(outcome.executionRef, capture.facts().executionId, "each command keeps its own execution")
       stored.push(outcome)
     }
     assert.equal(new Set(stored.map((outcome) => outcome.observationId)).size, 3, "three commands in one shell are three records, never one aggregate")
-    for (const [index, outcome] of stored.entries()) {
+    for (const [index, outcome] of stored.entries()) 
+{
       const served = await readCommandOutput(project.access, captures[index].facts().executionId!, { stream: "stdout", startByte: 0, endByte: Buffer.byteLength(texts[index]) })
       assert.ok(served, "the execution id resolves to its own run")
       assert.equal(served!.observationId, outcome.observationId, "and not to another command's record")
@@ -454,8 +515,10 @@ test("three commands that share one session keep their own invocation, execution
   })
 })
 
-test("a control event reaches the store as metadata about the call, never as output bytes", async () => {
-  await withProject("stage10-ioevent-", async (project) => {
+test("a control event reaches the store as metadata about the call, never as output bytes", async () => 
+{
+  await withProject("stage10-ioevent-", async (project) => 
+{
     const capture = new CommandCapture({ command: "cat", cwd: project.root, executionId: "exec-ioevent", captureMode: "pipes" })
     capture.launch()
     capture.record("stdout", Buffer.from("echo\n"))
@@ -468,10 +531,13 @@ test("a control event reaches the store as metadata about the call, never as out
   })
 })
 
-test("an exit code that arrives after the last chunk keeps its own ordering and is never read out of the output text", async () => {
-  await withProject("stage10-lateexit-", async (project) => {
+test("an exit code that arrives after the last chunk keeps its own ordering and is never read out of the output text", async () => 
+{
+  await withProject("stage10-lateexit-", async (project) => 
+{
     const capture = new CommandCapture({ command: "printf late-in-text; exit 5", cwd: project.root, executionId: "exec-lateexit", captureMode: "pipes" })
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve) => 
+{
       const child = spawn(capture.facts().command, { shell: "/bin/bash", cwd: project.root, stdio: ["ignore", "pipe", "pipe"] })
       capture.launch()
       child.stdout?.on("data", (bytes: Buffer) => capture.record("stdout", bytes))
@@ -489,8 +555,10 @@ test("an exit code that arrives after the last chunk keeps its own ordering and 
   })
 })
 
-test("two runs that produced the same bytes share one stored blob but keep their own receipts", async () => {
-  await withProject("stage10-sharedblob-", async (project) => {
+test("two runs that produced the same bytes share one stored blob but keep their own receipts", async () => 
+{
+  await withProject("stage10-sharedblob-", async (project) => 
+{
     const bytes = Buffer.from("the same output\n")
     const first = new CommandCapture({ command: "echo same", cwd: project.root, executionId: "exec-blob-1", captureMode: "pipes" })
     first.launch()

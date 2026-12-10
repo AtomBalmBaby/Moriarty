@@ -5,7 +5,8 @@ import { AnyContextItem } from "../../common/types"
 import { emit, useServerEvent } from "../messaging"
 
 /** The files and selections the user has pinned to the conversation. */
-export const useWorkspaceContext = () => {
+export const useWorkspaceContext = () => 
+{
   const [contextItems, setContextItems] = useState<AnyContextItem[]>([])
 
   useServerEvent(EVENT_NAME.twinnyUpdateContextItems, (items) =>
@@ -14,7 +15,8 @@ export const useWorkspaceContext = () => {
 
   useEffect(() => emit(EVENT_NAME.twinnyGetContextItems), [])
 
-  const removeContextItem = (id: string) => {
+  const removeContextItem = (id: string) => 
+{
     setContextItems((prev) => prev.filter((item) => item.id !== id))
     emit(EVENT_NAME.twinnyRemoveContextItem, id)
   }

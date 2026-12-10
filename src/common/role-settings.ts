@@ -49,20 +49,24 @@ const SCOPES: Array<[SettingScope, keyof SettingInspection<unknown>]> = [
 ]
 
 /** The user-set value of `key` at its most specific scope; defaults are not copied. */
-export const explicitSetting = <T>(config: ConfigurationReader, key: string): T | undefined => {
+export const explicitSetting = <T>(config: ConfigurationReader, key: string): T | undefined => 
+{
   const inspection = config.inspect<T>(key)
   if (!inspection) return undefined
-  for (const [, field] of SCOPES) {
+  for (const [, field] of SCOPES) 
+{
     const value = inspection[field] as T | undefined
     if (value !== undefined) return value
   }
   return undefined
 }
 
-export const readSettingWithLegacy = (config: ConfigurationReader, key: string): unknown => {
+export const readSettingWithLegacy = (config: ConfigurationReader, key: string): unknown => 
+{
   const legacy = LEGACY_SETTING_KEYS[key]
   if (!legacy) return config.get<unknown>(key)
-  for (const candidate of [key, ...legacy]) {
+  for (const candidate of [key, ...legacy]) 
+{
     const value = explicitSetting<unknown>(config, candidate)
     if (value !== undefined) return value
   }
@@ -76,17 +80,20 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === "nu
 export const isPromptCompilerEnabled = (config: ConfigurationReader): boolean =>
   readSettingWithLegacy(config, PROMPT_COMPILER_ENABLED_KEY) === true
 
-export const promptCompilerMaxTurns = (config: ConfigurationReader, fallback: number): number => {
+export const promptCompilerMaxTurns = (config: ConfigurationReader, fallback: number): number => 
+{
   const value = readSettingWithLegacy(config, PROMPT_COMPILER_MAX_TURNS_KEY)
   return isFiniteNumber(value) ? Math.min(10, Math.max(0, Math.round(value))) : fallback
 }
 
-export const isPromptCompilerTraceEnabled = (config: ConfigurationReader): boolean => {
+export const isPromptCompilerTraceEnabled = (config: ConfigurationReader): boolean => 
+{
   const value = readSettingWithLegacy(config, PROMPT_COMPILER_TRACE_KEY)
   return isBoolean(value) && value
 }
 
-export const isToolRequestTraceEnabled = (config: ConfigurationReader): boolean => {
+export const isToolRequestTraceEnabled = (config: ConfigurationReader): boolean => 
+{
   const value = readSettingWithLegacy(config, TOOL_REQUEST_TRACE_KEY)
   return isBoolean(value) && value
 }
@@ -108,7 +115,8 @@ export const promptCompilerProviderSelection = (config: ConfigurationReader): Ro
 export const promptCompilerInstructionsMode = (config: ConfigurationReader): unknown =>
   readSettingWithLegacy(config, PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY) ?? "default"
 
-export const promptCompilerInstructionsFile = (config: ConfigurationReader): string | undefined => {
+export const promptCompilerInstructionsFile = (config: ConfigurationReader): string | undefined => 
+{
   const value = readSettingWithLegacy(config, PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY)
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
@@ -117,7 +125,8 @@ export const promptCompilerInstructionsFile = (config: ConfigurationReader): str
 export const findProviderBySelection = <P extends { id: string; label: string }>(
   providers: Iterable<P>,
   selection: string
-): P | undefined => {
+): P | undefined => 
+{
   const wanted = selection.trim()
   if (!wanted) return undefined
   const list = [...providers]
@@ -139,12 +148,16 @@ export interface SettingMigration {
  * subsystem is not migrated here — its stored settings are cleaned by the one-way
  * migration instead.
  */
-export const planSettingMigrations = (config: ConfigurationReader): SettingMigration[] => {
+export const planSettingMigrations = (config: ConfigurationReader): SettingMigration[] => 
+{
   const migrations: SettingMigration[] = []
-  for (const [key, legacyKeys] of Object.entries(LEGACY_SETTING_KEYS)) {
-    for (const [scope, field] of SCOPES) {
+  for (const [key, legacyKeys] of Object.entries(LEGACY_SETTING_KEYS)) 
+{
+    for (const [scope, field] of SCOPES) 
+{
       if (explicitSetting<unknown>(config, key) !== undefined) continue
-      for (const legacy of legacyKeys) {
+      for (const legacy of legacyKeys) 
+{
         const value = explicitSetting<unknown>(config, legacy)
         if (value === undefined) continue
         migrations.push({ key, value, scope, from: legacy })

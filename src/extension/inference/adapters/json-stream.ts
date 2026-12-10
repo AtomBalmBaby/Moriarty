@@ -23,14 +23,17 @@ const CONNECT_TIMEOUT_MS = 60000
 /** How much of an error body is worth reading in the log. */
 const MAX_ERROR_BODY = 400
 
-export function isStreamWithDataPrefix(stringBuffer: string) {
+export function isStreamWithDataPrefix(stringBuffer: string) 
+{
   return stringBuffer.startsWith("data:")
 }
 
 export function safeParseJsonResponse(
   stringBuffer: string
-): StreamResponse | undefined {
-  try {
+): StreamResponse | undefined 
+{
+  try 
+{
     const line = stringBuffer.trim()
     if (!line) return undefined
     const payload = isStreamWithDataPrefix(line)
@@ -38,13 +41,16 @@ export function safeParseJsonResponse(
       : line
     if (!payload || payload === "[DONE]") return undefined
     return JSON.parse(payload)
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
 /** Not blank, a comment, or the end marker: a line that ought to have been JSON. */
-const isMalformedStreamLine = (line: string) => {
+const isMalformedStreamLine = (line: string) => 
+{
   const text = line.trim()
   return (
     !!text &&
@@ -59,7 +65,8 @@ const isMalformedStreamLine = (line: string) => {
  * A server that fails part-way says so inside the stream. Left alone, that
  * object would parse as an empty chunk and the reply would end quietly.
  */
-const throwIfStreamError = (json: StreamResponse, endpoint: string) => {
+const throwIfStreamError = (json: StreamResponse, endpoint: string) => 
+{
   const served = (json as { error?: unknown }).error
   if (!served) return
   const body = served as { message?: unknown; code?: unknown }
@@ -95,11 +102,15 @@ const malformedStream = (endpoint: string, sample: string) =>
  * The server usually says what went wrong in the body ("model not found",
  * "context length exceeded"); keep that on the error so the log shows it.
  */
-export const responseError = async (response: Response) => {
+export const responseError = async (response: Response) => 
+{
   let detail = ""
-  try {
+  try 
+{
     detail = (await response.text()).trim().slice(0, MAX_ERROR_BODY)
-  } catch {
+  }
+ catch 
+{
     // The status alone will have to do.
   }
   const error = new Error(
@@ -113,7 +124,8 @@ export const responseError = async (response: Response) => {
  * The request as a person would read it: the prompt (or messages) as
  * text, and the rest of the body as one JSON line. Debug level only.
  */
-export const logRequest = (url: string, body: unknown) => {
+export const logRequest = (url: string, body: unknown) => 
+{
   const payload = body && typeof body === "object" ? (body as Record<string, unknown>) : {}
   inferenceEvent("request.metadata", {
     endpoint: endpointOf(url),
@@ -135,18 +147,24 @@ export interface JsonStreamRequest {
 
 let activeHttpAttempts = 0
 
-const endpointOf = (url: string) => {
-  try {
+const endpointOf = (url: string) => 
+{
+  try 
+{
     const parsed = new URL(url)
     return `${parsed.origin}${parsed.pathname}`
-  } catch {
+  }
+ catch 
+{
     return url.split("?")[0]
   }
 }
 
-const responseMetadata = (headers: Headers) => {
+const responseMetadata = (headers: Headers) => 
+{
   const safeHeaders: Record<string, string> = {}
-  for (const name of ["content-type", "x-request-id", "request-id", "x-task-id", "x-llama-task-id", "task-id"]) {
+  for (const name of ["content-type", "x-request-id", "request-id", "x-task-id", "x-llama-task-id", "task-id"]) 
+{
     const value = headers.get(name)
     if (value) safeHeaders[name] = value.slice(0, 200)
   }
@@ -169,14 +187,16 @@ const recordStreamTaskId = (
   item: StreamResponse,
   trace: InferenceTraceContext,
   attemptId: string
-): boolean => {
+): boolean => 
+{
   const metadata = item as StreamResponse & {
     server_task_id?: unknown
     llama_task_id?: unknown
     task_id?: unknown
   }
   const taskId = metadata.server_task_id ?? metadata.llama_task_id
-  if (typeof taskId === "string" && taskId) {
+  if (typeof taskId === "string" && taskId) 
+{
     inferenceEvent("http_attempt.server_task_id", {
       operation_id: trace.operationId,
       request_id: trace.requestId,
@@ -186,7 +206,9 @@ const recordStreamTaskId = (
       confidence: "confirmed"
     })
     return true
-  } else if (typeof metadata.task_id === "string" && metadata.task_id) {
+  }
+ else if (typeof metadata.task_id === "string" && metadata.task_id) 
+{
     inferenceEvent("http_attempt.server_task_id_candidate", {
       operation_id: trace.operationId,
       request_id: trace.requestId,
@@ -205,7 +227,8 @@ const recordStreamTaskId = (
  */
 export async function* streamJsonLines(
   request: JsonStreamRequest
-): AsyncGenerator<StreamResponse> {
+): AsyncGenerator<StreamResponse> 
+{
   const { url, headers, body, signal, logBody = true } = request
   if (logBody) logRequest(url, body)
 
@@ -243,13 +266,17 @@ export async function* streamJsonLines(
   if (signal?.aborted) forward()
   else signal?.addEventListener("abort", forward, { once: true })
   let timedOut = false
-  const timeout = setTimeout(() => {
+  const timeout = setTimeout(() => 
+{
     timedOut = true
     controller.abort(new DOMException("Request timed out", "TimeoutError"))
   }, CONNECT_TIMEOUT_MS)
-  const throwIfAborted = () => {
-    if (controller.signal.aborted) {
-      if (responseStatus !== undefined && !lateResponseLogged) {
+  const throwIfAborted = () => 
+{
+    if (controller.signal.aborted) 
+{
+      if (responseStatus !== undefined && !lateResponseLogged) 
+{
         lateResponseLogged = true
         inferenceEvent("http_attempt.late_response", {
           operation_id: trace.operationId,
@@ -276,7 +303,8 @@ export async function* streamJsonLines(
   }, "warn")
   controller.signal.addEventListener("abort", onAbort, { once: true })
 
-  try {
+  try 
+{
     const response = await fetch(url, {
       method: "POST",
       headers,
@@ -298,11 +326,13 @@ export async function* streamJsonLines(
     throwIfAborted()
     clearTimeout(timeout)
 
-    if (!response.ok) {
+    if (!response.ok) 
+{
       terminalState = "http-error"
       throw toInferenceError(await responseError(response))
     }
-    if (!response.body) {
+    if (!response.body) 
+{
       terminalState = "failed"
       throw new Error("Failed to get a ReadableStream from the response")
     }
@@ -312,17 +342,21 @@ export async function* streamJsonLines(
     let parsed = 0
     const malformed: string[] = []
     cleanupState = "pending"
-    try {
-      for (;;) {
+    try 
+{
+      for (;;) 
+{
         throwIfAborted()
-        const { value, done } = await reader.read().catch((error: unknown) => {
+        const { value, done } = await reader.read().catch((error: unknown) => 
+{
           throwIfAborted()
           if (isAbortError(error)) throw error
           throw interruptedStream(endpoint, error)
         })
         throwIfAborted()
         if (done) break
-        if (value && firstByteMs === undefined) {
+        if (value && firstByteMs === undefined) 
+{
           firstByteMs = Math.round(performance.now() - startedClock)
           inferenceEvent("http_attempt.first_byte", {
             operation_id: trace.operationId,
@@ -333,18 +367,22 @@ export async function* streamJsonLines(
         }
         buffer += value
         let newline: number
-        while ((newline = buffer.indexOf("\n")) !== -1) {
+        while ((newline = buffer.indexOf("\n")) !== -1) 
+{
           const line = buffer.slice(0, newline)
           buffer = buffer.slice(newline + 1)
           const json = safeParseJsonResponse(line)
           if (!json && isMalformedStreamLine(line)) malformed.push(line)
-          if (json) {
+          if (json) 
+{
             throwIfStreamError(json, endpoint)
             parsed += 1
-            if (recordStreamTaskId(json, trace, attemptId)) {
+            if (recordStreamTaskId(json, trace, attemptId)) 
+{
               serverTaskIdState = "confirmed-response-stream-metadata"
             }
-            if (firstEventMs === undefined) {
+            if (firstEventMs === undefined) 
+{
               firstEventMs = Math.round(performance.now() - startedClock)
               inferenceEvent("http_attempt.first_stream_event", {
                 operation_id: trace.operationId,
@@ -359,13 +397,16 @@ export async function* streamJsonLines(
       }
       const rest = safeParseJsonResponse(buffer)
       const truncated = !rest && isMalformedStreamLine(buffer)
-      if (rest) {
+      if (rest) 
+{
         throwIfStreamError(rest, endpoint)
         parsed += 1
-        if (recordStreamTaskId(rest, trace, attemptId)) {
+        if (recordStreamTaskId(rest, trace, attemptId)) 
+{
           serverTaskIdState = "confirmed-response-stream-metadata"
         }
-        if (firstEventMs === undefined) {
+        if (firstEventMs === undefined) 
+{
           firstEventMs = Math.round(performance.now() - startedClock)
           inferenceEvent("http_attempt.first_stream_event", {
             operation_id: trace.operationId,
@@ -379,17 +420,21 @@ export async function* streamJsonLines(
       // A cut-off final line after real content is an interrupted reply;
       // no content at all means the server never spoke JSON to us.
       if (truncated && parsed > 0) throw interruptedStream(endpoint, "the last line was incomplete")
-      if (parsed === 0 && (truncated || malformed.length)) {
+      if (parsed === 0 && (truncated || malformed.length)) 
+{
         throw malformedStream(endpoint, truncated ? buffer : malformed[0])
       }
-      if (malformed.length) {
+      if (malformed.length) 
+{
         logger.warn(
           `${endpoint} sent ${malformed.length} line${malformed.length === 1 ? "" : "s"} that were not JSON and were skipped. ` +
             `The first: ${malformed[0].trim().slice(0, MAX_ERROR_BODY)}`
         )
       }
       terminalState = "completed"
-    } finally {
+    }
+ finally 
+{
       await reader.cancel().catch(() => undefined)
       cleanupState = "completed"
       inferenceEvent("http_attempt.stream_cleanup", {
@@ -400,24 +445,33 @@ export async function* streamJsonLines(
         cancelled: controller.signal.aborted
       })
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     errorType = error instanceof Error ? error.name : typeof error
-    if (timedOut || (error instanceof Error && error.name === "TimeoutError")) {
+    if (timedOut || (error instanceof Error && error.name === "TimeoutError")) 
+{
       terminalState = "timeout"
       logger.warn(
         `No response from ${endpoint} after ${CONNECT_TIMEOUT_MS / 1000}s. ` +
           "The model may still be loading."
       )
-    } else if (signal?.aborted || controller.signal.aborted) {
+    }
+ else if (signal?.aborted || controller.signal.aborted) 
+{
       terminalState = "cancelled"
-    } else if (error instanceof Error) {
+    }
+ else if (error instanceof Error) 
+{
       if (terminalState === "consumer-closed") terminalState = "failed"
       // The caller reports this with the provider named; here the server's
       // own words, which a parser failure would otherwise lose.
       logger.warn(`Request to ${endpoint} failed: ${error.message.slice(0, MAX_ERROR_BODY)}`)
     }
     throw error
-  } finally {
+  }
+ finally 
+{
     clearTimeout(timeout)
     signal?.removeEventListener("abort", forward)
     controller.signal.removeEventListener("abort", onAbort)

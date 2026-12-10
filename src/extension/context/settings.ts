@@ -35,29 +35,40 @@ export interface ProjectorSettingsRead {
 }
 
 /** Every value as written, checked against what §4.6 says a setting may be. */
-export const validateProjectorSettings = (settings: ProjectorSettings): string[] => {
+export const validateProjectorSettings = (settings: ProjectorSettings): string[] => 
+{
   const problems: string[] = []
   if (typeof settings.enabled !== "boolean") return [`twinny.${PROJECTOR_SETTING_KEYS.enabled} must be true or false`]
-  if (!Number.isInteger(settings.thresholdPercent)) {
+  if (!Number.isInteger(settings.thresholdPercent)) 
+{
     problems.push(`twinny.${PROJECTOR_SETTING_KEYS.thresholdPercent} must be a whole number between ${THRESHOLD_RANGE.min} and ${THRESHOLD_RANGE.max}`)
-  } else if (settings.thresholdPercent < THRESHOLD_RANGE.min || settings.thresholdPercent > THRESHOLD_RANGE.max) {
+  }
+ else if (settings.thresholdPercent < THRESHOLD_RANGE.min || settings.thresholdPercent > THRESHOLD_RANGE.max) 
+{
     problems.push(`twinny.${PROJECTOR_SETTING_KEYS.thresholdPercent} is ${settings.thresholdPercent}, outside the ${THRESHOLD_RANGE.min}-${THRESHOLD_RANGE.max} range, so no threshold is planned`)
-  } else if (settings.thresholdPercent % THRESHOLD_RANGE.step !== 0) {
+  }
+ else if (settings.thresholdPercent % THRESHOLD_RANGE.step !== 0) 
+{
     problems.push(`twinny.${PROJECTOR_SETTING_KEYS.thresholdPercent} is ${settings.thresholdPercent}, which the control sets only in steps of ${THRESHOLD_RANGE.step}, so this value is not one the setting can give`)
   }
-  if (!Number.isInteger(settings.hysteresisPoints)) {
+  if (!Number.isInteger(settings.hysteresisPoints)) 
+{
     problems.push(`twinny.${PROJECTOR_SETTING_KEYS.hysteresisPoints} must be a whole number between ${HYSTERESIS_RANGE.min} and ${HYSTERESIS_RANGE.max}`)
-  } else if (settings.hysteresisPoints < HYSTERESIS_RANGE.min || settings.hysteresisPoints > HYSTERESIS_RANGE.max) {
+  }
+ else if (settings.hysteresisPoints < HYSTERESIS_RANGE.min || settings.hysteresisPoints > HYSTERESIS_RANGE.max) 
+{
     problems.push(`twinny.${PROJECTOR_SETTING_KEYS.hysteresisPoints} is ${settings.hysteresisPoints}, outside the ${HYSTERESIS_RANGE.min}-${HYSTERESIS_RANGE.max} range`)
   }
-  if (!PRUNE_STRATEGIES.includes(settings.strategy)) {
+  if (!PRUNE_STRATEGIES.includes(settings.strategy)) 
+{
     problems.push(`twinny.${PROJECTOR_SETTING_KEYS.strategy} is "${settings.strategy}", which is not one of ${PRUNE_STRATEGIES.join(" or ")}`)
   }
   return problems
 }
 
 /** The settings as the host's reader gives them, with whatever this reader could not accept. */
-export const readProjectorSettings = (get: <T>(key: string, fallback: T) => T): ProjectorSettingsRead => {
+export const readProjectorSettings = (get: <T>(key: string, fallback: T) => T): ProjectorSettingsRead => 
+{
   const settings: ProjectorSettings = {
     enabled: get<boolean>(PROJECTOR_SETTING_KEYS.enabled, true),
     thresholdPercent: get<number>(PROJECTOR_SETTING_KEYS.thresholdPercent, THRESHOLD_RANGE.default),

@@ -35,7 +35,8 @@ export const ProviderCard = ({
   onEdit,
   onCopy,
   onDelete
-}: Props) => {
+}: Props) => 
+{
   const { t } = useTranslation()
   const [confirmingDelete, setConfirmingDelete] = useState(false)
 
@@ -123,7 +124,8 @@ export const ProviderCard = ({
           </VSCodeButton>
           <VSCodeButton
             appearance="primary"
-            onClick={() => {
+            onClick={() => 
+{
               setConfirmingDelete(false)
               onDelete()
             }}

@@ -63,7 +63,8 @@ interface ProviderFormProps {
   onSaved?: (provider: TwinnyProvider) => void
 }
 
-export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) => {
+export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) => 
+{
   const { t } = useTranslation()
   const {
     saveProvider,
@@ -124,40 +125,50 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const showEndpointFields = hasConfigurableEndpoint(draft.provider, draft.type)
   const device = isP2p ? devices.find((d) => d.id === draft.deviceId) : undefined
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
-    if (!isChatGPTPlan) {
+    if (!isChatGPTPlan) 
+{
       setPlanStatus(null)
       setPlanAuthError(undefined)
       return
     }
     getChatGPTPlanStatus()
-      .then((status) => {
+      .then((status) => 
+{
         if (!cancelled) setPlanStatus(status)
       })
-      .catch((error) => {
-        if (!cancelled) {
+      .catch((error) => 
+{
+        if (!cancelled) 
+{
           setPlanStatus(null)
           setPlanAuthError(String(error))
         }
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [isChatGPTPlan])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
-    if (!isCopilot) {
+    if (!isCopilot) 
+{
       setCopilotStatus(null)
       return
     }
     getCopilotSdkStatus()
-      .then((status) => {
+      .then((status) => 
+{
         if (!cancelled) setCopilotStatus(status)
       })
       .catch(() => undefined)
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [isCopilot])
@@ -166,11 +177,13 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     serverErrors[field] ||
     (submitted || touched.has(field) ? validation.errors[field] : undefined)
 
-  const update = (patch: Partial<TwinnyProvider>) => {
+  const update = (patch: Partial<TwinnyProvider>) => 
+{
     setServerErrors({})
     setTestResult(null)
     setDraft((current) => ({ ...current, ...patch }))
-    setTouched((current) => {
+    setTouched((current) => 
+{
       const next = new Set(current)
       for (const key of Object.keys(patch)) next.add(key as ProviderField)
       return next
@@ -184,7 +197,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const previousDefaults = useRef(
     getEndpointDefaults(draft.provider, draft.type)
   )
-  const changeProviderOrType = (patch: Partial<TwinnyProvider>) => {
+  const changeProviderOrType = (patch: Partial<TwinnyProvider>) => 
+{
     const next = { ...draft, ...patch }
     const defaults = getEndpointDefaults(next.provider, next.type)
     const before = previousDefaults.current
@@ -192,15 +206,18 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       !draft[field] || draft[field] === before?.[field as keyof typeof before]
 
     const endpointPatch: Partial<TwinnyProvider> = {}
-    if (defaults) {
+    if (defaults) 
+{
       if (untouched("apiHostname")) endpointPatch.apiHostname = defaults.apiHostname
       if (untouched("apiPort")) endpointPatch.apiPort = defaults.apiPort
       if (untouched("apiPath")) endpointPatch.apiPath = defaults.apiPath
-      if (untouched("apiProtocol")) {
+      if (untouched("apiProtocol")) 
+{
         endpointPatch.apiProtocol = defaults.apiProtocol || "http"
       }
     }
-    if (next.type === "fim" && !next.fimTemplate) {
+    if (next.type === "fim" && !next.fimTemplate) 
+{
       endpointPatch.fimTemplate = FIM_TEMPLATE_FORMAT.automatic
     }
     previousDefaults.current = defaults
@@ -220,10 +237,12 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     isCopilot ? (copilotStatus?.sdkInstalled ? "sdk-installed" : "sdk-missing") : "",
     isChatGPTPlan ? (planStatus?.sharing ? "plan-ready" : "plan-blocked") : ""
   ].join("|")
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     const probe = normalizeProvider(draft)
-    if (isChatGPTPlan && !planStatus?.sharing) {
+    if (isChatGPTPlan && !planStatus?.sharing) 
+{
       setModels([])
       setModelLabels({})
       setModelContextTiers({})
@@ -233,7 +252,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       setModelsLoading(false)
       return
     }
-    if ((showEndpointFields && !probe.apiHostname) || (isP2p && !probe.deviceId)) {
+    if ((showEndpointFields && !probe.apiHostname) || (isP2p && !probe.deviceId)) 
+{
       setModels([])
       setModelContextTiers({})
       setModelContextWindows({})
@@ -241,8 +261,10 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       return
     }
     setModelsLoading(true)
-    const timer = setTimeout(() => {
-      listModels(probe).then((result) => {
+    const timer = setTimeout(() => 
+{
+      listModels(probe).then((result) => 
+{
         if (cancelled) return
         setModelLabels(result.labels || {})
         setModelContextTiers(result.contextTiers || {})
@@ -266,7 +288,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
         setModelsLoading(false)
         // A preset leaves the model blank so the first thing the server
         // actually has gets picked.
-        if (isCopilot && draft.copilotAutoLowestCost) {
+        if (isCopilot && draft.copilotAutoLowestCost) 
+{
           const selected = selectLowestCopilotModel(
             sorted.map((id) => ({
               id,
@@ -279,21 +302,27 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
             65536,
             result.contextWindows
           )
-          if (selected) {
+          if (selected) 
+{
             setModelsError(undefined)
             setDraft((current) => ({ ...current, modelName: selected.id }))
-          } else {
+          }
+ else 
+{
             setModelsError(
               "Automatic selection requires fresh, comparable Copilot input and output pricing and at least 65,536 usable prompt tokens."
             )
           }
-        } else if (!draft.modelName && result.models.length) {
+        }
+ else if (!draft.modelName && result.models.length) 
+{
           const chosen = pickModel(sorted, draft.type)
           if (chosen) setDraft((current) => ({ ...current, modelName: chosen }))
         }
       })
     }, 350)
-    return () => {
+    return () => 
+{
       cancelled = true
       clearTimeout(timer)
     }
@@ -308,62 +337,83 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const showModelDropdown =
     models.length > 0 && (isChatGPTPlan || !customModel)
 
-  const handlePlanSignIn = async () => {
+  const handlePlanSignIn = async () => 
+{
     setPlanAuthLoading(true)
     setPlanAuthError(undefined)
-    try {
+    try 
+{
       const status = await signInChatGPTPlan()
       setPlanStatus(status)
-      if (!status.sharing) {
+      if (!status.sharing) 
+{
         setPlanAuthError(
           "ChatGPT sign-in succeeded, but plan usage was not authorized."
         )
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       setPlanAuthError(String(error))
-    } finally {
+    }
+ finally 
+{
       setPlanAuthLoading(false)
     }
   }
 
-  const handlePlanSignOut = async () => {
+  const handlePlanSignOut = async () => 
+{
     setPlanAuthLoading(true)
     setPlanAuthError(undefined)
-    try {
+    try 
+{
       const status = await signOutChatGPTPlan()
       setPlanStatus(status)
       setModels([])
       setModelLabels({})
       setDraft((current) => ({ ...current, modelName: "" }))
-    } catch (error) {
+    }
+ catch (error) 
+{
       setPlanAuthError(String(error))
-    } finally {
+    }
+ finally 
+{
       setPlanAuthLoading(false)
     }
   }
 
-  const handleCopilotSignIn = async () => {
+  const handleCopilotSignIn = async () => 
+{
     setCopilotAuthLoading(true)
-    try {
+    try 
+{
       setCopilotStatus(await signInCopilotSdk())
-    } catch (error) {
+    }
+ catch (error) 
+{
       setCopilotStatus({
         connected: false,
         signInStep: "error",
         statusMessage: error instanceof Error ? error.message : String(error)
       })
-    } finally {
+    }
+ finally 
+{
       setCopilotAuthLoading(false)
     }
   }
 
-  const handleCopilotCancel = async () => {
+  const handleCopilotCancel = async () => 
+{
     const flowId = copilotStatus?.signInFlowId
     if (!flowId) return
     setCopilotStatus(await cancelCopilotSdkSignIn(flowId))
   }
 
-  const handleCopilotSdkInstall = async () => {
+  const handleCopilotSdkInstall = async () => 
+{
     setCopilotAuthLoading(true)
     setCopilotStatus((current) => ({
       ...current,
@@ -372,14 +422,18 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       sdkProgress: 5,
       statusMessage: "Installing the Copilot SDK..."
     }))
-    try {
+    try 
+{
       const installed = await installCopilotSdk()
       setCopilotStatus(installed)
-      if (installed.sdkInstalled) {
+      if (installed.sdkInstalled) 
+{
         const refreshed = await getCopilotSdkStatus().catch(() => installed)
         setCopilotStatus(refreshed)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       setCopilotStatus((current) => ({
         ...current,
         connected: false,
@@ -390,12 +444,15 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
           ? `Copilot SDK installation failed: ${error.message}`
           : "Copilot SDK installation failed."
       }))
-    } finally {
+    }
+ finally 
+{
       setCopilotAuthLoading(false)
     }
   }
 
-  const handleCopilotSdkUpdate = async () => {
+  const handleCopilotSdkUpdate = async () => 
+{
     setCopilotAuthLoading(true)
     setCopilotStatus((current) => ({
       ...current,
@@ -404,14 +461,18 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       sdkProgress: 5,
       statusMessage: "Updating the Copilot SDK..."
     }))
-    try {
+    try 
+{
       setCopilotStatus(await updateCopilotSdk())
-    } finally {
+    }
+ finally 
+{
       setCopilotAuthLoading(false)
     }
   }
 
-  const handleCopilotSdkUninstall = async () => {
+  const handleCopilotSdkUninstall = async () => 
+{
     setCopilotAuthLoading(true)
     setCopilotStatus((current) => ({
       ...current,
@@ -420,41 +481,52 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       sdkProgress: 50,
       statusMessage: "Uninstalling the Copilot SDK..."
     }))
-    try {
+    try 
+{
       setCopilotStatus(await uninstallCopilotSdk())
-    } finally {
+    }
+ finally 
+{
       setCopilotAuthLoading(false)
     }
   }
 
-  const handleCopilotConsent = async (allow: boolean) => {
+  const handleCopilotConsent = async (allow: boolean) => 
+{
     const flowId = copilotStatus?.signInFlowId
     if (!flowId) return
     setCopilotAuthLoading(true)
-    try {
+    try 
+{
       setCopilotStatus(await respondCopilotSdkConsent(flowId, allow))
-    } finally {
+    }
+ finally 
+{
       setCopilotAuthLoading(false)
     }
   }
 
-  useEffect(() => {
+  useEffect(() => 
+{
     const flowId = copilotStatus?.signInFlowId
     if (!isCopilot || !flowId || copilotStatus.signInStep === "connected" || copilotStatus.needsPlaintextConsent) return
-    const timer = window.setInterval(async () => {
+    const timer = window.setInterval(async () => 
+{
       const status = await pollCopilotSdkSignIn(flowId).catch(() => undefined)
       if (status) setCopilotStatus(status)
     }, 1500)
     return () => window.clearInterval(timer)
   }, [isCopilot, copilotStatus?.signInFlowId, copilotStatus?.signInStep, copilotStatus?.needsPlaintextConsent])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (
       !isCopilot ||
       (copilotStatus?.sdkState !== "installing" &&
         copilotStatus?.sdkState !== "updating")
     ) return
-    const timer = window.setInterval(async () => {
+    const timer = window.setInterval(async () => 
+{
       const status = await getCopilotSdkStatus().catch(() => undefined)
       if (status) setCopilotStatus((current) => ({
         ...current,
@@ -464,7 +536,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     return () => window.clearInterval(timer)
   }, [isCopilot, copilotStatus?.sdkState])
 
-  const handleTest = async () => {
+  const handleTest = async () => 
+{
     setSubmitted(true)
     if (!validation.valid || planModelUnavailable) return
     setTesting(true)
@@ -473,7 +546,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     setTesting(false)
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => 
+{
     e.preventDefault()
     setSubmitted(true)
     if (!validation.valid || planModelUnavailable || saving) return
@@ -482,7 +556,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
       ? await updateProvider(normalized)
       : await saveProvider(normalized)
     setSaving(false)
-    if (!result.success) {
+    if (!result.success) 
+{
       setServerErrors(result.errors || { id: t("unknown-error") })
       return
     }
@@ -495,7 +570,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     label: string,
     control: React.ReactNode,
     hint?: string
-  ) => {
+  ) => 
+{
     const error = errorFor(name)
     return (
       <div className={`${styles.field} ${error ? styles.fieldInvalid : ""}`}>
@@ -839,7 +915,8 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
                 id="apiPort"
                 value={draft.apiPort?.toString() ?? ""}
                 placeholder={t("port-placeholder")}
-                onInput={(e) => {
+                onInput={(e) => 
+{
                   // Kept as typed so a slip shows up as an error, not as NaN.
                   const raw = valueOf(e).trim()
                   update({
@@ -857,10 +934,12 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
               value={draft.apiHostname || ""}
               placeholder={t("hostname-placeholder")}
               onInput={(e) => update({ apiHostname: valueOf(e) })}
-              onBlur={() => {
+              onBlur={() => 
+{
                 // A pasted URL is split into its parts on the way out.
                 const parts = normalizeProvider(draft)
-                if (parts.apiHostname !== draft.apiHostname) {
+                if (parts.apiHostname !== draft.apiHostname) 
+{
                   update({
                     apiHostname: parts.apiHostname,
                     apiPort: parts.apiPort,

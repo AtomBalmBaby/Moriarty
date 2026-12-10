@@ -96,7 +96,8 @@ const KNOWN_PROVIDERS = () => [
  * Where a configuration keeps its files, or the defaults when it does not
  * exist or cannot be read (a broken file still has to be removable).
  */
-const filesFor = (configFile: string): GatewayFiles => {
+const filesFor = (configFile: string): GatewayFiles => 
+{
   const fallback: GatewayFiles = {
     configFile,
     keysFile: DEFAULT_KEYS_FILE,
@@ -105,7 +106,8 @@ const filesFor = (configFile: string): GatewayFiles => {
     recordingsDir: DEFAULT_RECORDING.dir
   }
   if (!fs.existsSync(configFile)) return fallback
-  try {
+  try 
+{
     const config = loadGatewayConfig(configFile, KNOWN_PROVIDERS())
     return {
       configFile,
@@ -114,13 +116,16 @@ const filesFor = (configFile: string): GatewayFiles => {
       usageDir: config.usage.dir,
       recordingsDir: config.recording.dir
     }
-  } catch {
+  }
+ catch 
+{
     return fallback
   }
 }
 
 /** Removes a file or directory if present; says whether anything was there. */
-const removeIfPresent = (target: string): boolean => {
+const removeIfPresent = (target: string): boolean => 
+{
   if (!fs.existsSync(target)) return false
   fs.rmSync(target, { recursive: true, force: true })
   return true
@@ -135,10 +140,13 @@ const describeFiles = (files: GatewayFiles, includeConfig: boolean): Array<[stri
 ]
 
 /** Removes the gateway's files and reports each one. */
-const wipe = (files: GatewayFiles, includeConfig: boolean, io: AdminIo): void => {
+const wipe = (files: GatewayFiles, includeConfig: boolean, io: AdminIo): void => 
+{
   let removed = 0
-  for (const [what, target] of describeFiles(files, includeConfig)) {
-    if (removeIfPresent(target)) {
+  for (const [what, target] of describeFiles(files, includeConfig)) 
+{
+    if (removeIfPresent(target)) 
+{
       removed++
       io.out(`Removed ${what}: ${target}`)
     }
@@ -155,49 +163,62 @@ const describeError = (error: unknown): string[] =>
 /*  reset                                                                     */
 /* -------------------------------------------------------------------------- */
 
-export const runReset = (argv: string[], io: AdminIo, cwd = process.cwd()): number => {
+export const runReset = (argv: string[], io: AdminIo, cwd = process.cwd()): number => 
+{
   let configFile: string | undefined
   let yes = false
   let all = false
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
-    if (arg === "--help" || arg === "-h") {
+    if (arg === "--help" || arg === "-h") 
+{
       io.out(RESET_HELP)
       return EXIT_CODE.ok
     }
     if (arg === "--yes" || arg === "-y") yes = true
     else if (arg === "--all") all = true
-    else if (arg === "--config" || arg === "-c") {
+    else if (arg === "--config" || arg === "-c") 
+{
       configFile = argv[++i]
-      if (!configFile || configFile.startsWith("-")) {
+      if (!configFile || configFile.startsWith("-")) 
+{
         io.err(`${arg} needs a file path.`)
         return EXIT_CODE.config
       }
-    } else if (arg.startsWith("--config=")) configFile = arg.slice("--config=".length)
-    else {
+    }
+ else if (arg.startsWith("--config=")) configFile = arg.slice("--config=".length)
+    else 
+{
       io.err(`Unknown option ${arg}. Try: twinny-server reset --help`)
       return EXIT_CODE.config
     }
   }
   const files = filesFor(path.resolve(cwd, configFile || DEFAULT_CONFIG_FILE))
-  if (all && !configFile && !fs.existsSync(files.configFile)) {
+  if (all && !configFile && !fs.existsSync(files.configFile)) 
+{
     // Nothing named and nothing in the working directory: --all has no target.
     io.err(`--all removes the configuration file, but there is no ${DEFAULT_CONFIG_FILE} here; pass --config <file>.`)
     return EXIT_CODE.config
   }
-  if (!yes) {
+  if (!yes) 
+{
     io.out("Would remove:")
-    for (const [what, target] of describeFiles(files, all)) {
+    for (const [what, target] of describeFiles(files, all)) 
+{
       io.out(`  ${what.padEnd(13)} ${target}${fs.existsSync(target) ? "" : "  (not there)"}`)
     }
     io.out("")
     io.out("Add --yes to remove them. Every key stops working; stop a running gateway first.")
     return EXIT_CODE.config
   }
-  try {
+  try 
+{
     wipe(files, all, io)
     return EXIT_CODE.ok
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.failure
   }
@@ -217,20 +238,24 @@ interface QuickstartArgs {
   starter: StarterOptions
 }
 
-const parseQuickstartArgs = (argv: string[], cwd: string): QuickstartArgs | "help" => {
+const parseQuickstartArgs = (argv: string[], cwd: string): QuickstartArgs | "help" => 
+{
   let configFile: string | undefined
   let admin: string | undefined
   let fresh = false
   let yes = false
   const starter: StarterOptions = {}
-  const value = (arg: string, i: number): string => {
+  const value = (arg: string, i: number): string => 
+{
     const next = argv[i]
     if (next === undefined || next.startsWith("-") || /\s/.test(next)) throw new Error(`${arg} needs a value.`)
     return next
   }
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
-    switch (arg) {
+    switch (arg) 
+{
       case "--help":
       case "-h":
         return "help"
@@ -256,25 +281,31 @@ const parseQuickstartArgs = (argv: string[], cwd: string): QuickstartArgs | "hel
         applyBackendOption(starter, arg, value(arg, ++i))
         break
       default:
-        if (arg.startsWith("--config=")) {
+        if (arg.startsWith("--config=")) 
+{
           configFile = arg.slice("--config=".length)
           break
         }
         throw new Error(`Unknown option ${arg}. Try: twinny-server quickstart --help`)
     }
   }
-  if (admin !== undefined && !KEY_NAME_PATTERN.test(admin)) {
+  if (admin !== undefined && !KEY_NAME_PATTERN.test(admin)) 
+{
     throw new Error(`"${admin}" is not a valid key name: letters, digits, . _ @ - and up to 64 characters.`)
   }
   return { configFile: path.resolve(cwd, configFile || DEFAULT_CONFIG_FILE), admin, fresh, yes, starter }
 }
 
 /** The OS user as a key name, or "admin" when it does not fit. */
-export const defaultAdminName = (): string => {
+export const defaultAdminName = (): string => 
+{
   let name = ""
-  try {
+  try 
+{
     name = os.userInfo().username
-  } catch {
+  }
+ catch 
+{
     name = ""
   }
   return KEY_NAME_PATTERN.test(name) ? name : "admin"
@@ -294,12 +325,14 @@ const ROLE_WHY: Record<Role, string> = {
  * the admin page can fix later. The chosen server becomes the starter's
  * backend, so the file points at whatever answered.
  */
-const chooseModels = async (tui: Tui, starter: StarterOptions, yes: boolean): Promise<{ pick: ModelPick; server?: DiscoveredServer }> => {
+const chooseModels = async (tui: Tui, starter: StarterOptions, yes: boolean): Promise<{ pick: ModelPick; server?: DiscoveredServer }> => 
+{
   const named = starter.backend
   const candidates = named ? [named] : localCandidates()
   const busy = tui.spinner(named ? `Asking ${describeCandidate(named)} for its models` : "Looking for a model server on this machine (Ollama, LM Studio, llama.cpp, QVAC, …)")
   const result = await discoverServers(candidates)
-  if (!result.servers.length) {
+  if (!result.servers.length) 
+{
     busy.done(
       "warn",
       named ? `${describeCandidate(named)} did not answer with a model list.` : "No model server answered on the usual ports.",
@@ -309,28 +342,34 @@ const chooseModels = async (tui: Tui, starter: StarterOptions, yes: boolean): Pr
     return { pick: {} }
   }
   let server = result.servers[0]
-  if (result.servers.length > 1 && !yes && tui.interactive) {
+  if (result.servers.length > 1 && !yes && tui.interactive) 
+{
     server = await tui.select(
       "Which server should the gateway serve?",
       result.servers.map((s) => ({ label: describeCandidate(s), hint: `${s.models.length} model${s.models.length === 1 ? "" : "s"}`, value: s })),
       0
     )
     busy.done("ok", `${describeCandidate(server)} answers`, `${server.models.length} model${server.models.length === 1 ? "" : "s"}; ${result.servers.length} servers found`)
-  } else {
+  }
+ else 
+{
     const others = result.servers.length > 1 ? `; also ${result.servers.slice(1).map(describeCandidate).join(", ")}` : ""
     busy.done("ok", `${describeCandidate(server)} answers`, `${server.models.length} model${server.models.length === 1 ? "" : "s"}, ${result.ms} ms${others}`)
   }
   starter.backend = { provider: server.provider, apiHostname: server.apiHostname, apiPort: server.apiPort, apiProtocol: server.apiProtocol }
   const guess = pickModels(server.models)
-  if (yes || !tui.interactive) {
-    for (const role of ["chat", "fim", "embeddings"] as Role[]) {
+  if (yes || !tui.interactive) 
+{
+    for (const role of ["chat", "fim", "embeddings"] as Role[]) 
+{
       const chosen = guess[role]
       tui.step(chosen ? "ok" : "warn", ROLE_LABEL[role], chosen ?? `none of them fits; placeholder ${PLACEHOLDER_MODELS[role]} kept`)
     }
     return { pick: guess, server }
   }
   const pick: ModelPick = {}
-  for (const role of ["chat", "fim", "embeddings"] as Role[]) {
+  for (const role of ["chat", "fim", "embeddings"] as Role[]) 
+{
     const fitting = candidatesFor(server.models, role)
     const others = server.models.filter((m) => !fitting.includes(m))
     const choices: Array<Choice<string | undefined>> = [
@@ -349,31 +388,41 @@ const chooseModels = async (tui: Tui, starter: StarterOptions, yes: boolean): Pr
  * `runServe`; the key is printed before the server banner so it is the
  * first thing on screen.
  */
-export const runQuickstart = async (argv: string[], io: ServeIo, cwd = process.cwd(), tui: Tui = new Tui()): Promise<number> => {
+export const runQuickstart = async (argv: string[], io: ServeIo, cwd = process.cwd(), tui: Tui = new Tui()): Promise<number> => 
+{
   let args: QuickstartArgs | "help"
-  try {
+  try 
+{
     args = parseQuickstartArgs(argv, cwd)
-  } catch (error) {
+  }
+ catch (error) 
+{
     io.err(messageOf(error))
     return EXIT_CODE.config
   }
-  if (args === "help") {
+  if (args === "help") 
+{
     io.out(QUICKSTART_HELP)
     return EXIT_CODE.ok
   }
   const shown = path.relative(cwd, args.configFile) || args.configFile
   const c = tui.c
 
-  try {
+  try 
+{
     tui.title(`twinny-server ${SERVER_VERSION}`, "quickstart")
     if (args.fresh) wipe(filesFor(args.configFile), true, io)
 
-    if (fs.existsSync(args.configFile)) {
+    if (fs.existsSync(args.configFile)) 
+{
       tui.step("ok", `Loading ${shown}`, args.configFile)
-      if (args.starter.host || args.starter.backend) {
+      if (args.starter.host || args.starter.backend) 
+{
         tui.step("info", "--host and --backend only apply when the configuration is written; edit the file instead.")
       }
-    } else {
+    }
+ else 
+{
       const { pick, server } = await chooseModels(tui, args.starter, args.yes)
       const found = !!server
       const models = starterModels(pick)
@@ -385,9 +434,12 @@ export const runQuickstart = async (argv: string[], io: ServeIo, cwd = process.c
         `Wrote ${shown}`,
         `${args.configFile} ${tui.g.bullet} ${models.length} aliases: ${models.map((m) => `${m.alias} (${m.capabilities.join("/")})`).join(", ")}`
       )
-      if (found && placeholders.length) {
+      if (found && placeholders.length) 
+{
         tui.step("info", `Placeholder model names kept for ${placeholders.join(", ")}; change them on the admin page under Providers & models.`)
-      } else if (!found) {
+      }
+ else if (!found) 
+{
         tui.step("info", "Its model names are placeholders: change them on the admin page under Providers & models, or in the file.")
       }
     }
@@ -403,10 +455,13 @@ export const runQuickstart = async (argv: string[], io: ServeIo, cwd = process.c
     tui.step("ok", "Keys, usage and licence", `${path.dirname(config.auth.keysFile)} (keys.json, usage/, license)`)
     const keys = KeyStore.open(config.auth.keysFile)
     const admins = keys.active().filter((key) => key.admin)
-    if (admins.length) {
+    if (admins.length) 
+{
       tui.step("ok", `Admin key${admins.length === 1 ? "" : "s"} already present: ${admins.map((k) => k.name).join(", ")}.`, "Sign in with it, or start over with --fresh.")
       io.out("")
-    } else {
+    }
+ else 
+{
       const refusal = LicenseStore.open(config.auth.licenseFile).refuseNewKey(keys.active())
       if (refusal) throw new Error(refusal)
       const validate = (value: string) => (KEY_NAME_PATTERN.test(value) ? undefined : "Letters, digits, . _ @ - and up to 64 characters.")
@@ -424,12 +479,16 @@ export const runQuickstart = async (argv: string[], io: ServeIo, cwd = process.c
     tui.line(`    2. Check ${c.bold("Providers & models")}: the backend should say answering, and the team defaults name real models.`)
     tui.line(`    3. Under ${c.bold("People")}, make an invite link per developer. Opening it in VS Code connects them; nothing is pasted.`)
     io.out("")
-  } catch (error) {
-    if (error instanceof TuiCancelled) {
+  }
+ catch (error) 
+{
+    if (error instanceof TuiCancelled) 
+{
       io.err("Cancelled; nothing else was changed.")
       return EXIT_CODE.config
     }
-    if (error instanceof GatewayConfigError) {
+    if (error instanceof GatewayConfigError) 
+{
       for (const line of describeError(error)) io.err(line)
       return codeForConfigError(error)
     }

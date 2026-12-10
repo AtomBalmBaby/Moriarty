@@ -52,9 +52,11 @@ Commands that take --config use the key and usage paths that configuration names
 const out = (text: string) => process.stdout.write(`${text}\n`)
 const err = (text: string) => process.stderr.write(`${text}\n`)
 
-export const main = async (argv: string[]): Promise<number> => {
+export const main = async (argv: string[]): Promise<number> => 
+{
   const [command, ...rest] = argv
-  switch (command) {
+  switch (command) 
+{
     case "serve":
       return runServe(rest)
     case "quickstart":
@@ -62,15 +64,19 @@ export const main = async (argv: string[]): Promise<number> => {
     case "reset":
       return runReset(rest, { out, err })
     case "init": {
-      try {
+      try 
+{
         const result = runInit(rest)
-        if (result === "help") {
+        if (result === "help") 
+{
           out(INIT_HELP)
           return EXIT_CODE.ok
         }
         for (const line of result.next) out(line)
         return EXIT_CODE.ok
-      } catch (error) {
+      }
+ catch (error) 
+{
         err(messageOf(error))
         return EXIT_CODE.config
       }
@@ -101,7 +107,8 @@ export const main = async (argv: string[]): Promise<number> => {
       return command === undefined ? EXIT_CODE.config : EXIT_CODE.ok
     default:
       // `twinny-server --config x` is a common slip; treat it as serve.
-      if (command === "--config" || command === "-c" || command.startsWith("--config=")) {
+      if (command === "--config" || command === "-c" || command.startsWith("--config=")) 
+{
         return runServe(argv)
       }
       err(`Unknown command "${command}". Try: twinny-server --help`)
@@ -109,10 +116,12 @@ export const main = async (argv: string[]): Promise<number> => {
   }
 }
 
-if (require.main === module) {
+if (require.main === module) 
+{
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),
-    (error) => {
+    (error) => 
+{
       err(messageOf(error))
       process.exit(EXIT_CODE.failure)
     }

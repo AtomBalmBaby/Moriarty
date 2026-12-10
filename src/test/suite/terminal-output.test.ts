@@ -21,14 +21,17 @@ const run = (overrides: Partial<TerminalRun> = {}): TerminalRun => ({
   ...overrides
 })
 
-suite("Terminal output", () => {
-  test("strips colour codes, OSC sequences and carriage returns", () => {
+suite("Terminal output", () => 
+{
+  test("strips colour codes, OSC sequences and carriage returns", () => 
+{
     assert.strictEqual(stripAnsi("\x1b[31mred\x1b[0m"), "red")
     assert.strictEqual(stripAnsi("\x1b]0;title\x07text"), "text")
     assert.strictEqual(stripAnsi("50%\r100%"), "50%100%")
   })
 
-  test("keeps the tail of a long output and says what was cut", () => {
+  test("keeps the tail of a long output and says what was cut", () => 
+{
     const lines = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`)
     const tail = tailOutput(lines.join("\n"), { maxLines: 10 })
     assert.ok(tail.startsWith("[290 earlier lines not shown]\n"))
@@ -36,7 +39,8 @@ suite("Terminal output", () => {
     assert.ok(!tail.includes("line 289\n"))
   })
 
-  test("finds file locations in tsc, node, jest and python output", () => {
+  test("finds file locations in tsc, node, jest and python output", () => 
+{
     const output = [
       "src/a.ts(12,5): error TS2322: Type 'x' is not assignable",
       "    at run (/home/me/repo/src/b.ts:40:11)",
@@ -54,14 +58,16 @@ suite("Terminal output", () => {
     ])
   })
 
-  test("judges failure by exit code, else by the words in the output", () => {
+  test("judges failure by exit code, else by the words in the output", () => 
+{
     assert.ok(runFailed(run({ exitCode: 1 })))
     assert.ok(!runFailed(run({ exitCode: 0, output: "error: none" })))
     assert.ok(runFailed(run({ exitCode: undefined, output: "Error: boom" })))
     assert.ok(!runFailed(run({ exitCode: undefined, output: "all good" })))
   })
 
-  test("formats a run for the prompt", () => {
+  test("formats a run for the prompt", () => 
+{
     const text = formatTerminalRun(
       run({ exitCode: 2, cwd: "/repo", output: "\x1b[31mfail\x1b[0m" })
     )
@@ -70,7 +76,8 @@ suite("Terminal output", () => {
     assert.ok(text.includes("Output:\n```\nfail\n```"))
   })
 
-  test("summarises the error lines of an output", () => {
+  test("summarises the error lines of an output", () => 
+{
     const output = "compiling\nsrc/a.ts:1:1 - error TS1005: ';' expected\nFound 1 error."
     assert.strictEqual(
       summariseError(output),
@@ -81,8 +88,10 @@ suite("Terminal output", () => {
   })
 })
 
-suite("Terminal command generation", () => {
-  test("takes the command out of a chatty reply", () => {
+suite("Terminal command generation", () => 
+{
+  test("takes the command out of a chatty reply", () => 
+{
     assert.strictEqual(extractShellCommand("ls -la"), "ls -la")
     assert.strictEqual(extractShellCommand("$ ls -la\n"), "ls -la")
     assert.strictEqual(extractShellCommand("`ls -la`"), "ls -la")
@@ -94,7 +103,8 @@ suite("Terminal command generation", () => {
     assert.strictEqual(extractShellCommand(""), "")
   })
 
-  test("the prompt carries the request, platform, cwd and last command", () => {
+  test("the prompt carries the request, platform, cwd and last command", () => 
+{
     const prompt = buildShellCommandPrompt({
       request: "count lines of typescript",
       platform: "linux",

@@ -52,7 +52,8 @@ interface ReviewSource {
  * gets a summary of what is under review, and the model gets the diff in
  * parts sized for its context window.
  */
-export class ReviewService {
+export class ReviewService 
+{
   private _templateProvider: TemplateProvider
   private _reviewing = false
 
@@ -62,12 +63,14 @@ export class ReviewService {
     templateDir: string | undefined,
     private readonly _chat: Chat,
     private readonly _history: ConversationHistory
-  ) {
+  ) 
+{
     this._templateProvider = new TemplateProvider(templateDir)
     this.registerHandlers()
   }
 
-  private registerHandlers() {
+  private registerHandlers() 
+{
     this._bridge.handleAll({
       [GITHUB_EVENT_NAME.getPullRequests]: ({ owner, repo }) =>
         this.getPullRequests(owner, repo),
@@ -83,13 +86,16 @@ export class ReviewService {
   /*  Sources                                                                */
   /* ---------------------------------------------------------------------- */
 
-  private get workspaceRoot(): string | undefined {
+  private get workspaceRoot(): string | undefined 
+{
     return workspace.workspaceFolders?.[0]?.uri.fsPath
   }
 
-  public async getLocalStatus(): Promise<LocalReviewStatus> {
+  public async getLocalStatus(): Promise<LocalReviewStatus> 
+{
     const cwd = this.workspaceRoot
-    if (!cwd || !(await isGitRepository(cwd))) {
+    if (!cwd || !(await isGitRepository(cwd))) 
+{
       return {
         isRepository: false,
         branch: "",
@@ -114,17 +120,22 @@ export class ReviewService {
 
   private async loadLocalSource(
     request: LocalReviewRequest
-  ): Promise<ReviewSource | undefined> {
+  ): Promise<ReviewSource | undefined> 
+{
     const cwd = this.workspaceRoot
-    if (!cwd) {
+    if (!cwd) 
+{
       window.showInformationMessage("Open a folder to review local changes.")
       return undefined
     }
 
-    try {
-      if (request.mode === "branch") {
+    try 
+{
+      if (request.mode === "branch") 
+{
         const base = request.base?.trim() || (await detectBaseBranch(cwd))
-        if (!base) {
+        if (!base) 
+{
           window.showErrorMessage(
             "Twinny could not work out which branch to compare against. Enter a base branch."
           )
@@ -140,7 +151,9 @@ export class ReviewService {
         title: "working tree changes",
         diff: await getWorkingTreeDiff(cwd)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(error instanceof Error ? error : String(error))
       window.showErrorMessage(
         `Twinny could not read the git diff: ${
@@ -151,7 +164,8 @@ export class ReviewService {
     }
   }
 
-  private githubHeaders(accept: string) {
+  private githubHeaders(accept: string) 
+{
     const token = workspace
       .getConfiguration("twinny")
       .get<string>("githubToken", "")
@@ -162,7 +176,8 @@ export class ReviewService {
     }
   }
 
-  private async githubFetch(url: string, accept: string): Promise<Response> {
+  private async githubFetch(url: string, accept: string): Promise<Response> 
+{
     const response = await fetch(url, { headers: this.githubHeaders(accept) })
     if (response.ok) return response
 
@@ -179,16 +194,20 @@ export class ReviewService {
   public async getPullRequests(
     owner: string | undefined,
     repo: string | undefined
-  ): Promise<GitHubPr[]> {
+  ): Promise<GitHubPr[]> 
+{
     if (!owner || !repo) return []
-    try {
+    try 
+{
       const response = await this.githubFetch(
         `https://api.github.com/repos/${owner}/${repo}/pulls?state=open&per_page=50`,
         "application/vnd.github+json"
       )
       const data = (await response.json()) as unknown
       return Array.isArray(data) ? (data as GitHubPr[]) : []
-    } catch (error) {
+    }
+ catch (error) 
+{
       window.showErrorMessage(
         error instanceof Error ? error.message : "Could not load pull requests."
       )
@@ -198,16 +217,20 @@ export class ReviewService {
 
   private async loadPullRequestSource(
     request: PullRequestReviewRequest
-  ): Promise<ReviewSource | undefined> {
+  ): Promise<ReviewSource | undefined> 
+{
     const { owner, repo, number, title } = request
     if (!owner || !repo) return undefined
-    try {
+    try 
+{
       const response = await this.githubFetch(
         `https://api.github.com/repos/${owner}/${repo}/pulls/${number}`,
         "application/vnd.github.v3.diff"
       )
       return { title: `PR #${number} ${title}`, diff: await response.text() }
-    } catch (error) {
+    }
+ catch (error) 
+{
       window.showErrorMessage(
         error instanceof Error
           ? error.message
@@ -221,15 +244,18 @@ export class ReviewService {
   /*  Running a review                                                       */
   /* ---------------------------------------------------------------------- */
 
-  public reviewLocal(request: LocalReviewRequest) {
+  public reviewLocal(request: LocalReviewRequest) 
+{
     return this.review(() => this.loadLocalSource(request))
   }
 
-  public reviewPullRequest(request: PullRequestReviewRequest) {
+  public reviewPullRequest(request: PullRequestReviewRequest) 
+{
     return this.review(() => this.loadPullRequestSource(request))
   }
 
-  private budget(): ReviewBudget {
+  private budget(): ReviewBudget 
+{
     const perRequest = workspace
       .getConfiguration("twinny")
       .get<number>(
@@ -247,12 +273,15 @@ export class ReviewService {
     }
   }
 
-  private async review(load: () => Promise<ReviewSource | undefined>) {
-    if (this._reviewing) {
+  private async review(load: () => Promise<ReviewSource | undefined>) 
+{
+    if (this._reviewing) 
+{
       window.showInformationMessage("A review is already running.")
       return
     }
-    if (!this._chat.getProvider()) {
+    if (!this._chat.getProvider()) 
+{
       window.showErrorMessage(
         "Select a chat provider before starting a review."
       )
@@ -260,18 +289,21 @@ export class ReviewService {
     }
 
     this._reviewing = true
-    try {
+    try 
+{
       const source = await load()
       if (!source) return
 
       const files = parseUnifiedDiff(source.diff)
-      if (!files.length) {
+      if (!files.length) 
+{
         window.showInformationMessage("No changes to review.")
         return
       }
 
       const plan = planReview(files, this.budget())
-      if (!plan.parts.length) {
+      if (!plan.parts.length) 
+{
         window.showInformationMessage(
           "Nothing reviewable: the changes are all lockfiles, binaries or build output."
         )
@@ -279,12 +311,15 @@ export class ReviewService {
       }
 
       await this.runReview(source.title, files, plan)
-    } finally {
+    }
+ finally 
+{
       this._reviewing = false
     }
   }
 
-  private showChat() {
+  private showChat() 
+{
     commands.executeCommand(
       "setContext",
       EXTENSION_CONTEXT_NAME.twinnyReviewTab,
@@ -297,7 +332,8 @@ export class ReviewService {
     title: string,
     files: DiffFile[],
     plan: ReturnType<typeof planReview>
-  ) {
+  ) 
+{
     const id = crypto.randomUUID()
     const messages: ChatCompletionMessage[] = [
       { role: USER, content: summarizeReview(title, files, plan) }
@@ -319,7 +355,8 @@ export class ReviewService {
     const partReviews: string[] = []
     const total = plan.parts.length
 
-    for (const [index, part] of plan.parts.entries()) {
+    for (const [index, part] of plan.parts.entries()) 
+{
       if (this._chat.cancelled) break
       this._bridge.emit(EVENT_NAME.twinnyOnLoading)
       this._bridge.emit(
@@ -335,7 +372,8 @@ export class ReviewService {
           part: total > 1 ? `${index + 1} of ${total}` : ""
         }
       )
-      if (!prompt) {
+      if (!prompt) 
+{
         window.showErrorMessage("Twinny could not load the review template.")
         return
       }
@@ -350,7 +388,8 @@ export class ReviewService {
       save()
     }
 
-    if (partReviews.length > 1 && !this._chat.cancelled) {
+    if (partReviews.length > 1 && !this._chat.cancelled) 
+{
       await this.summarizeParts(title, partReviews, messages, save)
     }
   }
@@ -361,7 +400,8 @@ export class ReviewService {
     partReviews: string[],
     messages: ChatCompletionMessage[],
     save: () => void
-  ) {
+  ) 
+{
     this._bridge.emit(EVENT_NAME.twinnyOnLoading)
     this._bridge.emit(EVENT_NAME.twinnySendLoader, "Summarising the review")
 
@@ -380,7 +420,8 @@ export class ReviewService {
       [{ role: USER, content: prompt }],
       "**Overall**\n\n"
     )
-    if (summary) {
+    if (summary) 
+{
       messages.push({ role: "assistant", content: summary })
       save()
     }

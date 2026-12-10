@@ -64,7 +64,8 @@ interface MadeInvite {
 }
 
 /** The address developers reach this gateway at: this page's origin, minus /admin. */
-const gatewayAddress = (): string => {
+const gatewayAddress = (): string => 
+{
   const { origin, pathname } = window.location
   return `${origin}${pathname.replace(/\/admin(\/.*)?$/, "")}`.replace(/\/+$/, "")
 }
@@ -72,19 +73,27 @@ const gatewayAddress = (): string => {
 const ADDRESS_KEY = "twinny-server.invite-address"
 
 /** The address the last invite was made with, when the admin changed it. */
-const rememberedAddress = (): string => {
-  try {
+const rememberedAddress = (): string => 
+{
+  try 
+{
     return localStorage.getItem(ADDRESS_KEY) ?? ""
-  } catch {
+  }
+ catch 
+{
     return ""
   }
 }
 
-const rememberAddress = (address: string) => {
-  try {
+const rememberAddress = (address: string) => 
+{
+  try 
+{
     if (address && address !== gatewayAddress()) localStorage.setItem(ADDRESS_KEY, address)
     else localStorage.removeItem(ADDRESS_KEY)
-  } catch {
+  }
+ catch 
+{
     // No storage; the field is prefilled from the page's address anyway.
   }
 }
@@ -102,7 +111,8 @@ interface InvitePanelProps {
  * Code makes their key and shows them the team's models to confirm, so
  * nothing is read out or pasted. The code is shown once, here.
  */
-export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }: InvitePanelProps) => {
+export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }: InvitePanelProps) => 
+{
   const [invites, setInvites] = useState<PendingInvite[]>([])
   const [name, setName] = useState("")
   const [admin, setAdmin] = useState(false)
@@ -115,29 +125,36 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
   const [now, setNow] = useState(() => Date.now())
   const [address, setAddress] = useState(() => rememberedAddress() || gatewayAddress())
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const { invites } = await api<{ invites: PendingInvite[] }>("/twinny/v1/admin/invites", apiKey)
       setInvites(invites)
       setNow(Date.now())
-    } catch {
+    }
+ catch 
+{
       // The page's main loader reports auth problems.
     }
   }, [apiKey])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
   }, [load])
 
   const clash = !!name.trim() && activeNames.includes(name.trim())
   const seatsFull = seatsLeft === 0 && !(clash && replace)
 
-  const create = async (event: FormEvent) => {
+  const create = async (event: FormEvent) => 
+{
     event.preventDefault()
     if (busy || !name.trim()) return
     setBusy(true)
     setError(undefined)
-    try {
+    try 
+{
       const result = await api<MadeInvite>("/twinny/v1/admin/invites", apiKey, {
         method: "POST",
         body: { name: name.trim(), admin, ...(clash && replace ? { replace: true } : {}) }
@@ -150,23 +167,33 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
       setCopied(null)
       setCopyFallback(null)
       await load()
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
 
-  const withdraw = async (invite: PendingInvite) => {
+  const withdraw = async (invite: PendingInvite) => 
+{
     setBusy(true)
     setError(undefined)
-    try {
+    try 
+{
       await api(`/twinny/v1/admin/invites/${invite.id}`, apiKey, { method: "DELETE" })
       if (made?.invite.id === invite.id) setMade(null)
       await load()
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -184,13 +211,17 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
       ].join("\n")
     : ""
 
-  const copy = async (what: "link" | "message") => {
-    try {
+  const copy = async (what: "link" | "message") => 
+{
+    try 
+{
       await navigator.clipboard.writeText(what === "link" ? link : message)
       setCopied(what)
       setCopyFallback(null)
       setTimeout(() => setCopied(null), 2_000)
-    } catch {
+    }
+ catch 
+{
       // HTTP on a private network may have no Clipboard API. In that
       // case the full message still needs to be available to select.
       setCopyFallback(what)
@@ -354,7 +385,8 @@ interface SignInPanelProps {
  * is open, since the whole point is that the admin sees a request as it
  * comes in. Approving names the key; the developer's VS Code collects it.
  */
-export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames = [] }: SignInPanelProps) => {
+export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames = [] }: SignInPanelProps) => 
+{
   const [requests, setRequests] = useState<PendingSignIn[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
   const [admins, setAdmins] = useState<Record<string, boolean>>({})
@@ -364,28 +396,35 @@ export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames
   const [notice, setNotice] = useState<string | undefined>()
   const [now, setNow] = useState(() => Date.now())
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const { requests } = await api<{ requests: PendingSignIn[] }>("/twinny/v1/admin/signin", apiKey)
       setRequests(requests)
       onCount?.(requests.length)
       setNow(Date.now())
-    } catch {
+    }
+ catch 
+{
       // The page's main loader reports auth problems; a missed poll is not news.
     }
   }, [apiKey, onCount])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
     const timer = setInterval(() => void load(), 4_000)
     return () => clearInterval(timer)
   }, [load])
 
-  const act = async (code: string, action: "approve" | "deny") => {
+  const act = async (code: string, action: "approve" | "deny") => 
+{
     setBusy(code)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       const name = (names[code] ?? requests.find((r) => r.userCode === code)?.name ?? "").trim()
       const replace = activeNames.includes(name) && replaces[code] === true
       const body = action === "approve" ? { name, admin: admins[code] === true, ...(replace ? { replace: true } : {}) } : undefined
@@ -399,9 +438,13 @@ export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames
       )
       await load()
       if (action === "approve") onChanged()
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
@@ -428,7 +471,8 @@ export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames
               </tr>
             </thead>
             <tbody>
-              {requests.map((r) => {
+              {requests.map((r) => 
+{
                 const name = (names[r.userCode] ?? r.name ?? "").trim()
                 const expired = Date.parse(r.expiresAt) <= now
                 const clash = !!name && activeNames.includes(name)
@@ -517,14 +561,16 @@ interface KeysPanelProps extends KeysResponse {
 }
 
 /** Requests and the last day with any, per key name, from the usage summary. */
-const activity = (usage: UsageSummary | undefined) => {
+const activity = (usage: UsageSummary | undefined) => 
+{
   const lastDay: Record<string, string> = {}
   for (const day of usage?.byDay ?? []) for (const name of Object.keys(day.byKey)) if (day.byKey[name] > 0) lastDay[name] = day.day
   return { totals: usage?.byKey ?? {}, lastDay }
 }
 
 /** The key list, plus making and revoking keys without leaving the page. */
-export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate, onRevoke }: KeysPanelProps) => {
+export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate, onRevoke }: KeysPanelProps) => 
+{
   const unseated = new Set(plan?.unseated ?? [])
   const [filter, setFilter] = useState<Filter>("active")
   const [search, setSearch] = useState("")
@@ -541,7 +587,8 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
   const { totals, lastDay } = useMemo(() => activity(usage), [usage])
   const seatsFull = plan ? plan.used >= plan.seats : false
 
-  const counts = useMemo(() => {
+  const counts = useMemo(() => 
+{
     const active = keys.filter((k) => !k.revokedAt)
     return {
       all: keys.length,
@@ -552,11 +599,14 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
     }
   }, [keys, unseated])
 
-  const shown = useMemo(() => {
+  const shown = useMemo(() => 
+{
     const term = search.trim().toLowerCase()
-    const pass = (k: KeyRow) => {
+    const pass = (k: KeyRow) => 
+{
       if (term && !k.name.toLowerCase().includes(term) && !k.id.includes(term)) return false
-      switch (filter) {
+      switch (filter) 
+{
         case "active":
           return !k.revokedAt
         case "admins":
@@ -570,20 +620,23 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
       }
     }
     // Live keys first, alphabetically; revoked ones after, newest revocation first.
-    return keys.filter(pass).sort((a, b) => {
+    return keys.filter(pass).sort((a, b) => 
+{
       if (!a.revokedAt !== !b.revokedAt) return a.revokedAt ? 1 : -1
       if (a.revokedAt && b.revokedAt) return b.revokedAt.localeCompare(a.revokedAt)
       return a.name.localeCompare(b.name)
     })
   }, [keys, filter, search, unseated])
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent) => 
+{
     e.preventDefault()
     if (!name.trim() || busy) return
     setBusy(true)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       setCreated(await onCreate(name.trim(), admin, admin && readOnly))
       setName("")
       setAdmin(false)
@@ -591,33 +644,47 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
       setCopied(false)
       setCreating(false)
       if (filter === "revoked") setFilter("active")
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
 
-  const copy = async () => {
+  const copy = async () => 
+{
     if (!created) return
-    try {
+    try 
+{
       await navigator.clipboard.writeText(created.key)
       setCopied(true)
-    } catch {
+    }
+ catch 
+{
       // No clipboard on this origin; the key is selectable.
     }
   }
 
-  const revoke = async (k: KeyRow) => {
+  const revoke = async (k: KeyRow) => 
+{
     setBusy(true)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await onRevoke(k.id)
       setNotice(`Revoked ${k.name}. Their editor is refused from the next request on.${filter === "all" || filter === "revoked" ? "" : " It is listed under Revoked."}`)
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
       setConfirming(null)
     }
@@ -666,7 +733,8 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
             type="button"
             className="ghost"
             disabled={busy}
-            onClick={() => {
+            onClick={() => 
+{
               setCreating(false)
               setName("")
               setAdmin(false)
@@ -725,7 +793,8 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
               </tr>
             </thead>
             <tbody>
-              {shown.map((k) => {
+              {shown.map((k) => 
+{
                 const t = totals[k.name]
                 const live = !k.revokedAt
                 return (
@@ -858,37 +927,49 @@ interface PeersResponse {
  * page is open; a disconnect closes that connection (the developer's
  * extension reconnects unless they switch sharing off).
  */
-export const SharingPanel = ({ apiKey, usage }: { apiKey: string; usage?: UsageSummary }) => {
+export const SharingPanel = ({ apiKey, usage }: { apiKey: string; usage?: UsageSummary }) => 
+{
   const [data, setData] = useState<PeersResponse | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [now, setNow] = useState(() => Date.now())
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       setData(await api<PeersResponse>("/twinny/v1/admin/peers", apiKey))
       setNow(Date.now())
-    } catch (err) {
+    }
+ catch (err) 
+{
       // A gateway without peer support answers 503; the panel then says so once.
       setError(err instanceof Error ? err.message : String(err))
     }
   }, [apiKey])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
     const timer = setInterval(() => void load(), 5_000)
     return () => clearInterval(timer)
   }, [load])
 
-  const disconnect = async (peer: PeerRow) => {
+  const disconnect = async (peer: PeerRow) => 
+{
     setBusy(peer.id)
     setError(undefined)
-    try {
+    try 
+{
       await api(`/twinny/v1/admin/peers/${peer.id}/disconnect`, apiKey, { method: "POST" })
       await load()
-    } catch (err) {
+    }
+ catch (err) 
+{
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
@@ -921,7 +1002,8 @@ export const SharingPanel = ({ apiKey, usage }: { apiKey: string; usage?: UsageS
               </tr>
             </thead>
             <tbody>
-              {data.peers.map((p) => {
+              {data.peers.map((p) => 
+{
                 const offered = p.models.filter((m) => data.wanted.includes(m))
                 const degraded = p.degradedUntil && Date.parse(p.degradedUntil) > now
                 const totals = served[p.label]
@@ -984,7 +1066,8 @@ interface PeoplePageProps {
   onNavigate: (view: "plan") => void
 }
 
-export const PeoplePage = ({ apiKey, keys, usage, period, me, pending, onPending, onChanged, onCreate, onRevoke, onNavigate }: PeoplePageProps) => {
+export const PeoplePage = ({ apiKey, keys, usage, period, me, pending, onPending, onChanged, onCreate, onRevoke, onNavigate }: PeoplePageProps) => 
+{
   const active = keys.keys.filter((k) => !k.revokedAt)
   const plan = keys.plan
   const seatsLeft = plan ? Math.max(0, plan.seats - plan.used) : undefined

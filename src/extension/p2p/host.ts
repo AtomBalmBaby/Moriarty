@@ -47,7 +47,8 @@ const mementoTrustStorage = (state: Memento): TrustStorage => ({
 })
 
 /** The Ollama this machine would share, from the same settings chat uses. */
-const localOllamaUrl = (): string => {
+const localOllamaUrl = (): string => 
+{
   const config = workspace.getConfiguration("twinny")
   const protocol = config.get<boolean>("ollamaUseTls") ? "https" : "http"
   const hostname = config.get<string>("ollamaHostname") || "localhost"
@@ -58,12 +59,14 @@ const localOllamaUrl = (): string => {
 }
 
 /** The UDP port to share on. Fixed so a firewall rule for it stays valid. */
-const configuredPort = (): number => {
+const configuredPort = (): number => 
+{
   const port = workspace.getConfiguration("twinny").get<number>("p2pPort")
   return Number.isInteger(port) && port! > 0 && port! < 65536 ? port! : DEFAULT_NODE_PORT
 }
 
-export class P2pHost implements Disposable {
+export class P2pHost implements Disposable 
+{
   private readonly _trust: TrustStore
   private readonly _onDidChange = new EventEmitter<P2pHostStatus>()
   public readonly onDidChange: Event<P2pHostStatus> = this._onDidChange.event
@@ -79,7 +82,8 @@ export class P2pHost implements Disposable {
   private _poll?: ReturnType<typeof setInterval>
   private _disposed = false
 
-  constructor(private readonly _context: ExtensionContext) {
+  constructor(private readonly _context: ExtensionContext) 
+{
     this._trust = new TrustStore(mementoTrustStorage(_context.globalState))
     this._lock = new WindowLock({
       dir: _context.globalStorageUri.fsPath,
@@ -88,31 +92,39 @@ export class P2pHost implements Disposable {
     })
   }
 
-  public get enabled(): boolean {
+  public get enabled(): boolean 
+{
     return this._context.globalState.get<boolean>(P2P_HOST_ENABLED_STORAGE_KEY, false)
   }
 
-  public get running(): boolean {
+  public get running(): boolean 
+{
     return !!this._node
   }
 
-  public get name(): string {
+  public get name(): string 
+{
     return os.hostname()
   }
 
   /** Called once on activation: resume sharing if it was on. */
-  public async autoStart(): Promise<void> {
+  public async autoStart(): Promise<void> 
+{
     if (!this.enabled) return
-    try {
+    try 
+{
       await this.start()
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(
         `p2p host failed to start: ${messageOf(error)}`
       )
     }
   }
 
-  public status(): P2pHostStatus {
+  public status(): P2pHostStatus 
+{
     const connected = new Set(
       (this._node?.connectedPeers || [])
         .filter((peer) => peer.trusted)
@@ -147,27 +159,33 @@ export class P2pHost implements Disposable {
   /* ------------------------------------------------------------------------ */
 
   /** Switch sharing on. Opens a pairing window when nothing is paired yet. */
-  public start(): Promise<P2pHostStatus> {
+  public start(): Promise<P2pHostStatus> 
+{
     if (this._node) return Promise.resolve(this.status())
-    if (!this._starting) {
-      this._starting = this.doStart().finally(() => {
+    if (!this._starting) 
+{
+      this._starting = this.doStart().finally(() => 
+{
         this._starting = undefined
       })
     }
     return this._starting
   }
 
-  private async doStart(): Promise<P2pHostStatus> {
+  private async doStart(): Promise<P2pHostStatus> 
+{
     this._error = undefined
     await this._context.globalState.update(P2P_HOST_ENABLED_STORAGE_KEY, true)
     this.startPolling()
-    if (!this.acquireLock()) {
+    if (!this.acquireLock()) 
+{
       this._runningElsewhere = true
       this.changed()
       return this.status()
     }
     this._runningElsewhere = false
-    try {
+    try 
+{
       const seed = await this.loadSeed()
       const node = new TwinnyNode({
         seed,
@@ -183,11 +201,15 @@ export class P2pHost implements Disposable {
       if (this._trust.list().length === 0) this.openPairing()
       void this.checkOllama()
       logger.info(`p2p host sharing as ${node.publicKeyHex}`)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._error = messageOf(error)
       this.releaseLock()
       throw error
-    } finally {
+    }
+ finally 
+{
       this.changed()
     }
     return this.status()
@@ -197,7 +219,8 @@ export class P2pHost implements Disposable {
    * Switch sharing off and forget nothing: paired devices stay paired. When
    * another window runs the node it notices the switch on its next poll.
    */
-  public async stop(): Promise<P2pHostStatus> {
+  public async stop(): Promise<P2pHostStatus> 
+{
     await this._context.globalState.update(P2P_HOST_ENABLED_STORAGE_KEY, false)
     this._runningElsewhere = false
     this.stopPolling()
@@ -207,18 +230,21 @@ export class P2pHost implements Disposable {
   }
 
   /** A fresh code; starts sharing first if it was off. */
-  public async newPairingCode(): Promise<P2pHostStatus> {
+  public async newPairingCode(): Promise<P2pHostStatus> 
+{
     if (!this._node) await this.start()
     this.openPairing()
     this.changed()
     return this.status()
   }
 
-  public removeTrustedPeer(id: string): P2pHostStatus {
+  public removeTrustedPeer(id: string): P2pHostStatus 
+{
     this._trust.remove(id)
     // A connected session for that peer is cut too; the firewall keeps it out
     // from now on.
-    for (const peer of this._node?.connectedPeers || []) {
+    for (const peer of this._node?.connectedPeers || []) 
+{
       if (peer.publicKey === id) this._node?.disconnectPeer(id)
     }
     this.changed()
@@ -226,14 +252,16 @@ export class P2pHost implements Disposable {
   }
 
   /** Re-checks Ollama and pushes the status if it changed. */
-  public async checkOllama(): Promise<void> {
+  public async checkOllama(): Promise<void> 
+{
     if (!this._node) return
     const before = this._ollamaOk
     this._ollamaOk = await this._node.ollama.isUp()
     if (before !== this._ollamaOk) this.changed()
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._disposed = true
     this.stopPolling()
     void this.stopNode()
@@ -245,20 +273,24 @@ export class P2pHost implements Disposable {
   /* ------------------------------------------------------------------------ */
 
   /** Claims the right to run the node; false when another window's live process holds it. */
-  private acquireLock(): boolean {
+  private acquireLock(): boolean 
+{
     return this._lock.acquire()
   }
 
-  private releaseLock() {
+  private releaseLock() 
+{
     this._lock.release()
   }
 
-  private startPolling() {
+  private startPolling() 
+{
     if (this._poll || this._disposed) return
     this._poll = setInterval(() => void this.poll(), LOCK_POLL_MS)
   }
 
-  private stopPolling() {
+  private stopPolling() 
+{
     if (this._poll) clearInterval(this._poll)
     this._poll = undefined
   }
@@ -267,11 +299,14 @@ export class P2pHost implements Disposable {
    * The running window stops when sharing was switched off elsewhere; a
    * waiting window starts once the lock is free.
    */
-  private async poll() {
+  private async poll() 
+{
     if (this._disposed) return
-    if (!this.enabled) {
+    if (!this.enabled) 
+{
       this.stopPolling()
-      if (this._node || this._runningElsewhere) {
+      if (this._node || this._runningElsewhere) 
+{
         this._runningElsewhere = false
         await this.stopNode()
         this.changed()
@@ -284,56 +319,66 @@ export class P2pHost implements Disposable {
 
   /* ------------------------------------------------------------------------ */
 
-  private openPairing() {
+  private openPairing() 
+{
     if (!this._node) return
     this._pairingCode = this._node.openPairing()
     this._pairingExpiresAt = Date.now() + 10 * 60 * 1000
   }
 
-  private async stopNode() {
+  private async stopNode() 
+{
     const node = this._node
     this._node = undefined
     this._pairingCode = undefined
     this._pairingExpiresAt = undefined
     this._ollamaOk = undefined
-    if (node) {
+    if (node) 
+{
       node.removeAllListeners()
       await node.stop()
     }
     this.releaseLock()
   }
 
-  private listen(node: TwinnyNode) {
+  private listen(node: TwinnyNode) 
+{
     const log = (message: string) => logger.info(`p2p host: ${message}`)
     const refresh = () => this.changed()
     const short = (key: string) => key.slice(0, 8)
-    node.on(NODE_EVENT.peerConnected, ({ publicKey, trusted }) => {
+    node.on(NODE_EVENT.peerConnected, ({ publicKey, trusted }) => 
+{
       log(`${trusted ? "paired device" : "unpaired device"} ${short(publicKey)} connected`)
       refresh()
     })
-    node.on(NODE_EVENT.peerDisconnected, ({ publicKey }) => {
+    node.on(NODE_EVENT.peerDisconnected, ({ publicKey }) => 
+{
       log(`device ${short(publicKey)} disconnected`)
       refresh()
     })
-    node.on(NODE_EVENT.paired, ({ publicKey, name }) => {
+    node.on(NODE_EVENT.paired, ({ publicKey, name }) => 
+{
       log(`paired with ${name} (${short(publicKey)})`)
       refresh()
     })
     node.on(NODE_EVENT.pairingOpened, () => log("pairing code shown; waiting for a device"))
-    node.on(NODE_EVENT.pairingClosed, () => {
+    node.on(NODE_EVENT.pairingClosed, () => 
+{
       this._pairingCode = undefined
       this._pairingExpiresAt = undefined
       log("pairing window closed")
       refresh()
     })
-    node.on(NODE_EVENT.pairingFailed, ({ publicKey }) => {
+    node.on(NODE_EVENT.pairingFailed, ({ publicKey }) => 
+{
       log(`device ${short(publicKey)} offered a wrong pairing code`)
       refresh()
     })
     node.on(NODE_EVENT.log, log)
   }
 
-  private async loadSeed(): Promise<Buffer> {
+  private async loadSeed(): Promise<Buffer> 
+{
     const stored = await this._context.secrets.get(P2P_HOST_SECRET_KEY)
     if (stored && /^[0-9a-f]{64}$/.test(stored)) return Buffer.from(stored, "hex")
     const seed = createSeed()
@@ -342,7 +387,8 @@ export class P2pHost implements Disposable {
     return seed
   }
 
-  private changed() {
+  private changed() 
+{
     if (this._disposed) return
     this._onDidChange.fire(this.status())
   }

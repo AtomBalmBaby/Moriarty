@@ -70,12 +70,15 @@ interface FakeServer {
 type Respond = (request: Received, response: http.ServerResponse) => void
 
 const startServer = (respond: Respond): Promise<FakeServer> =>
-  new Promise((resolve) => {
+  new Promise((resolve) => 
+{
     const received: Received[] = []
-    const server = http.createServer((request, response) => {
+    const server = http.createServer((request, response) => 
+{
       let text = ""
       request.on("data", (chunk) => (text += chunk))
-      request.on("end", () => {
+      request.on("end", () => 
+{
         const entry: Received = {
           path: request.url || "",
           body: text ? JSON.parse(text) : {},
@@ -85,13 +88,15 @@ const startServer = (respond: Respond): Promise<FakeServer> =>
         respond(entry, response)
       })
     })
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, "127.0.0.1", () => 
+{
       const { port } = server.address() as AddressInfo
       resolve({
         port,
         received,
         close: () =>
-          new Promise((done) => {
+          new Promise((done) => 
+{
             const closable = server as unknown as { closeAllConnections?: () => void }
             closable.closeAllConnections?.()
             server.close(() => done())
@@ -102,9 +107,11 @@ const startServer = (respond: Respond): Promise<FakeServer> =>
 
 /** Ollama's `/api/generate`: one JSON object per line, `response` carries text. */
 const ollamaServer = (chunks: string[]) =>
-  startServer((_, response) => {
+  startServer((_, response) => 
+{
     response.writeHead(200, { "Content-Type": "application/x-ndjson" })
-    for (const chunk of chunks) {
+    for (const chunk of chunks) 
+{
       response.write(`${JSON.stringify({ response: chunk, done: false })}\n`)
     }
     response.end(`${JSON.stringify({ response: "", done: true })}\n`)
@@ -112,9 +119,11 @@ const ollamaServer = (chunks: string[]) =>
 
 /** OpenAI's `/v1/chat/completions`: server-sent events, text in `choices[0].delta.content`. */
 const openAiChatServer = (chunks: string[], finish = "stop") =>
-  startServer((_, response) => {
+  startServer((_, response) => 
+{
     response.writeHead(200, { "Content-Type": "text/event-stream" })
-    for (const chunk of chunks) {
+    for (const chunk of chunks) 
+{
       response.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }] })}\n\n`)
     }
     response.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finish }] })}\n\n`)
@@ -123,16 +132,19 @@ const openAiChatServer = (chunks: string[], finish = "stop") =>
 
 /** OpenAI's `/v1/completions`: server-sent events, text in `choices[0].text`. */
 const openAiServer = (chunks: string[]) =>
-  startServer((_, response) => {
+  startServer((_, response) => 
+{
     response.writeHead(200, { "Content-Type": "text/event-stream" })
-    for (const chunk of chunks) {
+    for (const chunk of chunks) 
+{
       response.write(`data: ${JSON.stringify({ choices: [{ text: chunk }] })}\n\n`)
     }
     response.end("data: [DONE]\n\n")
   })
 
 const errorServer = (status: number, body: string) =>
-  startServer((_, response) => {
+  startServer((_, response) => 
+{
     response.writeHead(status, { "Content-Type": "application/json" })
     response.end(body)
   })
@@ -169,20 +181,24 @@ const fimRequest = {
 /* -------------------------------------------------------------------------- */
 
 /** An in-memory provider: what a future backend has to implement. */
-class FakeChatProvider implements InferenceProvider {
+class FakeChatProvider implements InferenceProvider 
+{
   public readonly id = "fake-chat"
   public requests: ChatRequest[] = []
 
   constructor(
     private readonly _replies: string[],
     private readonly _capabilities: InferenceCapability[] = ["chat"]
-  ) {}
+  ) 
+{}
 
-  capabilities() {
+  capabilities() 
+{
     return this._capabilities
   }
 
-  async *chat(request: ChatRequest) {
+  async *chat(request: ChatRequest) 
+{
     this.requests.push(request)
     for (const content of this._replies) yield { content }
   }
@@ -199,7 +215,8 @@ const fakeChatConfig: TwinnyProvider = {
 const generations = new GenerationTracker()
 const storageRoots = new Set<string>()
 
-const contextStorageUris = (prefix: string) => {
+const contextStorageUris = (prefix: string) => 
+{
   const root = mkdtempSync(path.join(os.tmpdir(), prefix))
   storageRoots.add(root)
   return {
@@ -208,7 +225,8 @@ const contextStorageUris = (prefix: string) => {
   }
 }
 
-const stubBridge = () => {
+const stubBridge = () => 
+{
   const emitted: { type: string; data: unknown }[] = []
   const bridge = {
     handle: () => undefined,
@@ -245,34 +263,42 @@ const chatContext = () =>
 /*  Tests                                                                     */
 /* -------------------------------------------------------------------------- */
 
-suite("Inference layer", function () {
+suite("Inference layer", function () 
+{
   this.timeout(20000)
   const servers: FakeServer[] = []
-  const serve = async (server: Promise<FakeServer>) => {
+  const serve = async (server: Promise<FakeServer>) => 
+{
     const started = await server
     servers.push(started)
     return started
   }
 
-  teardown(async () => {
+  teardown(async () => 
+{
     while (servers.length) await servers.pop()!.close()
     providerRegistry.unregister("fake-chat")
     for (const root of storageRoots) rmSync(root, { recursive: true, force: true })
     storageRoots.clear()
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
   })
 
-  suite("registry", () => {
-    test("serves every provider kind a user can configure", () => {
-      for (const id of Object.values(API_PROVIDERS)) {
+  suite("registry", () => 
+{
+    test("serves every provider kind a user can configure", () => 
+{
+      for (const id of Object.values(API_PROVIDERS)) 
+{
         assert.ok(providerRegistry.has(id), `${id} has no adapter`)
       }
     })
 
-    test("providers advertise what they can do", () => {
+    test("providers advertise what they can do", () => 
+{
       const capabilities = (provider: string, type = "chat") =>
         providerRegistry
           .resolve({ ...fakeChatConfig, provider, type })
@@ -285,13 +311,15 @@ suite("Inference layer", function () {
       assert.deepStrictEqual(capabilities(API_PROVIDERS.Copilot), ["chat"])
     })
 
-    test("live Copilot native tool round trip", async function () {
+    test("live Copilot native tool round trip", async function () 
+{
       if (process.env.TWINNY_LIVE !== "1") this.skip()
       const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
       assert.ok(models.length, "no Copilot models were available")
       const model = models[0]
       const source = new vscode.CancellationTokenSource()
-      try {
+      try 
+{
         const first = await model.sendRequest(
           [vscode.LanguageModelChatMessage.User(
             "Call the deterministic add_one tool once with 41. Do not answer without calling it."
@@ -312,7 +340,8 @@ suite("Inference layer", function () {
           source.token
         )
         let call: vscode.LanguageModelToolCallPart | undefined
-        for await (const part of first.stream) {
+        for await (const part of first.stream) 
+{
           if (part instanceof vscode.LanguageModelToolCallPart) call = part
         }
         assert.ok(call, "Copilot did not return a native tool call")
@@ -335,16 +364,20 @@ suite("Inference layer", function () {
           source.token
         )
         let text = ""
-        for await (const part of second.stream) {
+        for await (const part of second.stream) 
+{
           if (part instanceof vscode.LanguageModelTextPart) text += part.value
         }
         assert.match(text, /\b42\b/)
-      } finally {
+      }
+ finally 
+{
         source.dispose()
       }
     }).timeout(30_000)
 
-    test("live Copilot SDK native tool round trip", async function () {
+    test("live Copilot SDK native tool round trip", async function () 
+{
       if (process.env.TWINNY_LIVE !== "1") this.skip()
       const installer = new OptionalComponentInstaller()
       if (!installer.status().installed) this.skip()
@@ -359,7 +392,8 @@ suite("Inference layer", function () {
       })
       let firstSession: CopilotSdkSession | undefined
       let secondSession: CopilotSdkSession | undefined
-      try {
+      try 
+{
         await client.start()
         const auth = await client.getAuthStatus()
         if (!auth.isAuthenticated) this.skip()
@@ -393,8 +427,10 @@ suite("Inference layer", function () {
             embeddingCacheStorage: "in-memory"
           }
         })
-        const requested = new Promise<{ name: string; arguments: unknown }>((resolve, reject) => {
-          const unsubscribe = firstSession?.on("external_tool.requested", (event: CopilotSdkEvent) => {
+        const requested = new Promise<{ name: string; arguments: unknown }>((resolve, reject) => 
+{
+          const unsubscribe = firstSession?.on("external_tool.requested", (event: CopilotSdkEvent) => 
+{
             unsubscribe?.()
             resolve({
               name: typeof event.data.toolName === "string"
@@ -440,14 +476,17 @@ suite("Inference layer", function () {
           prompt: `Moriarty executed add_one outside the SDK runtime. The tool result was ${toolResult}. Report the result.`
         }, 20_000)
         assert.match(reply?.data.content || "", /\b42\b/)
-      } finally {
+      }
+ finally 
+{
         if (firstSession) await firstSession.disconnect().catch(() => undefined)
         if (secondSession) await secondSession.disconnect().catch(() => undefined)
         await client.stop().catch(() => undefined)
       }
     }).timeout(45_000)
 
-    test("an unknown kind fails as provider-unavailable", () => {
+    test("an unknown kind fails as provider-unavailable", () => 
+{
       assert.throws(
         () => providerRegistry.resolve({ ...fakeChatConfig, provider: "nope" }),
         (error: unknown) =>
@@ -455,7 +494,8 @@ suite("Inference layer", function () {
       )
     })
 
-    test("adding a backend is registering an adapter", async () => {
+    test("adding a backend is registering an adapter", async () => 
+{
       const registry = new ProviderRegistry()
       const fake = new FakeChatProvider(["a", "b"])
       registry.register("fake-chat", { id: "fake", create: () => fake })
@@ -467,8 +507,10 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("unsupported capabilities", () => {
-    test("are refused before any request is made", async () => {
+  suite("unsupported capabilities", () => 
+{
+    test("are refused before any request is made", async () => 
+{
       const chatOnly = providerRegistry.resolve({
         ...fakeChatConfig,
         provider: API_PROVIDERS.Anthropic
@@ -487,7 +529,8 @@ suite("Inference layer", function () {
       )
     })
 
-    test("an adapter without the method is refused the same way", () => {
+    test("an adapter without the method is refused the same way", () => 
+{
       const registry = new ProviderRegistry().register("fake-chat", {
         id: "fake",
         create: () => new FakeChatProvider([], ["chat", "fim"])
@@ -500,8 +543,10 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("FIM", () => {
-    test("streams from two server dialects through one contract", async () => {
+  suite("FIM", () => 
+{
+    test("streams from two server dialects through one contract", async () => 
+{
       const ollama = await serve(ollamaServer([" a", " +", " b"]))
       const openai = await serve(openAiServer([" a", " +", " b"]))
 
@@ -509,7 +554,8 @@ suite("Inference layer", function () {
         fimConfig(API_PROVIDERS.Ollama, ollama.port, "/api/generate"),
         fimConfig(API_PROVIDERS.LMStudio, openai.port, "/v1/completions")
       ]
-      for (const config of configs) {
+      for (const config of configs) 
+{
         const text = await readText(
           resolveInferenceProvider(config).fim(fimRequest)
         )
@@ -531,7 +577,8 @@ suite("Inference layer", function () {
       assert.strictEqual(toOpenAi.body.prompt, fimRequest.prompt)
     })
 
-    test("the completion provider needs no provider-specific code", async () => {
+    test("the completion provider needs no provider-specific code", async () => 
+{
       const reply = ["  return", " a + b", "\n}", "\n"]
       const ollama = await serve(ollamaServer(reply))
       const openai = await serve(openAiServer(reply))
@@ -540,7 +587,8 @@ suite("Inference layer", function () {
         fimConfig(API_PROVIDERS.LMStudio, openai.port, "/v1/completions")
       ]
 
-      for (const config of configs) {
+      for (const config of configs) 
+{
         const document = await vscode.workspace.openTextDocument({
           content: "function add(a, b) {\n}\n",
           language: "javascript"
@@ -555,7 +603,8 @@ suite("Inference layer", function () {
           contextWith({ [ACTIVE_FIM_PROVIDER_STORAGE_KEY]: config })
         )
         const source = new vscode.CancellationTokenSource()
-        try {
+        try 
+{
           const items = await provider.provideInlineCompletionItems(
             document,
             position,
@@ -565,7 +614,9 @@ suite("Inference layer", function () {
           const text = items?.[0]?.insertText
           const inserted = typeof text === "string" ? text : text?.value ?? ""
           assert.ok(inserted.includes("a + b"), `${config.provider}: ${JSON.stringify(inserted)}`)
-        } finally {
+        }
+ finally 
+{
           source.dispose()
           provider.dispose()
         }
@@ -577,8 +628,10 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("chat", () => {
-    test("the chat feature resolves its provider through the registry", async () => {
+  suite("chat", () => 
+{
+    test("the chat feature resolves its provider through the registry", async () => 
+{
       const fake = new FakeChatProvider(["Hel", "lo"])
       providerRegistry.register("fake-chat", { id: "fake", create: () => fake })
       const { bridge } = stubBridge()
@@ -589,31 +642,38 @@ suite("Inference layer", function () {
         bridge,
         undefined
       )
-      try {
+      try 
+{
         assert.strictEqual(await chat.generateSimpleCompletion("hi"), "Hello")
         assert.strictEqual(fake.requests[0].model, "fake-model")
         assert.deepStrictEqual(fake.requests[0].messages, [
           { role: "user", content: "hi" }
         ])
-      } finally {
+      }
+ finally 
+{
         chat.dispose()
       }
     })
 
-    test("stopping all generations cancels a one-shot chat request", async () => {
+    test("stopping all generations cancels a one-shot chat request", async () => 
+{
       let started!: () => void
       const entered = new Promise<void>((resolve) => (started = resolve))
       let requestSignal: AbortSignal | undefined
       const blocking: InferenceProvider = {
         id: "blocking-chat",
         capabilities: () => ["chat"],
-        chat: async function* (_request, options) {
+        chat: async function* (_request, options) 
+{
           requestSignal = options?.signal
           started()
-          await new Promise<void>((_resolve, reject) => {
+          await new Promise<void>((_resolve, reject) => 
+{
             options?.signal?.addEventListener(
               "abort",
-              () => {
+              () => 
+{
                 const error = new Error("aborted")
                 error.name = "AbortError"
                 reject(error)
@@ -639,23 +699,28 @@ suite("Inference layer", function () {
         stubBridge().bridge,
         undefined
       )
-      try {
+      try 
+{
         const pending = chat.generateSimpleCompletion("hi")
         await entered
         generations.stopAll()
         assert.strictEqual(requestSignal?.aborted, true)
         assert.strictEqual(await pending, undefined)
-      } finally {
+      }
+ finally 
+{
         chat.dispose()
       }
     })
 
-    test("a command's attached code stays in the conversation for the follow-up", async () => {
+    test("a command's attached code stays in the conversation for the follow-up", async () => 
+{
       const fake = new FakeChatProvider(["It throws."])
       providerRegistry.register("fake-chat", { id: "fake", create: () => fake })
       const { bridge, emitted } = stubBridge()
       const chat = new Chat(generations, undefined, chatContext(), bridge, undefined)
-      try {
+      try 
+{
         await chat.ask("Fix the failing command", "Why does it fail?", [
           { path: "a.ts", content: "const first = <T>(xs: T[]) => xs[0]" }
         ])
@@ -677,16 +742,20 @@ suite("Inference layer", function () {
         assert.ok(sent[1].includes("const first = <T>"), sent[1])
         assert.strictEqual(sent[2], "It throws.")
         assert.ok(sent[3].startsWith("and the fix?"), sent[3])
-      } finally {
+      }
+ finally 
+{
         chat.dispose()
       }
     })
 
-    test("a template after a new conversation carries none of the old one", async () => {
+    test("a template after a new conversation carries none of the old one", async () => 
+{
       const fake = new FakeChatProvider(["Done."])
       providerRegistry.register("fake-chat", { id: "fake", create: () => fake })
       const chat = new Chat(generations, undefined, chatContext(), stubBridge().bridge, undefined)
-      try {
+      try 
+{
         await chat.completion([{ role: "user", content: "<p>secret plan</p>" }])
         await chat.templateCompletion("explain", "const a = 1")
         const before = fake.requests[1].messages
@@ -696,13 +765,17 @@ suite("Inference layer", function () {
         const after = fake.requests[2].messages
         assert.strictEqual(after.length, 1)
         assert.ok(!JSON.stringify(after).includes("secret plan"))
-      } finally {
+      }
+ finally 
+{
         chat.dispose()
       }
     })
 
-    test("generation shows the reply as it streams, whole or in parts", async () => {
-      for (const replies of [["Hel", "lo"], ["Hello"]]) {
+    test("generation shows the reply as it streams, whole or in parts", async () => 
+{
+      for (const replies of [["Hel", "lo"], ["Hello"]]) 
+{
         const fake = new FakeChatProvider(replies)
         const registry = new ProviderRegistry().register("fake-chat", {
           id: "fake",
@@ -729,16 +802,20 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("embeddings", () => {
-    test("the embedder reads either server dialect", async () => {
+  suite("embeddings", () => 
+{
+    test("the embedder reads either server dialect", async () => 
+{
       const ollama = await serve(
-        startServer((request, response) => {
+        startServer((request, response) => 
+{
           const inputs = request.body.input as string[]
           response.end(JSON.stringify({ embeddings: inputs.map((_, i) => [i, 1]) }))
         })
       )
       const openai = await serve(
-        startServer((request, response) => {
+        startServer((request, response) => 
+{
           const inputs = request.body.input as string[]
           response.end(
             JSON.stringify({
@@ -755,7 +832,8 @@ suite("Inference layer", function () {
         [[0, 1], [1, 1]],
         [[0, 2], [1, 2]]
       ]
-      for (const [i, config] of configs.entries()) {
+      for (const [i, config] of configs.entries()) 
+{
         const embedder = new Embedder(() => config)
         assert.deepStrictEqual(await embedder.embed(["a", "b"], "document"), expected[i])
       }
@@ -763,18 +841,21 @@ suite("Inference layer", function () {
       assert.strictEqual(ollama.received[0].body.model, "codellama:7b-code")
     })
 
-    test("a provider saved without a route gets its kind's usual one", async () => {
+    test("a provider saved without a route gets its kind's usual one", async () => 
+{
       // A team provider's path is the gateway's base; the protocol route
       // is added to it. A fixed "/api/embed" here once sent the request to
       // /api/embed/twinny/v1/embeddings, which the gateway does not serve.
       const gateway = await serve(
-        startServer((request, response) => {
+        startServer((request, response) => 
+{
           const inputs = request.body.input as string[]
           response.end(JSON.stringify({ vectors: inputs.map((_, i) => [i, 3]) }))
         })
       )
       const ollama = await serve(
-        startServer((request, response) => {
+        startServer((request, response) => 
+{
           const inputs = request.body.input as string[]
           response.end(JSON.stringify({ embeddings: inputs.map((_, i) => [i, 1]) }))
         })
@@ -791,7 +872,8 @@ suite("Inference layer", function () {
           [[0, 1], [1, 1]]
         ]
       ]
-      for (const [config, , expected] of cases) {
+      for (const [config, , expected] of cases) 
+{
         const embedder = new Embedder(() => config)
         assert.deepStrictEqual(await embedder.embed(["a", "b"], "document"), expected)
       }
@@ -799,11 +881,14 @@ suite("Inference layer", function () {
       assert.strictEqual(ollama.received[0].path, cases[1][1])
     })
 
-    test("a busy server is waited out, and never mistaken for one wanting single strings", async () => {
+    test("a busy server is waited out, and never mistaken for one wanting single strings", async () => 
+{
       let refusals = 2
       const busy = await serve(
-        startServer((request, response) => {
-          if (refusals-- > 0) {
+        startServer((request, response) => 
+{
+          if (refusals-- > 0) 
+{
             response.writeHead(429, { "Retry-After": "1" })
             response.end(JSON.stringify({ error: { message: "The gateway is busy: 2 request(s) already running." } }))
             return
@@ -823,8 +908,10 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("errors", () => {
-    test("provider responses are translated into the generic model", async () => {
+  suite("errors", () => 
+{
+    test("provider responses are translated into the generic model", async () => 
+{
       const cases: [number, string, InferenceError["kind"]][] = [
         [401, "{\"error\":\"invalid api key\"}", "authentication"],
         [404, "{\"error\":\"model 'x' not found, try pulling it first\"}", "model-unavailable"],
@@ -832,12 +919,14 @@ suite("Inference layer", function () {
         [429, "{\"error\":\"rate limit exceeded\"}", "rate-limited"],
         [503, "upstream down", "provider-unavailable"]
       ]
-      for (const [status, body, kind] of cases) {
+      for (const [status, body, kind] of cases) 
+{
         const server = await serve(errorServer(status, body))
         const config = fimConfig(API_PROVIDERS.Ollama, server.port, "/api/generate")
         await assert.rejects(
           readText(resolveInferenceProvider(config).fim(fimRequest)),
-          (error: unknown) => {
+          (error: unknown) => 
+{
             assert.ok(isInferenceError(error), `${status}: not an InferenceError`)
             assert.strictEqual(error.kind, kind, `${status} ${body}`)
             assert.strictEqual(error.status, status)
@@ -848,7 +937,8 @@ suite("Inference layer", function () {
       }
     })
 
-    test("a server that is not there is provider-unavailable", async () => {
+    test("a server that is not there is provider-unavailable", async () => 
+{
       const closed = await serve(ollamaServer([]))
       const { port } = closed
       await closed.close()
@@ -869,7 +959,8 @@ suite("Inference layer", function () {
       )
     })
 
-    test("client-side failures classify by shape", () => {
+    test("client-side failures classify by shape", () => 
+{
       const timeout = new DOMException("Request timed out", "TimeoutError")
       assert.strictEqual(toInferenceError(timeout).kind, "timeout")
       const abort = new DOMException("This operation was aborted", "AbortError")
@@ -883,7 +974,8 @@ suite("Inference layer", function () {
       assert.strictEqual(toInferenceError(translated), translated, "idempotent")
     })
 
-    test("the explanation shown to the user follows the kind", () => {
+    test("the explanation shown to the user follows the kind", () => 
+{
       const summary = { label: "Box", modelName: "m" }
       const unsupported = new InferenceError("unsupported-capability", "no")
       assert.ok(describeProviderError(unsupported, summary).includes("cannot do this"))
@@ -893,7 +985,8 @@ suite("Inference layer", function () {
       assert.ok(describeProviderError(server, summary).includes("server error (502)"))
     })
 
-    test("the probe reports through the same model", async () => {
+    test("the probe reports through the same model", async () => 
+{
       const server = await serve(errorServer(401, "{\"error\":\"bad key\"}"))
       const result = await testProvider(
         fimConfig(API_PROVIDERS.Ollama, server.port, "/api/generate")
@@ -903,20 +996,25 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("cancellation", () => {
+  suite("cancellation", () => 
+{
     /**
      * Streams a chunk every 20ms until the client goes away. The response's
      * close event is the signal: the request's fires as soon as its body has
      * been read, which is before the handler even runs.
      */
-    const endlessServer = () => {
+    const endlessServer = () => 
+{
       let closed = false
-      const server = startServer((_, response) => {
+      const server = startServer((_, response) => 
+{
         response.writeHead(200, { "Content-Type": "application/x-ndjson" })
-        const timer = setInterval(() => {
+        const timer = setInterval(() => 
+{
           response.write(`${JSON.stringify({ response: "x", done: false })}\n`)
         }, 20)
-        response.on("close", () => {
+        response.on("close", () => 
+{
           closed = true
           clearInterval(timer)
         })
@@ -924,26 +1022,31 @@ suite("Inference layer", function () {
       return { server, isClosed: () => closed }
     }
 
-    const until = async (check: () => boolean, ms = 3000) => {
+    const until = async (check: () => boolean, ms = 3000) => 
+{
       const deadline = Date.now() + ms
-      while (!check() && Date.now() < deadline) {
+      while (!check() && Date.now() < deadline) 
+{
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
       return check()
     }
 
-    test("aborting a stream ends the read and closes the connection", async () => {
+    test("aborting a stream ends the read and closes the connection", async () => 
+{
       const { server, isClosed } = endlessServer()
       const endless = await serve(server)
       const config = fimConfig(API_PROVIDERS.Ollama, endless.port, "/api/generate")
       const controller = new AbortController()
       let chunks = 0
       await assert.rejects(
-        (async () => {
+        (async () => 
+{
           const stream = resolveInferenceProvider(config).fim(fimRequest, {
             signal: controller.signal
           })
-          for await (const chunk of stream) {
+          for await (const chunk of stream) 
+{
             chunks += chunk.text.length
             if (chunks === 2) controller.abort()
           }
@@ -954,17 +1057,20 @@ suite("Inference layer", function () {
       assert.ok(await until(isClosed), "the server saw the request close")
     })
 
-    test("stopping the read early releases the connection too", async () => {
+    test("stopping the read early releases the connection too", async () => 
+{
       const { server, isClosed } = endlessServer()
       const endless = await serve(server)
       const config = fimConfig(API_PROVIDERS.Ollama, endless.port, "/api/generate")
-      for await (const chunk of resolveInferenceProvider(config).fim(fimRequest)) {
+      for await (const chunk of resolveInferenceProvider(config).fim(fimRequest)) 
+{
         if (chunk.text) break
       }
       assert.ok(await until(isClosed), "the server saw the request close")
     })
 
-    test("a superseded completion request stops and returns nothing", async () => {
+    test("a superseded completion request stops and returns nothing", async () => 
+{
       const { server, isClosed } = endlessServer()
       const endless = await serve(server)
       const config = fimConfig(API_PROVIDERS.Ollama, endless.port, "/api/generate")
@@ -980,7 +1086,8 @@ suite("Inference layer", function () {
         contextWith({ [ACTIVE_FIM_PROVIDER_STORAGE_KEY]: config })
       )
       const source = new vscode.CancellationTokenSource()
-      try {
+      try 
+{
         const pending = provider.provideInlineCompletionItems(
           document,
           new vscode.Position(0, "function add(a, b) {".length),
@@ -991,13 +1098,16 @@ suite("Inference layer", function () {
         provider.abortCompletion()
         assert.strictEqual(await pending, undefined)
         assert.ok(await until(isClosed), "the server saw the request close")
-      } finally {
+      }
+ finally 
+{
         source.dispose()
         provider.dispose()
       }
     })
 
-    test("Ollama chat with think:false asks for no reasoning the OpenAI way, and says why it stopped", async () => {
+    test("Ollama chat with think:false asks for no reasoning the OpenAI way, and says why it stopped", async () => 
+{
       const server = await serve(openAiChatServer(["Fi", "ne"], "length"))
       const config = { ...fimConfig(API_PROVIDERS.Ollama, server.port, "/v1"), type: "chat" as const }
       const chunks: ChatChunk[] = []
@@ -1011,7 +1121,8 @@ suite("Inference layer", function () {
       assert.strictEqual(chunks[chunks.length - 1].finishReason, "length")
     })
 
-    test("Strata OpenAI-compatible chat sends selected Medium at the top level", async () => {
+    test("Strata OpenAI-compatible chat sends selected Medium at the top level", async () => 
+{
       const server = await serve(openAiChatServer(["ok"]))
       const config = {
         ...fimConfig(API_PROVIDERS.OpenAICompatible, server.port, "/v1", {
@@ -1028,7 +1139,8 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].body.reasoning_effort, "medium")
     })
 
-    test("Auto omits reasoning_effort instead of changing the server default", async () => {
+    test("Auto omits reasoning_effort instead of changing the server default", async () => 
+{
       const server = await serve(openAiChatServer(["ok"]))
       const config = {
         ...fimConfig(API_PROVIDERS.OpenAICompatible, server.port, "/v1", {
@@ -1043,7 +1155,8 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].body.reasoning_effort, undefined)
     })
 
-    test("OpenAI-compatible chat keeps explicit reasoning effort forwarding", async () => {
+    test("OpenAI-compatible chat keeps explicit reasoning effort forwarding", async () => 
+{
       const server = await serve(openAiChatServer(["ok"]))
       const config = {
         ...fimConfig(API_PROVIDERS.OpenAICompatible, server.port, "/v1", {
@@ -1061,9 +1174,12 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].body.reasoning_effort, "xhigh")
     })
 
-    test("unsupported reasoning_effort is retried once without the field", async () => {
-      const server = await serve(startServer((request, response) => {
-        if (request.body.reasoning_effort) {
+    test("unsupported reasoning_effort is retried once without the field", async () => 
+{
+      const server = await serve(startServer((request, response) => 
+{
+        if (request.body.reasoning_effort) 
+{
           response.writeHead(400, { "Content-Type": "application/json" })
           response.end(JSON.stringify({ error: { message: "Unsupported reasoning_effort" } }))
           return
@@ -1089,14 +1205,16 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[1].body.reasoning_effort, undefined)
     })
 
-    test("think:false is not sent to other OpenAI-compatible servers", async () => {
+    test("think:false is not sent to other OpenAI-compatible servers", async () => 
+{
       const server = await serve(openAiChatServer(["ok"]))
       const config = { ...fimConfig(API_PROVIDERS.LlamaCpp, server.port, "/v1"), type: "chat" as const }
       for await (const _ of resolveInferenceProvider(config).chat({ model: "m", messages: [{ role: "user", content: "hi" }], think: false })) void _
       assert.strictEqual(server.received[0].body.reasoning_effort, undefined)
     })
 
-    test("Ollama chat without think stays on the OpenAI route, and its finish reason comes through", async () => {
+    test("Ollama chat without think stays on the OpenAI route, and its finish reason comes through", async () => 
+{
       const server = await serve(openAiChatServer(["Fi", "ne"], "length"))
       const config = { ...fimConfig(API_PROVIDERS.Ollama, server.port, "/v1"), type: "chat" as const }
       const chunks: ChatChunk[] = []
@@ -1107,13 +1225,15 @@ suite("Inference layer", function () {
       assert.strictEqual(chunks[chunks.length - 1].finishReason, "length")
     })
 
-    test("the chat's stop keeps what had arrived", async () => {
+    test("the chat's stop keeps what had arrived", async () => 
+{
       const registry = new ProviderRegistry().register("fake-chat", {
         id: "fake",
         create: () => ({
           id: "fake-chat",
           capabilities: () => ["chat"] as InferenceCapability[],
-          async *chat() {
+          async *chat() 
+{
             yield { content: "part" }
             await new Promise(() => undefined) // never resolves
           }
@@ -1132,7 +1252,8 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("existing configuration", () => {
+  suite("existing configuration", () => 
+{
     /** Entries as older builds stored them, untouched by any migration. */
     const stored: TwinnyProvider[] = [
       {
@@ -1165,8 +1286,10 @@ suite("Inference layer", function () {
       embedding: "embeddings"
     }
 
-    test("every stored entry resolves to an adapter able to do its job", () => {
-      for (const entry of stored) {
+    test("every stored entry resolves to an adapter able to do its job", () => 
+{
+      for (const entry of stored) 
+{
         const client = resolveInferenceProvider(normalizeProvider(entry))
         assert.ok(
           client.capabilities().includes(capabilityFor[entry.type]),
@@ -1175,7 +1298,8 @@ suite("Inference layer", function () {
       }
     })
 
-    test("a stored Ollama entry hits the same route as before", async () => {
+    test("a stored Ollama entry hits the same route as before", async () => 
+{
       const server = await serve(ollamaServer([" ok"]))
       const config = normalizeProvider({
         ...stored[0],
@@ -1191,7 +1315,8 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].headers.authorization, undefined)
     })
 
-    test("an API key still travels as a bearer token", async () => {
+    test("an API key still travels as a bearer token", async () => 
+{
       const server = await serve(openAiServer([" ok"]))
       const config = fimConfig(API_PROVIDERS.LMStudio, server.port, "/v1/completions", {
         apiKey: "secret"
@@ -1200,12 +1325,17 @@ suite("Inference layer", function () {
       assert.strictEqual(server.received[0].headers.authorization, "Bearer secret")
     })
 
-    test("model listing reads each server's own route", async () => {
+    test("model listing reads each server's own route", async () => 
+{
       const ollama = await serve(
-        startServer((request, response) => {
-          if (request.path === "/api/tags") {
+        startServer((request, response) => 
+{
+          if (request.path === "/api/tags") 
+{
             response.end(JSON.stringify({ models: [{ name: "b" }, { name: "a" }] }))
-          } else {
+          }
+ else 
+{
             response.writeHead(404)
             response.end()
           }
@@ -1223,8 +1353,10 @@ suite("Inference layer", function () {
     })
   })
 
-  suite("llama.cpp compatibility and native reasoning", () => {
-    test("local OpenAI-compatible requests include a fallback system message only when needed", () => {
+  suite("llama.cpp compatibility and native reasoning", () => 
+{
+    test("local OpenAI-compatible requests include a fallback system message only when needed", () => 
+{
       const config = normalizeProvider({
         ...fakeChatConfig,
         provider: API_PROVIDERS.LlamaCpp,
@@ -1255,7 +1387,8 @@ suite("Inference layer", function () {
       assert.strictEqual(buildStreamingRequest(hosted, userOnly).messages[0].role, "user")
     })
 
-    test("non-streaming reasoning is kept hidden and serialized as reasoning_content", () => {
+    test("non-streaming reasoning is kept hidden and serialized as reasoning_content", () => 
+{
       const config = normalizeProvider({
         ...fakeChatConfig,
         provider: API_PROVIDERS.LlamaCpp,
@@ -1274,7 +1407,8 @@ suite("Inference layer", function () {
       assert.strictEqual(assistant.reasoning, undefined)
     })
 
-    test("native tool-calling keeps GPT-OSS reasoning through a full multi-step exchange", async () => {
+    test("native tool-calling keeps GPT-OSS reasoning through a full multi-step exchange", async () => 
+{
       const seen: ChatRequest[] = []
       const workspace = {
         orientation: "workspace",
@@ -1299,11 +1433,19 @@ suite("Inference layer", function () {
         id: "fake",
         capabilities: () => ["chat"] as InferenceCapability[],
         models: async () => [],
-        fim: async () => { throw new Error("unused") },
-        embeddings: async () => { throw new Error("unused") },
-        chat: async function* (request: ChatRequest) {
+        fim: async () => 
+{
+ throw new Error("unused") 
+},
+        embeddings: async () => 
+{
+ throw new Error("unused") 
+},
+        chat: async function* (request: ChatRequest) 
+{
           seen.push({ ...request, messages: [...request.messages] })
-          if (seen.length === 1) {
+          if (seen.length === 1) 
+{
             yield {
               content: "",
               reasoning: "I should inspect the file first.",
@@ -1323,7 +1465,8 @@ suite("Inference layer", function () {
       for await (const chunk of wrapped.chat({
         model: "gpt-oss-20b",
         messages: [{ role: "user", content: "Inspect src/index.ts" } as ChatCompletionMessage]
-      }, {})) {
+      }, {})) 
+{
         chunks.push(chunk)
       }
 

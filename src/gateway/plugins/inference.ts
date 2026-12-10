@@ -67,7 +67,8 @@ export const repoWorkspace = (fullName: string): string =>
   fullName.replace(/\.git$/, "").split("/").filter(Boolean).pop() ?? fullName
 
 /** Aborted when either is; `dispose` lets go of a long-lived caller signal. */
-const either = (a: AbortSignal, b: AbortSignal) => {
+const either = (a: AbortSignal, b: AbortSignal) => 
+{
   const controller = new AbortController()
   const onA = () => controller.abort(a.reason)
   const onB = () => controller.abort(b.reason)
@@ -77,7 +78,8 @@ const either = (a: AbortSignal, b: AbortSignal) => {
   b.addEventListener("abort", onB)
   return {
     signal: controller.signal,
-    dispose: () => {
+    dispose: () => 
+{
       a.removeEventListener("abort", onA)
       b.removeEventListener("abort", onB)
     }
@@ -90,7 +92,8 @@ const admit = async (
   route: GateRoute,
   signal: AbortSignal,
   workspace: string | undefined
-): Promise<Ticket> => {
+): Promise<Ticket> => 
+{
   const admission = await options.gate().admit({
     principal: options.principal,
     route,
@@ -121,13 +124,16 @@ export const gatewayInference = (
       .filter((model) => model.capabilities.includes("embeddings"))
       .map((model) => model.id),
   active: () => options.gate().developerActive,
-  async embed(alias, inputs, callerSignal, workspace) {
+  async embed(alias, inputs, callerSignal, workspace) 
+{
     const started = Date.now()
     const ticket = await admit(options, "embeddings", callerSignal, workspace)
     const { signal, dispose } = either(callerSignal, ticket.signal)
-    try {
+    try 
+{
       const target = ticket.route(alias, "embeddings")
-      try {
+      try 
+{
         const answer = await target.client.embeddings({ model: target.model, input: inputs }, { signal })
         options.usage?.record({
           key: options.principal,
@@ -141,7 +147,9 @@ export const gatewayInference = (
           usage: answer.usage
         })
         return answer.vectors
-      } catch (error) {
+      }
+ catch (error) 
+{
         const failure = toInferenceError(error)
         options.usage?.record({
           key: options.principal,
@@ -155,16 +163,20 @@ export const gatewayInference = (
         })
         throw failure
       }
-    } finally {
+    }
+ finally 
+{
       dispose()
       ticket.finish()
     }
   },
-  async *chat(alias, messages, chatOptions) {
+  async *chat(alias, messages, chatOptions) 
+{
     const started = Date.now()
     const ticket = await admit(options, "chat", chatOptions.signal, chatOptions.workspace)
     const { signal, dispose } = either(chatOptions.signal, ticket.signal)
-    try {
+    try 
+{
       // The ticket's route applies the routing rules and the output cap.
       const target = ticket.route(alias, "chat")
       let chunks = 0
@@ -185,7 +197,8 @@ export const gatewayInference = (
           ...(target.provider ? { peer: target.provider } : {}),
           usage
         })
-      try {
+      try 
+{
         const stream = target.client.chat(
           {
             model: target.model,
@@ -198,7 +211,8 @@ export const gatewayInference = (
           },
           { signal }
         )
-        for await (const chunk of stream) {
+        for await (const chunk of stream) 
+{
           if (chunk.usage) usage = chunk.usage
           if (chunk.reasoning) chatOptions.onReasoning?.(chunk.reasoning)
           if (chunk.finishReason) chatOptions.onFinish?.(chunk.finishReason)
@@ -207,7 +221,9 @@ export const gatewayInference = (
           yield chunk.content
         }
         record("ok", { status: 200 })
-      } catch (error) {
+      }
+ catch (error) 
+{
         const failure = toInferenceError(error)
         record(failure.kind === "cancelled" ? "cancelled" : "error", {
           kind: failure.kind,
@@ -215,7 +231,9 @@ export const gatewayInference = (
         })
         throw failure
       }
-    } finally {
+    }
+ finally 
+{
       dispose()
       ticket.finish()
     }

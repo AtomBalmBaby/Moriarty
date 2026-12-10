@@ -6,7 +6,7 @@ import { env, ExtensionContext, Uri } from "vscode"
 const ISSUER = "https://auth.openai.com"
 const RESOURCE = "https://api.openai.com/v1"
 const DYNAMIC_CLIENT_ID = "dynamic_agent_client"
-const AGENT_NAME = "Twinny"
+const AGENT_NAME = "Moriarty"
 const CALLBACK_PATH = "/auth/callback"
 const HOST_ID_KEY = "twinny.chatgpt-plan.host-id"
 const PROFILE_KEY = "twinny.chatgpt-plan.profile"
@@ -82,7 +82,8 @@ export interface ChatGPTPlanSessionDependencies {
   callbackTimeoutMs?: number
 }
 
-export class ChatGPTPlanSessionError extends Error {
+export class ChatGPTPlanSessionError extends Error 
+{
   constructor(
     public readonly code:
       | "not-signed-in"
@@ -92,7 +93,8 @@ export class ChatGPTPlanSessionError extends Error {
     message: string,
     public readonly oauthCode?: string,
     public readonly status?: number
-  ) {
+  ) 
+{
     super(message)
     this.name = "ChatGPTPlanSessionError"
   }
@@ -112,7 +114,8 @@ const base64Url = (input: Buffer) =>
     .replace(/\//g, "_")
     .replace(/=+$/g, "")
 
-const fromBase64Url = (input: string) => {
+const fromBase64Url = (input: string) => 
+{
   const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4)
   return Buffer.from(padded, "base64")
 }
@@ -127,12 +130,16 @@ const scopesOf = (scope: string | undefined) =>
     .map((value) => value.trim())
     .filter(Boolean)
 
-const json = async <T>(response: Response): Promise<T> => {
-  if (!response.ok) {
+const json = async <T>(response: Response): Promise<T> => 
+{
+  if (!response.ok) 
+{
     const detail = (await response.text().catch(() => "")).trim().slice(0, 500)
     let oauthCode: string | undefined
-    if (detail) {
-      try {
+    if (detail) 
+{
+      try 
+{
         const parsed = JSON.parse(detail) as {
           error?: string | { code?: string }
         }
@@ -140,7 +147,9 @@ const json = async <T>(response: Response): Promise<T> => {
           typeof parsed.error === "string"
             ? parsed.error
             : parsed.error?.code
-      } catch {
+      }
+ catch 
+{
         // Keep non-JSON diagnostic text in the message below.
       }
     }
@@ -156,7 +165,8 @@ const json = async <T>(response: Response): Promise<T> => {
   return (await response.json()) as T
 }
 
-export class ChatGPTPlanSession {
+export class ChatGPTPlanSession 
+{
   private _discovery?: Promise<OpenIdConfiguration>
   private _refresh?: Promise<ChatGPTPlanCredentials>
   private _signIn?: Promise<ChatGPTPlanStatus>
@@ -165,7 +175,8 @@ export class ChatGPTPlanSession {
   /** Issued by dynamic registration before identity validation completes. */
   private _pendingClientId?: string
 
-  public static shared(context: ExtensionContext) {
+  public static shared(context: ExtensionContext) 
+{
     const existing = shared.get(context)
     if (existing) return existing
     const created = new ChatGPTPlanSession(context)
@@ -176,17 +187,21 @@ export class ChatGPTPlanSession {
   constructor(
     private readonly _context: ExtensionContext,
     private readonly _dependencies: ChatGPTPlanSessionDependencies = {}
-  ) {}
+  ) 
+{}
 
-  private request(input: RequestInfo | URL, init?: RequestInit) {
+  private request(input: RequestInfo | URL, init?: RequestInit) 
+{
     return (this._dependencies.fetch || fetch)(input, init)
   }
 
-  private now() {
+  private now() 
+{
     return this._dependencies.now ? this._dependencies.now() : Date.now()
   }
 
-  public async status(): Promise<ChatGPTPlanStatus> {
+  public async status(): Promise<ChatGPTPlanStatus> 
+{
     const profile = this._context.globalState.get<ChatGPTPlanProfile>(PROFILE_KEY)
     const credentials = await this.readCredentials()
     const bound =
@@ -203,8 +218,10 @@ export class ChatGPTPlanSession {
     }
   }
 
-  public async getAccessToken(): Promise<string> {
-    if (this._signingOut) {
+  public async getAccessToken(): Promise<string> 
+{
+    if (this._signingOut) 
+{
       throw new ChatGPTPlanSessionError(
         "not-signed-in",
         "The ChatGPT session is signing out."
@@ -212,7 +229,8 @@ export class ChatGPTPlanSession {
     }
     const profile = this._context.globalState.get<ChatGPTPlanProfile>(PROFILE_KEY)
     const credentials = await this.readCredentials()
-    if (!credentials) {
+    if (!credentials) 
+{
       throw new ChatGPTPlanSessionError(
         "not-signed-in",
         "Sign in with ChatGPT before using this provider."
@@ -222,69 +240,82 @@ export class ChatGPTPlanSession {
       !profile ||
       credentials.clientId !== profile.clientId ||
       credentials.subject !== profile.subject
-    ) {
+    ) 
+{
       await this._context.secrets.delete(CREDENTIALS_KEY)
       throw new ChatGPTPlanSessionError(
         "reauthentication-required",
         "The ChatGPT credentials do not match the registered account. Sign in again."
       )
     }
-    if (this._signingOut) {
+    if (this._signingOut) 
+{
       throw new ChatGPTPlanSessionError(
         "not-signed-in",
         "The ChatGPT session is signing out."
       )
     }
-    if (!credentials.scopes.includes(REQUIRED_SCOPE)) {
+    if (!credentials.scopes.includes(REQUIRED_SCOPE)) 
+{
       throw new ChatGPTPlanSessionError(
         "plan-not-enabled",
-        "ChatGPT plan usage was not authorized for Twinny."
+        "ChatGPT plan usage was not authorized for Moriarty."
       )
     }
 
     const now = this.now()
-    if (credentials.expiresAt - now > REFRESH_SKEW_MS) {
+    if (credentials.expiresAt - now > REFRESH_SKEW_MS) 
+{
       return credentials.accessToken
     }
     if (
       credentials.earliestRefreshAt &&
       now < credentials.earliestRefreshAt &&
       now < credentials.expiresAt
-    ) {
+    ) 
+{
       return credentials.accessToken
     }
 
     const refreshed = await this.refresh(credentials)
-    if (this._signingOut) {
+    if (this._signingOut) 
+{
       throw new ChatGPTPlanSessionError(
         "not-signed-in",
         "The ChatGPT session is signing out."
       )
     }
-    if (!refreshed.scopes.includes(REQUIRED_SCOPE)) {
+    if (!refreshed.scopes.includes(REQUIRED_SCOPE)) 
+{
       throw new ChatGPTPlanSessionError(
         "plan-not-enabled",
-        "ChatGPT plan usage is no longer authorized for Twinny."
+        "ChatGPT plan usage is no longer authorized for Moriarty."
       )
     }
     return refreshed.accessToken
   }
 
-  public async signIn(): Promise<ChatGPTPlanStatus> {
+  public async signIn(): Promise<ChatGPTPlanStatus> 
+{
     if (this._signIn) return this._signIn
-    const attempt = (async () => {
+    const attempt = (async () => 
+{
       if (this._signOut) await this._signOut
       return this.signInOnce()
     })()
     this._signIn = attempt
-    try {
+    try 
+{
       return await attempt
-    } finally {
+    }
+ finally 
+{
       if (this._signIn === attempt) this._signIn = undefined
     }
   }
 
-  private async signInOnce(): Promise<ChatGPTPlanStatus> {
+  private async signInOnce(): Promise<ChatGPTPlanStatus> 
+{
     const discovery = await this.discovery()
     const profile = this._context.globalState.get<ChatGPTPlanProfile>(PROFILE_KEY)
     const previous = await this.readCredentials()
@@ -302,10 +333,12 @@ export class ChatGPTPlanSession {
     authorize.searchParams.set("client_id", clientId)
     authorize.searchParams.set("ext_agent_host_id", hostId)
     if (initial) authorize.searchParams.set("agent_name_hint", AGENT_NAME)
-    if (!initial && previous?.idToken) {
+    if (!initial && previous?.idToken) 
+{
       authorize.searchParams.set("id_token_hint", previous.idToken)
     }
-    if (!initial && profile?.email) {
+    if (!initial && profile?.email) 
+{
       authorize.searchParams.set("login_hint", profile.email)
     }
     authorize.searchParams.set("response_type", "code")
@@ -320,7 +353,8 @@ export class ChatGPTPlanSession {
     const opened = await (this._dependencies.openExternal || env.openExternal)(
       Uri.parse(authorize.toString())
     )
-    if (!opened) {
+    if (!opened) 
+{
       callback.cancel()
       throw new ChatGPTPlanSessionError(
         "oauth-failed",
@@ -333,19 +367,22 @@ export class ChatGPTPlanSession {
       ? returned.clientId
       : registeredClientId
 
-    if (initial && issuedClientId) {
+    if (initial && issuedClientId) 
+{
       // If token exchange reports invalid_grant, reuse this issued ID for
       // the next authorization attempt instead of registering another client.
       this._pendingClientId = issuedClientId
     }
 
-    if (!issuedClientId) {
+    if (!issuedClientId) 
+{
       throw new ChatGPTPlanSessionError(
         "oauth-failed",
         "OpenAI did not return an issued client ID for this registration."
       )
     }
-    if (!initial && returned.clientId && returned.clientId !== issuedClientId) {
+    if (!initial && returned.clientId && returned.clientId !== issuedClientId) 
+{
       throw new ChatGPTPlanSessionError(
         "oauth-failed",
         "OpenAI returned a different client ID for the existing ChatGPT account."
@@ -359,7 +396,8 @@ export class ChatGPTPlanSession {
       verifier,
       callback.redirectUri
     )
-    if (!token.id_token || !token.refresh_token) {
+    if (!token.id_token || !token.refresh_token) 
+{
       throw new ChatGPTPlanSessionError(
         "oauth-failed",
         "OpenAI did not return the identity and renewable session credentials."
@@ -372,7 +410,8 @@ export class ChatGPTPlanSession {
       nonce,
       discovery.jwks_uri
     )
-    if (profile && identity.subject !== profile.subject) {
+    if (profile && identity.subject !== profile.subject) 
+{
       throw new ChatGPTPlanSessionError(
         "oauth-failed",
         "The returned ChatGPT identity does not match the selected account."
@@ -405,31 +444,41 @@ export class ChatGPTPlanSession {
     return this.status()
   }
 
-  public async signOut(): Promise<boolean> {
+  public async signOut(): Promise<boolean> 
+{
     if (this._signOut) return this._signOut
     this._signingOut = true
     const attempt = this.signOutOnce()
     this._signOut = attempt
-    try {
+    try 
+{
       return await attempt
-    } finally {
+    }
+ finally 
+{
       if (this._signOut === attempt) this._signOut = undefined
       this._signingOut = false
     }
   }
 
-  private async signOutOnce(): Promise<boolean> {
+  private async signOutOnce(): Promise<boolean> 
+{
     if (this._signIn) await this._signIn.catch(() => undefined)
     if (this._refresh) await this._refresh.catch(() => undefined)
     const profile = this._context.globalState.get<ChatGPTPlanProfile>(PROFILE_KEY)
     const credentials = await this.readCredentials()
     let revocationConfirmed = true
-    if (profile && credentials) {
-      try {
+    if (profile && credentials) 
+{
+      try 
+{
         const discovery = await this.discovery()
-        if (!discovery.revocation_endpoint) {
+        if (!discovery.revocation_endpoint) 
+{
           revocationConfirmed = false
-        } else {
+        }
+ else 
+{
           const body = new URLSearchParams({
             token: credentials.refreshToken,
             token_type_hint: "refresh_token",
@@ -442,7 +491,9 @@ export class ChatGPTPlanSession {
           })
           revocationConfirmed = response.ok
         }
-      } catch {
+      }
+ catch 
+{
         revocationConfirmed = false
       }
     }
@@ -452,7 +503,8 @@ export class ChatGPTPlanSession {
     return revocationConfirmed
   }
 
-  private async hostId(): Promise<string> {
+  private async hostId(): Promise<string> 
+{
     const existing = this._context.globalState.get<string>(HOST_ID_KEY)
     if (existing) return existing
     const id = `urn:uuid:${crypto.randomUUID()}`
@@ -460,8 +512,10 @@ export class ChatGPTPlanSession {
     return id
   }
 
-  private discovery() {
-    if (!this._discovery) {
+  private discovery() 
+{
+    if (!this._discovery) 
+{
       this._discovery = this.request(
         `${ISSUER}/.well-known/openid-configuration`
       ).then((response) => json<OpenIdConfiguration>(response))
@@ -469,28 +523,36 @@ export class ChatGPTPlanSession {
     return this._discovery
   }
 
-  private async readCredentials(): Promise<ChatGPTPlanCredentials | undefined> {
+  private async readCredentials(): Promise<ChatGPTPlanCredentials | undefined> 
+{
     const raw = await this._context.secrets.get(CREDENTIALS_KEY)
     if (!raw) return undefined
-    try {
+    try 
+{
       return JSON.parse(raw) as ChatGPTPlanCredentials
-    } catch {
+    }
+ catch 
+{
       await this._context.secrets.delete(CREDENTIALS_KEY)
       return undefined
     }
   }
 
-  private writeCredentials(credentials: ChatGPTPlanCredentials) {
+  private writeCredentials(credentials: ChatGPTPlanCredentials) 
+{
     return this._context.secrets.store(CREDENTIALS_KEY, JSON.stringify(credentials))
   }
 
   private async refresh(
     current: ChatGPTPlanCredentials
-  ): Promise<ChatGPTPlanCredentials> {
+  ): Promise<ChatGPTPlanCredentials> 
+{
     if (this._refresh) return this._refresh
-    this._refresh = (async () => {
+    this._refresh = (async () => 
+{
       const profile = this._context.globalState.get<ChatGPTPlanProfile>(PROFILE_KEY)
-      if (!profile) {
+      if (!profile) 
+{
         throw new ChatGPTPlanSessionError(
           "reauthentication-required",
           "The ChatGPT registration is missing. Sign in again."
@@ -504,7 +566,8 @@ export class ChatGPTPlanSession {
         resource: RESOURCE
       })
       let token: TokenResponse
-      try {
+      try 
+{
         token = await json<TokenResponse>(
           await this.request(discovery.token_endpoint, {
             method: "POST",
@@ -512,18 +575,22 @@ export class ChatGPTPlanSession {
             body: body.toString()
           })
         )
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (
           error instanceof ChatGPTPlanSessionError &&
           error.oauthCode &&
           TERMINAL_REFRESH_ERRORS.has(error.oauthCode)
-        ) {
+        ) 
+{
           // The registered client remains valid; only this token set is dead.
           await this._context.secrets.delete(CREDENTIALS_KEY)
         }
         throw error
       }
-      if (!token.refresh_token) {
+      if (!token.refresh_token) 
+{
         throw new ChatGPTPlanSessionError(
           "reauthentication-required",
           "OpenAI did not return the rotated refresh token. Sign in again."
@@ -546,9 +613,12 @@ export class ChatGPTPlanSession {
       await this.writeCredentials(next)
       return next
     })()
-    try {
+    try 
+{
       return await this._refresh
-    } finally {
+    }
+ finally 
+{
       this._refresh = undefined
     }
   }
@@ -559,7 +629,8 @@ export class ChatGPTPlanSession {
     code: string,
     verifier: string,
     redirectUri: string
-  ) {
+  ) 
+{
     const body = new URLSearchParams({
       grant_type: "authorization_code",
       client_id: clientId,
@@ -581,23 +652,28 @@ export class ChatGPTPlanSession {
     redirectUri: string
     result: Promise<CallbackResult>
     cancel(): void
-  }> {
+  }> 
+{
     let settle: ((value: CallbackResult) => void) | undefined
     let reject: ((error: Error) => void) | undefined
-    const result = new Promise<CallbackResult>((resolve, fail) => {
+    const result = new Promise<CallbackResult>((resolve, fail) => 
+{
       settle = resolve
       reject = fail
     })
 
-    const server = http.createServer((request, response) => {
+    const server = http.createServer((request, response) => 
+{
       const url = new URL(request.url || "/", "http://127.0.0.1")
-      if (url.pathname !== CALLBACK_PATH) {
+      if (url.pathname !== CALLBACK_PATH) 
+{
         response.writeHead(404)
         response.end("Not found")
         return
       }
       const returnedState = url.searchParams.get("state")
-      if (returnedState !== state) {
+      if (returnedState !== state) 
+{
         response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
         response.end("Invalid OAuth state. Return to VS Code and try again.")
         reject?.(
@@ -611,7 +687,8 @@ export class ChatGPTPlanSession {
       }
       const oauthError = url.searchParams.get("error")
       const code = url.searchParams.get("code")
-      if (oauthError || !code) {
+      if (oauthError || !code) 
+{
         response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
         response.end("ChatGPT sign-in was not completed. Return to VS Code.")
         reject?.(
@@ -625,7 +702,7 @@ export class ChatGPTPlanSession {
       }
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
       response.end(
-        "<!doctype html><title>Twinny connected</title><p>ChatGPT is connected to Twinny. You can close this tab and return to VS Code.</p>"
+        "<!doctype html><title>Moriarty connected</title><p>ChatGPT is connected to Moriarty. You can close this tab and return to VS Code.</p>"
       )
       settle?.({
         code,
@@ -634,13 +711,15 @@ export class ChatGPTPlanSession {
       server.close()
     })
 
-    await new Promise<void>((resolve, rejectListen) => {
+    await new Promise<void>((resolve, rejectListen) => 
+{
       server.once("error", rejectListen)
       server.listen(0, "127.0.0.1", resolve)
     })
     const address = server.address() as AddressInfo
     const redirectUri = `http://127.0.0.1:${address.port}${CALLBACK_PATH}`
-    const timer = setTimeout(() => {
+    const timer = setTimeout(() => 
+{
       reject?.(
         new ChatGPTPlanSessionError(
           "oauth-failed",
@@ -653,7 +732,8 @@ export class ChatGPTPlanSession {
     return {
       redirectUri,
       result: result.finally(() => clearTimeout(timer)),
-      cancel: () => {
+      cancel: () => 
+{
         clearTimeout(timer)
         server.close()
       }
@@ -665,16 +745,19 @@ export class ChatGPTPlanSession {
     clientId: string,
     nonce: string,
     jwksUri: string
-  ): Promise<{ subject: string; email?: string; name?: string }> {
+  ): Promise<{ subject: string; email?: string; name?: string }> 
+{
     const parts = token.split(".")
-    if (parts.length !== 3) {
+    if (parts.length !== 3) 
+{
       throw new ChatGPTPlanSessionError("oauth-failed", "OpenAI returned an invalid ID token.")
     }
     const header = JSON.parse(fromBase64Url(parts[0]).toString("utf8")) as {
       alg?: string
       kid?: string
     }
-    if (header.alg !== "RS256" || !header.kid) {
+    if (header.alg !== "RS256" || !header.kid) 
+{
       throw new ChatGPTPlanSessionError(
         "oauth-failed",
         "OpenAI returned an unsupported ID-token signature."
@@ -683,13 +766,15 @@ export class ChatGPTPlanSession {
     type OpenAIJwk = crypto.JsonWebKey & { kid?: string }
     const jwks = await json<{ keys: OpenAIJwk[] }>(await this.request(jwksUri))
     const jwk = jwks.keys.find((candidate) => candidate.kid === header.kid)
-    if (!jwk) {
+    if (!jwk) 
+{
       throw new ChatGPTPlanSessionError("oauth-failed", "OpenAI ID-token signing key was not found.")
     }
     const key = crypto.createPublicKey({ key: jwk, format: "jwk" })
     const signed = Buffer.from(`${parts[0]}.${parts[1]}`)
     const signature = fromBase64Url(parts[2])
-    if (!crypto.verify("RSA-SHA256", signed, key, signature)) {
+    if (!crypto.verify("RSA-SHA256", signed, key, signature)) 
+{
       throw new ChatGPTPlanSessionError("oauth-failed", "OpenAI ID-token signature validation failed.")
     }
 
@@ -710,7 +795,8 @@ export class ChatGPTPlanSession {
       claims.exp * 1000 <= this.now() ||
       claims.nonce !== nonce ||
       !claims.sub
-    ) {
+    ) 
+{
       throw new ChatGPTPlanSessionError("oauth-failed", "OpenAI ID-token claims validation failed.")
     }
     return {

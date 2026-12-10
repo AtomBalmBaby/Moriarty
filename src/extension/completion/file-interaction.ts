@@ -4,7 +4,8 @@ import { InteractionItem } from "../../common/types"
 
 import { LRUCache } from "./cache"
 
-export class FileInteractionCache {
+export class FileInteractionCache 
+{
   private _currentFile: string | null = null
   private _inactivityTimeout: ReturnType<typeof setTimeout> | null = null
   private _interactions = new LRUCache<InteractionItem>(20)
@@ -23,11 +24,14 @@ export class FileInteractionCache {
   private static readonly SESSION_LENGTH_WEIGHT = 1
   private static readonly VISIT_WEIGHT = 0.5
 
-  constructor() {
+  constructor() 
+{
     this._disposables.push(
-      vscode.workspace.onDidCloseTextDocument((doc) => {
+      vscode.workspace.onDidCloseTextDocument((doc) => 
+{
         const item = this._interactions.get(doc.fileName)
-        if (item) {
+        if (item) 
+{
           this._interactions.set(doc.fileName, { ...item, isOpen: false })
         }
       })
@@ -37,15 +41,19 @@ export class FileInteractionCache {
     this.addOpenFilesWithPriority()
   }
 
-  dispose() {
-    if (this._inactivityTimeout) {
+  dispose() 
+{
+    if (this._inactivityTimeout) 
+{
       clearTimeout(this._inactivityTimeout)
     }
     this._disposables.forEach((d) => d.dispose())
   }
 
-  resetInactivityTimeout() {
-    if (this._inactivityTimeout) {
+  resetInactivityTimeout() 
+{
+    if (this._inactivityTimeout) 
+{
       clearTimeout(this._inactivityTimeout)
     }
     this._inactivityTimeout = setTimeout(
@@ -54,12 +62,14 @@ export class FileInteractionCache {
     )
   }
 
-  pauseSession() {
+  pauseSession() 
+{
     if (!this._sessionStartTime || this._sessionPauseTime) return
     this._sessionPauseTime = new Date()
   }
 
-  resumeSession() {
+  resumeSession() 
+{
     if (!this._sessionStartTime || !this._sessionPauseTime) return
 
     const pausedDuration =
@@ -72,7 +82,8 @@ export class FileInteractionCache {
     this.resetInactivityTimeout()
   }
 
-  private calculateRelevanceScore(interaction: InteractionItem | null): number {
+  private calculateRelevanceScore(interaction: InteractionItem | null): number 
+{
     if (!interaction) return 0
 
     const recencyInHours =
@@ -89,7 +100,8 @@ export class FileInteractionCache {
     )
   }
 
-  getAll(): InteractionItem[] {
+  getAll(): InteractionItem[] 
+{
     return Array.from(this._interactions.getAll())
       .map(([name, interaction]) => ({
         keyStrokes: interaction?.keyStrokes || 0,
@@ -104,22 +116,26 @@ export class FileInteractionCache {
       .sort((a, b) => b.relevanceScore - a.relevanceScore)
   }
 
-  addOpenFilesWithPriority(): void {
+  addOpenFilesWithPriority(): void 
+{
     const openFiles = vscode.workspace.textDocuments
       .filter((doc) => !doc.isUntitled)
       .map((doc) => doc.fileName)
       .filter((fileName) => !fileName.match(this.FILTER_REGEX))
 
-    for (const filePath of openFiles) {
+    for (const filePath of openFiles) 
+{
       this.putOpenFile(filePath)
     }
   }
 
-  getCurrentFile(): string | null {
+  getCurrentFile(): string | null 
+{
     return this._currentFile
   }
 
-  incrementVisits() {
+  incrementVisits() 
+{
     if (!this._currentFile) return
     const item = this._interactions.get(this._currentFile)
     if (!item) return
@@ -130,7 +146,8 @@ export class FileInteractionCache {
     })
   }
 
-  incrementStrokes(currentLine: number, currentCharacter: number) {
+  incrementStrokes(currentLine: number, currentCharacter: number) 
+{
     if (!this._currentFile) return
     const item = this._interactions.get(this._currentFile)
     if (!item) return
@@ -151,21 +168,25 @@ export class FileInteractionCache {
     this.resetInactivityTimeout()
   }
 
-  startSession(filePath: string): void {
+  startSession(filePath: string): void 
+{
     this._sessionStartTime = new Date()
     this.putOpenFile(filePath)
     this.incrementVisits()
     this.resetInactivityTimeout()
   }
 
-  endSession(): void {
+  endSession(): void 
+{
     if (!this._currentFile || !this._sessionStartTime) return
-    if (this._inactivityTimeout) {
+    if (this._inactivityTimeout) 
+{
       clearTimeout(this._inactivityTimeout)
     }
 
     let sessionEndTime = new Date()
-    if (this._sessionPauseTime) {
+    if (this._sessionPauseTime) 
+{
       sessionEndTime = this._sessionPauseTime
     }
 
@@ -173,7 +194,8 @@ export class FileInteractionCache {
       (sessionEndTime.getTime() - this._sessionStartTime.getTime()) / 1000
 
     const item = this._interactions.get(this._currentFile)
-    if (item) {
+    if (item) 
+{
       this._interactions.set(this._currentFile, {
         ...item,
         sessionLength: (item.sessionLength || 0) + sessionLength,
@@ -186,20 +208,24 @@ export class FileInteractionCache {
     this._currentFile = null
   }
 
-  delete(filePath: string): void {
+  delete(filePath: string): void 
+{
     if (!this._interactions.get(filePath)) return
     this._interactions.delete(filePath)
   }
 
-  putOpenFile(filePath: string): void {
+  putOpenFile(filePath: string): void 
+{
     this.putFile(filePath, true)
   }
 
-  putClosedFile(filePath: string): void {
+  putClosedFile(filePath: string): void 
+{
     this.putFile(filePath, false)
   }
 
-  putFile(filePath: string, isOpen: boolean): void {
+  putFile(filePath: string, isOpen: boolean): void 
+{
     if (filePath.match(this.FILTER_REGEX)) return
 
     this._currentFile = filePath
@@ -208,7 +234,8 @@ export class FileInteractionCache {
 
     if (this._interactions.get(filePath)) return
 
-    if (filePath.includes(".") && fileExtension) {
+    if (filePath.includes(".") && fileExtension) 
+{
       this._interactions.set(filePath, {
         name: filePath,
         keyStrokes: 0,

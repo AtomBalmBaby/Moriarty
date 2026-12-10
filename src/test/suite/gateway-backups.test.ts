@@ -23,7 +23,8 @@ import type { GatewayPaths, PluginContext } from "../../gateway/plugins/host"
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-backups-test-"))
 
 /** A gateway's files as they would be on disk: config outside, usage inside the data directory. */
-const layout = (name: string): GatewayPaths => {
+const layout = (name: string): GatewayPaths => 
+{
   const root = path.join(scratch, name)
   const dataDir = path.join(root, "data")
   const paths: GatewayPaths = {
@@ -51,8 +52,10 @@ const layout = (name: string): GatewayPaths => {
   return paths
 }
 
-suite("Backup archive format", () => {
-  test("tar round-trips names, modes and bytes, including long paths", () => {
+suite("Backup archive format", () => 
+{
+  test("tar round-trips names, modes and bytes, including long paths", () => 
+{
     const long = `${"deep/".repeat(30)}file.txt`
     const entries = [
       { name: "a.txt", data: Buffer.from("hello"), mode: 0o600, mtimeMs: 1_700_000_000_000 },
@@ -66,7 +69,8 @@ suite("Backup archive format", () => {
     assert.ok(back[1].data.equals(entries[1].data))
   })
 
-  test("encryption needs the passphrase and notices tampering", () => {
+  test("encryption needs the passphrase and notices tampering", () => 
+{
     const plain = Buffer.from("keys and tokens")
     const sealed = encryptArchive(plain, "correct horse battery")
     assert.ok(isEncryptedArchive(sealed))
@@ -78,7 +82,8 @@ suite("Backup archive format", () => {
     assert.throws(() => decryptArchive(tampered, "correct horse battery"), /wrong, or the backup is damaged/)
   })
 
-  test("an archive carries the configuration, data, usage and (only when asked) recordings, and skips its own archives and temp files", () => {
+  test("an archive carries the configuration, data, usage and (only when asked) recordings, and skips its own archives and temp files", () => 
+{
     const paths = layout("collect")
     const names = collectFiles(paths, false).map((entry) => entry.name)
     assert.deepStrictEqual(names, [
@@ -112,7 +117,8 @@ suite("Backup archive format", () => {
     assert.throws(() => openArchive(Buffer.from("nope")), /not gzip/)
   })
 
-  test("an encrypted archive restores into another layout, config included when the target names one", () => {
+  test("an encrypted archive restores into another layout, config included when the target names one", () => 
+{
     const from = layout("restore-from")
     const built = buildArchive(from, { includeRecordings: false, passphrase: "twelve characters" })
     assert.ok(built.name.endsWith(".tar.gz.enc"))
@@ -143,31 +149,37 @@ suite("Backup archive format", () => {
 /*  A stand-in S3 bucket that checks the signature's shape                    */
 /* -------------------------------------------------------------------------- */
 
-const fakeS3 = async (): Promise<{ url: string; objects: Map<string, Buffer>; auths: string[]; close: () => void }> => {
+const fakeS3 = async (): Promise<{ url: string; objects: Map<string, Buffer>; auths: string[]; close: () => void }> => 
+{
   const objects = new Map<string, Buffer>()
   const auths: string[] = []
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => 
+{
     auths.push(req.headers.authorization ?? "")
     const url = new URL(req.url ?? "/", "http://fake")
-    if (!/^AWS4-HMAC-SHA256 Credential=AKIA\/\d{8}\/eu-test-1\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/.test(req.headers.authorization ?? "")) {
+    if (!/^AWS4-HMAC-SHA256 Credential=AKIA\/\d{8}\/eu-test-1\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/.test(req.headers.authorization ?? "")) 
+{
       res.writeHead(403)
       return res.end("<Error><Code>SignatureDoesNotMatch</Code><Message>bad</Message></Error>")
     }
     // Path style: /bucket/key
     const [, bucket, ...rest] = url.pathname.split("/")
     const key = decodeURIComponent(rest.join("/"))
-    if (bucket !== "backups") {
+    if (bucket !== "backups") 
+{
       res.writeHead(404)
       return res.end("<Error><Code>NoSuchBucket</Code></Error>")
     }
-    if (req.method === "PUT") {
+    if (req.method === "PUT") 
+{
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(chunk as Buffer)
       objects.set(key, Buffer.concat(chunks as Uint8Array[]))
       res.writeHead(200)
       return res.end()
     }
-    if (req.method === "GET" && key === "" && url.searchParams.get("list-type") === "2") {
+    if (req.method === "GET" && key === "" && url.searchParams.get("list-type") === "2") 
+{
       const prefix = url.searchParams.get("prefix") ?? ""
       const listed = [...objects.entries()].filter(([k]) => k.startsWith(prefix))
       res.writeHead(200, { "Content-Type": "application/xml" })
@@ -177,16 +189,19 @@ const fakeS3 = async (): Promise<{ url: string; objects: Map<string, Buffer>; au
           .join("")}</ListBucketResult>`
       )
     }
-    if (req.method === "GET") {
+    if (req.method === "GET") 
+{
       const object = objects.get(key)
-      if (!object) {
+      if (!object) 
+{
         res.writeHead(404)
         return res.end("<Error><Code>NoSuchKey</Code><Message>gone</Message></Error>")
       }
       res.writeHead(200)
       return res.end(object)
     }
-    if (req.method === "DELETE") {
+    if (req.method === "DELETE") 
+{
       objects.delete(key)
       res.writeHead(204)
       return res.end()
@@ -199,12 +214,15 @@ const fakeS3 = async (): Promise<{ url: string; objects: Map<string, Buffer>; au
   return { url, objects, auths, close: () => server.close() }
 }
 
-suite("Backup S3 client", function () {
+suite("Backup S3 client", function () 
+{
   this.timeout(20_000)
 
-  test("puts, lists under the prefix, gets and deletes with a SigV4 signature", async () => {
+  test("puts, lists under the prefix, gets and deletes with a SigV4 signature", async () => 
+{
     const bucket = await fakeS3()
-    try {
+    try 
+{
       const client = new S3Client({ endpoint: bucket.url, region: "eu-test-1", bucket: "backups", prefix: "twinny/", accessKeyId: "AKIA", secretAccessKey: "secret", forcePathStyle: true })
       await client.put("twinny-backup-20260920-031500.tar.gz", Buffer.from("one"))
       await client.put("twinny-backup-20260921-031500.tar.gz", Buffer.from("two!"))
@@ -218,7 +236,9 @@ suite("Backup S3 client", function () {
 
       const wrong = new S3Client({ endpoint: bucket.url, region: "eu-test-1", bucket: "nope", prefix: "", accessKeyId: "AKIA", secretAccessKey: "secret", forcePathStyle: true })
       await assert.rejects(wrong.list(), /Listing the bucket: 404 NoSuchBucket/)
-    } finally {
+    }
+ finally 
+{
       bucket.close()
     }
   })
@@ -237,10 +257,12 @@ const context = (paths: GatewayPaths, now: () => number): PluginContext => ({
 })
 const req = (method: string, route: string, body: Record<string, unknown> = {}) => ({ method, path: route, query: new URLSearchParams(), body: async () => body, principal: "op" })
 
-suite("Backups plugin", function () {
+suite("Backups plugin", function () 
+{
   this.timeout(20_000)
 
-  test("backs up to a directory now and nightly, keeps N, and never shows its secrets", async () => {
+  test("backs up to a directory now and nightly, keeps N, and never shows its secrets", async () => 
+{
     const paths = layout("plugin")
     let clock = Date.parse("2026-09-20T02:00:00")
     const plugin = new BackupsPlugin(context(paths, () => clock), 0)
@@ -294,7 +316,8 @@ suite("Backups plugin", function () {
     await plugin.stop()
   })
 
-  test("the CLI backs up, lists and restores with --yes, using the plugin's settings", async () => {
+  test("the CLI backs up, lists and restores with --yes, using the plugin's settings", async () => 
+{
     const paths = layout("cli")
     const dest = path.join(scratch, "cli-dest")
     writeBackupSettings(path.join(paths.dataDir, "plugins", "backups", "settings.json"), { destination: "path", path: dest, hour: 3, minute: 0, keep: 5, includeRecordings: false, schedule: true, passphrase: "cli passphrase!" })
