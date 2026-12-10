@@ -27,7 +27,7 @@ CREATE TABLE todo_items (
   parent_id TEXT REFERENCES todo_items(id),
   title TEXT NOT NULL,
   details TEXT,
-  status TEXT NOT NULL CHECK(status IN ('pending','in_progress','in_review','blocked','completed','cancelled')),
+  status TEXT NOT NULL CHECK(status IN ('pending','in_progress','blocked','completed','cancelled')),
   verification TEXT NOT NULL CHECK(verification IN ('not_checked','passed','failed','waived')),
   priority TEXT NOT NULL CHECK(priority IN ('low','normal','high','urgent')),
   created_by TEXT NOT NULL CHECK(created_by IN ('user','model')),
@@ -120,18 +120,6 @@ CREATE INDEX todo_tool_observations_list_revision ON todo_tool_observations(list
 CREATE INDEX todo_tool_observations_execution ON todo_tool_observations(list_id, execution_id);
 CREATE INDEX todo_tool_observations_item ON todo_tool_observations(item_id);
 CREATE INDEX todo_tool_observations_project ON todo_tool_observations(project_id, created_at);
-CREATE TABLE todo_evaluations (
-  id TEXT PRIMARY KEY,
-  list_id TEXT NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
-  item_id TEXT NOT NULL REFERENCES todo_items(id) ON DELETE CASCADE,
-  request_id TEXT NOT NULL,
-  task_version INTEGER NOT NULL,
-  decision TEXT NOT NULL CHECK(decision IN ('accept','revise','needs_evidence','blocked')),
-  evaluation_json TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  UNIQUE(list_id, request_id)
-);
-CREATE INDEX todo_evaluations_item ON todo_evaluations(item_id, created_at);
 CREATE TABLE todo_tool_evidence (
   observation_id TEXT PRIMARY KEY REFERENCES todo_tool_observations(id) ON DELETE CASCADE,
   list_id TEXT,
@@ -144,19 +132,6 @@ CREATE TABLE todo_tool_evidence (
   created_at TEXT NOT NULL
 );
 CREATE INDEX todo_tool_evidence_list ON todo_tool_evidence(list_id, retained, created_at);
-CREATE TABLE todo_child_proposals (
-  list_id TEXT NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
-  request_id TEXT NOT NULL,
-  fingerprint TEXT NOT NULL,
-  parent_id TEXT NOT NULL REFERENCES todo_items(id),
-  decision TEXT NOT NULL CHECK(decision IN ('accepted','existing_task','revised','rejected','needs_clarification')),
-  item_id TEXT REFERENCES todo_items(id),
-  plan_revision INTEGER NOT NULL,
-  result_json TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY(list_id, request_id)
-);
-CREATE INDEX todo_child_proposals_fingerprint ON todo_child_proposals(list_id, fingerprint, created_at);
 CREATE TABLE todo_accepted_evidence (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES todo_projects(id),
@@ -233,56 +208,6 @@ CREATE TABLE todo_evidence_usage (
   UNIQUE (fact_id, kind, execution_id)
 );
 CREATE INDEX todo_evidence_usage_project ON todo_evidence_usage(project_id, fact_id);
-CREATE TABLE todo_assessments (
-  id TEXT PRIMARY KEY,
-  list_id TEXT NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
-  item_id TEXT NOT NULL REFERENCES todo_items(id) ON DELETE CASCADE,
-  evaluation_id TEXT NOT NULL REFERENCES todo_evaluations(id) ON DELETE CASCADE,
-  evaluation_request_id TEXT NOT NULL,
-  task_version INTEGER NOT NULL,
-  result_version INTEGER NOT NULL,
-  plan_revision INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('assessed', 'unavailable')),
-  progress_score INTEGER CHECK (progress_score BETWEEN 1 AND 5),
-  progress_explanation TEXT,
-  verification_score INTEGER CHECK (verification_score BETWEEN 1 AND 5),
-  verification_explanation TEXT,
-  evidence_refs_json TEXT NOT NULL,
-  reason TEXT,
-  evaluator_provider TEXT NOT NULL,
-  evaluator_model TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  UNIQUE (list_id, evaluation_request_id, item_id),
-  CHECK (
-    (status = 'assessed' AND progress_score IS NOT NULL AND progress_explanation IS NOT NULL
-      AND verification_score IS NOT NULL AND verification_explanation IS NOT NULL AND reason IS NULL)
-    OR (status = 'unavailable' AND progress_score IS NULL AND progress_explanation IS NULL
-      AND verification_score IS NULL AND verification_explanation IS NULL AND reason IS NOT NULL)
-  )
-);
-CREATE INDEX todo_assessments_item ON todo_assessments(item_id, created_at);
-CREATE TRIGGER todo_assessments_immutable BEFORE UPDATE ON todo_assessments
-BEGIN SELECT RAISE(ABORT, 'TODO assessments are immutable'); END;
-CREATE TABLE todo_assessment_current (
-  item_id TEXT PRIMARY KEY REFERENCES todo_items(id) ON DELETE CASCADE,
-  list_id TEXT NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
-  assessment_id TEXT NOT NULL REFERENCES todo_assessments(id) ON DELETE CASCADE
-);
-CREATE INDEX todo_assessment_current_list ON todo_assessment_current(list_id);
-CREATE TABLE todo_assessment_reactions (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  id TEXT NOT NULL UNIQUE,
-  list_id TEXT NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
-  assessment_id TEXT NOT NULL REFERENCES todo_assessments(id) ON DELETE CASCADE,
-  reaction TEXT CHECK (reaction IS NULL OR reaction IN ('agree', 'disagree', 'facepalm')),
-  actor TEXT NOT NULL CHECK (actor = 'user'),
-  request_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  UNIQUE (list_id, request_id)
-);
-CREATE INDEX todo_assessment_reactions_assessment ON todo_assessment_reactions(assessment_id, seq);
-CREATE TRIGGER todo_assessment_reactions_append_only BEFORE UPDATE ON todo_assessment_reactions
-BEGIN SELECT RAISE(ABORT, 'TODO assessment reactions are append-only'); END;
 ${SOURCE_ROOT_SCHEMA}
 CREATE TABLE observation_source (
   observation_id TEXT NOT NULL REFERENCES todo_tool_observations(id) ON DELETE CASCADE,
@@ -840,6 +765,13 @@ export class SqliteFile {
     database.prepare(
       "UPDATE todo_items SET status = 'in_progress', verification = 'not_checked', blocked_reason = NULL, updated_at = ? WHERE status = 'in_review'"
     ).run(new Date().toISOString())
+    database.transaction(() => {
+      for (const table of ["todo_assessment_reactions", "todo_assessment_current", "todo_assessments", "todo_child_proposals", "todo_evaluations"]) {
+        if (database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) {
+          database.exec(`DROP TABLE "${table}"`)
+        }
+      }
+    }).immediate()
   }
 
   async read<T>(operation: (database: Database) => T): Promise<T> {

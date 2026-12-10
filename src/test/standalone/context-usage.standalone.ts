@@ -6,29 +6,39 @@
 import type { TokenJS } from "fluency.js"
 import * as assert from "node:assert"
 import * as fs from "node:fs"
-import * as path from "node:path"
-import * as os from "node:os"
-import { createRequire } from "node:module"
 import * as http from "node:http"
+import { createRequire } from "node:module"
 import { AddressInfo } from "node:net"
+import * as os from "node:os"
+import * as path from "node:path"
 import { test } from "node:test"
 
+import {
+  copilotCompactCost,
+  copilotKnownCost,
+  copilotPricingTooltip,
+  selectLowestCopilotModel,
+  sortCopilotModels
+} from "../../common/copilot-model-pricing"
 import { logger } from "../../common/logger"
+import { normalizeProvider } from "../../common/provider-validation"
 import { ChatCompletionMessage, TwinnyProvider } from "../../common/types"
 import { ToolSteps } from "../../extension/chat/tool-steps"
-import { assembleNativeToolCallFragments } from "../../extension/tools/loop"
+import { createInferenceTrace } from "../../extension/inference"
+import {
+  CopilotSdkInferenceProvider,
+  normalizeCopilotBilling,
+  promptDeltaForRequest,
+  promptForRequest
+} from "../../extension/inference/adapters/copilot-sdk"
+import { CopilotSdkResidentToolTracker } from "../../extension/inference/adapters/copilot-sdk-resident"
+import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "../../extension/inference/adapters/copilot-sdk-stream"
 import {
   buildBlockingRequest,
   buildStreamingRequest,
   fluencyChat,
   parsableToolArguments
 } from "../../extension/inference/adapters/fluency"
-import {
-  copilotSdkBundleFingerprint,
-  CopilotSdkInferenceProvider,
-  normalizeCopilotBilling,
-  promptDeltaForRequest
-} from "../../extension/inference/adapters/copilot-sdk"
 import {
   contextCapacityOf,
   forgetContextWindows,
@@ -39,20 +49,20 @@ import {
   setContextClock
 } from "../../extension/inference/context-window"
 import { ChatChunk, ChatRequest } from "../../extension/inference/types"
-import { ContextDiagnostics, ContextUsageStore, usageForDisplay } from "../../extension/tools/budget"
+import { ContextDiagnostics, usageForDisplay } from "../../extension/tools/budget"
 import { formatContextLog } from "../../extension/tools/context-breakdown"
-import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "../../extension/inference/adapters/copilot-sdk-stream"
-import { CopilotSdkResidentToolTracker } from "../../extension/inference/adapters/copilot-sdk-resident"
-import { detectLinuxLibc, ensureSdkRuntimePlatformDetection, platformPackageName } from "../../extension/optional/component-installer"
-import { normalizeProvider } from "../../common/provider-validation"
-import { OptionalComponentInstaller } from "../../extension/optional/component-installer"
 import {
-  copilotCompactCost,
-  copilotKnownCost,
-  copilotPricingTooltip,
-  selectLowestCopilotModel,
-  sortCopilotModels
-} from "../../common/copilot-model-pricing"
+  CopilotSdkClient,
+  CopilotSdkModel,
+  CopilotSdkSession,
+  detectLinuxLibc,
+  ensureSdkRuntimePlatformDetection,
+  LoadedCopilotSdk,
+  OptionalComponentInstaller,
+  platformPackageName
+} from "../../extension/optional/component-installer"
+import { ContextUsageStore } from "../../extension/tools/budget"
+import { assembleNativeToolCallFragments } from "../../extension/tools/loop"
 
 const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
   ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
@@ -783,6 +793,60 @@ test("Copilot lowest-cost selection uses 65536 minimum and context tie-breaker",
   assert.strictEqual(copilotKnownCost(undefined), undefined)
 })
 
+test("Copilot SDK context tiers retain prompt, total and output limits", async () => {
+  const listedModel = {
+    id: "mai-code-2-flash",
+    name: "Mai Code",
+    supportedContextTiers: ["default", "long_context"],
+    capabilities: {
+      limits: {
+        max_prompt_tokens: 128000,
+        max_context_window_tokens: 128000,
+        max_output_tokens: 16384
+      }
+    },
+    billing: {
+      tokenPrices: {
+        longContext: { maxPromptTokens: 500000 }
+      }
+    }
+  }
+  const client = {
+    getAuthStatus: async () => ({ isAuthenticated: true }),
+    start: async () => undefined,
+    stop: async () => [],
+    createSession: async () => undefined as unknown as CopilotSdkSession,
+    deleteSession: async () => undefined,
+    listModels: async () => [listedModel] as CopilotSdkModel[],
+    rpc: {
+      models: {
+        list: async () => ({ models: [listedModel] }),
+        listTokenPriceUnits: async () => ({ units: [] })
+      },
+      account: {
+        getQuota: async () => undefined
+      }
+    }
+  } as unknown as CopilotSdkClient
+  const defaultProvider = new CopilotSdkInferenceProvider(
+    provider("copilot", { copilotContextTier: "default" }),
+    { client: () => ({ client, startPromise: Promise.resolve() }) }
+  )
+  const longProvider = new CopilotSdkInferenceProvider(
+    provider("copilot", { copilotContextTier: "long_context" }),
+    { client: () => ({ client, startPromise: Promise.resolve() }) }
+  )
+
+  const defaults = await defaultProvider.models()
+  const long = await longProvider.models()
+  assert.strictEqual(defaults[0].promptContextWindow, 128000)
+  assert.strictEqual(defaults[0].contextWindow, 128000)
+  assert.strictEqual(long[0].promptContextWindow, 500000)
+  assert.strictEqual(long[0].contextWindow, 500000)
+  assert.strictEqual(long[0].totalContextWindow, 128000)
+  assert.strictEqual(long[0].maxOutputTokens, 16384)
+})
+
 test("Copilot SDK Linux glibc runtime selection does not request musl", () => {
   if (process.platform !== "linux") return
   ensureSdkRuntimePlatformDetection()
@@ -921,6 +985,28 @@ test("SDK resident tool result does not replay the full conversation", () => {
   const delta = promptDeltaForRequest(withToolResult, previous)
   assert.doesNotMatch(delta, /Call add_one/)
   assert.match(delta, /42/)
+  assert.doesNotMatch(delta, /TOOL_CALL|TOOL_RESULT/)
+})
+
+test("SDK prompt projection omits native call markup and preserves legitimate repeated text", () => {
+  const projected = promptForRequest([
+    { role: "user", content: "Repeat this" },
+    {
+      role: "assistant",
+      content: "I will call it",
+      tool_calls: [{
+        id: "call-1",
+        type: "function",
+        function: { name: "read_file", arguments: "{\"path\":\"a.ts\"}" }
+      }]
+    },
+    { role: "tool", content: "same\nsame\nsame", tool_call_id: "call-1" }
+  ])
+  assert.doesNotMatch(projected, /TOOL_CALL|TOOL_RESULT/)
+  assert.doesNotMatch(projected, /call-1.*read_file|read_file.*call-1/)
+  assert.match(projected, /I will call it/)
+  assert.match(projected, /same\nsame\nsame/)
+  assert.strictEqual(createInferenceTrace().operationId.startsWith("operation-"), true)
 })
 
 test("SDK incremental text deltas are emitted once", () => {
@@ -934,6 +1020,67 @@ test("SDK completed message is outside the delta aggregator", () => {
   const stream = new CopilotSdkTextAggregator()
   assert.strictEqual(stream.delta("m1", "Correction"), "Correction")
   assert.strictEqual(stream.delta("m1", " is saved"), " is saved")
+})
+
+test("SDK resident known request IDs deliver without reconciliation", async () => {
+  let reconcileCalls = 0
+  let handleCalls = 0
+  const tracker = new CopilotSdkResidentToolTracker({
+    acknowledgementTimeoutMs: 50,
+    reconciliationTimeoutMs: 50
+  })
+  tracker.observeExternal("request-known", "call-known", "read_file", { path: "a.ts" })
+  const session = {
+    rpc: {
+      tools: {
+        listPendingRequests: async () => {
+          reconcileCalls++
+          return { items: [] }
+        },
+        handlePendingToolCall: async () => {
+          handleCalls++
+          return { success: true }
+        }
+      }
+    }
+  }
+
+  const outcome = await tracker.deliver(session as unknown as CopilotSdkSession, "call-known", "file contents")
+  assert.strictEqual(outcome.state, "acknowledged")
+  assert.strictEqual(reconcileCalls, 0)
+  assert.strictEqual(handleCalls, 1)
+})
+
+test("SDK resident reconciliation RPCs are serialized", async () => {
+  let active = 0
+  let maxActive = 0
+  let reconcileCalls = 0
+  const tracker = new CopilotSdkResidentToolTracker({
+    acknowledgementTimeoutMs: 50,
+    reconciliationTimeoutMs: 100
+  })
+  const session = {
+    rpc: {
+      tools: {
+        listPendingRequests: async () => {
+          reconcileCalls++
+          active++
+          maxActive = Math.max(maxActive, active)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          active--
+          return { items: [] }
+        }
+      }
+    }
+  }
+
+  await Promise.all([
+    tracker.reconcile(session as unknown as CopilotSdkSession),
+    tracker.reconcile(session as unknown as CopilotSdkSession),
+    tracker.reconcile(session as unknown as CopilotSdkSession)
+  ])
+  assert.strictEqual(reconcileCalls, 1)
+  assert.strictEqual(maxActive, 1)
 })
 
 test("SDK replayed event envelopes are emitted once", () => {
@@ -964,7 +1111,7 @@ const mockCopilotSession = (
     emit: (type: string, data: unknown) => void
   ) => unknown | Promise<unknown>
 ) => {
-  const handlers = new Map<string, Set<(event: any) => void>>()
+  const handlers = new Map<string, Set<(event: { id: string; type: string; data: unknown }) => void>>()
   const pending = [...initialPending]
   const sendPrompts: string[] = []
   const handleCalls: Array<{ requestId: string; result?: unknown }> = []
@@ -977,8 +1124,8 @@ const mockCopilotSession = (
   let eventSequence = 0
   const session = {
     sessionId,
-    on: (type: string, handler: (event: any) => void) => {
-      const set = handlers.get(type) || new Set<(event: any) => void>()
+    on: (type: string, handler: (event: { id: string; type: string; data: unknown }) => void) => {
+      const set = handlers.get(type) || new Set<(event: { id: string; type: string; data: unknown }) => void>()
       set.add(handler)
       handlers.set(type, set)
       return () => set.delete(handler)
@@ -1025,34 +1172,40 @@ const mockCopilotSession = (
   return session
 }
 
+type MockCopilotSession = ReturnType<typeof mockCopilotSession>
+
 const productionCopilotProvider = (
-  sessions: any[],
+  sessions: MockCopilotSession[],
   timeouts: { ack?: number; reconcile?: number; resumption?: number } = {}
 ) => {
   let sessionIndex = 0
   const client = {
     getAuthStatus: async () => ({ isAuthenticated: true }),
     createSession: async () => {
-      const session = sessions[Math.min(sessionIndex++, sessions.length - 1)]
+      const session = sessions[Math.min(sessionIndex++, sessions.length - 1)] as unknown as CopilotSdkSession
       if (!session) throw new Error("Mock SDK has no more sessions.")
       return session
     },
+    start: async () => undefined,
+    stop: async () => [],
+    listModels: async () => [],
     deleteSession: async () => undefined,
     rpc: {
       models: {
-        list: async () => ({ models: [] })
+        list: async () => ({ models: [] }),
+        listTokenPriceUnits: async () => ({ units: [] })
       },
       account: {
         getQuota: async () => ({})
       }
     }
-  }
+  } as unknown as CopilotSdkClient
   const loadSdk = () => ({
     CopilotClient: class {},
     RuntimeConnection: {},
     defineTool: (name: string, config: unknown) => ({ name, config }),
     approveAll: {}
-  }) as any
+  }) as unknown as LoadedCopilotSdk
   const moriartyProvider = new CopilotSdkInferenceProvider(provider("copilot"), {
     client: () => ({ client, startPromise: Promise.resolve() }),
     loadSdk,
@@ -1064,8 +1217,7 @@ const productionCopilotProvider = (
 }
 
 test("legacy resident SDK: three consecutive tool rounds", { skip: true }, async () => {
-  let session: any
-  session = mockCopilotSession(
+  const session = mockCopilotSession(
     "session-consecutive",
     [{ requestId: "request-1", toolCallId: "call-1", toolName: "create_file" }],
     (_prompt, emit) => {
@@ -1368,8 +1520,7 @@ test("legacy resident SDK: uncertain acknowledgement timeout", { skip: true }, a
 })
 
 test("legacy resident SDK: late acknowledgement", { skip: true }, async () => {
-  let session: any
-  session = mockCopilotSession(
+  const session = mockCopilotSession(
     "session-late-ack",
     [{ requestId: "request-late", toolCallId: "call-late", toolName: "create_file" }],
     (_prompt, emit) => {
@@ -1383,7 +1534,8 @@ test("legacy resident SDK: late acknowledgement", { skip: true }, async () => {
         toolRequests: [{ toolCallId: "call-late", name: "create_file", arguments: {} }]
       })
     },
-    (_params, emit) => new Promise((resolve) => {
+    (params, emit) => new Promise((resolve) => {
+      void params
       setTimeout(() => {
         const index = session._pending.findIndex((item: { requestId: string }) =>
           item.requestId === "request-late")
@@ -1590,11 +1742,102 @@ test("legacy resident SDK: cancellation", { skip: true }, async () => {
   assert.strictEqual(session.sendPrompts.length, 1)
 })
 
-test("production Copilot SDK uses fresh stateless sessions for Moriarty-controlled continuation", async () => {
+test("production Copilot SDK timeout replaces the resident session and retry does not deliver the tool twice", async () => {
   const firstSession = mockCopilotSession(
-    "session-stateless-1",
+    "session-timeout-replacement-1",
+    [{ requestId: "request-timeout-replacement", toolCallId: "call-timeout-replacement", toolName: "list_dir" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-timeout-replacement",
+        toolCallId: "call-timeout-replacement",
+        toolName: "list_dir",
+        arguments: { path: "." }
+      })
+      emit("assistant.message", {
+        messageId: "message-timeout-replacement",
+        toolRequests: [{
+          toolCallId: "call-timeout-replacement",
+          name: "list_dir",
+          arguments: { path: "." }
+        }]
+      })
+    }
+  )
+  const freshSession = mockCopilotSession(
+    "session-timeout-replacement-2",
     [],
     (_prompt, emit) => {
+      emit("assistant.message_delta", {
+        id: "delta-timeout-replacement-final",
+        messageId: "message-timeout-replacement-final",
+        deltaContent: "Fresh resumed answer."
+      })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([firstSession, freshSession], {
+    ack: 20,
+    reconcile: 20,
+    resumption: 40
+  })
+  const toolRequest: ChatRequest = {
+    model: "mai-code-2-flash",
+    messages: [
+      { role: "user", content: "List the workspace" },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{
+          id: "call-timeout-replacement",
+          type: "function",
+          function: { name: "list_dir", arguments: "{\"path\":\".\"}" }
+        }]
+      },
+      { role: "tool", content: "completed workspace listing", tool_call_id: "call-timeout-replacement" }
+    ],
+    tools: [tool]
+  }
+
+  for await (const _chunk of provider.chat({
+    model: "mai-code-2-flash",
+    messages: [{ role: "user", content: "List the workspace" }],
+    tools: [tool]
+  }, {
+    trace: { operationId: "timeout-replacement-operation", requestId: "timeout-replacement-request-1" }
+  })) void _chunk
+
+  await assert.rejects(async () => {
+    for await (const _chunk of provider.chat(toolRequest, {
+      trace: { operationId: "timeout-replacement-operation", requestId: "timeout-replacement-request-2" }
+    })) void _chunk
+  }, /did not emit resumed inference|tool-result delivery remains uncertain/)
+
+  assert.strictEqual(firstSession.handleCalls.length, 1)
+  assert.strictEqual(firstSession.disconnectCalls(), 1)
+
+  const retryChunks: ChatChunk[] = []
+  for await (const chunk of provider.chat(toolRequest, {
+    trace: { operationId: "timeout-replacement-operation", requestId: "timeout-replacement-request-3" }
+  })) retryChunks.push(chunk)
+
+  assert.strictEqual(firstSession.handleCalls.length, 1)
+  assert.strictEqual(freshSession.handleCalls.length, 0)
+  assert.strictEqual(freshSession.sendPrompts.length, 1)
+  assert.doesNotMatch(freshSession.sendPrompts[0], /TOOL_CALL|TOOL_RESULT/)
+  assert.ok(retryChunks.some((chunk) => chunk.content === "Fresh resumed answer."))
+})
+
+test("production Copilot SDK continues one resident session after Moriarty tool delivery", async () => {
+  const firstSession = mockCopilotSession(
+    "session-stateless-1",
+    [{ requestId: "request-stateless", toolCallId: "call-stateless", toolName: "list_dir" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-stateless",
+        toolCallId: "call-stateless",
+        toolName: "list_dir",
+        arguments: { path: ".moriarty-edit-test" }
+      })
       emit("assistant.message", {
         messageId: "message-stateless-1",
         toolRequests: [{
@@ -1603,21 +1846,27 @@ test("production Copilot SDK uses fresh stateless sessions for Moriarty-controll
           arguments: { path: ".moriarty-edit-test" }
         }]
       })
-    }
-  )
-  const secondSession = mockCopilotSession(
-    "session-stateless-2",
-    [],
-    (_prompt, emit) => {
+    },
+    (params, emit) => {
+      const index = firstSession._pending.findIndex((item: { requestId: string }) =>
+        item.requestId === params.requestId)
+      if (index >= 0) firstSession._pending.splice(index, 1)
       emit("assistant.message_delta", {
         id: "delta-stateless-final",
         messageId: "message-stateless-final",
-        deltaContent: "Stateless continuation complete."
+        deltaContent: "Resident continuation complete."
+      })
+      emit("assistant.message", {
+        id: "completed-stateless-final",
+        messageId: "message-stateless-final",
+        content: "Resident continuation complete.",
+        toolRequests: []
       })
       emit("session.idle", { mode: "default" })
+      return { success: true }
     }
   )
-  const { provider } = productionCopilotProvider([firstSession, secondSession])
+  const { provider, sendCount } = productionCopilotProvider([firstSession])
   const request1: ChatRequest = {
     model: "m",
     messages: [{ role: "user", content: "List the fixture directory" }],
@@ -1652,11 +1901,13 @@ test("production Copilot SDK uses fresh stateless sessions for Moriarty-controll
   for await (const chunk of provider.chat(request2, {
     trace: { operationId: "stateless-operation", requestId: "stateless-request-2" }
   })) chunks2.push(chunk)
-  assert.strictEqual(firstSession.handleCalls.length, 0)
-  assert.strictEqual(secondSession.handleCalls.length, 0)
-  assert.match(secondSession.sendPrompts[0], /TOOL_RESULT call-stateless/)
+  assert.strictEqual(firstSession.handleCalls.length, 1)
+  assert.strictEqual(firstSession.sendPrompts.length, 1)
+  assert.strictEqual(sendCount(), 1)
+  assert.doesNotMatch(firstSession.sendPrompts[0], /TOOL_CALL|TOOL_RESULT/)
+  assert.doesNotMatch(firstSession.sendPrompts[0], /native-edit-alpha\.ts/)
   assert.ok(chunks2.some((chunk) =>
-    chunk.content === "Stateless continuation complete."
+    chunk.content === "Resident continuation complete."
   ))
 })
 
@@ -1711,8 +1962,62 @@ test("production Copilot SDK resident context is replaced by authoritative Moria
   assert.strictEqual(oldSession.disconnectCalls(), 1)
   assert.strictEqual(freshSession.sendPrompts.length, 1)
   assert.match(freshSession.sendPrompts[0], /Compressed Moriarty context/)
-  assert.match(freshSession.sendPrompts[0], /TOOL_RESULT call-old/)
+  assert.doesNotMatch(freshSession.sendPrompts[0], /TOOL_CALL|TOOL_RESULT/)
+  assert.match(freshSession.sendPrompts[0], /Moriarty result retained/)
   assert.ok(chunks.some((chunk) => chunk.content === "Fresh context answer."))
+})
+
+test("production Copilot SDK provider handoff closes the prior resident session", async () => {
+  const oldSession = mockCopilotSession(
+    "session-handoff-old",
+    [{ requestId: "request-handoff", toolCallId: "call-handoff", toolName: "read_file" }],
+    (_prompt, emit) => {
+      emit("external_tool.requested", {
+        requestId: "request-handoff",
+        toolCallId: "call-handoff",
+        toolName: "read_file",
+        arguments: { path: "a.ts" }
+      })
+      emit("assistant.message", {
+        messageId: "message-handoff-old",
+        toolRequests: [{ toolCallId: "call-handoff", name: "read_file", arguments: { path: "a.ts" } }]
+      })
+    }
+  )
+  const freshSession = mockCopilotSession(
+    "session-handoff-fresh",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message_delta", { messageId: "message-handoff-fresh", deltaContent: "Handoff answer." })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([oldSession, freshSession])
+  for await (const _chunk of provider.chat({
+    model: "m",
+    messages: [{ role: "user", content: "Read a.ts" }],
+    tools: [tool]
+  }, {
+    trace: { operationId: "handoff-operation", requestId: "handoff-request-1" }
+  })) void _chunk
+
+  const chunks: ChatChunk[] = []
+  for await (const chunk of provider.chat({
+    model: "n",
+    messages: [
+      { role: "user", content: "Read a.ts" },
+      { role: "assistant", content: "", tool_calls: [{ id: "call-handoff", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.ts\"}" } }] },
+      { role: "tool", content: "file contents", tool_call_id: "call-handoff" }
+    ],
+    tools: [tool]
+  }, {
+    trace: { operationId: "handoff-operation", requestId: "handoff-request-2" }
+  })) chunks.push(chunk)
+
+  assert.strictEqual(oldSession.disconnectCalls(), 1)
+  assert.strictEqual(freshSession.sendPrompts.length, 1)
+  assert.doesNotMatch(freshSession.sendPrompts[0], /TOOL_CALL|TOOL_RESULT/)
+  assert.ok(chunks.some((chunk) => chunk.content === "Handoff answer."))
 })
 
 test("SDK delta stream plus completed snapshot emits completed text only once", () => {
@@ -1728,6 +2033,132 @@ test("SDK delta stream plus completed snapshot emits completed text only once", 
     if (event.type === "delta") result += stream.delta(event.messageId, event.content)
   }
   assert.strictEqual(result, "Correction is saved.")
+})
+
+test("production Copilot SDK emits complete-message text when no delta arrived", async () => {
+  const session = mockCopilotSession(
+    "session-complete-only",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message", {
+        id: "completed-text-only",
+        messageId: "message-complete-only",
+        content: "Complete message text.",
+        toolRequests: []
+      })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const chunks: ChatChunk[] = []
+  for await (const chunk of provider.chat({
+    model: "m",
+    messages: [{ role: "user", content: "Complete only" }],
+    tools: []
+  }, {
+    trace: { operationId: "complete-only-operation", requestId: "complete-only-request" }
+  })) chunks.push(chunk)
+
+  assert.deepStrictEqual(
+    chunks.filter((chunk) => chunk.content).map((chunk) => chunk.content),
+    ["Complete message text."]
+  )
+})
+
+test("production Copilot SDK correlates fragmented parallel native tool calls", async () => {
+  const session = mockCopilotSession(
+    "session-fragmented-tools",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.reasoning_delta", {
+        id: "reasoning-fragmented",
+        reasoningId: "reasoning-fragmented",
+        deltaContent: "I will inspect both paths."
+      })
+      emit("assistant.tool_call_delta", {
+        id: "tool-delta-a",
+        toolCallId: "call-a",
+        toolName: "read_file",
+        inputDelta: "{\"path\":\"a.ts\"}"
+      })
+      emit("assistant.tool_call_delta", {
+        id: "tool-delta-b",
+        toolCallId: "call-b",
+        toolName: "read_file",
+        inputDelta: "{\"path\":\"b.ts\"}"
+      })
+      emit("assistant.message", {
+        id: "completed-fragmented-tools",
+        messageId: "message-fragmented-tools",
+        content: "",
+        toolRequests: [
+          { toolCallId: "call-a", name: "read_file", arguments: { path: "a.ts" } },
+          { toolCallId: "call-b", name: "read_file", arguments: { path: "b.ts" } }
+        ]
+      })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider } = productionCopilotProvider([session])
+  const chunks: ChatChunk[] = []
+  for await (const chunk of provider.chat({
+    model: "m",
+    messages: [{ role: "user", content: "Read both files" }],
+    tools: [tool]
+  }, {
+    trace: { operationId: "fragmented-tools-operation", requestId: "fragmented-tools-request" }
+  })) chunks.push(chunk)
+
+  assert.deepStrictEqual(
+    chunks.flatMap((chunk) => chunk.toolCalls?.map((call) => ({
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments
+    })) ?? []),
+    [
+      { id: "call-a", name: "read_file", arguments: "{\"path\":\"a.ts\"}" },
+      { id: "call-b", name: "read_file", arguments: "{\"path\":\"b.ts\"}" }
+    ]
+  )
+  assert.ok(chunks.some((chunk) => chunk.reasoning === "I will inspect both paths."))
+})
+
+test("production Copilot SDK cleans listeners across repeated requests", async () => {
+  const first = mockCopilotSession(
+    "session-repeat-1",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message_delta", { id: "repeat-delta-1", messageId: "repeat-message-1", deltaContent: "Repeat once." })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const second = mockCopilotSession(
+    "session-repeat-2",
+    [],
+    (_prompt, emit) => {
+      emit("assistant.message_delta", { id: "repeat-delta-2", messageId: "repeat-message-2", deltaContent: "Repeat twice." })
+      emit("session.idle", { mode: "default" })
+    }
+  )
+  const { provider, sendCount } = productionCopilotProvider([first, second])
+
+  const collect = async (operationId: string) => {
+    const chunks: ChatChunk[] = []
+    for await (const chunk of provider.chat({
+      model: "m",
+      messages: [{ role: "user", content: operationId }],
+      tools: []
+    }, {
+      trace: { operationId, requestId: `${operationId}-request` }
+    })) chunks.push(chunk)
+    return chunks
+  }
+
+  assert.ok((await collect("repeat-operation-1")).some((chunk) => chunk.content === "Repeat once."))
+  assert.ok((await collect("repeat-operation-2")).some((chunk) => chunk.content === "Repeat twice."))
+  assert.strictEqual(sendCount(), 2)
+  assert.strictEqual(first.sendPrompts.length, 1)
+  assert.strictEqual(second.sendPrompts.length, 1)
 })
 
 test("production Copilot SDK delayed text and reasoning chunks are emitted once", async () => {

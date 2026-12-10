@@ -304,8 +304,8 @@ test("concurrent and stale plan revisions are resolved transactionally without l
       goal: "Keep the parser reliable",
       constraints: ["Preserve public API"],
       tasks: [
-        { id: "inspect", title, description: "Inspect the parser", criteria: [{ id: "parser-inspected", description: "Parser inspected", verification: { kind: "semantic_review" } }], dependencies: [] },
-        { id: "verify", title: "Verify parser", description: "Run focused checks", criteria: [{ id: "checks-pass", description: "Checks pass", verification: { kind: "semantic_review" } }], dependencies: ["inspect"] }
+        { id: "inspect", title, description: "Inspect the parser", criteria: [{ id: "parser-inspected", description: "Parser inspected", verification: { kind: "evidence_lookup_completed" } }], dependencies: [] },
+        { id: "verify", title: "Verify parser", description: "Run focused checks", criteria: [{ id: "checks-pass", description: "Checks pass", verification: { kind: "evidence_lookup_completed" } }], dependencies: ["inspect"] }
       ]
     })
     const intentResult = (plan: ReturnType<typeof makePlan>) => ({ prompt: "Fix the parser", plan })
@@ -328,34 +328,12 @@ test("concurrent and stale plan revisions are resolved transactionally without l
     assert.equal((await repository.getIntentTaskPlan(scope))?.revision, 2)
     assert.equal((await repository.getList(scope)).items.find((item) => item.id === inspect.id)?.status, "completed", "claimed progress survives the conflict")
 
-    const proposal = {
-      parentId: inspect.id,
-      title: "Trace the delimiter caller",
-      details: "Follow the delimiter branch to its caller.",
-      reason: "The parent needs the caller trace.",
-      priority: "normal" as const,
-      requestId: "child-race"
-    }
-    const child = await repository.applyChildTodo(scope, proposal, { decision: "accepted", instruction: "Accepted under the parent." })
-    assert.equal(child.planRevision, 3)
-    const afterChild = await repository.getList(scope)
-    const childItem = afterChild.items.find((item) => item.title === "Trace the delimiter caller")
-    assert.equal(childItem?.parentId, inspect.id)
-
-    const staleRevision = makePlan(3, "Inspect parser boundaries")
-    await assert.rejects(
-      repository.synchronizeIntentPlan(scope, staleRevision, intentResult(staleRevision)),
-      TodoConflictError,
-      "a plan built before the accepted child cannot overwrite its revision"
-    )
-    assert.deepEqual(await repository.getList(scope), afterChild, "the rejected revision leaves no partial writes")
-
     const replanned = makePlan(4, "Inspect parser boundaries")
     await repository.synchronizeIntentPlan(scope, replanned, intentResult(replanned))
     const finalList = await repository.getList(scope)
     assert.equal(finalList.items.find((item) => item.id === inspect.id)?.title, "Inspect parser boundaries")
     assert.equal(finalList.items.find((item) => item.id === inspect.id)?.status, "completed", "verified progress is preserved across the re-plan")
-    assert.ok(finalList.items.some((item) => item.id === childItem?.id), "the accepted child survives the re-plan")
+    assert.equal((await repository.getIntentTaskPlan(scope))?.revision, 4)
     assert.equal((await repository.getIntentTaskPlan(scope))?.revision, 4)
   } finally {
     fs.rmSync(directory, { recursive: true, force: true })
@@ -375,9 +353,9 @@ test("intent plans reconcile atomically, preserve progress, evidence, and chat i
       goal: "Make parser behavior reliable",
       constraints: ["Preserve public API"],
       tasks: [
-        { id: "inspect-parser", title, description: "Inspect the parser implementation", criteria: [{ id: "faulty-branch", description: "Identify the faulty branch", verification: { kind: "semantic_review" } }], dependencies: [] },
-        { id: "fix-parser", title: "Fix parser", description: "Correct the faulty branch", criteria: [{ id: "regression-test", description: "Regression test passes", verification: { kind: "semantic_review" } }], dependencies: ["inspect-parser"] },
-        { id: "verify-parser", title: "Verify parser", description: "Run focused checks", criteria: [{ id: "focused-tests", description: "Focused tests pass", verification: { kind: "semantic_review" } }], dependencies: ["fix-parser"] }
+        { id: "inspect-parser", title, description: "Inspect the parser implementation", criteria: [{ id: "faulty-branch", description: "Identify the faulty branch", verification: { kind: "evidence_lookup_completed" } }], dependencies: [] },
+        { id: "fix-parser", title: "Fix parser", description: "Correct the faulty branch", criteria: [{ id: "regression-test", description: "Regression test passes", verification: { kind: "evidence_lookup_completed" } }], dependencies: ["inspect-parser"] },
+        { id: "verify-parser", title: "Verify parser", description: "Run focused checks", criteria: [{ id: "focused-tests", description: "Focused tests pass", verification: { kind: "evidence_lookup_completed" } }], dependencies: ["fix-parser"] }
       ]
     })
     const firstPlan = makePlan(1)
@@ -430,7 +408,7 @@ test("intent plans reconcile atomically, preserve progress, evidence, and chat i
 
     const otherScope = { ...scope, conversationId: "chat-plan-b", writer: "chat-plan-b" }
     const otherPlan = { ...makePlan(1), planId: "other-plan", goal: "Different chat goal", tasks: [
-      { id: "other-task", title: "Other chat task", description: "Keep chat plans isolated", criteria: [{ id: "chat-isolated", description: "Only this chat sees the task", verification: { kind: "semantic_review" } }], dependencies: [] }
+      { id: "other-task", title: "Other chat task", description: "Keep chat plans isolated", criteria: [{ id: "chat-isolated", description: "Only this chat sees the task", verification: { kind: "evidence_lookup_completed" } }], dependencies: [] }
     ] }
     await repository.synchronizeIntentPlan(otherScope, otherPlan, { prompt: "Other plan", plan: otherPlan })
     assert.deepEqual((await repository.getList(otherScope)).items.map((item) => item.title), ["Other chat task"])
@@ -474,7 +452,7 @@ test("a replacement for a completed plan relinks reused task IDs to new items an
       revision,
       goal: "Keep the parser working",
       constraints: [],
-      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "semantic_review" as const } }], dependencies: [] }))
+      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "evidence_lookup_completed" as const } }], dependencies: [] }))
     })
     const first = planWith("plan-first", 1, [{ id: "inspect", title: "Inspect parser" }, { id: "verify", title: "Verify parser" }])
     await repository.synchronizeIntentPlan(scope, first, { objective: "Keep the parser working", prompt: "Fix the parser", plan: first })
@@ -512,7 +490,7 @@ test("failed tool operations report only the active plan's tasks across revision
       revision,
       goal: "Keep the parser working",
       constraints: [],
-      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "semantic_review" as const } }], dependencies: [] }))
+      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "evidence_lookup_completed" as const } }], dependencies: [] }))
     })
     const sync = (plan: ReturnType<typeof planWith>) => repository.synchronizeIntentPlan(scope, plan, { objective: plan.goal, prompt: plan.goal, plan })
     const failure = (itemId: string, output: string, executionId = "exec-a") => repository.recordToolObservation(scope, {
@@ -550,40 +528,6 @@ test("failed tool operations report only the active plan's tasks across revision
   }
 })
 
-test("a review of a task the plan superseded names the supersession, while unknown and other conversations' items stay generic", async () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-superseded-review-"))
-  try {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
-    const project = workspaceProjectFingerprint(["file:///project-superseded-review"])
-    const scope = { projectFingerprint: project, conversationId: "chat-superseded", writer: "chat-superseded" }
-    const other = { projectFingerprint: project, conversationId: "chat-other", writer: "chat-other" }
-    const repository = new TodoRepository(databasePath)
-    const planWith = (planId: string, revision: number, tasks: { id: string; title: string }[]) => ({
-      planId,
-      version: 1 as const,
-      revision,
-      goal: "Keep the parser working",
-      constraints: [],
-      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "semantic_review" as const } }], dependencies: [] }))
-    })
-    const sync = (request: typeof scope, plan: ReturnType<typeof planWith>) => repository.synchronizeIntentPlan(request, plan, { objective: plan.goal, prompt: plan.goal, plan })
-    const first = await sync(scope, planWith("plan-review", 1, [{ id: "inspect", title: "Inspect parser" }, { id: "fix", title: "Fix parser" }]))
-    const fixId = first.items.find((item) => item.title === "Fix parser")!.id
-    await sync(scope, planWith("plan-review", 2, [{ id: "inspect", title: "Inspect parser" }]))
-    const otherId = (await sync(other, planWith("plan-other", 1, [{ id: "other", title: "Other chat task" }]))).items[0].id
-    const evaluation = {} as Parameters<TodoRepository["applyEvaluation"]>[3]
-
-    await assert.rejects(() => repository.applyEvaluation(scope, fixId, 1, evaluation, "review-superseded"),
-      { message: "TODO item belongs to a superseded plan revision and is no longer part of the active plan" })
-    await assert.rejects(() => repository.applyEvaluation(scope, "no-such-item", 1, evaluation, "review-unknown"),
-      { message: "Review task was not found in the active conversation" })
-    await assert.rejects(() => repository.applyEvaluation(scope, otherId, 1, evaluation, "review-other"),
-      { message: "Review task was not found in the active conversation" }, "another conversation's item is indistinguishable from an unknown one")
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true })
-  }
-})
-
 test("recordToolObservation inserts one v21 read_file observation with 13 matching columns and values", async () => {
   await withDirectory("twinny-tool-observation-", async (directory) => {
     const databasePath = path.join(directory, "project.sqlite")
@@ -593,7 +537,7 @@ test("recordToolObservation inserts one v21 read_file observation with 13 matchi
       planId: "plan-read-file", version: 1 as const, revision: 1, goal: "Inspect the source",
       constraints: [], tasks: [{
         id: "read", title: "Read parser", description: "Read src/parser.ts",
-        criteria: [{ id: "read-done", description: "The file was read", verification: { kind: "semantic_review" as const } }],
+        criteria: [{ id: "read-done", description: "The file was read", verification: { kind: "evidence_lookup_completed" as const } }],
         dependencies: []
       }]
     }
@@ -644,7 +588,7 @@ test("evidence records log successes at DEBUG and failures at INFO, so routine e
     const repository = new TodoRepository(databasePath)
     const plan = {
       planId: "plan-evidence-log", version: 1 as const, revision: 1, goal: "Locate the parser", constraints: [],
-      tasks: [{ id: "locate", title: "Locate the parser", description: "Find the parser", criteria: [{ id: "parser-located", description: "Parser located", verification: { kind: "semantic_review" } }], dependencies: [] }]
+      tasks: [{ id: "locate", title: "Locate the parser", description: "Find the parser", criteria: [{ id: "parser-located", description: "Parser located", verification: { kind: "evidence_lookup_completed" } }], dependencies: [] }]
     }
     const [item] = (await repository.synchronizeIntentPlan(scope, plan, { objective: "Locate the parser", prompt: "Where is the parser?", plan })).items
     lines.length = 0
@@ -797,6 +741,59 @@ const blockedReason = (outcome: LegacyTodoRetirement): string => {
   return outcome.reason
 }
 
+test("populated databases migrate retired review state and storage without losing TODOs or evidence", async () => {
+  await withDirectory("twinny-feedback-migration-", async (directory) => {
+    const databasePath = path.join(directory, "project.sqlite")
+    const scope = { projectFingerprint: "project-migration", conversationId: "chat-migration", writer: "chat-migration" }
+    const repository = new TodoRepository(databasePath)
+    const plan = {
+      planId: "plan-migration", version: 1 as const, revision: 1, goal: "Preserve native work", constraints: [],
+      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "evidence_lookup_completed" as const } }], dependencies: [] }]
+    }
+    const snapshot = await repository.synchronizeIntentPlan(scope, plan, { objective: plan.goal, prompt: "Inspect parser", plan })
+    const item = snapshot.items[0]
+    await repository.recordToolObservation(scope, {
+      itemId: item.id,
+      toolName: "read_file",
+      arguments: { path: "src/parser.ts" },
+      output: "export function parse() {}",
+      evidenceOutput: "src/parser.ts",
+      failed: false,
+      requestId: "migration-observation"
+    })
+    repository.close()
+
+    const seeded = new BetterSqlite(databasePath)
+    try {
+      seeded.pragma("ignore_check_constraints = ON")
+      seeded.prepare("UPDATE todo_items SET status = 'in_review' WHERE id = ?").run(item.id)
+      for (const table of ["todo_assessment_reactions", "todo_assessment_current", "todo_assessments", "todo_child_proposals", "todo_evaluations"]) {
+        seeded.exec(`CREATE TABLE IF NOT EXISTS ${table}(id TEXT PRIMARY KEY)`)
+      }
+    } finally {
+      seeded.close()
+    }
+
+    const reopened = new TodoRepository(databasePath)
+    try {
+      const migrated = await reopened.getList(scope)
+      assert.equal(migrated.items[0].status, "in_progress", "unfinished review-held work becomes active, never completed")
+      assert.equal(migrated.items[0].title, "Inspect parser")
+      assert.equal((await reopened.listIntentEvidence(scope)).length, 1, "observations and retained evidence survive")
+      const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
+      try {
+        for (const table of ["todo_assessment_reactions", "todo_assessment_current", "todo_assessments", "todo_child_proposals", "todo_evaluations"]) {
+          assert.equal((database.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { n: number }).n, 0)
+        }
+      } finally {
+        database.close()
+      }
+    } finally {
+      reopened.close()
+    }
+  })
+})
+
 test("a project creates .twinny/project.sqlite with the v21 schema and git-ignores it on first initialization", async () => {
   await withDirectory("twinny-project-init-", async (directory) => {
     const root = makeProject(directory)
@@ -818,8 +815,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
         "evidence_access_events", "evidence_blobs", "evidence_chunks", "evidence_dependencies", "evidence_derived_contributors", "evidence_derived_records",
         "evidence_favourite_requests", "evidence_favourites", "evidence_io_events", "evidence_lines",
         "evidence_outcomes", "git_change_ownership", "git_operations", "git_sessions", "index_meta", "observation_source", "source_root", "storage_policy", "symbols",
-        "todo_accepted_evidence", "todo_assessment_current", "todo_assessment_reactions", "todo_assessments",
-        "todo_child_proposals", "todo_dependencies", "todo_edit_operations", "todo_evaluations", "todo_events",
+        "todo_accepted_evidence", "todo_dependencies", "todo_edit_operations", "todo_events",
         "todo_evidence", "todo_evidence_usage", "todo_intent_plans", "todo_intent_tasks", "todo_items",
         "todo_lists", "todo_projects", "todo_requests", "todo_requirement_activations", "todo_symbol_aliases",
         "todo_tool_evidence", "todo_tool_observations"
@@ -827,7 +823,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
       const indexes = database.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name"
       ).all().map((row) => (row as { name: string }).name)
-      assert.equal(indexes.length, 49, "the 39 indexes v21 froze, plus Stage 6's seven additive ones and Stage 11's three for derived records")
+      assert.equal(indexes.length, 44, "the 34 indexes v21 froze, plus Stage 6's seven additive ones and Stage 11's three for derived records")
       assert.ok(indexes.includes("todo_tool_observations_item"))
       assert.ok(indexes.includes("todo_tool_observations_project"))
       assert.ok(indexes.includes("documents_fingerprint"))
@@ -840,7 +836,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
       const triggers = database.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name"
       ).all().map((row) => (row as { name: string }).name)
-      assert.deepEqual(triggers, ["evidence_derived_contributors_immutable", "evidence_derived_contributors_no_delete", "evidence_derived_records_immutable", "evidence_derived_records_no_delete", "todo_assessment_reactions_append_only", "todo_assessments_immutable"], "Stage 11 update and delete immutability triggers are present")
+      assert.deepEqual(triggers, ["evidence_derived_contributors_immutable", "evidence_derived_contributors_no_delete", "evidence_derived_records_immutable", "evidence_derived_records_no_delete"], "Stage 11's four immutability triggers are present")
     } finally {
       database.close()
     }
@@ -1079,7 +1075,7 @@ test("deleting a TODO list retains observations, retained output, source referen
       planId: "plan-retention", version: 1 as const, revision: 1, goal: "Retain evidence",
       constraints: [], tasks: [{
         id: "inspect", title: "Inspect parser", description: "Read parser source",
-        criteria: [{ id: "parser-read", description: "Parser source was read", verification: { kind: "semantic_review" as const } }],
+        criteria: [{ id: "parser-read", description: "Parser source was read", verification: { kind: "source_location" as const, symbol: "parse", path: "src/parser.ts" } }],
         dependencies: []
       }]
     }
@@ -1138,7 +1134,7 @@ test("deleting a task and its conversation leaves the project observation, its r
       planId: "plan-task-retention", version: 1 as const, revision: 1, goal: "Retain the read",
       constraints: [], tasks: [{
         id: "inspect", title: "Inspect parser", description: "Read parser source",
-        criteria: [{ id: "parser-read", description: "Parser source was read", verification: { kind: "semantic_review" as const } }],
+        criteria: [{ id: "parser-read", description: "Parser source was read", verification: { kind: "source_location" as const, symbol: "parse", path: "src/parser.ts" } }],
         dependencies: []
       }]
     }
@@ -1247,7 +1243,7 @@ test("a failed intent plan transaction rolls back every item, dependency, task, 
       revision,
       goal: "Keep the parser working",
       constraints: [],
-      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "semantic_review" as const } }], dependencies: task.dependencies }))
+      tasks: tasks.map((task) => ({ id: task.id, title: task.title, description: `${task.title} details`, criteria: [{ id: `${task.id}-done`, description: `${task.title} is done`, verification: { kind: "evidence_lookup_completed" as const } }], dependencies: task.dependencies }))
     })
     const sync = (plan: ReturnType<typeof planWith>) => repository.synchronizeIntentPlan(scope, plan, { objective: plan.goal, prompt: plan.goal, plan })
     const readCounts = () => {
@@ -1428,7 +1424,7 @@ test("every public evidence path reports the same state for the same record, dec
     const scope = projectScope(root)
     const plan = {
       planId: "plan-validity-paths", version: 1 as const, revision: 1, goal: "Report validity on every path", constraints: [],
-      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "semantic_review" as const } }], dependencies: [] }]
+      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "evidence_lookup_completed" as const } }], dependencies: [] }]
     }
     try {
       const [item] = (await repository.synchronizeIntentPlan(scope, plan, { objective: plan.goal, prompt: "Read the parser", plan })).items
@@ -1437,13 +1433,11 @@ test("every public evidence path reports the same state for the same record, dec
       fs.writeFileSync(path.join(root, file), `${original}// changed\n`)
       const throughLookup = await repository.projectObservations(scope, { path: file })
       const throughPlan = await repository.listIntentEvidence(scope)
-      const review = (await repository.getReviewPackages(scope, { includeOpen: true }))[0]
       assert.deepEqual(
-        [throughLookup[0].validity?.validity, throughPlan[0].validity?.validity, review.retainedEvidence[0].validity?.validity],
-        ["stale", "stale", "stale"],
+        [throughLookup[0].validity?.validity, throughPlan[0].validity?.validity],
+        ["stale", "stale"],
         "every path answers with the state the same boundary decided"
       )
-      assert.deepEqual(review.retainedEvidence[0].validity?.references.map((reference) => [reference.path, reference.validity]), [[file, "stale"]], "the evidence package carries the per-reference state, not only an aggregate")
       assert.equal(throughLookup[0].itemId, item.id, "the record still names the task that made it as provenance")
     } finally {
       repository.close()
@@ -1646,7 +1640,7 @@ test("project evidence survives the deletion of the task and the list that recor
     const scope = projectScope(root)
     const plan = {
       planId: "plan-validity-deletion", version: 1 as const, revision: 1, goal: "Keep evidence after deletion", constraints: [],
-      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "semantic_review" as const } }], dependencies: [] }]
+      tasks: [{ id: "inspect", title: "Inspect parser", description: "Read parser source", criteria: [{ id: "read", description: "Parser source was read", verification: { kind: "evidence_lookup_completed" as const } }], dependencies: [] }]
     }
     try {
       const [item] = (await repository.synchronizeIntentPlan(scope, plan, { objective: plan.goal, prompt: "Read the parser", plan })).items
@@ -1725,12 +1719,13 @@ test("Stage 4 records into Stage 1's v21 objects and adds no schema of its own",
     try {
       assert.equal(database.pragma("user_version", { simple: true }), 22, "Stage 4 bumped no schema; Stage 6's v22 is additive on top of the v21 inventory")
       const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'documents_fts_%'").all().map((row) => (row as { name: string }).name)
-      // Stage 1 recorded 40 objects; Stage 11's derived-record rows are the only additions, and they are immutable.
-      assert.equal(tables.filter((name) => !name.startsWith("git_")).length, 42, "the v21 inventory as Stage 1 recorded it, plus Stage 11's two derived-record objects")
-      assert.ok(tables.includes("evidence_derived_records"), "Stage 4 added nothing of its own; only Stage 11's record tables exist beyond Stage 1's")
+      // Stage 11's derived-record tables are the only additions beyond the v21 inventory, and they are immutable.
+      assert.equal(tables.filter((name) => !name.startsWith("git_")).length, 37, "the 35-table v21 inventory plus Stage 11's two derived-record tables")
+      assert.ok(tables.includes("evidence_dependencies"), "the edges live in Stage 1's table")
       const indexes = database.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all().map((row) => (row as { name: string }).name)
       const triggers = database.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all().map((row) => (row as { name: string }).name)
-      assert.equal(triggers.length, 6, "Stage 11 adds four update/delete immutability triggers; Stage 4 adds no trigger of its own")
+      assert.equal(indexes.filter((name) => !name.startsWith("git_")).length, 37, "the 34 v21 indexes plus Stage 11's three derived-record indexes")
+      assert.equal(triggers.length, 4, "Stage 11's four immutability triggers are present")
       assert.ok(!tables.some((name) => name.includes("invalidation") || name.includes("validity")), "and no table of its own: events stay the boundary's recorded context")
       const stored = database.prepare("SELECT validity_class FROM todo_tool_observations WHERE id = ?").get(read.id) as { validity_class: string | null }
       assert.equal(stored.validity_class, "current", "the audit column holds what was decided when the record was stored")

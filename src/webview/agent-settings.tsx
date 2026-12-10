@@ -7,13 +7,12 @@ import type { AgentProfileSummary, AgentSelection, AgentStartupSelection } from 
 import { AGENT_STARTUP_SELECTION_SETTING, normalizeAgentStartupSelection } from "../common/agents";
 import { AGENT_STEP_PRESETS, DEFAULT_AGENT_STEPS, EVENT_NAME, GLOBAL_STORAGE_KEY } from "../common/constants"
 import {
-  FEEDBACK_ENABLED_KEY,
   PROMPT_COMPILER_ENABLED_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY,
   PROMPT_COMPILER_MAX_TURNS_KEY,
   PROMPT_COMPILER_TRACE_KEY
-} from "../common/feedback-settings"
+} from "../common/role-settings"
 import type { AgentRegistryRequest, PromptInstructionSnapshot, PromptInstructionsResponse } from "../common/messaging/protocol"
 import type { TeamAgentPolicy } from "../common/team"
 
@@ -526,7 +525,6 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const [autoPruning, setAutoPruning] = useSetting<boolean>("chatContextAutoPruning", true)
   const [maxUtilization, setMaxUtilization] = useSetting<number>("chatContextMaxUtilization", 80)
   const [pruneStrategy, setPruneStrategy] = useSetting<string>("chatContextPruneStrategy", "two-tier")
-  const [feedbackEnabled, setFeedbackEnabled] = useSetting<boolean>(FEEDBACK_ENABLED_KEY, true)
   const [promptCompilerEnabled, setPromptCompilerEnabled] = useSetting<boolean>(PROMPT_COMPILER_ENABLED_KEY, false)
   const [promptCompilerMaxTurns, setPromptCompilerMaxTurns] = useSetting<number>(PROMPT_COMPILER_MAX_TURNS_KEY, 3)
   const [promptCompilerTrace, setPromptCompilerTrace] = useSetting<boolean>(PROMPT_COMPILER_TRACE_KEY, false)
@@ -544,7 +542,6 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
 
   // Escape or a click elsewhere puts it away.
   useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
-    if (key === FEEDBACK_ENABLED_KEY && typeof value === "boolean") setFeedbackEnabled(value)
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
     if (key === PROMPT_COMPILER_TRACE_KEY && typeof value === "boolean") setPromptCompilerTrace(value)
     if (key === "mcpNeverAskAgain" && typeof value === "boolean") {
@@ -599,15 +596,6 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
         <summary>Agents</summary>
         <AgentRegistryPanel />
       </details>
-      <label className={styles.row}>
-        <span className={styles.label}>Feedback</span>
-        <input
-          type="checkbox"
-          checked={feedbackEnabled}
-          title="Plan TODOs for agent tasks, track their progress and evaluate completion. Independent of the Prompt Compiler."
-          onChange={(event) => setFeedbackEnabled(event.target.checked)}
-        />
-      </label>
       <label className={styles.row}>
         <span className={styles.label}>Prompt Compiler</span>
         <input

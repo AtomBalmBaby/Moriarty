@@ -22,22 +22,20 @@ import {
   WEBUI_TABS
 } from "../../common/constants"
 import { selectLowestCopilotModel } from "../../common/copilot-model-pricing"
+import { formatCount, logger, redact } from "../../common/logger"
+import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
+import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
+import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
 import {
-  feedbackProviderSelection,
   findProviderBySelection,
-  isFeedbackEnabled,
   isPromptCompilerEnabled,
   isPromptCompilerTraceEnabled,
   isToolRequestTraceEnabled,
   promptCompilerMaxTurns,
   promptCompilerProviderSelection,
   RoleSelection
-} from "../../common/feedback-settings"
-import { formatCount, logger, redact } from "../../common/logger"
-import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
-import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
-import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
-import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
+} from "../../common/role-settings"
 import type { TeamAgentPolicy } from "../../common/team"
 import { currentTeamPolicy, currentTeamState } from "../../common/team-policy"
 import { kebabToSentence } from "../../common/text"
@@ -86,10 +84,12 @@ import {
   CHAT_CONTEXT_WINDOW_SETTING,
   contextCapacityOf,
   forgetContextWindows,
+  forgetContextWindow,
   knownContextCapacity,
   rememberContextProbe,
   serverProbeOf
 } from "../inference/context-window"
+import { isStrataProvider } from "../inference/adapters/fluency"
 import { ExtensionBridge } from "../messaging/bridge"
 import { PromptInstructionResolver } from "../prompts/instructions"
 import { Base } from "../providers/base"
@@ -100,9 +100,9 @@ import { TemplateProvider } from "../templates/provider"
 import type { CurrentEvidenceResolver } from "../todos/current-resolution"
 import { checkDelivery } from "../todos/delivery"
 import { type SourceEvent } from "../todos/dependency-index"
+import { type AcceptedFactStatus, type CurrentSource, EVIDENCE_CHECK_TOOL, evidenceCheckRecord, evidencePreflight, isEvidenceFirstRequest, renderEvidencePreflight, taskRequiresWorkspaceChanges } from "../todos/deterministic-verifier"
 import { EVIDENCE_BUDGET, fitForSection, projectEvidence, renderRecentObservations, renderRequiredEvidence, unresolvedFailures } from "../todos/evidence-context"
 import type { FavouriteService } from "../todos/favourites"
-import { type AcceptedFactStatus, assessProvenTodo, type CurrentSource, dependenciesComplete, evaluateTodoReview, EVIDENCE_CHECK_TOOL, type EvidenceAssessment, evidenceCheckRecord, evidencePreflight, feedbackContext, hostDecidesReview, isEvidenceFirstRequest, renderEvidencePreflight, reviewCandidates, taskHasVerifiedMutation, taskRequiresWorkspaceChanges, TodoEvaluationProviderError, todoObservationSystemPrompt, todoReviewInput, todoReviewSystemPrompt } from "../todos/feedback"
 import { authoritativeExecutionReport, renderPlanContext } from "../todos/plan-context"
 import { createDocumentSource, DocumentSource } from "../todos/project-config"
 import { currentProjectTodoStorage } from "../todos/project-storage"
@@ -111,7 +111,7 @@ import { toPosixPath } from "../todos/source-roots"
 import { SourceValidityBoundary } from "../todos/source-validity"
 import { SqliteFile } from "../todos/sqlite"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
-import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoEvaluation, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
+import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
 import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
@@ -137,7 +137,6 @@ import { ChatContextBuilder } from "./context"
 import { ContextEntry, formatContextEntries } from "./context-files"
 import { type DeletionAuthorizationContext,DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
-import { ChildTodoReviewer, FeedbackGate, FeedbackPlanner, type FeedbackPlanOutcome, reconcileAdministrativeCriteria, userRequestsTodoCreation } from "./feedback-planner"
 import { ChatGeneration } from "./generation"
 import { GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
@@ -459,14 +458,8 @@ export class Chat extends Base {
   private readonly _editOwnerId: string
   private _activeConversationId?: string
   private readonly _conversationModelSelections = new Map<string, { providerId: string; modelName: string }>()
-  /** Explicit draft rewriting; independent of Feedback and of sending. */
+  /** Explicit draft rewriting; independent of provider TODO planning and of sending. */
   private readonly _promptCompiler: PromptCompiler
-  /** TODO planning on the Feedback provider, alongside each agent turn. */
-  private readonly _feedbackPlanner: FeedbackPlanner
-  /** Holds an agent turn until its message's Feedback plan is synchronized. */
-  private readonly _feedbackGate: FeedbackGate
-  /** Reviews agent-proposed child TODOs on the Feedback provider. */
-  private readonly _childReviewer: ChildTodoReviewer
   /** Stage 7's Git stores for this project, read through the settings reader the chat shares with the tools. */
   private readonly _gitConfigSource: GitConfigSource
   private readonly _gitBaselines: GitBaselineStore
@@ -623,22 +616,6 @@ export class Chat extends Base {
       enabled: () => isPromptCompilerEnabled(workspace.getConfiguration("twinny")),
       resolve: () => this.roleResolution("Prompt Compiler", promptCompilerProviderSelection(workspace.getConfiguration("twinny")))
     })
-    this._feedbackPlanner = new FeedbackPlanner({
-      enabled: () => isFeedbackEnabled(workspace.getConfiguration("twinny")),
-      resolve: () => this.roleResolution("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny"))),
-      repository: () => this._todoRepository,
-      onSnapshot: (snapshot) => this._bridge.emit(TODO_EVENT_NAME.changed, snapshot),
-      onFailure: (message) => this._bridge.emit(EVENT_NAME.twinnyNotification, message)
-    })
-    this._childReviewer = new ChildTodoReviewer({
-      resolve: () => this.roleResolution("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny")))
-    })
-    this._feedbackGate = new FeedbackGate({
-      planner: this._feedbackPlanner,
-      busy: () => this._generation.running || this._preparing,
-      notify: (message) => this._steps.said("feedback-blocked", message),
-      operate: (body) => this.operate(body)
-    })
 
     // Initialize generation and context
     this._generation = new ChatGeneration(bridge, generations)
@@ -787,7 +764,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const operationId = this._lifecycle.operationId
     if (operationId) this._interrupted = operationId
     this._steps.cancelWaiting()
-    this._feedbackPlanner.cancel("user")
+
     this._executionAbort?.abort()
     this._activeExecution?.cancel()
     this._generation.abort()
@@ -1027,13 +1004,23 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   private async markManagedHostEventsDelivered(operationId: string): Promise<void> {
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
-    await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
+    try {
+      await this._hostDelivery.markDelivered(this._managedCommandScope(), this._pendingHostEventIds, operationId)
+    } catch (error) {
+      // A delivery that could not be recorded stays unacknowledged and replayable; the failure is reported as itself.
+      logger.warn(`[ManagedWait] could not record delivery for ${operationId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private async acknowledgeManagedHostEvents(): Promise<void> {
     if (!this._hostDelivery || this._pendingHostEventIds.length === 0) return
-    await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
-    this._pendingHostEventIds = []
+    try {
+      await this._hostDelivery.acknowledge(this._managedCommandScope(), this._pendingHostEventIds)
+      // Only an acknowledged pass clears the pending ids; a storage failure leaves them for the next one.
+      this._pendingHostEventIds = []
+    } catch (error) {
+      logger.warn(`[ManagedWait] could not acknowledge host events: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private takeSteering(): string[] {
@@ -1116,26 +1103,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     this._conversation = []
     this._managedLifecycleState = "idle"
     this.clearManagedWaitRegistrations("conversation_closed")
-    this._feedbackPlanner.cancel("conversation-changed")
-    this._feedbackGate.clear()
+
+
   }
 
-  /**
-   * Feedback plans TODOs from every ordinary user message, compiled or not,
-   * on its own provider and alongside the reply. Planning reads the execution
-   * prompt, the text the agent acts on. A continuation keeps the plan it
-   * resumes instead, see keepsTaskPlan.
-   */
-  private startFeedbackPlanning(messages: ChatCompletionMessage[]): Promise<FeedbackPlanOutcome> | undefined {
-    const scope = this.activeTodoScope()
-    // A continuation plans the request it carries on from, so Continue does not replace the plan with its own wording.
-    const text = this.requestText(messages)
-    if (!scope || !text) {
-      logger.debug(`[Feedback] planning not started: ${scope ? "the latest message has no text" : "this conversation has no TODO scope"}`)
-      return undefined
-    }
-    return this._feedbackPlanner.start(scope, text)
-  }
 
   /**
    * Whether the message resumes the task it follows. The Continue button says so
@@ -1160,15 +1131,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return isContinuationText(this.userMessageText(latest) ?? "") && isResumableReply(reply)
   }
 
-  /**
-   * Whether a continuation keeps the scope's existing TODO plan instead of planning again. A held turn still plans,
-   * so the gate can release it; Continue must not bypass that.
-   */
-  private async keepsTaskPlan(conversationId?: string): Promise<boolean> {
-    const scope = this.activeTodoScope()
-    if (!scope || this._feedbackGate.isHolding(conversationId ?? "")) return false
-    return this._feedbackPlanner.hasTaskPlan(scope)
-  }
 
   /** The text of the latest user message, as the user typed it. */
   private latestUserText(messages: ChatCompletionMessage[]): string | undefined {
@@ -1211,11 +1173,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /**
    * The provider a role runs on: the one its setting names (by ID or
-   * label), else the active Feedback provider chosen in the providers
+   * label), else the active Intent provider chosen in the providers
    * panel. A named provider that cannot be found is an error, never a
    * silent switch to another one.
    */
-  private async roleProvider(role: "Feedback" | "Prompt Compiler", selection: RoleSelection): Promise<{ provider?: TwinnyProvider; error?: string }> {
+  private async roleProvider(role: "Prompt Compiler", selection: RoleSelection): Promise<{ provider?: TwinnyProvider; error?: string }> {
     let provider: TwinnyProvider | undefined
     if (selection.provider) {
       const providers = Object.values(await new ProviderStore(this._extensionContext).getProviders())
@@ -1223,12 +1185,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (!provider) return { error: `${role} provider "${selection.provider}" is not configured. Choose an existing provider ID or label, or clear the setting.` }
     } else {
       provider = this.getIntentProvider()
-      if (!provider) return { error: `${role} has no provider. Set the ${role === "Feedback" ? "provider" : "twinny.promptCompiler.provider"} setting.` }
+      if (!provider) return { error: `${role} has no provider. Set the twinny.promptCompiler.provider setting.` }
     }
     return { provider: selection.model ? { ...provider, modelName: selection.model } : provider }
   }
 
-  private async roleResolution(role: "Feedback" | "Prompt Compiler", selection: RoleSelection): Promise<RoleResolution> {
+  private async roleResolution(role: "Prompt Compiler", selection: RoleSelection): Promise<RoleResolution> {
     const { provider, error } = await this.roleProvider(role, selection)
     if (!provider) return { ok: false, error: error ?? `${role} has no provider.` }
     return {
@@ -1267,7 +1229,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /**
    * Rewrites a composer draft on explicit request (Ctrl/Cmd+Click Send).
    * Returns text for the composer only: nothing is sent, and TODOs and
-   * feedback are untouched.
+   * local operation context is untouched.
    */
   public async compilePrompt(request: PromptCompileRequest): Promise<PromptCompileResult> {
     const settings = workspace.getConfiguration("twinny")
@@ -1460,20 +1422,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       if (this._missingMcpCapabilities.length) {
         this._bridge.emit(EVENT_NAME.twinnyNotification, `Agent MCP capabilities unavailable: ${this._missingMcpCapabilities.join(", ")}`)
       }
-      // Mycroft starts only after Feedback has produced an authoritative plan
-      // (or Feedback is off). The gate holds the turn on any other outcome.
-      this._userRequestsTodo = userRequestsTodoCreation(this.requestText(messages) ?? "")
-      const feedbackOn = isFeedbackEnabled(workspace.getConfiguration("twinny"))
-      if (!feedbackOn) logger.debug("[Feedback] planning not started: Feedback is off")
+      // Native TODO tools are available to the current conversation; no provider-side planner runs.
+      this._userRequestsTodo = true
       const continuing = this.isContinuation(messages, continuation)
-      // A continuation resumes the task's open TODO plan; it is not planned again, so its goal and TODO IDs stay.
-      const keepPlan = feedbackOn && continuing && await this.keepsTaskPlan(conversationId)
-      if (keepPlan) logger.debug(`[Feedback] continuation keeps the existing TODO plan; planning not started conversation=${conversationId ?? "-"}`)
+      // A continuation resumes native TODO state; no provider-side planning or gate is involved.
       if (continuing) {
         const transcriptMessages = messages.reduce((count, message) => count + (message.toolTranscript?.length ?? 0), 0)
-        logger.debug(`[Continue] resumes the same task conversation=${conversationId ?? "-"} messages=${messages.length} retainedToolMessages=${transcriptMessages} plan=${keepPlan ? "kept" : feedbackOn ? "planned-from-request" : "feedback-off"}`)
+        logger.debug(`[Continue] resumes native TODO state operation=${conversationId ?? "-"} retainedToolMessages=${transcriptMessages}`)
       }
-      const planning = feedbackOn && !keepPlan ? this.startFeedbackPlanning(messages) : undefined
+
       const dispatch = async (): Promise<string | undefined> => {
         // A turn whose operation was cancelled while it waited for planning must not start.
         if (this._lifecycle.contextCancelled) return undefined
@@ -1519,7 +1476,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         logger.debug(`[Operation] inference dispatched operation=${this._lifecycle.operationId ?? "-"} conversation=${conversationId ?? "-"}`)
         return this.run(provider, "", view)
       }
-      return await this._feedbackGate.admit(conversationId ?? "", planning, dispatch)
+      return await dispatch()
     } finally {
       this._preparing = false
     }
@@ -1788,7 +1745,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   /**
-   * Runs one whole operation: Feedback planning, every model turn and automatic
+   * Runs one whole operation: every model turn and automatic
    * continuation, and reviews. The webview keeps Stop until the operation's
    * terminal `twinnyStopGeneration` is emitted.
    */
@@ -1998,11 +1955,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     )
     if (!picked?.length) return 0
     return this._destructiveApprovals.revokeProject((grant) => picked.some((item: { grant: typeof grant }) => item.grant === grant))
-  }
-
-  public async evaluateTodoTask(scope: TodoWriteRequest, itemId: string): Promise<TodoListSnapshot> {
-    await this.reviewTodoTasks(scope, itemId)
-    return this._todoRepository!.getList(scope)
   }
 
   /** Records the outgoing tool definitions as a trusted host observation, only when they change for the active TODO. */
@@ -2247,126 +2199,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  private async reviewTodoTasks(
-    scope: TodoWriteRequest,
-    itemId?: string,
-    changes?: ReplyChangesView,
-    options: { strict?: boolean; finalResponse?: string; signal?: AbortSignal; attempted?: Set<string> } = {}
-  ): Promise<TodoEvaluation[]> {
-    if (!this._todoRepository) return []
-    const attempted = options.attempted ?? new Set<string>()
-    await this.repairAdministrativePlan(scope)
-    const reviews = await this._todoRepository.getReviewPackages(scope)
-    const candidates = reviewCandidates(reviews, itemId).filter((review) => !attempted.has(review.task.id + "@" + review.task.version))
-    if (!candidates.length) {
-      if (itemId && reviews.some((review) => review.task.id === itemId && !dependenciesComplete(review))) {
-        logger.debug("[Feedback] TODO " + itemId + " is awaiting completed dependencies before review")
-        return []
-      }
-      if (itemId) throw new Error("This TODO is not awaiting evaluation")
-      return []
-    }
-    const readCurrentSource = this.currentSourceReader()
-    const hostDecided = new Set<string>()
-    for (const review of candidates) {
-      if (await hostDecidesReview(review, readCurrentSource)) hostDecided.add(review.task.id)
-    }
-    // Resolved even when every candidate is host-decided, so a deterministic verdict can still receive an observation.
-    const { provider, error: providerError } = await this.roleProvider("Feedback", feedbackProviderSelection(workspace.getConfiguration("twinny")))
-    if (!provider && hostDecided.size < candidates.length) {
-      const message = "Feedback evaluation is unavailable: " + (providerError ?? "no Feedback provider is configured.")
-      logger.warn(message)
-      if (itemId || options.strict) throw new Error(message)
-      this._bridge.emit(EVENT_NAME.twinnyNotification, message)
-      return []
-    }
-    const requestFeedback = async (activeProvider: NonNullable<typeof provider>, system: string, user: string, purpose: "evaluation" | "assessment", signal?: AbortSignal): Promise<string> => {
-      const controller = new AbortController()
-      let timeout: ReturnType<typeof setTimeout>
-      const abortFromExecution = () => controller.abort(signal?.reason)
-      if (signal?.aborted) abortFromExecution()
-      else signal?.addEventListener("abort", abortFromExecution, { once: true })
-      const timedOut = new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => {
-          const error = new Error("Feedback evaluator timed out after 30 seconds")
-          controller.abort(error)
-          reject(error)
-        }, 30_000)
-      })
-      const stopped = new Promise<never>((_, reject) => {
-        if (controller.signal.aborted) reject(controller.signal.reason)
-        else controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true })
-      })
-      try {
-        try {
-          return await Promise.race([readText(resolveInferenceProvider(activeProvider).chat({
-            model: activeProvider.modelName,
-            messages: [
-              { role: SYSTEM, content: system },
-              { role: USER, content: user }
-            ] as ChatCompletionMessage[],
-            reasoningEffort: await this.reasoningEffortFor(activeProvider)
-          }, { signal: controller.signal, trace: { operationId: `feedback-${purpose}-${randomUUID()}`, operationKind: "feedback", requestId: `request-${randomUUID()}`, provider: activeProvider.provider } })), timedOut, stopped])
-        } catch (error) {
-          throw new TodoEvaluationProviderError(redact(isCancelled(error) ? "Feedback evaluation was cancelled" : describeProviderError(error, activeProvider)))
-        }
-      } finally {
-        clearTimeout(timeout!)
-        signal?.removeEventListener("abort", abortFromExecution)
-      }
-    }
-    const publishSnapshot = async () => {
-      const snapshot = await this._todoRepository!.getList(scope)
-      this._bridge.emit(TODO_EVENT_NAME.changed, snapshot)
-    }
-    let providerFailure: string | undefined
-    const evaluations = await Promise.all(candidates.map(async (review) => {
-      attempted.add(review.task.id + "@" + review.task.version)
-      try {
-        const evaluation = await evaluateTodoReview(this._todoRepository!, scope, review, async (correction, reconciliations) => {
-          if (!provider) throw new Error("Host-decidable criteria must not be sent to Feedback")
-          return requestFeedback(provider, todoReviewSystemPrompt, todoReviewInput(review, candidates.length === 1 ? changes : undefined, options.finalResponse, reconciliations) + (correction ? "\n\nCorrection required: " + correction : ""), "evaluation", options.signal)
-        }, provider?.modelName ?? "host", {
-          hasVerifiedFileChanges: taskHasVerifiedMutation(review),
-          readCurrentSource,
-          observer: provider ? { provider: provider.provider, model: provider.modelName } : undefined,
-          observation: {
-            // Scoring is observational: it runs without the execution signal, so a Stop cannot leave a verdict half-scored.
-            request: (reconciliations) => provider
-              ? requestFeedback(provider, todoObservationSystemPrompt, todoReviewInput(review, candidates.length === 1 ? changes : undefined, options.finalResponse, reconciliations), "assessment")
-              : Promise.reject(new Error("No Feedback provider is configured.")),
-            publish: publishSnapshot
-          }
-        })
-        logger.debug("Feedback evaluation " + evaluation.decision + " for TODO " + review.task.id)
-        await publishSnapshot()
-        return evaluation
-      } catch (error) {
-        logger.warn("Feedback evaluation failed for TODO " + review.task.id + " (" + (error instanceof TodoEvaluationProviderError ? "provider" : "validation/parsing") + "): " + redact(error instanceof Error ? error.message : String(error)))
-        if (itemId || options.strict) throw error
-        if (error instanceof TodoEvaluationProviderError && !options.signal?.aborted) providerFailure ??= error.message
-        return undefined
-      }
-    }))
-    if (providerFailure) this._bridge.emit(EVENT_NAME.twinnyNotification, "Feedback evaluation failed (" + provider?.label + "): " + providerFailure)
-    const results = evaluations.filter((evaluation): evaluation is TodoEvaluation => !!evaluation)
-    if (!itemId && !options.signal?.aborted && results.some((evaluation) => evaluation.decision === "accept")) {
-      // A verified task can unblock dependents; review them once, without repeating tasks already attempted in this call.
-      return [...results, ...(await this.reviewTodoTasks(scope, undefined, changes, { ...options, attempted }))]
-    }
-    return results
-  }
-
   private awaitingDeliveryIntent(execution: ExecutionReconciliationController) {
     return this._awaitingDelivery?.execution === execution ? this._awaitingDelivery.intent : undefined
   }
 
   private async reconcileIntentTurn(
-    scope: TodoWriteRequest,
+  scope: TodoWriteRequest,
     intent: NonNullable<Awaited<ReturnType<TodoRepository["getActiveIntentContext"]>>>,
     finalResponse: string,
-    changes: ReplyChangesView | undefined,
-    view: WorkspaceView | undefined,
+    _changes: ReplyChangesView | undefined,
+    _view: WorkspaceView | undefined,
     workflow: ExecutionReconciliationController,
     recovery?: EditRecoveryNotice,
     failure?: { error: unknown; provider: TwinnyProvider; unrecordedTool: boolean }
@@ -2376,306 +2218,44 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       return undefined
     }
     if (recovery && (!recovery.fileVerified || !recovery.diagnosticsVerified)) {
-      workflow.reconcile("blocked", recovery.reason)
-      const state = recovery.fileVerified
-        ? "File contents were restored and verified, but diagnostic verification was " + recovery.diagnosticsStatus + "."
-        : "File contents could not be safely restored."
-      this._generation.releaseHeld()
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: `Execution is blocked after edit recovery. ${state} ${recovery.reason}` })
+      workflow.block(recovery.reason)
       return undefined
     }
-
-    const goal = intent.goal
-    const requireChanges = taskRequiresWorkspaceChanges(intent.criteria)
-    let evaluation: TodoEvaluation | undefined
-    let reviewFailure: string | undefined
-    let awaitingDependencies: string[] = []
-    const before = await this._todoRepository.getList({ ...scope, includeCompleted: true })
-    let current = before.items.find((item) => item.id === intent.task.id)
-
-    // A failed request has no finished turn to judge, so Feedback does not review it.
-    if (!failure && current && current.status !== "completed" && current.status !== "cancelled" && current.status !== "blocked") {
-      if (current.status !== "in_review") {
-        current = await this._todoRepository.updateItem(scope, {
-          itemId: current.id,
-          expectedVersion: current.version,
-          patch: { status: "in_review" },
-          actor: "model",
-          requestId: randomUUID()
-        })
-      }
-      await this.publishTodoSnapshot(scope)
-      const reviewId = "feedback.review." + intent.planTaskId
-      awaitingDependencies = intent.dependencies.filter((dependency) => dependency.status !== "completed").map((dependency) => dependency.title)
-      if (!awaitingDependencies.length) this._steps.review(reviewId, `Feedback reviewing \`${intent.task.title}\``, "running")
-      try {
-        // A claim with unfinished prerequisites keeps its evidence and waits; Feedback is not consulted until they complete.
-        const results = awaitingDependencies.length ? [] : await this.reviewTodoTasks(scope, current.id, changes, {
-          strict: true,
-          finalResponse,
-          signal: this._executionAbort?.signal
-        })
-        evaluation = results.find((result) => result.taskId === intent.planTaskId)
-        if (!evaluation && !awaitingDependencies.length) throw new Error("Independent evaluator returned no decision for the active task")
-      } catch (error) {
-        reviewFailure = error instanceof Error ? error.message : String(error)
-        logger.error("[Execution] independent evaluation failed (" + (error instanceof TodoEvaluationProviderError ? "provider" : "validation/parsing") + "): " + redact(reviewFailure))
-      }
-      const accepted = !reviewFailure && evaluation?.decision === "accept"
-      const verdict = reviewFailure
-        ? `Feedback could not evaluate \`${intent.task.title}\`: ${reviewFailure}`
-        : awaitingDependencies.length
-          ? `Awaiting dependencies for \`${intent.task.title}\`: ${awaitingDependencies.join(", ")}`
-          : accepted
-            ? `Feedback accepted \`${intent.task.title}\``
-            : `Feedback ${evaluation?.decision === "blocked" ? "blocked" : "rejected"} \`${intent.task.title}\`${evaluation?.explanation ? `: ${evaluation.explanation}` : ""}`
-      if (!awaitingDependencies.length) this._steps.review(reviewId, verdict.slice(0, 300), accepted ? "done" : "failed", verdict.length > 300 ? verdict : undefined)
-    }
-
-    if (this.cancelled || workflow.state === "cancelled") {
-      workflow.cancel()
-      return undefined
-    }
-
-    if (!reviewFailure && !failure) {
-      // Other plan tasks may hold pending claims; the active task was just evaluated and its new version excludes it.
-      try {
-        await this.reviewTodoTasks(scope, undefined, changes, {
-          finalResponse,
-          signal: this._executionAbort?.signal
-        })
-      } catch (error) {
-        logger.warn("[Execution] turn-end Feedback sweep failed; pending claims remain in review: " + redact(error instanceof Error ? error.message : String(error)))
-      }
-    }
-
-    const after = await this._todoRepository.getList({ ...scope, includeCompleted: true })
-    current = after.items.find((item) => item.id === intent.task.id)
-    if (reviewFailure && current?.status === "in_review") {
-      current = await this._todoRepository.updateItem(scope, {
-        itemId: current.id,
-        expectedVersion: current.version,
-        patch: { status: "in_progress" },
-        actor: "model",
-        requestId: randomUUID()
-      })
-      await this.publishTodoSnapshot(scope)
-    }
-
-    const allPlanTasks = after.items.filter((item) => item.source === "intent_compiler")
-    const outstandingPlanTasks = allPlanTasks.filter((item) => item.status !== "completed")
-    if (reviewFailure) {
-      const reason = "Independent evaluator could not validate this task; no decision was persisted. " + reviewFailure
-      workflow.reconcile("blocked", "evaluation-failed:" + intent.planTaskId)
-      this._generation.releaseHeld()
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: "Execution is blocked: " + reason.slice(0, 800) })
-      logger.warn("[Execution] progression blocked because evaluation failed for " + intent.planTaskId)
-      return undefined
-    }
-    if (evaluation?.decision === "blocked" || current?.status === "blocked") {
-      const reason = evaluation?.explanation ?? current?.blockedReason ?? "The active task is blocked."
-      const alternative = evaluation?.decision === "blocked" ? undefined : await this._todoRepository.getActiveIntentContext(scope)
-      if (!alternative || alternative.planTaskId === intent.planTaskId) {
-        workflow.reconcile("blocked", "blocked:" + intent.planTaskId)
-        this._generation.releaseHeld()
-        this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
-          role: ASSISTANT,
-          content: `Execution is blocked: ${reason.slice(0, 800)}`
-        })
-        logger.warn("[Execution] blocked: " + reason)
-        return undefined
-      }
-      logger.warn("[Execution] task blocked; continuing with independent task " + alternative.planTaskId + ": " + reason)
-    }
-
-    if (allIntentTasksComplete(allPlanTasks.map((task) => task.status))) {
-      // Task completion is not answer delivery: the held reply is shown only when its required values are current evidence.
-      const verdict = await checkDelivery(
-        finalResponse,
-        intent.answer,
-        await this._todoRepository.listAcceptedEvidence(scope),
-        this.currentSourceReader()
-      )
-      if (verdict.outcome !== "delivered") {
-        const outcome = workflow.reconcile("revise", `delivery:${intent.planId}:${verdict.outcome}:${verdict.detail}`, "none")
-        if (outcome.continue) {
-          this._generation.discardHeld()
-          this._awaitingDelivery = { execution: workflow, intent }
-          logger.warn(`[Execution] delivery withheld (${verdict.outcome}): ${verdict.detail}`)
-          return verdict.correction
-        }
-        this._awaitingDelivery = undefined
-        this._generation.releaseHeld({ reason: "delivery", detail: verdict.detail })
-        const reason = `The answer was not delivered. ${outcome.reason ?? ""}`.trim()
-        this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
-          role: ASSISTANT,
-          content: `Execution stopped: ${reason}`,
-          meta: {
-            execution: {
-              outcome: "delivery_rejected",
-              conversationId: scope.conversationId,
-              planId: intent.planId,
-              reconciliation: outcome.state,
-              verdict: verdict.outcome,
-              verdictDetail: verdict.detail.slice(0, 800),
-              correction: verdict.correction.slice(0, 800),
-              answerWithheld: true,
-              reason: reason.slice(0, 800)
-            }
-          }
-        })
-        logger.warn("[Execution] stopped: " + reason)
-        return undefined
-      }
-      this._generation.releaseHeld()
-      this._awaitingDelivery = undefined
-      workflow.reconcile("accept", `accepted:${intent.planId}:${intent.revision}`)
-      logger.info("[Execution] accepted after all intent-plan tasks were completed")
-      return undefined
-    }
-    // Any other outcome of this turn is shown before its own messages.
-    this._generation.releaseHeld()
-
-    if (evaluation?.decision === "revise" || evaluation?.decision === "needs_evidence") {
-      if (current?.status === "in_review") {
-        current = await this._todoRepository.updateItem(scope, {
-          itemId: current.id,
-          expectedVersion: current.version,
-          patch: { status: "in_progress" },
-          actor: "model",
-          requestId: randomUUID()
-        })
-      }
-      await this.publishTodoSnapshot(scope)
-    }
-
     const next = await this._todoRepository.getActiveIntentContext(scope)
     if (!next) {
-      const packages = await this._todoRepository.getReviewPackages(scope, { includeOpen: true })
-      const dependenciesMet = new Map(packages.map((review) => [review.task.id, review.dependencies.every((dependency) => dependency.status === "completed")]))
-      const unresolved = outstandingPlanTasks.map((item) => ({ ...item, dependenciesMet: dependenciesMet.get(item.id) }))
-      const state = classifyUnresolvedPlan(unresolved)
-      const reason = unresolvedPlanMessage(state, unresolved)
-      workflow.reconcile("blocked", state + ":" + intent.planTaskId)
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: `Execution is paused: ${reason}` })
-      logger.warn(`[Execution] paused (${state}): ${reason}`)
+      workflow.advanceAcceptedTask("plan complete", true)
       return undefined
     }
-
-    const planRead = await this.readPlanOutline(this._todoRepository, scope)
-    if (!planRead.loaded) {
-      const diagnostics = recovery?.restored ? ` ${recovery.reason} Diagnostics: ${recovery.diagnostics}` : ""
-      workflow.reconcile("blocked", "plan-unavailable:" + intent.planTaskId)
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
-        role: ASSISTANT,
-        content: `Execution is paused: the TODO plan could not be read (${planRead.error.slice(0, 300)}).${diagnostics} Recorded observations and edit records are kept, and automatic continuation is withheld until the plan can be read again.`
-      })
-      logger.warn("[Execution] paused: TODO plan unavailable for " + intent.planTaskId)
-      return undefined
-    }
-
-    // Progress is the open plan task moving on, or the set of unsatisfied criteria changing. TODO versions, status writes, and completion claims are not progress.
-    const unsatisfied = evaluation?.criteria.filter((criterion) => criterion.status !== "passed") ?? []
-    const progress = [next.planTaskId, ...unsatisfied.map((criterion) => `${criterion.criterionId}:${criterion.status}`)].join("\n")
-    const decision = evaluation?.decision === "revise" ? "revise" : "needs_evidence"
-    const passedCriteria = evaluation?.criteria.filter((criterion) => criterion.status === "passed").map((criterion) => criterion.criterion) ?? []
     const outcome = failure
       ? workflow.providerFailed(isRetryableProviderFailure(failure.error) && !failure.unrecordedTool, workflow.recordEvidence({ observations: next.observations ?? [], passedCriteria: [] }))
-      : evaluation?.decision === "accept" || awaitingDependencies.length
-        ? workflow.advanceAcceptedTask(progress)
-        : workflow.reconcile(decision, progress, workflow.recordEvidence({ observations: next.observations ?? [], passedCriteria }))
-    logger.debug(`[Execution] continuation task=${next.planTaskId} decision=${evaluation?.decision ?? "none"} state=${outcome.state} continue=${outcome.continue}${outcome.reason ? ` reason=${outcome.reason}` : ""}`)
-    if (!outcome.continue) {
-      const open = unsatisfied.map((criterion) => criterion.criterion)
-      const detail = failure ? " Last provider error: " + describeProviderErrorPlain(failure.error, failure.provider) : ""
-      const unresolved = failure || !evaluation ? "" : ` The task "${intent.task.title}" is unresolved, Feedback-rejected, and not verified complete.`
-      const reason = failure?.unrecordedTool
-        ? "A tool ran but its result could not be recorded in the task ledger before the provider failed, so resuming could repeat its effect."
-        : (outcome.reason ?? "The autonomous execution retry budget was exhausted.") + (open.length ? ` Unsatisfied: ${open.slice(0, 3).join("; ")}.` : "") + unresolved + detail
-      const execution: ExecutionDiagnostic["outcome"] = failure ? "failed" : outcome.state === "cancelled" ? "cancelled" : "stalled"
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
-        role: ASSISTANT,
-        content: `Execution stopped: ${reason}`,
-        meta: {
-          execution: {
-            outcome: execution,
-            conversationId: scope.conversationId,
-            planId: intent.planId,
-            reconciliation: outcome.state,
-            answerWithheld: false,
-            reason: reason.slice(0, 800)
-          }
-        }
-      })
-      logger.warn("[Execution] stopped: " + reason)
-      await pause(PROVIDER_RESUME_DELAY_MS, this._executionAbort?.signal).catch(() => undefined)
-      if (this.cancelled || workflow.isCancelled()) {
-        workflow.cancel()
-        return undefined
-      }
-    }
-
-    const feedback = recovery?.restored
-      ? [recovery.reason, "Diagnostics: " + recovery.diagnostics, "The regression was rolled back. Reinspect diagnostics before making a corrected edit."]
-      : failure
-        ? [`The previous provider request did not finish (${describeProviderErrorPlain(failure.error, failure.provider)}). Nothing from it was recorded as a result. Resume from the verified observations below and do not repeat operations they cover.`]
-        : reviewFailure
-        ? [`Independent evaluation failed: ${reviewFailure}. Do not treat this as approval; continue with verifiable work.`]
-        : awaitingDependencies.length
-          ? [`The completion claim for ${intent.task.title} is preserved and waits for its prerequisites (${awaitingDependencies.join(", ")}). It is reviewed automatically once they verify, so do not resubmit it. Continue with the next unresolved task.`]
-          : evaluation?.decision === "accept"
-        ? [`The prior task was accepted. Begin the next unresolved task now: ${next.task.title}. Use the verified observations below instead of repeating source discovery.`]
-        : [
-            ...(evaluation?.problems ?? ["The requested outcome is not yet demonstrated."]),
-            ...(evaluation?.correctiveInstructions ?? []),
-            ...(evaluation?.criteria.filter((criterion) => criterion.status !== "passed").map((criterion) => `${criterion.status}: ${criterion.criterion}`) ?? [])
-          ]
-    if (view === undefined && requireChanges) feedback.push("No workspace editing tools are currently available; do not claim implementation completion.")
-    const outline = planRead.outline
-    const todoTargets = (outline?.tasks ?? [])
-      .filter((task) => task.status !== "completed" && task.status !== "cancelled")
-      .slice(0, 6)
-      .map((task) => {
-        const needs = task.unmetCriteria.length ? ` — needs evidence: ${task.unmetCriteria.slice(0, 3).join("; ")}` : ""
-        const problem = task.problems.length ? ` — problem: ${task.problems[0]}` : ""
-        return `${task.itemId} (version ${task.version}, ${task.status}): ${task.title}${needs}${problem}`
-      })
-    const nextOutline = outline?.tasks.find((task) => task.itemId === next.planTaskId)
-    const nextEvaluation = next.planTaskId === intent.planTaskId ? evaluation : undefined
-    const unmetCriteria = nextEvaluation
-      ? nextEvaluation.criteria.filter((criterion) => criterion.status !== "passed").map((criterion) => criterion.criterion)
-      : nextOutline?.unmetCriteria.length ? nextOutline.unmetCriteria : next.criteria.map((criterion) => criterion.description)
-    const hostProven = (nextEvaluation?.criteria ?? []).flatMap((criterion) => {
-      const ids = criterion.reconciliation?.outcome === "proven" ? criterion.reconciliation.supportingObservationIds : []
-      return ids.length ? [`${criterion.criterion} — proven by the host from [${[...new Set(ids)].join("], [")}]; do not search or re-read for it`] : []
-    })
-    const unresolvedEvidence = next.planTaskId === intent.planTaskId
-      ? (evaluation?.criteria ?? []).flatMap((criterion) => {
-          if (criterion.status === "passed" || !criterion.reconciliation) return []
-          const { outcome, supportingObservationIds, missing } = criterion.reconciliation
-          const established = supportingObservationIds.length ? `established by [${supportingObservationIds.join("], [")}]` : "no trusted observation establishes it"
-          const gap = missing.length ? `; missing: ${missing.slice(0, 3).join("; ")}` : ""
-          return [`${criterion.criterion} — ${outcome}; ${established}${gap}`]
-        })
-      : []
+      : workflow.continueExecution("native TODO evidence is reconciled by the host")
+    const todoTargets = (await this._todoRepository.getPlanOutline(scope))?.tasks.slice(0, 6).map((task) =>
+      `${task.itemId} (version ${task.version}, ${task.status}): ${task.title}`
+    ) ?? []
     return continuationContext({
-      goal,
+      goal: intent.goal,
       constraints: intent.constraints,
       task: `${next.planTaskId}: ${next.task.title}${next.task.details ? ` — ${next.task.details}` : ""}`,
       todoTargets,
-      criteria: unmetCriteria,
-      unresolvedEvidence,
-      feedback,
-      verifiedObservations: [
-        ...hostProven,
-        ...fitForSection((intent.observations ?? []).filter((observation) => !observation.failed).map((observation) => observationReference(observation)), EVIDENCE_BUDGET.recent, "verified observation(s)"),
-        ...(changes?.files ?? []).slice(0, 5).map((file) => "Current reply change: " + file.path + " (" + file.status + ", +" + file.added + "/-" + file.removed + ")")
+      criteria: next.criteria.map((criterion) => criterion.description),
+      unresolvedEvidence: [],
+      guidance: [
+        "Native TODO completion is autonomous; submit it only after the host records sufficient evidence.",
+        ...(failure ? [`The previous provider request did not finish (${describeProviderErrorPlain(failure.error, failure.provider)}). Nothing from it was recorded as a result.`] : [])
       ],
-      failedActions: fitForSection(unresolvedFailures(intent.observations ?? [], workflow.executionId).map((observation) => observationReference(observation)), EVIDENCE_BUDGET.required, "unresolved failure(s)"),
+      verifiedObservations: fitForSection(
+        (next.observations ?? []).filter((observation) => !observation.failed).map(observationReference),
+        EVIDENCE_BUDGET.recent,
+        "verified observation(s)"
+      ),
+      failedActions: fitForSection(
+        unresolvedFailures(next.observations ?? [], workflow.executionId).map(observationReference),
+        EVIDENCE_BUDGET.required,
+        "unresolved failure(s)"
+      ),
       finalResponse
     })
   }
-
   /** A failed read is reported as such, never as an empty or completed plan. */
   private async readPlanOutline(
     repository: TodoRepository,
@@ -2947,15 +2527,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  /** Host reconciliation: an active plan that still holds administrative criteria is repaired before anything reads it. */
-  private async repairAdministrativePlan(scope: TodoWriteRequest): Promise<void> {
-    if (!this._todoRepository) return
-    try {
-      await reconcileAdministrativeCriteria(this._todoRepository, scope)
-    } catch (error) {
-      logger.warn(`[Feedback] Could not repair administrative criteria in the TODO plan: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
 
   /** Host state for one request: the active task and the plan, read as of this request. */
   private async planRequestContext(): Promise<string | undefined> {
@@ -2964,7 +2535,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     const recovery = this._editRecoveryNotes.length ? "Edit recovery:\n- " + this._editRecoveryNotes.join("\n- ") : undefined
     if (!scope || !this._todoRepository) return [preflight, recovery].filter(Boolean).join("\n\n") || undefined
     try {
-      await this.repairAdministrativePlan(scope)
+
       await this.recordEvidenceCheck(scope)
       const outline = await this._todoRepository.getPlanOutline(scope)
       const windows = outline && outline.tasks.length
@@ -3064,17 +2635,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   }
 
   private async activeIntentTaskProjection(): Promise<string> {
-    if (!isFeedbackEnabled(workspace.getConfiguration("twinny"))) return ""
     const scope = this.activeTodoScope()
     if (!scope || !this._todoRepository) return ""
     try {
       const active = await this._todoRepository.getActiveIntentContext(scope)
       if (!active) return ""
-      const assessment = await this.taskEvidenceAssessment(scope, active.task.id)
       const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit - 1) + "…" : value
       const projection = {
         type: "twinny_active_intent_task",
-        feedbackIsNonAuthoritative: true,
         plan: { id: active.planId, revision: active.revision, goal: clip(active.goal, 400) },
         constraints: active.constraints.slice(0, 3).map((value) => clip(value, 160)),
         task: {
@@ -3095,13 +2663,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
             kind: clip(evidence.kind, 80),
             result: evidence.result,
             summary: clip(evidence.summary, 220)
-          })),
-          feedback: feedbackContext(active) || undefined,
-          evidenceAssessment: assessment ? {
-            state: assessment.state,
-            evidenceRefs: assessment.evidenceRefs,
-            note: "Existing accepted evidence appears to satisfy this task. It is not complete: submit a completion claim that cites these refs for review, or challenge the assessment with the reason and do the remaining work."
-          } : undefined
+          }))
         }
       }
       return "Active task from Twinny's native TODO plan (context only; preserve all other instructions; ids and revisions are TODO repository state, not workspace symbols):\n" + JSON.stringify(projection)
@@ -3109,17 +2671,6 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       logger.warn(`[Intent] Could not load active task context: ${error instanceof Error ? error.message : String(error)}`)
       return ""
     }
-  }
-
-  /**
-   * The host's assessment of an open task against existing accepted evidence. It is presented to the implementer and
-   * never changes status; a submitted or completed task has no assessment to present.
-   */
-  private async taskEvidenceAssessment(scope: TodoWriteRequest, itemId: string): Promise<EvidenceAssessment | undefined> {
-    if (!this._todoRepository) return undefined
-    const review = (await this._todoRepository.getReviewPackages(scope, { includeOpen: true })).find((candidate) => candidate.task.id === itemId)
-    if (!review || (review.task.status !== "pending" && review.task.status !== "in_progress")) return undefined
-    return assessProvenTodo(review, this.currentSourceReader())
   }
 
   /**
@@ -3165,7 +2716,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     void this.contextCapacity(provider)
     this._steering = []
     this._steerable = !!view
-    // Every model turn, including an automatic continuation after Feedback,
+    // Every model turn, including an automatic continuation,
     // is generating from here on; the chat shows its tool steps while it does.
     this._lastInferenceProgressSignature = undefined
     this._bridge.emit(EVENT_NAME.twinnyOnLoading, {
@@ -3322,9 +2873,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
         onProgress: (progress) => this.generationOptions().onProgress?.(progress),
         keepEmpty: () => ((!!view || todoOnly) && this._steps.steps.length > 0) || this.replyTask()?.state === "paused",
-        // A reply that must state verified values is held until the delivery gate has checked it.
-        hold: () => !!todoScope && isFeedbackEnabled(workspace.getConfiguration("twinny")) && !!(intentAtStart ?? this.awaitingDeliveryIntent(execution))?.answer?.length,
-        // What the reply changed, read once it is over and kept for undo.
+        // A reply that must state verified TODO values is held until the delivery gate has checked it.
+        hold: () => !!todoScope && !!(intentAtStart ?? this.awaitingDeliveryIntent(execution))?.answer?.length,
         settle: async () => {
           if (!tracked?.touched) return
           const record = await tracked.record()
@@ -3372,31 +2922,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         { role: ASSISTANT, content: reply }
       ]
     }
-    const feedbackEnabled = isFeedbackEnabled(workspace.getConfiguration("twinny"))
+    const nativeTodoActive = !!todoScope && !!this._todoRepository
     if (this.cancelled) execution.cancel()
-    let intentForTurn = intentAtStart ?? this.awaitingDeliveryIntent(execution)
-    // A plan started with this message is written alongside the reply; it
-    // is awaited (bounded, and cancelled with the turn) before reconciling.
-    if (!intentForTurn && reply !== undefined && !this.cancelled && feedbackEnabled && todoScope && this._todoRepository) {
-      const planning = this._feedbackPlanner.pending()
-      if (planning) {
-        const outcome = await planning
-        logger.debug("[Feedback] plan outcome for this turn: " + outcome.status)
-        if (outcome.status === "planned" && !this.cancelled) {
-          intentForTurn = await this._todoRepository.getActiveIntentContext(todoScope)
-        }
-      }
-    }
-    // A provider failure resumes or stops through the controller; it is never sent to Feedback as a finished turn.
+    const intentForTurn = intentAtStart ?? this.awaitingDeliveryIntent(execution)
+    // A provider failure resumes or stops through the controller.
     const failure = providerFailures.length ? { error: providerFailures[0], provider, unrecordedTool: execution.hasUnrecordedTool } : undefined
-    if ((reply !== undefined || failure) && !this.cancelled && feedbackEnabled && todoScope && intentForTurn) {
-      const priorSteps = new Set(this._steps.steps)
+    if ((reply !== undefined || failure) && !this.cancelled && nativeTodoActive && todoScope && intentForTurn) {
       const continuation = await this.reconcileIntentTurn(todoScope, intentForTurn, reply, changed, view, execution, recoveryNotice, failure)
       // Whatever the gate did not withhold is shown before the continuation or any later message.
       this._generation.releaseHeld()
-      // Reviews run after this reply was saved; the webview attaches them to it.
-      const late = this._steps.steps.filter((step) => step.name === "feedback" && !priorSteps.has(step))
-      if (late.length) this._bridge.emit(EVENT_NAME.twinnyReplySteps, late)
+      // Native TODO reconciliation is provider-free and runs after this reply was saved.
       this._steps.handOff()
       if (continuation && execution.claimContinuation() && !this.cancelled) {
         this._conversation = [...this._conversation, { role: USER, content: continuation }]
@@ -3404,15 +2939,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         execution.continuationStarted()
         return this.run(provider, CONTINUATION_PREFIX, view, execution, activeCheckpoints)
       }
-    } else if (reply !== undefined && !failure && feedbackEnabled && todoScope) {
-      void this.reviewTodoTasks(todoScope, undefined, changed).catch((error) => {
-        logger.error("Automatic TODO evaluation could not load review tasks: " + (error instanceof Error ? error.message : String(error)))
+    } else if (reply !== undefined && !failure && nativeTodoActive && todoScope) {
+      void this.emitAuthoritativeReport(todoScope, execution.executionId).catch((error) => {
+        logger.error("Authoritative TODO report could not be emitted: " + (error instanceof Error ? error.message : String(error)))
       })
     }
     // A held reply whose turn never reached the gate (cancelled, or not tracked) is shown as it stood, marked when the user stopped it.
     this._generation.releaseHeld(this.cancelled ? { reason: "stopped" } : undefined)
     if (!this.cancelled && (!recoveryNotice || recoveryNotice.restored)) await activeCheckpoints?.clear()
-    if (reply !== undefined && feedbackEnabled && todoScope) await this.emitAuthoritativeReport(todoScope, execution.executionId)
+    if (reply !== undefined && nativeTodoActive && todoScope) await this.emitAuthoritativeReport(todoScope, execution.executionId)
     if (this._activeExecution === execution) {
       this._executionAbort = undefined
       this._activeExecution = undefined
@@ -3997,6 +3532,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
       model: provider.modelName,
+      strataRecovery: isStrataProvider(provider),
+      onStrataRecovery: async () => {
+        forgetContextWindow(provider)
+        await this.contextCapacity(provider)
+      },
       abe: await this.abePolicyFor(provider),
       abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
