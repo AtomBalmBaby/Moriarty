@@ -1739,7 +1739,7 @@ export const workspaceTools = (
       }
       if (call.name === "create_file") {
         const content = rawArgs.content
-        if (typeof content !== "string" || content.trim().length === 0) {
+        if (typeof content !== "string" || content.length === 0) {
           const message = "Operation requires non-empty content."
           const result: ToolResult = {
             output: message,
