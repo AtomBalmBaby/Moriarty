@@ -9,7 +9,6 @@
  * is held to the same rules as everything else: a place outside the
  * workspace, or in a file `.gitignore` ignores, is named but never read.
  */
-import { toolInstructionCatalog } from "./tool-instructions"
 import fs from "fs"
 import path from "path"
 
@@ -46,6 +45,7 @@ import {
   withoutHiddenLines
 } from "./helpers"
 import type { OperationAuthorization } from "./operation-authorization"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, plural, ToolInputError, WorkspaceView } from "./view"
 import type { EditOutcome, Tool, ToolContext, ToolResult, WorkspaceSearchProvider } from "./workspace"
 

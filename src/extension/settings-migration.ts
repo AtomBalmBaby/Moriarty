@@ -1,7 +1,7 @@
 import { ConfigurationTarget, workspace } from "vscode"
 
-import { explicitSetting, planSettingMigrations, RETIRED_SETTING_KEYS } from "../common/role-settings"
 import { logger } from "../common/logger"
+import { explicitSetting, planSettingMigrations, RETIRED_SETTING_KEYS } from "../common/role-settings"
 
 /**
  * Copies explicitly set legacy Intent settings to the Prompt Compiler keys once,

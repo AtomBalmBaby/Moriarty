@@ -289,7 +289,7 @@ suite("Agent reply, end to end", function () {
       const revisedReply = await chat.completion([{ role: "user", content: "Continue after the revision." }], [], "off", scope.conversationId)
       assert.ok(model.requests.length > 0, `the revised turn must reach the implementing model; reply=${JSON.stringify(revisedReply)}`)
       const revisedRequest = model.requests.find((request) =>
-        request.messages.map((message) => String(message.content ?? "")).join("\n").includes('"revision":2')
+        request.messages.map((message) => String(message.content ?? "")).join("\n").includes("\"revision\":2")
       )
       assert.ok(revisedRequest, "the revised plan context reaches a real inference request")
       const revisedSystem = revisedRequest.messages.map((message) => String(message.content ?? "")).join("\n")
@@ -1272,7 +1272,6 @@ suite("Read-file acceptance, production controller", function () {
     message?: string
     planReply: string | string[]
     replies: Array<string | Error>
-    evaluations?: string[]
     autoRunCommands?: boolean
     editCommands?: EditCommandRunner
     editOwnerId?: string
@@ -1291,14 +1290,14 @@ suite("Read-file acceptance, production controller", function () {
     await repository.initialize()
     options.onRepository?.(repository)
     const agentId = `${options.conversationId}-agent`
-    const evaluatorId = `${options.conversationId}-evaluator`
+    const intentProviderId = `${options.conversationId}-intent`
     const agent = new ScriptedModel(options.replies, undefined, options.hold)
-    const evaluator = new ScriptedModel(options.evaluations ?? [], options.planReply)
+    const intentProvider = new ScriptedModel([], options.planReply)
     providerRegistry.register(agentId, { id: agentId, create: () => agent })
-    providerRegistry.register(evaluatorId, { id: evaluatorId, create: () => evaluator })
+    providerRegistry.register(intentProviderId, { id: intentProviderId, create: () => intentProvider })
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: { ...provider, id: agentId, provider: agentId },
-      [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: { ...provider, id: evaluatorId, provider: evaluatorId, type: "intent" },
+      [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: { ...provider, id: intentProviderId, provider: intentProviderId, type: "intent" },
       [`${EVENT_NAME.twinnyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`]: "default",
       [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`]: options.autoRunCommands === true
     }
@@ -1341,11 +1340,11 @@ suite("Read-file acceptance, production controller", function () {
     try {
       const reply = await chat.completion([{ role: "user", content: options.message ?? userMessage } as ChatCompletionMessage], [], "default", options.conversationId)
       const scope = { projectFingerprint: workspace.projectFingerprint, conversationId: options.conversationId, writer: options.conversationId }
-      return { agent, evaluator, reply, repository, scope, stored, chat, posted }
+      return { agent, intentProvider, reply, repository, scope, stored, chat, posted }
     } finally {
       chat.dispose()
       providerRegistry.unregister(agentId)
-      providerRegistry.unregister(evaluatorId)
+      providerRegistry.unregister(intentProviderId)
     }
   }
 
@@ -1468,7 +1467,7 @@ suite("Read-file acceptance, production controller", function () {
         hold: submit.hold
       })
 
-      assert.equal(first.agent.requests.length, 6, "lookup submission, text that ends its pass, read, investigation submission, text that ends its pass, answer")
+      assert.equal(first.agent.requests.length, 6, `lookup submission, text that ends its pass, read, investigation submission, text that ends its pass, answer; actual=${first.agent.requests.length}`)
       assert.equal(await statusOf(first, lookupTitle), "completed")
       assert.equal(await statusOf(first, investigateTitle), "completed")
 
@@ -1682,11 +1681,11 @@ suite("Read-file acceptance, production controller", function () {
         hold: sample.hold
       })
 
-      const planning = planningRequests(turn.evaluator)
+      const planning = planningRequests(turn.intentProvider)
       assert.equal(planning.length, 2, "one contradicted plan, then one repaired plan")
       const correction = JSON.stringify(planning[1].messages)
       assert.ok(correction.includes(guessed) && correction.includes(file), "the repair names the guessed path and the trusted path")
-      assert.deepEqual(sample.statuses, ["pending"], "the implementer starts with the task unfinished; the trusted fact is an assessment, not a completion")
+      assert.deepEqual(sample.statuses, ["pending"], "the implementer starts with the task unfinished; the trusted fact is evidence, not an automatic completion")
       const facts = await turn.repository.listAcceptedEvidence(turn.scope)
       assert.ok(facts.every((fact) => fact.path === file), "no fact is recorded for the guessed path")
       assert.equal((await observationCounts(workspace)).read_file ?? 0, observedBefore.read_file ?? 0, "no file is re-read for the repaired plan")
@@ -1761,7 +1760,7 @@ suite("Read-file acceptance, production controller", function () {
         ]
       })
 
-      const planned = planningRequests(turn.evaluator)
+      const planned = planningRequests(turn.intentProvider)
       assert.equal(planned.length, 1, "the discovery plan is accepted without a correction")
       assert.equal(await statusOf(turn, investigateTitle), "completed")
       const facts = await turn.repository.listAcceptedEvidence(turn.scope)
@@ -1917,7 +1916,7 @@ suite("Read-file acceptance, production controller", function () {
         ]
       })
 
-      const planning = planningRequests(turn.evaluator)
+      const planning = planningRequests(turn.intentProvider)
       assert.equal(planning.length, 2, "one invalid plan, then one corrected plan")
       const correction = JSON.stringify(planning[1].messages)
       // The messages are serialized as JSON, so the diagnostic's quotes appear escaped in the serialized text.
@@ -2076,7 +2075,7 @@ suite("Read-file acceptance, production controller", function () {
       const stopped = turn.posted.find((message) => message.type === EVENT_NAME.twinnyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
       assert.ok(stopped, "the stop is reported to the user")
       assert.ok(JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
-      // Three tool-loop iterations plus the baseline and continuation/evaluation
+      // Three tool-loop iterations plus the baseline and continuation
       // requests stay within the original bounded integration count.
       assert.ok(turn.agent.requests.length <= 13, `the same failed call must not repeat beyond the configured three-step bound (saw ${turn.agent.requests.length} requests)`)
       assert.deepEqual(await turn.repository.listAcceptedEvidence(turn.scope), [])
@@ -2328,8 +2327,7 @@ suite("Read-file acceptance, production controller", function () {
       const commandItemId = await itemIdOf(turn, commandTitle)
       assert.equal(await statusOf(turn, commandTitle), "completed", JSON.stringify({
         runs,
-        activations,
-        evaluations: (await turn.repository.getEvaluationHistory(turn.scope, commandItemId)).map((evaluation) => ({ decision: evaluation.decision, problems: evaluation.problems }))
+        activations
       }))
       assert.ok((runs[2].list_revision as number) > (activations[0].list_revision as number), "the passing run is causally after activation")
       assert.equal(await reopenedStatus(workspace, turn, commandTitle), "completed", "completion survives repository reopen")
@@ -3242,22 +3240,10 @@ suite("Read-file acceptance, production controller", function () {
           planReadsFail = true
           return result
         }) as EditCommandRunner
-        const unfinished = JSON.stringify({
-          schemaVersion: 1,
-          taskId: "verify",
-          decision: "revise",
-          criteria: [],
-          problems: ["The verification command has not run yet."],
-          correctiveInstructions: [],
-          explanation: "The edit is applied; the verification command still has to run.",
-          scores: { completion: 0, correctness: 0, alignment: 0 }
-        })
-
         const turn = await runTurn(workspace, {
           conversationId: "plan-read-after-edit",
           planReply: editPlan("plan-read-after-edit-plan"),
           replies: ["I will apply the edit.", editCall, "The edit is applied."],
-          evaluations: [unfinished],
           editCommands: editThenPlanFails,
           onRepository: (repository) => {
             const outline = repository.getPlanOutline.bind(repository)

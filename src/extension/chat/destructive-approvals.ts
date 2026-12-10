@@ -1,5 +1,6 @@
 import fs from "fs"
 import path from "path"
+
 import { diagnosticEvent } from "../diagnostics"
 
 export type DestructiveOperation = "remove" | "move" | "rename" | "delete-recreate"

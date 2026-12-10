@@ -2,7 +2,7 @@
  * Stage 1's byte store: one immutable invocation record, one outcome per observation, and
  * content-addressed BLOBs holding the bytes as the tool produced them, recorded before any fitting
  * or context budgeting (Rule 1). The presentation copy in `todo_tool_evidence` stays exactly as
- * Feedback and lookup already read it; this store is the authoritative byte record.
+ * Evidence lookup reads this store as the authoritative byte record.
  *
  * Nothing here grants anything (Rule 7): stored bytes and a matching digest convey no permission.
  * States are reported as measured - `complete` only when every received byte is held, `partial` when
@@ -14,10 +14,10 @@ import { createHash, randomUUID } from "node:crypto"
 import fsSync from "node:fs"
 import path from "node:path"
 
+import { containsProviderCredential } from "../../common/secret-shield"
 import type { CaptureCompleteness, CaptureMode, ExecutionState, ResultCapture, ResultGap, StorageCompleteness, TerminationReason } from "../../common/types"
 import type { ToolErrorDetail } from "../tools/arguments"
 
-import { containsProviderCredential } from "../../common/secret-shield"
 import { redactEvidence } from "./evidence"
 import type { EvidenceStoragePolicy, PolicyReading, PolicySource } from "./evidence-config"
 import { type Database, SqliteFile } from "./sqlite"

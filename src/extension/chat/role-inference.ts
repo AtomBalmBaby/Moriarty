@@ -25,7 +25,7 @@ export type RoleInference = (
   options: { signal: AbortSignal; trace: InferenceTraceContext }
 ) => Promise<string | RoleReply | undefined>
 
-/** The provider a role (Feedback, Prompt Compiler) resolved to. */
+/** The provider a role (Intent, Prompt Compiler) resolved to. */
 export interface RoleEndpoint {
   infer: RoleInference
   provider: string

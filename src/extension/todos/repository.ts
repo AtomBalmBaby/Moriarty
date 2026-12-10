@@ -29,11 +29,6 @@ import {
   type AcceptedFactUsage,
   type AddTodoEvidenceInput,
   type AnswerRequirement,
-  type ChildTodoContext,
-  type ChildTodoDecision,
-  type ChildTodoDecisionKind,
-  type ChildTodoOutcome,
-  type ChildTodoProposal,
   type CreateTodoInput,
   type EditOperationInput,
   type EditOperationRecord,
@@ -59,22 +54,14 @@ import {
   type StoredGitOwnership,
   type StoredGitSession,
   type SymbolAlias,
-  type TodoAssessmentReaction,
-  type TodoAssessmentScoreValue,
-  type TodoAssessmentView,
   type TodoCompletionClaim,
   TodoConflictError,
   type TodoCreateOutcome,
-  type TodoEvaluation,
-  type TodoEvaluationDecision,
   type TodoEvidence,
   type TodoItem,
   type TodoListRequest,
   type TodoListSnapshot,
-  type TodoObservation,
-  type TodoObservationStatus,
   type TodoPriority,
-  type TodoReviewPackage,
   type TodoSource,
   type TodoStatus,
   type TodoToolEvidenceStatus,
@@ -267,19 +254,6 @@ const planMembership = (database: Database, listId: string): PlanMembership => {
   return { items, planTaskOf, tasks }
 }
 
-/** Returns the plan task that anchors the parent, or throws when the parent cannot take a child. */
-const anchorForParent = (membership: PlanMembership, parentId: string): string => {
-  if (!membership.items.has(parentId)) throw new Error("todo_parent_id must name an active TODO in this conversation's plan")
-  const anchor = membership.planTaskOf.get(parentId)
-  if (!anchor) throw new Error("The parent TODO is not part of the authoritative plan")
-  return anchor
-}
-
-const childFingerprint = (proposal: Pick<ChildTodoProposal, "parentId" | "title" | "details">): string =>
-  createHash("sha256")
-    .update(JSON.stringify([proposal.parentId, normalizeTodoTitle(proposal.title), (proposal.details ?? "").replace(/\s+/g, " ").trim().toLowerCase()]))
-    .digest("hex")
-
 const insertItem = (
   database: Database,
   listId: string,
@@ -294,49 +268,6 @@ const insertItem = (
   )
   bumpList(database, listId, id, "item_created", input.actor, input.requestId, { title: input.title, parentId: input.parentId, priority: input.priority })
   return id
-}
-
-const liveChildOutcome = (database: Database, listId: string, outcome: ChildTodoOutcome): ChildTodoOutcome | undefined => {
-  if (!outcome.itemId) return outcome
-  const [item] = rows<{ status: TodoStatus }>(database, "SELECT status FROM todo_items WHERE id = ? AND list_id = ?", [outcome.itemId, listId])
-  return item && item.status !== "cancelled" ? outcome : undefined
-}
-
-const recordedChildOutcome = (database: Database, listId: string, proposal: ChildTodoProposal): ChildTodoOutcome | undefined => {
-  const [prior] = rows<{ fingerprint: string; result_json: string }>(
-    database,
-    "SELECT fingerprint, result_json FROM todo_child_proposals WHERE list_id = ? AND request_id = ?",
-    [listId, proposal.requestId]
-  )
-  if (!prior) return undefined
-  if (prior.fingerprint !== childFingerprint(proposal)) throw new TodoConflictError("This request ID was already used for a different child TODO proposal")
-  return JSON.parse(prior.result_json) as ChildTodoOutcome
-}
-
-const childContext = (membership: PlanMembership, plan: { plan_id: string; revision: number; goal: string }, parentId: string): ChildTodoContext => {
-  const parent = membership.items.get(parentId)!
-  const ownLink = membership.tasks.get(parentId)
-  const titleByTaskId = new Map([...membership.tasks].map(([itemId, link]) => [link.taskId, membership.items.get(itemId)!.title]))
-  return {
-    planId: plan.plan_id,
-    revision: plan.revision,
-    goal: plan.goal,
-    parent: {
-      id: parent.id,
-      title: parent.title,
-      details: parent.details ?? undefined,
-      status: parent.status,
-      acceptance: displayOf(ownLink?.criteria ?? []),
-      dependsOn: (ownLink?.dependencies ?? []).flatMap((taskId) => titleByTaskId.get(taskId) ?? [])
-    },
-    children: [...membership.items.values()]
-      .filter((item) => item.parent_id === parentId && membership.planTaskOf.has(item.id))
-      .map((item) => ({ itemId: item.id, parentItemId: parentId, title: item.title, status: item.status })),
-    planItems: [...membership.tasks.keys()].map((itemId) => {
-      const item = membership.items.get(itemId)!
-      return { id: item.id, title: item.title, status: item.status }
-    })
-  }
 }
 
 const unresolvedEditTarget = (database: Database, projectId: string, target: string): { id: string; conversationId: string | null } | undefined =>
@@ -432,48 +363,7 @@ const ensureList = (database: Database, request: TodoListRequest): ListRow => {
   return list
 }
 
-interface AssessmentRow {
-  id: string
-  item_id: string
-  item_version: number
-  status: TodoObservationStatus
-  task_version: number
-  result_version: number
-  created_at: string
-  progress_score: number | null
-  progress_explanation: string | null
-  verification_score: number | null
-  verification_explanation: string | null
-  reason: string | null
-  reaction: TodoAssessmentReaction | null
-}
-
-const assessmentSelect = `SELECT assessments.id, assessments.item_id, items.version AS item_version, assessments.status, assessments.task_version,
-  assessments.result_version, assessments.created_at, assessments.progress_score, assessments.progress_explanation,
-  assessments.verification_score, assessments.verification_explanation, assessments.reason,
-  (SELECT reactions.reaction FROM todo_assessment_reactions AS reactions WHERE reactions.assessment_id = assessments.id ORDER BY reactions.seq DESC LIMIT 1) AS reaction
-  FROM todo_assessments AS assessments JOIN todo_items AS items ON items.id = assessments.item_id`
-
-/** An assessment is stale once its TODO has changed after the evaluation write that produced it. */
-const assessmentViewOf = (row: AssessmentRow): TodoAssessmentView => {
-  const view: TodoAssessmentView = {
-    id: row.id,
-    status: row.status,
-    taskVersion: row.task_version,
-    stale: row.result_version !== row.item_version,
-    createdAt: row.created_at
-  }
-  if (row.status === "assessed") {
-    view.progress = { score: row.progress_score as TodoAssessmentScoreValue, explanation: row.progress_explanation ?? "" }
-    view.verification = { score: row.verification_score as TodoAssessmentScoreValue, explanation: row.verification_explanation ?? "" }
-  } else {
-    view.reason = row.reason ?? "unavailable"
-  }
-  if (row.reaction) view.reaction = row.reaction
-  return view
-}
-
-const snapshotFor = (database: Database, list: ListRow, includeCompleted = true, pending: ReadonlyMap<string, ReadonlySet<string>> = new Map()): TodoListSnapshot => {
+const snapshotFor = (database: Database, list: ListRow, includeCompleted = true): TodoListSnapshot => {
   const itemRows = rows<ItemRow>(
     database,
     `SELECT items.id, items.list_id, items.parent_id, items.title, items.details, items.status, items.verification, items.priority,
@@ -484,19 +374,12 @@ const snapshotFor = (database: Database, list: ListRow, includeCompleted = true,
      ORDER BY items.sort_order, items.created_at`,
     [list.id]
   )
-  const assessments = new Map(rows<AssessmentRow>(database, `${assessmentSelect} JOIN todo_assessment_current AS current ON current.assessment_id = assessments.id WHERE current.list_id = ?`, [list.id])
-    .map((row) => [row.item_id, row]))
   return {
     id: list.id,
     projectId: list.project_id,
     conversationId: list.conversation_id,
     revision: list.revision,
-    items: itemRows.map((row) => {
-      const item = itemOf(row)
-      const assessment = assessments.get(row.id)
-      const projected = assessment ? { ...item, assessment: assessmentViewOf(assessment) } : item
-      return (pending.get(row.id)?.size ?? 0) > 0 ? { ...projected, assessmentPending: true } : projected
-    })
+    items: itemRows.map(itemOf)
   }
 }
 
@@ -511,52 +394,6 @@ const bumpList = (database: Database, listId: string, itemId: string | undefined
   return revision.revision
 }
 
-const assessmentReactions = new Set<string>(["agree", "disagree", "facepalm"])
-
-/**
- * Keeps an evaluator's observation only when it matches this write's identity and has in-range scores.
- * A mismatch is stored as an unavailable assessment with its reason, so the review result is never discarded.
- */
-const storableObservation = (observation: TodoObservation, itemId: string, taskVersion: number, planRevision: number): TodoObservation => {
-  const problem = observation.schemaVersion !== 1 ? "assessment schema version is unsupported"
-    : observation.taskId !== itemId ? "assessment belongs to a different TODO"
-    : observation.taskVersion !== taskVersion ? "assessment was made for a different TODO version"
-    : observation.planRevision !== planRevision ? "assessment was made for a different plan revision"
-    : observation.status === "assessed" && [observation.progress, observation.verification].some((score) =>
-      !Number.isInteger(score.score) || score.score < 1 || score.score > 5 || !score.explanation.trim()) ? "assessment scores are out of range"
-    : undefined
-  if (!problem) return observation
-  return {
-    schemaVersion: 1,
-    id: observation.id,
-    taskId: observation.taskId,
-    taskVersion: observation.taskVersion,
-    planRevision: observation.planRevision,
-    runId: observation.runId,
-    evaluator: observation.evaluator,
-    createdAt: observation.createdAt,
-    status: "unavailable",
-    reason: problem
-  }
-}
-
-/** Immutable assessment row plus the current projection for its TODO. Superseded rows remain as history. */
-const recordAssessment = (database: Database, listId: string, itemId: string, evaluationId: string, requestId: string, observation: TodoObservation, resultVersion: number, moveCurrent = true): void => {
-  const assessed = observation.status === "assessed" ? observation : undefined
-  execute(database,
-    `INSERT INTO todo_assessments(id, list_id, item_id, evaluation_id, evaluation_request_id, task_version, result_version, plan_revision, status,
-       progress_score, progress_explanation, verification_score, verification_explanation, evidence_refs_json, reason, evaluator_provider, evaluator_model, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [observation.id, listId, itemId, evaluationId, requestId, observation.taskVersion, resultVersion, observation.planRevision, observation.status,
-      assessed?.progress.score ?? null, assessed?.progress.explanation ?? null, assessed?.verification.score ?? null, assessed?.verification.explanation ?? null,
-      JSON.stringify(assessed?.evidenceRefs ?? []), observation.status === "unavailable" ? observation.reason : null,
-      observation.evaluator.provider, observation.evaluator.model, observation.createdAt])
-  if (!moveCurrent) return
-  execute(database,
-    `INSERT INTO todo_assessment_current(item_id, list_id, assessment_id) VALUES (?, ?, ?)
-     ON CONFLICT(item_id) DO UPDATE SET list_id = excluded.list_id, assessment_id = excluded.assessment_id`,
-    [itemId, listId, observation.id])
-}
 
 /**
  * Proof that a completion came from an explicit user action in the TODO panel.
@@ -755,59 +592,6 @@ const observationShows = (
     samePath(source.path, path) &&
     source.startLine !== undefined && source.endLine !== undefined &&
     source.startLine <= startLine && source.endLine >= endLine)
-}
-
-/**
- * Stores host-verified source facts from an accepted evaluation, in the reviewed conversation's list only.
- * A new fact supersedes earlier facts for the same symbol and path in that list. Project-wide currency is resolved on read.
- */
-const recordAcceptedFacts = (
-    database: Database,
-    listId: string,
-    projectId: string,
-    plan: { plan_id: string; revision: number },
-    itemId: string,
-    evaluation: TodoEvaluation,
-    observations: Map<string, { tool_name: string; failed: number; evidence_metadata: string | null }>,
-    acceptedAt: string,
-    recorded: DependencyIndex | undefined
-): void => {
-    function refuse(index: number, reason: string): never {
-      logger.debug(`[Evidence] fact not promoted task=${itemId} criterion=${index} reason=${reason}`)
-      throw new Error(`criteria[${index}] ${reason}`)
-    }
-    const candidates = evaluation.criteria.flatMap((criterion, index) =>
-      criterion.status === "passed" ? (criterion.reconciliation?.facts ?? []).map((fact) => ({ index, criterion, fact })) : [])
-    for (const { index, criterion, fact } of candidates) {
-    const observation = observations.get(fact.observationId)
-    if (!observation || observation.failed !== 0) refuse(index, "fact references an unusable observation")
-    if (!fact.symbol.trim() || !fact.path.trim() || !fact.sourceHash.trim()) refuse(index, "fact is missing its symbol, path, or fingerprint")
-    if (!Number.isInteger(fact.startLine) || !Number.isInteger(fact.endLine) || fact.startLine < 1 || fact.endLine < fact.startLine) {
-      refuse(index, "fact has an invalid line range")
-    }
-    if (!observationShows(observation, fact.path, fact.startLine, fact.endLine)) {
-      refuse(index, "fact's line range is not fully shown by its cited observation")
-    }
-    if (fact.registeredTool !== undefined && !fact.registeredTool.trim()) refuse(index, "registered tool name is empty")
-    const id = randomUUID()
-      // The supersession is decided by this operation, so the pair it names is a recorded relationship.
-      const prior = rows<{ observation_id: string }>(database, "SELECT observation_id FROM todo_accepted_evidence WHERE list_id = ? AND symbol = ? AND path = ? AND superseded_by IS NULL AND id <> ?", [listId, fact.symbol, fact.path, id])
-    execute(database,
-      "INSERT INTO todo_accepted_evidence(id, project_id, list_id, plan_id, plan_revision, item_id, criterion_index, criterion, observation_id, tool_name, symbol, path, start_line, end_line, source_hash, superseded_by, registered_tool, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
-      [id, projectId, listId, plan.plan_id, plan.revision, itemId, index, criterion.criterion, fact.observationId, observation.tool_name, fact.symbol, fact.path, fact.startLine, fact.endLine, fact.sourceHash, fact.registeredTool ?? null, acceptedAt]
-    )
-    execute(database,
-      "UPDATE todo_accepted_evidence SET superseded_by = ? WHERE list_id = ? AND symbol = ? AND path = ? AND superseded_by IS NULL AND id <> ?",
-      [id, listId, fact.symbol, fact.path, id]
-    )
-    // A dependency is recorded only when an operation established it: the claim was reconciled against another
-    // record's analysis, or this fact replaced an earlier one for the same symbol and path. Nothing is inferred
-    // from a file name, a command string or a matching fingerprint.
-    for (const supporting of criterion.reconciliation?.supportingObservationIds ?? []) recorded?.recordEdge({ derivedObservationId: fact.observationId, sourceObservationId: supporting, kind: "accepted_fact" }, acceptedAt)
-    for (const previous of prior) recorded?.recordEdge({ derivedObservationId: fact.observationId, sourceObservationId: previous.observation_id, kind: "supersedes" }, acceptedAt)
-    logger.debug(`[Evidence] promoted task=${itemId} criterion=${index} symbol=${fact.symbol} path=${fact.path} lines=${fact.startLine}-${fact.endLine} observation=${fact.observationId}`)
-  }
-
 }
 
 /** A stored plan is closed when every task it still has is finished; its history stays, and new work may replace it. */
@@ -1099,7 +883,6 @@ export class TodoRepository {
   private readonly hostKey: string
   private homePath = ""
   // In-memory only: a scoring request in flight. Restarts clear it, and unscored items then read as not evaluated.
-  private readonly pendingObservations = new Map<string, Set<string>>()
 
   constructor(
     databasePath: SqliteLocation,
@@ -1193,16 +976,16 @@ export class TodoRepository {
    * Gives the records and facts a caller is about to return the states the boundary decided for the
    * references they recorded. A result that recorded no reference keeps no file validity.
    */
-  private async assess(records: RetainedObservationEvidence[], facts: AcceptedFact[]): Promise<void> {
+  private async classifyEvidenceValidity(records: RetainedObservationEvidence[], facts: AcceptedFact[]): Promise<void> {
     const observationIds = [...new Set([...records.map((record) => record.observationId), ...facts.map((fact) => fact.observationId)])]
     if (!observationIds.length) return
     const references = await this.sqlite.read((database) => recordedSourceReferences(database, this.sourceRoots!, observationIds))
     const boundary = this.sourceValidity()
     for (const record of records) {
-      const assessment = await boundary.classifyRecord(references.get(record.observationId) ?? [], record.observationId)
-      record.validity = assessment
-      if (assessment.class === undefined) continue
-      record.class = assessment.class
+      const validity = await boundary.classifyRecord(references.get(record.observationId) ?? [], record.observationId)
+      record.validity = validity
+      if (validity.class === undefined) continue
+      record.class = validity.class
     }
     for (const fact of facts) {
       const recorded = (references.get(fact.observationId) ?? []).find((reference) => samePath(reference.path, fact.path))
@@ -1310,7 +1093,7 @@ export class TodoRepository {
             prior.dependencies_json !== JSON.stringify(task.dependencies) || prior.criteria_json !== criteriaJson(task.criteria)
         })) throw new TodoConflictError("Intent tasks changed without increasing plan.revision")
         execute(database, "UPDATE todo_intent_plans SET intent_result_json = ?, updated_at = ? WHERE list_id = ?", [resultJson, now(), list.id])
-        return snapshotFor(database, list, request.includeCompleted, this.pendingObservations)
+        return snapshotFor(database, list, request.includeCompleted)
       }
 
       const createdAt = now()
@@ -1373,7 +1156,7 @@ export class TodoRepository {
       bumpList(database, list.id, undefined, "intent_plan_synchronized", "model", "intent-plan:" + plan.planId + ":" + plan.revision, {
         planId: plan.planId, revision: plan.revision, taskIds: plan.tasks.map((task) => task.id)
       })
-      return snapshotFor(database, list, request.includeCompleted, this.pendingObservations)
+      return snapshotFor(database, list, request.includeCompleted)
     })
   }
 
@@ -1415,8 +1198,6 @@ export class TodoRepository {
         executionId: observation.executionId ?? undefined,
         evidence: evidenceStatus(retainedEvidence.find((entry) => entry.observationId === observation.id))
       }))
-      const lastEvaluation = rows<{ evaluation_json: string }>(database,
-        "SELECT evaluation_json FROM todo_evaluations WHERE item_id = ? ORDER BY created_at DESC LIMIT 1", [current.id])[0]
       return {
         planId: plan.plan_id,
         revision: plan.revision,
@@ -1431,8 +1212,7 @@ export class TodoRepository {
           return dependency ? [{ id, title: dependency.title, status: dependency.status }] : []
         }),
         evidence,
-        observations,
-        lastEvaluation: lastEvaluation ? JSON.parse(lastEvaluation.evaluation_json) as TodoEvaluation : undefined
+        observations
       }
     })
   }
@@ -1460,9 +1240,6 @@ export class TodoRepository {
         revision: plan.revision,
         goal: plan.goal,
         tasks: tasks.map((task) => {
-          const latest = rows<{ evaluation_json: string }>(database,
-            "SELECT evaluation_json FROM todo_evaluations WHERE item_id = ? ORDER BY created_at DESC LIMIT 1", [task.id])[0]
-          const evaluation = latest ? JSON.parse(latest.evaluation_json) as TodoEvaluation : undefined
           const dependencies = JSON.parse(task.dependencies_json) as string[]
           return {
             taskId: task.task_id,
@@ -1472,8 +1249,6 @@ export class TodoRepository {
             verification: task.verification,
             version: task.version,
             blockedReason: task.blocked_reason ?? undefined,
-            unmetCriteria: evaluation?.criteria.filter((criterion) => criterion.status !== "passed").map((criterion) => criterion.criterion) ?? [],
-            problems: evaluation?.problems ?? [],
             awaitingDependencies: dependencies
               .map((id) => byTaskId.get(id))
               .filter((dependency) => dependency !== undefined && dependency.status !== "completed")
@@ -1511,77 +1286,6 @@ export class TodoRepository {
     })
   }
 
-  getReviewPackages(request: TodoListRequest, options: { includeOpen?: boolean } = {}): Promise<TodoReviewPackage[]> {
-    return this.sqlite.read((database) => {
-      const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
-      if (!project) return { packages: [], records: [], facts: [] }
-      const list = rows<ListRow>(database, "SELECT id, project_id, conversation_id, revision FROM todo_lists WHERE project_id = ? AND conversation_id = ?", [project.id, request.conversationId.trim()])[0]
-      if (!list) return { packages: [], records: [], facts: [] }
-      const plan = rows<{ plan_id: string; revision: number; goal: string; constraints_json: string }>(database, "SELECT plan_id, revision, goal, constraints_json FROM todo_intent_plans WHERE list_id = ?", [list.id])[0]
-      if (!plan) return { packages: [], records: [], facts: [] }
-      const tasks = rows<ItemRow & { task_id: string; dependencies_json: string; criteria_json: string | null }>(
-        database,
-        "SELECT items.id, items.list_id, items.parent_id, items.title, items.details, items.status, items.verification, items.priority, items.created_by, items.source, items.sort_order, items.blocked_reason, items.version, items.created_at, items.updated_at, tasks.task_id, tasks.dependencies_json, tasks.criteria_json " +
-          "FROM todo_intent_tasks AS tasks JOIN todo_items AS items ON items.id = tasks.item_id " +
-          "WHERE tasks.list_id = ? AND tasks.active = 1 ORDER BY items.sort_order, items.created_at",
-        [list.id]
-      )
-      const taskMap = new Map(tasks.map((task) => [task.task_id, task]))
-      const acceptedEvidence = acceptedFactsFor(database, list.project_id)
-      const symbolAliases = symbolAliasesFor(database, list.project_id)
-      const reviewable = (status: string) => status === "in_review" || (options.includeOpen === true && (status === "pending" || status === "in_progress"))
-      const records: RetainedObservationEvidence[] = []
-      const packages = tasks.filter((task) => reviewable(task.status)).map((row) => {
-        const evidence = rows<TodoEvidence>(database,
-          "SELECT id, item_id AS itemId, kind, summary, result, created_at AS createdAt FROM todo_evidence WHERE item_id = ? ORDER BY created_at DESC LIMIT 10", [row.id])
-        // Candidates are the project's records, not only this plan's: the task that recorded each one stays as its provenance.
-        const retainedEvidence = retainedEvidenceFor(database, row.id, true, { projectId: list.project_id })
-        records.push(...retainedEvidence)
-        const observations = rows<{ id: string; itemId: string | null; toolName: string; arguments_json: string; output: string; failed_number: number; exitCode: number | null; createdAt: string }>(database,
-          "SELECT observations.id, observations.item_id AS itemId, observations.tool_name AS toolName, observations.arguments_json, observations.output, observations.failed AS failed_number, observations.exit_code AS exitCode, observations.created_at AS createdAt FROM todo_tool_observations AS observations WHERE observations.project_id = ? ORDER BY observations.created_at DESC, observations.rowid DESC", [list.project_id]
-        ).map((observation) => ({
-          id: observation.id,
-          ...(observation.itemId === null ? {} : { itemId: observation.itemId }),
-          toolName: observation.toolName,
-          arguments: JSON.parse(observation.arguments_json) as Record<string, string>,
-          output: observation.output,
-          failed: observation.failed_number !== 0,
-          exitCode: observation.exitCode ?? undefined,
-          createdAt: observation.createdAt,
-          evidence: evidenceStatus(retainedEvidence.find((entry) => entry.observationId === observation.id))
-        }))
-        const dependencyIds = JSON.parse(row.dependencies_json) as string[]
-        const lastEvaluation = rows<{ evaluation_json: string }>(database,
-          "SELECT evaluation_json FROM todo_evaluations WHERE item_id = ? ORDER BY created_at DESC LIMIT 1", [row.id])[0]
-        return {
-          projectFingerprint: request.projectFingerprint,
-          conversationId: request.conversationId,
-          planId: plan.plan_id,
-          planRevision: plan.revision,
-          goal: plan.goal,
-          constraints: JSON.parse(plan.constraints_json) as string[],
-          planTaskId: row.task_id,
-          task: itemOf(row),
-          criteria: requiredCriteria(row.criteria_json),
-          dependencies: dependencyIds.flatMap((id) => {
-            const dependency = taskMap.get(id)
-            return dependency ? [{ id, title: dependency.title, status: dependency.status }] : []
-          }),
-          evidence,
-          observations,
-          retainedEvidence,
-          acceptedEvidence,
-          symbolAliases,
-          requirementActivation: latestActivation(database, list.id, row.id),
-          lastEvaluation: lastEvaluation ? JSON.parse(lastEvaluation.evaluation_json) as TodoEvaluation : undefined
-        }
-      })
-      return { packages, records, facts: acceptedEvidence }
-    }).then(async (found) => {
-      await this.assess(found.records, found.facts)
-      return found.packages
-    })
-  }
 
   /** Retained output of every observation for this conversation's active plan, completed tasks included. */
   listIntentEvidence(request: TodoListRequest): Promise<RetainedObservationEvidence[]> {
@@ -1591,7 +1295,7 @@ export class TodoRepository {
       const list = rows<ListRow>(database, "SELECT id, project_id, conversation_id, revision FROM todo_lists WHERE project_id = ? AND conversation_id = ?", [project.id, request.conversationId.trim()])[0]
       if (!list) return []
       return retainedEvidenceFor(database, "", true, { sharedListId: list.id })
-    }).then(async (records) => this.assess(records, []).then(() => records))
+    }).then(async (records) => this.classifyEvidenceValidity(records, []).then(() => records))
   }
   /**
    * Stored observations anywhere in this project, from whichever task or conversation produced them.
@@ -1605,7 +1309,7 @@ export class TodoRepository {
       // A path is named the way the model names it: a canonical string, resolved through the same roots the writer used.
       const location = options.path === undefined ? undefined : this.sourceRoots?.fromCanonical(options.path)
       return retainedEvidenceFor(database, "", false, { projectId: project.id, ...(location === undefined ? {} : { location }), toolName: options.toolName, limit: options.limit })
-    }).then(async (records) => this.assess(records, []).then(() => records))
+    }).then(async (records) => this.classifyEvidenceValidity(records, []).then(() => records))
   }
 
   /**
@@ -1999,81 +1703,6 @@ export class TodoRepository {
     })
   }
 
-  applyEvaluation(request: TodoWriteRequest, itemId: string, expectedVersion: number, evaluation: TodoEvaluation, requestId: string): Promise<TodoEvaluation> {
-    assertWriter(request)
-    validateRequestId(requestId)
-    return this.sqlite.write((database) => {
-      const list = ensureList(database, request)
-      const prior = rows<{ evaluation_json: string }>(database, "SELECT evaluation_json FROM todo_evaluations WHERE list_id = ? AND request_id = ?", [list.id, requestId])[0]
-      const row = rows<ItemRow & { task_id: string }>(database,
-        "SELECT items.*, tasks.task_id FROM todo_items AS items JOIN todo_intent_tasks AS tasks ON tasks.item_id = items.id WHERE items.id = ? AND items.list_id = ? AND tasks.active = 1", [itemId, list.id])[0]
-      if (!row) throw new Error(supersededItemMessage(database, list.id, itemId) ?? "Review task was not found in the active conversation")
-      if (row.status === "completed" || row.status === "cancelled") throw new TodoConflictError("Cannot review a TODO in " + row.status + " status")
-      if (row.version !== expectedVersion) throw new TodoConflictError("TODO changed since review version " + expectedVersion + "; current version is " + row.version)
-      if (row.version !== expectedVersion) throw new TodoConflictError("TODO changed since review version " + expectedVersion + "; current version is " + row.version)
-      const currentPlan = rows<{ plan_id: string; revision: number; goal: string }>(database, "SELECT plan_id, revision, goal FROM todo_intent_plans WHERE list_id = ?", [list.id])[0]
-      if (!currentPlan || currentPlan.revision !== evaluation.metadata.planRevision) throw new TodoConflictError("Intent plan changed while its TODO was being evaluated")
-      if (evaluation.schemaVersion !== 1) throw new Error("Evaluation schemaVersion must be 1")
-      if (evaluation.taskId !== row.task_id) throw new Error("Evaluation task ID does not match the reviewed task")
-      if (!["accept", "revise", "needs_evidence", "blocked"].includes(evaluation.decision)) throw new Error("Evaluation decision is not supported")
-      const taskDefinition = rows<{ criteria_json: string | null }>(database, "SELECT criteria_json FROM todo_intent_tasks WHERE item_id = ? AND list_id = ? AND active = 1", [itemId, list.id])[0]
-      const stored = requiredCriteria(taskDefinition.criteria_json)
-      if (evaluation.criteria.length !== stored.length || evaluation.criteria.some((criterion, index) => criterion.criterionId !== stored[index].id)) {
-        throw new Error("Evaluation criteria do not match the stored task criteria")
-      }
-      const observations = rows<{ id: string; item_id: string; tool_name: string; arguments_json: string; failed: number; exit_code: number | null; evidence_metadata: string | null }>(database,
-        "SELECT observations.id, observations.item_id, observations.tool_name, observations.arguments_json, observations.failed, observations.exit_code, evidence.metadata_json AS evidence_metadata FROM todo_tool_observations AS observations LEFT JOIN todo_tool_evidence AS evidence ON evidence.observation_id = observations.id WHERE observations.list_id = ? AND observations.item_id IN (SELECT item_id FROM todo_intent_tasks WHERE list_id = ? AND active = 1)", [list.id, list.id])
-      const evidenceIds = new Set(rows<{ id: string }>(database, "SELECT id FROM todo_evidence WHERE item_id = ?", [itemId]).map((entry) => entry.id))
-      const observationIds = new Set(observations.map((observation) => observation.id))
-      const acceptedObservationIds = new Set(acceptedFactsFor(database, list.project_id).map((fact) => fact.observationId))
-      for (const [index, criterion] of evaluation.criteria.entries()) {
-        if (!["passed", "failed", "unverified"].includes(criterion.status)) throw new Error(`Evaluation criteria[${index}].status is not supported`)
-        for (const reference of criterion.evidenceRefs) {
-          if (!observationIds.has(reference) && !evidenceIds.has(reference) && !acceptedObservationIds.has(reference)) {
-            throw new Error(`Evaluation criteria[${index}].evidenceRefs references unknown evidence ID ${reference}`)
-          }
-        }
-      }
-      if (evaluation.decision === "accept") {
-        const byId = new Map(observations.map((observation) => [observation.id, observation]))
-        const unresolved = evaluation.criteria.flatMap((criterion) => {
-          const reconciliation = criterion.reconciliation
-          if (reconciliation?.reuse === "accepted") {
-            // Reused criteria rest on current accepted facts in this project, not on this task's reads.
-            return criterion.status === "passed" && criterion.evidenceRefs.length > 0 && criterion.evidenceRefs.every((id) => acceptedObservationIds.has(id))
-              ? [] : [`${criterion.criterionId}: reused accepted fact is not cited`]
-          }
-          if (criterion.status !== "passed") return [`${criterion.criterionId}: not passed`]
-          if (reconciliation?.outcome === "proven") return []
-          // Semantic judgments stand only when they cite a trusted observation of this task or a shared one.
-          if (reconciliation?.outcome === "semantic" && criterion.evidenceRefs.some((id) => byId.has(id))) return []
-          return [`${criterion.criterionId}: ${reconciliation?.missing[0] ?? "no trusted observation establishes it"}`]
-        })
-        if (unresolved.length > 0) throw new Error(["Evaluation cannot accept unresolved criteria", ...unresolved].join("; "))
-        const unfinishedDependency = rows<{ id: string }>(database,
-          "SELECT prerequisite.id FROM todo_dependencies dependency JOIN todo_items prerequisite ON prerequisite.id = dependency.depends_on_item_id WHERE dependency.item_id = ? AND prerequisite.status != 'completed' LIMIT 1", [itemId])[0]
-        if (unfinishedDependency) throw new Error("Cannot verify a task while its dependencies are incomplete")
-      }
-      const updatedAt = now()
-      const status = evaluation.decision === "accept" ? "completed" : evaluation.decision === "revise" ? "in_progress" : evaluation.decision === "blocked" ? "blocked" : "in_review"
-      const verification = evaluation.decision === "accept" ? "passed" : evaluation.decision === "revise" ? "failed" : "not_checked"
-      const blockedReason = evaluation.decision === "blocked" ? evaluation.explanation : null
-      const evaluationId = randomUUID()
-      const observation = evaluation.observation && storableObservation(evaluation.observation, itemId, expectedVersion, currentPlan.revision)
-      const recorded: TodoEvaluation = observation ? { ...evaluation, observation } : evaluation
-      execute(database, "INSERT INTO todo_evaluations(id, list_id, item_id, request_id, task_version, decision, evaluation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [evaluationId, list.id, itemId, requestId, expectedVersion, evaluation.decision, JSON.stringify(recorded), updatedAt])
-      const updateResult = execute(database, "UPDATE todo_items SET status = ?, verification = ?, blocked_reason = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
-        [status, verification, blockedReason, updatedAt, itemId, expectedVersion])
-      if (updateResult.changes !== 1) throw new TodoConflictError("TODO changed while applying its evaluation")
-      if (observation) recordAssessment(database, list.id, itemId, evaluationId, requestId, observation, expectedVersion + 1)
-      if (evaluation.decision === "accept") recordAcceptedFacts(database, list.id, list.project_id, currentPlan, itemId, evaluation, new Map(observations.map((observation) => [observation.id, observation])), updatedAt, this.recordedIndex)
-      bumpList(database, list.id, itemId, "evaluation_recorded", "system", requestId, { decision: evaluation.decision, evaluation: recorded })
-      logTodoEvent("feedback.reconciled", { operation_id: list.id, item_id: itemId, decision: evaluation.decision, status, verification, request_id: requestId })
-      if (status === "completed") logTodoEvent("todo.completed", { operation_id: list.id, item_id: itemId, verification, request_id: requestId })
-      return recorded
-    })
-  }
 
   listAcceptedEvidence(request: TodoListRequest, options: { symbol?: string; path?: string } = {}): Promise<AcceptedFact[]> {
     return this.sqlite.read((database) => {
@@ -2081,7 +1710,7 @@ export class TodoRepository {
       if (!project) return []
       return acceptedFactsFor(database, project.id, { ...options, includeSuperseded: true })
     }).then(async (facts) => {
-      await this.assess([], facts)
+      await this.classifyEvidenceValidity([], facts)
       return facts
     })
   }
@@ -2137,75 +1766,11 @@ export class TodoRepository {
     })
   }
 
-  markObservationPending(itemId: string, requestId: string): void {
-    const requests = this.pendingObservations.get(itemId) ?? new Set<string>()
-    requests.add(requestId)
-    this.pendingObservations.set(itemId, requests)
-  }
-
-  clearObservationPending(itemId: string, requestId: string): void {
-    const requests = this.pendingObservations.get(itemId)
-    if (!requests) return
-    requests.delete(requestId)
-    if (requests.size === 0) this.pendingObservations.delete(itemId)
-  }
-
-  observationRecorded(request: TodoListRequest, itemId: string, requestId: string): Promise<boolean> {
-    return this.sqlite.read((database) => {
-      const list = findList(database, request)
-      return list !== undefined && rows<{ id: string }>(database,
-        "SELECT id FROM todo_assessments WHERE list_id = ? AND item_id = ? AND evaluation_request_id = ? LIMIT 1", [list.id, itemId, requestId]).length > 0
-    })
-  }
-
-  // Attaches an observation to the verdict it accompanies. Returns the stored observation, or undefined when this request was already recorded.
-  recordObservation(request: TodoWriteRequest, itemId: string, requestId: string, observation: TodoObservation): Promise<TodoObservation | undefined> {
-    assertWriter(request)
-    validateRequestId(requestId)
-    return this.sqlite.write((database) => {
-      const list = findList(database, request)
-      if (!list) throw new Error("TODO list was not found in the active conversation")
-      const evaluation = rows<{ id: string; task_version: number; evaluation_json: string }>(database,
-        "SELECT id, task_version, evaluation_json FROM todo_evaluations WHERE list_id = ? AND item_id = ? AND request_id = ?", [list.id, itemId, requestId])[0]
-      if (!evaluation) throw new Error("Evaluation was not found for the observation")
-      if (rows<{ id: string }>(database,
-        "SELECT id FROM todo_assessments WHERE list_id = ? AND item_id = ? AND evaluation_request_id = ? LIMIT 1", [list.id, itemId, requestId]).length > 0) return undefined
-      const { metadata } = JSON.parse(evaluation.evaluation_json) as TodoEvaluation
-      const stored = storableObservation(observation, itemId, evaluation.task_version, metadata.planRevision)
-      // A late observation for an older verdict is kept as history but must not displace the current assessment.
-      const [latest] = rows<{ id: string }>(database, "SELECT id FROM todo_evaluations WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [itemId])
-      // A verdict bumps the TODO version exactly once, so its observation's result version is one above the reviewed version.
-      recordAssessment(database, list.id, itemId, evaluation.id, requestId, stored, evaluation.task_version + 1, latest?.id === evaluation.id)
-      return stored
-    })
-  }
-
-  getAssessmentHistory(request: TodoListRequest, itemId: string): Promise<TodoAssessmentView[]> {
-    return this.sqlite.read((database) => {
-      const list = findList(database, request)
-      if (!list) return []
-      return rows<AssessmentRow>(database, `${assessmentSelect} WHERE assessments.item_id = ? AND assessments.list_id = ? ORDER BY assessments.created_at, assessments.rowid`, [itemId, list.id])
-        .map(assessmentViewOf)
-    })
-  }
-
-  getEvaluationHistory(request: TodoListRequest, itemId: string): Promise<TodoEvaluation[]> {
-    return this.sqlite.read((database) => {
-      const project = rows<ProjectRow>(database, "SELECT id, fingerprint FROM todo_projects WHERE fingerprint = ?", [request.projectFingerprint.trim()])[0]
-      if (!project) return []
-      const list = rows<ListRow>(database, "SELECT id, project_id, conversation_id, revision FROM todo_lists WHERE project_id = ? AND conversation_id = ?", [project.id, request.conversationId.trim()])[0]
-      if (!list) return []
-      const item = rows<{ id: string }>(database, "SELECT id FROM todo_items WHERE id = ? AND list_id = ?", [itemId, list.id])[0]
-      if (!item) return []
-      return rows<{ evaluation_json: string }>(database, "SELECT evaluation_json FROM todo_evaluations WHERE item_id = ? ORDER BY created_at", [itemId])
-        .map((entry) => JSON.parse(entry.evaluation_json) as TodoEvaluation)
-    })
-  }
 
   getList(request: TodoListRequest): Promise<TodoListSnapshot> {
     return this.sqlite.write((database) => {
       const list = ensureList(database, request)
-      return snapshotFor(database, list, request.includeCompleted, this.pendingObservations)
+      return snapshotFor(database, list, request.includeCompleted)
     })
   }
 
@@ -2216,7 +1781,7 @@ export class TodoRepository {
   readList(request: TodoListRequest): Promise<TodoListSnapshot | undefined> {
     return this.sqlite.read((database) => {
       const list = findList(database, request)
-      return list ? snapshotFor(database, list, request.includeCompleted, this.pendingObservations) : undefined
+      return list ? snapshotFor(database, list, request.includeCompleted) : undefined
     })
   }
 
@@ -2323,142 +1888,6 @@ export class TodoRepository {
     })
   }
 
-  /** Everything Feedback reviews a child proposal against. Throws when the parent cannot take a child. */
-  childTodoContext(request: TodoListRequest, parentId: string): Promise<ChildTodoContext> {
-    return this.sqlite.read((database) => {
-      const list = findList(database, request)
-      const plan = list ? rows<{ plan_id: string; revision: number; goal: string }>(database, "SELECT plan_id, revision, goal FROM todo_intent_plans WHERE list_id = ?", [list.id])[0] : undefined
-      if (!list || !plan) throw new Error("No authoritative plan exists for this conversation")
-      const membership = planMembership(database, list.id)
-      anchorForParent(membership, parentId)
-      return childContext(membership, plan, parentId)
-    })
-  }
-
-  /**
-   * A result that needs no Feedback review: the recorded decision for this request or an identical
-   * proposal. Undefined when Feedback must review.
-   */
-  childTodoReplay(request: TodoListRequest, proposal: ChildTodoProposal): Promise<ChildTodoOutcome | undefined> {
-    validateRequestId(proposal.requestId)
-    return this.sqlite.read((database) => {
-      const list = findList(database, request)
-      if (!list) return undefined
-      const byRequest = recordedChildOutcome(database, list.id, proposal)
-      if (byRequest) return byRequest
-      const fingerprint = childFingerprint(proposal)
-      const decided = rows<{ result_json: string }>(
-        database,
-        "SELECT result_json FROM todo_child_proposals WHERE list_id = ? AND fingerprint = ? ORDER BY created_at DESC",
-        [list.id, fingerprint]
-      )
-      for (const row of decided) {
-        const outcome = liveChildOutcome(database, list.id, JSON.parse(row.result_json) as ChildTodoOutcome)
-        if (outcome) return outcome
-      }
-      return undefined
-    })
-  }
-
-  /**
-   * A live TODO that already covers this title: an exact sibling under the parent, or an overlapping or
-   * umbrella plan task. Read-only, so it decides without any model call or mutation.
-   */
-  existingTaskFor(request: TodoListRequest, title: string, parentId?: string): Promise<{ item: TodoItem; matchedBy: "title" | "plan_overlap" | "plan_umbrella"; planRevision: number } | undefined> {
-    return this.sqlite.read((database) => {
-      const list = findList(database, request)
-      if (!list) return undefined
-      const wanted = normalizeTodoIdentity(title)
-      const siblings = rows<ItemRow>(
-        database,
-        "SELECT * FROM todo_items WHERE list_id = ? AND status != 'cancelled' AND COALESCE(parent_id, '') = ? ORDER BY sort_order, created_at",
-        [list.id, parentId ?? ""]
-      )
-      const exact = siblings.find((row) => normalizeTodoIdentity(row.title) === wanted)
-      const planRows = exact ? [] : rows<ItemRow>(
-        database,
-        `SELECT items.* FROM todo_items AS items JOIN todo_intent_tasks AS tasks ON tasks.item_id = items.id
-         WHERE items.list_id = ? AND tasks.list_id = ? AND tasks.active = 1 AND items.status != 'cancelled'`,
-        [list.id, list.id]
-      )
-      const overlap = exact ? undefined : planOverlapMatch(planRows, title)
-      const umbrella = exact || overlap ? undefined : planUmbrellaMatch(planRows, title)
-      const match = exact ? { row: exact, matchedBy: "title" as const } : overlap ? { row: overlap, matchedBy: "plan_overlap" as const } : umbrella ? { row: umbrella, matchedBy: "plan_umbrella" as const } : undefined
-      if (!match) return undefined
-      const [plan] = rows<{ revision: number }>(database, "SELECT revision FROM todo_intent_plans WHERE list_id = ?", [list.id])
-      return { item: itemOf(match.row), matchedBy: match.matchedBy, planRevision: plan?.revision ?? 0 }
-    })
-  }
-
-
-  /**
-   * Applies a host-validated Feedback decision in one transaction. Accepted and
-   * revised proposals insert exactly one child and advance the plan revision;
-   * other decisions leave the TODO list untouched.
-   */
-  applyChildTodo(request: TodoWriteRequest, proposal: ChildTodoProposal, decision: ChildTodoDecision): Promise<ChildTodoOutcome> {
-    assertWriter(request)
-    validateRequestId(proposal.requestId)
-    return this.sqlite.write((database) => {
-      const list = findList(database, request)
-      const plan = list ? rows<{ revision: number }>(database, "SELECT revision FROM todo_intent_plans WHERE list_id = ?", [list.id])[0] : undefined
-      if (!list || !plan) throw new Error("No authoritative plan exists for this conversation")
-      const recorded = recordedChildOutcome(database, list.id, proposal)
-      if (recorded) return recorded
-      const fingerprint = childFingerprint(proposal)
-      const sameProposal = rows<{ result_json: string }>(
-        database,
-        "SELECT result_json FROM todo_child_proposals WHERE list_id = ? AND fingerprint = ? ORDER BY created_at DESC",
-        [list.id, fingerprint]
-      ).map((row) => liveChildOutcome(database, list.id, JSON.parse(row.result_json) as ChildTodoOutcome)).find((outcome) => outcome)
-      if (sameProposal) return sameProposal
-
-      const membership = planMembership(database, list.id)
-      const parentId = decision.parentId ?? proposal.parentId
-      anchorForParent(membership, proposal.parentId)
-      if (parentId !== proposal.parentId) anchorForParent(membership, parentId)
-
-      let kind: ChildTodoDecisionKind = decision.decision
-      let itemId = decision.itemId
-      let instruction = decision.instruction
-      let planRevision = plan.revision
-
-      if (kind === "accepted" || kind === "revised") {
-        const title = (decision.title ?? proposal.title).trim()
-        const details = (decision.details ?? proposal.details)?.trim() || undefined
-        if (!title || title.length > 500) throw new Error("TODO title must contain 1 to 500 characters")
-        if (details && details.length > 8000) throw new Error("TODO details cannot exceed 8,000 characters")
-        const wanted = normalizeTodoIdentity(title)
-        const sibling = rows<ItemRow>(
-          database,
-          "SELECT * FROM todo_items WHERE list_id = ? AND status != 'cancelled' AND COALESCE(parent_id, '') = ? ORDER BY sort_order, created_at",
-          [list.id, parentId]
-        ).find((row) => normalizeTodoIdentity(row.title) === wanted)
-        if (sibling) {
-          kind = "existing_task"
-          itemId = sibling.id
-          instruction = "An equivalent TODO already exists under this parent; use it instead of creating another."
-        } else {
-          itemId = insertItem(database, list.id, { parentId, title, details, priority: proposal.priority, actor: "model", requestId: proposal.requestId })
-          planRevision = plan.revision + 1
-          execute(database, "UPDATE todo_intent_plans SET revision = revision + 1, updated_at = ? WHERE list_id = ?", [now(), list.id])
-        }
-      } else if (kind === "existing_task") {
-        if (!itemId || !membership.planTaskOf.has(itemId)) throw new Error("An existing-task decision must name an active item in the authoritative plan")
-      } else {
-        itemId = undefined
-      }
-
-      const outcome: ChildTodoOutcome = { decision: kind, parentId, itemId, planRevision, instruction }
-      execute(database,
-        "INSERT INTO todo_child_proposals(list_id, request_id, fingerprint, parent_id, decision, item_id, plan_revision, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [list.id, proposal.requestId, fingerprint, proposal.parentId, kind, itemId ?? null, planRevision, JSON.stringify(outcome), now()]
-      )
-      bumpList(database, list.id, itemId, "child_todo_decided", "model", proposal.requestId, { decision: kind, parentId, planRevision })
-      logTodoEvent("todo.child.decided", { operation_id: list.id, item_id: itemId ?? null, decision: kind, plan_revision: planRevision, request_id: proposal.requestId })
-      return outcome
-    })
-  }
 
   updateItem(request: TodoWriteRequest, input: UpdateTodoInput): Promise<TodoItem> {
     assertWriter(request)
@@ -2534,7 +1963,7 @@ export class TodoRepository {
     })
   }
 
-  /** Records the model's autonomous completion assessment immediately. */
+  /** Records a native TODO completion claim autonomously. */
   claimCompletion(request: TodoWriteRequest, input: { itemId: string; expectedVersion: number; requestId: string }): Promise<TodoCompletionClaim> {
     assertWriter(request)
     validateRequestId(input.requestId)
@@ -2756,7 +2185,7 @@ export class TodoRepository {
           return { operation: gitOperationOf(stored), record: record === undefined ? undefined : record.find((entry) => entry.observationId === stored.observation_id) }
         })
         if (!found) return undefined
-        if (found.record !== undefined) await this.assess([found.record], [])
+        if (found.record !== undefined) await this.classifyEvidenceValidity([found.record], [])
         return { operation: found.operation, ...(found.record === undefined ? {} : { evidence: found.record }) }
       }
     }

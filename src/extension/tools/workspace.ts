@@ -9,7 +9,6 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
-import { toolInstructionCatalog } from "./tool-instructions"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
@@ -49,6 +48,7 @@ import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 
 export interface ToolResult {

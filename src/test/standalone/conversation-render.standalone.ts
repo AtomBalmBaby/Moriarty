@@ -5,8 +5,8 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
-import type { FrameSample, RenderReport } from "../harness/conversation-render-harness"
 import { BOTTOM_GUARD } from "../../webview/viewport-anchor"
+import type { FrameSample, RenderReport } from "../harness/conversation-render-harness"
 
 /**
  * The check that reads rendered geometry over time instead of the shape of the

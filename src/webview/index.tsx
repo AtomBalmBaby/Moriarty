@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client"
 
 import { EVENT_NAME } from "../common/constants"
+
 import { setWebviewDebugEnabled } from "./debug"
 import { Main } from "./main"
 import { bridge } from "./messaging"

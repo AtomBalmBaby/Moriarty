@@ -1,5 +1,5 @@
 /**
- * The role settings that remain after the retired Feedback provider subsystem:
+ * Role settings for Intent and Prompt Compiler provider routing:
  * the Prompt Compiler (explicit draft rewriting) and the shared Intent
  * provider-selection helpers the Providers UI uses.
  *

@@ -9,21 +9,28 @@ import path from "node:path"
 import { test } from "node:test"
 
 import type {
+  AuthorizationSnapshot,
   EngineExecutionRecord,
+  EvidenceExecutionRecord,
   ExecutionId,
   ExecutionLifecycleEvent,
-  ExecutionRequest,
   ExecutionStartOutcome,
-  EvidenceExecutionRecord,
+  InvocationId,
   ManagedCommandConfig,
   ManagedCommandScope,
-  PollingBackoffState
-} from "../../common/managed-command-contract"
-import type { AuthorizationSnapshot } from "../../common/managed-command-contract"
-import { readCommandConfig, describeCommandConfig, DEFAULT_COMMAND_CONFIG } from "../../extension/command/config"
-import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
-import { CompletedDelivery, memoryHostEventStore } from "../../extension/command/completion-delivery"
+  ObservationId,
+  PollingBackoffState,
+  SessionId } from "../../common/managed-command-contract"
 import { OperationLifecycle } from "../../extension/chat/operation-lifecycle"
+import { CompletedDelivery, memoryHostEventStore } from "../../extension/command/completion-delivery"
+import { DEFAULT_COMMAND_CONFIG, readCommandConfig } from "../../extension/command/config"
+import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+/** Local structural cast for accessing the engine's private pollingBackoff map. */
+interface BackoffInspector {
+  readonly pollingBackoff: Map<ExecutionId, PollingBackoffState>
+}
+const inspectBackoff = (engine: ManagedExecutionEngine): BackoffInspector =>
+  engine as unknown as BackoffInspector
 
 /** Cast helper: tests with enforce=false always get EngineExecutionRecord. */
 async function getRecord(engine: ManagedExecutionEngine, result: ExecutionStartOutcome): Promise<EngineExecutionRecord> {
@@ -78,7 +85,7 @@ test("§3 engine rejects missing cwd for a new session before process creation",
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
     await assert.rejects(
-      () => engine.start({ invocationId: "inv-3a" as any, scope, command: "echo hi", mode: "foreground", authorization }),
+      () => engine.start({ invocationId: "inv-3a" as unknown as InvocationId, scope, command: "echo hi", mode: "foreground", authorization }),
       /cwd|required/i
     )
   } finally {
@@ -95,7 +102,7 @@ test("§3 engine rejects empty cwd string", async () => {
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
     await assert.rejects(
-      () => engine.start({ invocationId: "inv-3b" as any, scope, command: "echo hi", cwd: "", mode: "foreground", authorization }),
+      () => engine.start({ invocationId: "inv-3b" as unknown as InvocationId, scope, command: "echo hi", cwd: "", mode: "foreground", authorization }),
       /cwd/i
     )
   } finally {
@@ -112,7 +119,7 @@ test("§3 engine rejects non-existent directory as cwd", async () => {
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
     await assert.rejects(
-      () => engine.start({ invocationId: "inv-3c" as any, scope, command: "echo hi", cwd: path.join(cwd, "no-such-dir"), mode: "foreground", authorization }),
+      () => engine.start({ invocationId: "inv-3c" as unknown as InvocationId, scope, command: "echo hi", cwd: path.join(cwd, "no-such-dir"), mode: "foreground", authorization }),
       /does not exist|not a directory/i
     )
   } finally {
@@ -130,7 +137,7 @@ test("§3 engine rejects cwd outside authorized workspace roots", async () => {
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
     await assert.rejects(
-      () => engine.start({ invocationId: "inv-3d" as any, scope, command: "echo hi", cwd: other, mode: "foreground", authorization }),
+      () => engine.start({ invocationId: "inv-3d" as unknown as InvocationId, scope, command: "echo hi", cwd: other, mode: "foreground", authorization }),
       /outside|unauthorized/i
     )
   } finally {
@@ -148,12 +155,12 @@ test("§3 existing session retains cwd; conflicting cwd handled explicitly", asy
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
-    const first = await getRecord(engine, await engine.start({ invocationId: "inv-3e1" as any, scope, command: "echo first", cwd, mode: "foreground", toolCallWaitMs: 200, authorization }))
+    const first = await getRecord(engine, await engine.start({ invocationId: "inv-3e1" as unknown as InvocationId, scope, command: "echo first", cwd, mode: "foreground", toolCallWaitMs: 200, authorization }))
     assert.ok("state" in first && first.state === "exited")
     const session = await engine.sessions.get(first.sessionId)
     assert.equal(session?.cwd, path.resolve(cwd))
 
-    const second = await getRecord(engine, await engine.start({ invocationId: "inv-3e2" as any, scope, sessionId: first.sessionId, command: "echo second", cwd: other, mode: "foreground", toolCallWaitMs: 200, authorization }))
+    const second = await getRecord(engine, await engine.start({ invocationId: "inv-3e2" as unknown as InvocationId, scope, sessionId: first.sessionId, command: "echo second", cwd: other, mode: "foreground", toolCallWaitMs: 200, authorization }))
     assert.ok("state" in second && second.sessionId === first.sessionId)
     // Conflicting cwd: engine either honors session cwd or explicit override. Both are valid per contract.
     assert.ok(second.cwd === path.resolve(cwd) || second.cwd === path.resolve(other))
@@ -171,7 +178,7 @@ test("§3 wait and readOutput require no cwd when execution ID is given", async 
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
-    const started = await getRecord(engine, await engine.start({ invocationId: "inv-3f" as any, scope, command: "sleep 1", cwd, mode: "background", authorization }))
+    const started = await getRecord(engine, await engine.start({ invocationId: "inv-3f" as unknown as InvocationId, scope, command: "sleep 1", cwd, mode: "background", authorization }))
     assert.ok(started.executionId)
     // status and readOutput work without any cwd argument.
     const page = await engine.readOutput(started.executionId)
@@ -254,7 +261,7 @@ test("§5 synchronous wait returns claim ticket when command exceeds allowance",
   const shortAllowance: ManagedCommandConfig = { ...baseConfig, synchronousWait: { allowanceMs: 100, enforce: true } }
   const engine = new ManagedExecutionEngine({ config: shortAllowance })
   try {
-    const result = await engine.start({ invocationId: "inv-5a" as any, scope, command: "sleep 5", cwd, mode: "foreground", authorization })
+    const result = await engine.start({ invocationId: "inv-5a" as unknown as InvocationId, scope, command: "sleep 5", cwd, mode: "foreground", authorization })
     if (!("state" in result)) {
       // ClaimTicketDelivery path — engine returned claim ticket.
       assert.ok(result.executionId)
@@ -280,10 +287,10 @@ test("§7 first poll on a new execution has no enforced delay", async () => {
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
-    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7a" as any, scope, command: "sleep 5", cwd, mode: "background", authorization }))
+    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7a" as unknown as InvocationId, scope, command: "sleep 5", cwd, mode: "background", authorization }))
     // First wait establishes backoff state.
-    await engine.wait({ invocationId: "inv-7a-w1" as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 50 })
-    const backoff = (engine as any).pollingBackoff.get(started.executionId) as PollingBackoffState
+    await engine.wait({ invocationId: "inv-7a-w1" as unknown as InvocationId, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 50 })
+    const backoff = inspectBackoff(engine).pollingBackoff.get(started.executionId)
     assert.ok(backoff, "backoff state created after first poll")
     assert.equal(backoff.pollCount, 1)
     await engine.cancel(started.executionId)
@@ -300,23 +307,23 @@ test("§7 backoff grows exponentially per execution independently", async () => 
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
-    const a = await getRecord(engine, await engine.start({ invocationId: "inv-7b-a" as any, scope, command: "sleep 5", cwd, mode: "background", authorization }))
-    const b = await getRecord(engine, await engine.start({ invocationId: "inv-7b-b" as any, scope, command: "sleep 5", cwd, mode: "background", authorization }))
+    const a = await getRecord(engine, await engine.start({ invocationId: "inv-7b-a" as unknown as InvocationId, scope, command: "sleep 5", cwd, mode: "background", authorization }))
+    const b = await getRecord(engine, await engine.start({ invocationId: "inv-7b-b" as unknown as InvocationId, scope, command: "sleep 5", cwd, mode: "background", authorization }))
 
     // First poll for both.
-    await engine.wait({ invocationId: "inv-7b-a-w1" as any, scope, executionIds: [a.executionId], condition: "one", hostWaitTimeoutMs: 50 })
-    await engine.wait({ invocationId: "inv-7b-b-w1" as any, scope, executionIds: [b.executionId], condition: "one", hostWaitTimeoutMs: 50 })
+    await engine.wait({ invocationId: "inv-7b-a-w1" as unknown as InvocationId, scope, executionIds: [a.executionId], condition: "one", hostWaitTimeoutMs: 50 })
+    await engine.wait({ invocationId: "inv-7b-b-w1" as unknown as InvocationId, scope, executionIds: [b.executionId], condition: "one", hostWaitTimeoutMs: 50 })
 
-    const backoffA = (engine as any).pollingBackoff.get(a.executionId) as PollingBackoffState
-    const backoffB = (engine as any).pollingBackoff.get(b.executionId) as PollingBackoffState
+    const backoffA = inspectBackoff(engine).pollingBackoff.get(a.executionId)
+    const backoffB = inspectBackoff(engine).pollingBackoff.get(b.executionId)
     assert.ok(backoffA && backoffB, "independent states per execution")
     assert.equal(backoffA.pollCount, 1)
     assert.equal(backoffB.pollCount, 1)
 
     // Second poll for a only — independent from b.
-    await engine.wait({ invocationId: "inv-7b-a-w2" as any, scope, executionIds: [a.executionId], condition: "one", hostWaitTimeoutMs: 50 })
-    assert.equal((engine as any).pollingBackoff.get(a.executionId).pollCount, 2)
-    assert.equal((engine as any).pollingBackoff.get(b.executionId).pollCount, 1, "b unaffected")
+    await engine.wait({ invocationId: "inv-7b-a-w2" as unknown as InvocationId, scope, executionIds: [a.executionId], condition: "one", hostWaitTimeoutMs: 50 })
+    assert.equal(inspectBackoff(engine).pollingBackoff.get(a.executionId)!.pollCount, 2)
+    assert.equal(inspectBackoff(engine).pollingBackoff.get(b.executionId)!.pollCount, 1, "b unaffected")
 
     await engine.cancel(a.executionId)
     await engine.cancel(b.executionId)
@@ -333,12 +340,12 @@ test("§7 terminal execution returns immediately without backoff delay", async (
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
-    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7c" as any, scope, command: "echo done", cwd, mode: "foreground", toolCallWaitMs: 200, authorization }))
+    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7c" as unknown as InvocationId, scope, command: "echo done", cwd, mode: "foreground", toolCallWaitMs: 200, authorization }))
     // Terminal execution: wait returns immediately without creating backoff state.
-    const result = await engine.wait({ invocationId: "inv-7c-w" as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 1000 })
+    const result = await engine.wait({ invocationId: "inv-7c-w" as unknown as InvocationId, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 1000 })
     assert.equal(result.state, "satisfied")
     // No backoff created for already-terminal execution.
-    const backoff = (engine as any).pollingBackoff.get(started.executionId)
+    const backoff = inspectBackoff(engine).pollingBackoff.get(started.executionId)
     assert.equal(backoff, undefined, "no backoff for terminal execution")
   } finally {
     const sessions = await engine.sessions.list(scope)
@@ -353,13 +360,13 @@ test("§7 completion interrupts wait regardless of remaining backoff", async () 
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: baseConfig })
   try {
-    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7d" as any, scope, command: "sleep 5", cwd, mode: "background", authorization }))
+    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7d" as unknown as InvocationId, scope, command: "sleep 5", cwd, mode: "background", authorization }))
 
     // First poll to establish backoff.
-    await engine.wait({ invocationId: "inv-7d-w1" as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 50 })
+    await engine.wait({ invocationId: "inv-7d-w1" as unknown as InvocationId, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 50 })
 
     // Set up a long wait, then cancel to test interrupt.
-    const waitPromise = engine.wait({ invocationId: "inv-7d-w2" as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 10000 })
+    const waitPromise = engine.wait({ invocationId: "inv-7d-w2" as unknown as InvocationId, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 10000 })
     await engine.cancel(started.executionId)
     const result = await waitPromise
     assert.ok(result.executions[0]?.state === "cancelled")
@@ -377,15 +384,15 @@ test("§7 backoff disabled passes through to normal behavior", async () => {
   const noEnforce: ManagedCommandConfig = { ...baseConfig, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false } }
   const engine = new ManagedExecutionEngine({ config: noEnforce })
   try {
-    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7e" as any, scope, command: "sleep 5", cwd, mode: "background", authorization }))
+    const started = await getRecord(engine, await engine.start({ invocationId: "inv-7e" as unknown as InvocationId, scope, command: "sleep 5", cwd, mode: "background", authorization }))
 
     // Rapid polls should not enforce delay when backoff is disabled.
     for (let i = 0; i < 3; i++) {
-      await engine.wait({ invocationId: `inv-7e-w${i}` as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 50 })
+      await engine.wait({ invocationId: `inv-7e-w${i}` as unknown as InvocationId, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 50 })
     }
 
     // No backoff state when enforced=false.
-    const backoff = (engine as any).pollingBackoff.get(started.executionId)
+    const backoff = inspectBackoff(engine).pollingBackoff.get(started.executionId)
     assert.equal(backoff, undefined, "no backoff when enforcement disabled")
     await engine.cancel(started.executionId)
   } finally {
@@ -402,9 +409,9 @@ test("§6 closed connection throws cleanly, event remains in prior state", async
   const store = memoryHostEventStore()
   const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
 
-  const event: ExecutionLifecycleEvent = { executionId: "exec-6a" as ExecutionId, sessionId: "ses-6a" as any, scope, type: "exited", at: new Date().toISOString(), sequence: 1 }
+  const event: ExecutionLifecycleEvent = { executionId: "exec-6a" as ExecutionId, sessionId: "ses-6a" as unknown as SessionId, scope, type: "exited", at: new Date().toISOString(), sequence: 1 }
   const evidence: EvidenceExecutionRecord = {
-    executionId: "exec-6a" as ExecutionId, invocationId: "inv-6a" as any, sessionId: "ses-6a" as any, observationId: "obs-6a" as any, scope,
+    executionId: "exec-6a" as ExecutionId, invocationId: "inv-6a" as unknown as InvocationId, sessionId: "ses-6a" as unknown as SessionId, observationId: "obs-6a" as unknown as ObservationId, scope,
     capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" },
     capturedComplete: "not_captured", storageComplete: "inaccessible",
     evidenceRefs: [{ kind: "observation", id: "obs-6a" }], ownershipObservationIds: [], retentionState: "recorded"
@@ -429,9 +436,9 @@ test("§6 duplicate delivery prevented; unacknowledged event stays replayable", 
   const store = memoryHostEventStore()
   const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
 
-  const event: ExecutionLifecycleEvent = { executionId: "exec-6b" as ExecutionId, sessionId: "ses-6b" as any, scope, type: "exited", at: new Date().toISOString(), sequence: 1 }
+  const event: ExecutionLifecycleEvent = { executionId: "exec-6b" as ExecutionId, sessionId: "ses-6b" as unknown as SessionId, scope, type: "exited", at: new Date().toISOString(), sequence: 1 }
   const evidence: EvidenceExecutionRecord = {
-    executionId: "exec-6b" as ExecutionId, invocationId: "inv-6b" as any, sessionId: "ses-6b" as any, observationId: "obs-6b" as any, scope,
+    executionId: "exec-6b" as ExecutionId, invocationId: "inv-6b" as unknown as InvocationId, sessionId: "ses-6b" as unknown as SessionId, observationId: "obs-6b" as unknown as ObservationId, scope,
     capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" },
     capturedComplete: "not_captured", storageComplete: "inaccessible",
     evidenceRefs: [{ kind: "observation", id: "obs-6b" }], ownershipObservationIds: [], retentionState: "recorded"
@@ -548,14 +555,14 @@ test("§9 cleanup for one worktree cannot delete another's artifacts", () => {
 const s8Scope = (): ManagedCommandScope => ({ projectId: "enh-s8", conversationId: "c8", ownerId: "o8", securityContextId: "s8", workspaceRoots: ["/tmp"] })
 
 const s8Evidence = (scope: ManagedCommandScope, executionId: string, observationId: string): EvidenceExecutionRecord => ({
-  executionId: executionId as ExecutionId, invocationId: `inv-${executionId}` as any, sessionId: `ses-${executionId}` as any, observationId: observationId as any, scope,
+  executionId: executionId as ExecutionId, invocationId: `inv-${executionId}` as unknown as InvocationId, sessionId: `ses-${executionId}` as unknown as SessionId, observationId: observationId as unknown as ObservationId, scope,
   capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" },
   capturedComplete: "not_captured", storageComplete: "inaccessible",
   evidenceRefs: [{ kind: "observation", id: observationId }], ownershipObservationIds: [], retentionState: "recorded"
 })
 
 const s8Event = (scope: ManagedCommandScope, executionId: string, type: ExecutionLifecycleEvent["type"]): ExecutionLifecycleEvent => ({
-  executionId: executionId as ExecutionId, sessionId: `ses-${executionId}` as any, scope, type, at: new Date().toISOString(), sequence: 1
+  executionId: executionId as ExecutionId, sessionId: `ses-${executionId}` as unknown as SessionId, scope, type, at: new Date().toISOString(), sequence: 1
 })
 
 test("§8 an operation awaiting a subscribed execution stays open and does not complete prematurely", async () => {
@@ -642,11 +649,11 @@ test("§2 a background command that exceeds the synchronous allowance is not ter
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: { ...baseConfig, synchronousWait: { allowanceMs: 60, enforce: true }, executionTimeoutMs: 5000 } })
   try {
-    const started = await engine.start({ invocationId: "inv-2bg" as any, scope, command: "sleep 0.3", cwd, mode: "background", authorization })
+    const started = await engine.start({ invocationId: "inv-2bg" as unknown as InvocationId, scope, command: "sleep 0.3", cwd, mode: "background", authorization })
     assert.ok(!("state" in started), "the synchronous allowance expires before completion, so a claim ticket is returned")
     const executionId = started.executionId
     assert.ok(["accepted", "queued", "starting", "running"].includes((await engine.status(executionId)).state), "the synchronous allowance expiring does not terminate the underlying execution")
-    const settled = await engine.wait({ invocationId: "inv-2bg-w" as any, scope, executionIds: [executionId], condition: "one", hostWaitTimeoutMs: 3000 })
+    const settled = await engine.wait({ invocationId: "inv-2bg-w" as unknown as InvocationId, scope, executionIds: [executionId], condition: "one", hostWaitTimeoutMs: 3000 })
     assert.equal(settled.executions[0]?.state, "exited", "the background run finishes on its own and delivers")
   } finally {
     const sessions = await engine.sessions.list(scope)
@@ -661,10 +668,10 @@ test("§2 the execution timeout bounds a long run: raising it within bounds lets
   const authorization = authFor(scope)
   const engine = new ManagedExecutionEngine({ config: { ...baseConfig, synchronousWait: { allowanceMs: 60, enforce: true }, executionTimeoutMs: 200 } })
   try {
-    const started = await engine.start({ invocationId: "inv-2to" as any, scope, command: "sleep 1", cwd, mode: "background", authorization })
+    const started = await engine.start({ invocationId: "inv-2to" as unknown as InvocationId, scope, command: "sleep 1", cwd, mode: "background", authorization })
     const executionId = started.executionId
     assert.ok(!("state" in started) || ["accepted", "queued", "starting", "running"].includes((await engine.status(executionId)).state), "the run is still outstanding when the synchronous allowance expired")
-    const settled = await engine.wait({ invocationId: "inv-2to-w" as any, scope, executionIds: [executionId], condition: "one", hostWaitTimeoutMs: 3000 })
+    const settled = await engine.wait({ invocationId: "inv-2to-w" as unknown as InvocationId, scope, executionIds: [executionId], condition: "one", hostWaitTimeoutMs: 3000 })
     assert.equal(settled.executions[0]?.state, "timed_out", "the configured execution timeout is what bounds the run; raising it within its documented bound is how a longer suite completes")
   } finally {
     const sessions = await engine.sessions.list(scope)
@@ -682,11 +689,11 @@ test("§2 a real run beyond the tool-call wait is delivered at an inference boun
   const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: true }), now: () => new Date().toISOString() })
   try {
     await delivery.lifecycle(scope, "active")
-    const started = await engine.start({ invocationId: "inv-2d" as any, scope, command: "sleep 0.3", cwd, mode: "background", authorization })
+    const started = await engine.start({ invocationId: "inv-2d" as unknown as InvocationId, scope, command: "sleep 0.3", cwd, mode: "background", authorization })
     if ("state" in started) return
     // A completed event cannot be delivered before the process finishes; nothing polls.
     assert.equal((await delivery.offerAtStepBoundary(scope, "op-2d")).length, 0)
-    await engine.wait({ invocationId: "inv-2d-w" as any, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 3000 })
+    await engine.wait({ invocationId: "inv-2d-w" as unknown as InvocationId, scope, executionIds: [started.executionId], condition: "one", hostWaitTimeoutMs: 3000 })
     const record = await engine.status(started.executionId)
     assert.equal(record.state, "exited")
     await delivery.notify(s8Event(scope, started.executionId, "exited"), s8Evidence(scope, started.executionId, "obs-2d"))

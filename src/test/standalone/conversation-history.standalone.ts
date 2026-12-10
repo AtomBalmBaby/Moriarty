@@ -1,6 +1,6 @@
 import assert from "assert"
-import fs from "node:fs"
 import Module from "module"
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"

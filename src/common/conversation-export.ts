@@ -1,6 +1,6 @@
 /**
  * A whole conversation as one Markdown document, built from the chat's
- * messages (never the rendered DOM): every message, tool call, feedback
+ * messages (never the rendered DOM): every message, tool call,
  * review and automatic continuation, in the order they happened. Pure, so
  * the webview builds it and the tests run it without VS Code.
  */
@@ -339,24 +339,6 @@ const renderRound = (round: ReasoningRoundView, inProgress: boolean): string => 
   return quoted(`Reasoning${timing}${state}`, balanceMarkup(round.text.trim()))
 }
 
-const renderFeedback = (step: ToolStepView): string => {
-  const verdict =
-    step.status === "running"
-      ? "in progress when exported"
-      : step.status === "done"
-        ? "accepted"
-        : step.status === "failed"
-          ? "rejected"
-          : STATUS_LABEL[step.status]
-  return [
-    `#### Feedback review: ${verdict}`,
-    "",
-    "Verdict:",
-    "",
-    fenced(step.output ?? step.summary)
-  ].join("\n")
-}
-
 const renderTool = (step: ToolStepView): string => {
   const kind = step.name.startsWith("twinny_todo") ? "TODO tool" : "Tool"
   const lines = [
@@ -430,7 +412,6 @@ const renderTool = (step: ToolStepView): string => {
 
 const renderStep = (step: ToolStepView): string => {
   if (step.said) return quoted(`${YOU} (during this reply)`, step.summary)
-  if (step.name === "feedback") return renderFeedback(step)
   return renderTool(step)
 }
 
@@ -625,7 +606,7 @@ const renderAssistant = (
 
 /**
  * The conversation as Markdown: the user's messages (their line breaks and
- * Markdown kept), Twinny's replies with their tool calls, outputs, feedback
+ * Markdown kept), Twinny's replies with their tool calls and outputs
  * reviews, TODO activity and continuations, in order. What the chat did not
  * keep is said so, never left out.
  */

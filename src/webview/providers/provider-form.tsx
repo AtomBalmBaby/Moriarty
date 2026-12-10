@@ -16,17 +16,15 @@ import {
   PROVIDER_DISPLAY_NAMES
 } from "../../common/constants"
 import {
+  copilotCompactCost,
+  copilotPricingTooltip,
+  selectLowestCopilotModel,
+  sortCopilotModels} from "../../common/copilot-model-pricing"
+import {
   ChatGPTPlanStatus,
   CopilotSdkStatus,
   ProviderTestResult
 } from "../../common/messaging/protocol"
-import type { CopilotModelBilling } from "../../extension/inference/types"
-import {
-  copilotPricingTooltip,
-  copilotCompactCost,
-  sortCopilotModels,
-  selectLowestCopilotModel
-} from "../../common/copilot-model-pricing"
 import { pickModel } from "../../common/model-pick"
 import {
   describeProviderEndpoint,
@@ -45,6 +43,7 @@ import {
   validateProvider
 } from "../../common/provider-validation"
 import { TwinnyProvider } from "../../common/types"
+import type { CopilotModelBilling } from "../../extension/inference/types"
 import { useDevices } from "../hooks/useDevices"
 import { useProviders } from "../hooks/useProviders"
 

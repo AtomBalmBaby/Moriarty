@@ -4,9 +4,9 @@ import { EVENT_NAME, PROVIDER_EVENT_NAME } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import {
   ChatGPTPlanStatus,
-  CopilotSdkStatus,
   ContextUsageStatus,
   ContextWindowStatus,
+  CopilotSdkStatus,
   ProviderModelList,
   ProviderSaveResult,
   ProviderTestResult

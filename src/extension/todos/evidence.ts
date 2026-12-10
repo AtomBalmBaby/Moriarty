@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 
+import { redactSecrets } from "../../common/secret-shield"
 import type { ToolResultIntegrity } from "../../common/types"
 
 export interface ToolEvidenceInput {
@@ -47,8 +48,6 @@ const firstValue = (args: Record<string, unknown>, keys: string[]): string | und
 
 const firstString = (args: Record<string, unknown>, keys: string[]): string | undefined =>
   firstValue(args, keys)?.slice(0, DISPLAY_CHARS)
-
-import { redactSecrets } from "../../common/secret-shield"
 
 /**
  * Verification identity of a run_command invocation. It covers the whole trimmed command, so a bounded display
@@ -156,9 +155,9 @@ export const compactEvidenceText = (evidence: CompactToolEvidence): string => {
   })
 }
 
-/** Longest tool output kept verbatim for Feedback; anything longer is recorded as incomplete. */
+/** Longest tool output kept verbatim for evidence; anything longer is recorded as incomplete. */
 export const MAX_RETAINED_EVIDENCE_CHARS = 200_000
-/** Longest excerpt of one observation placed in a Feedback prompt. */
+/** Longest excerpt of one observation retained for evidence inspection. */
 export const MAX_EXCERPT_CHARS = 2_400
 const EXCERPT_CONTEXT_LINES = 3
 const MAX_HITS = 50

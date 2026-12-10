@@ -11,14 +11,14 @@ const clip = (value: string, limit: number) => (value.length > limit ? value.sli
  */
 export const authoritativeExecutionReport = (outline: IntentPlanOutline, failedOperations: string[]): string => {
   const tasks = outline.tasks.filter((task) => task.status !== "cancelled")
-  const groups: Record<"verified" | "blocked" | "dependencies" | "review" | "rejected" | "pending", string[]> = {
-    verified: [], blocked: [], dependencies: [], review: [], rejected: [], pending: []
+  const groups: Record<"verified" | "blocked" | "dependencies" | "pending", string[]> = {
+    verified: [], blocked: [], dependencies: [], pending: []
   }
   for (const task of tasks) {
     const label = `${task.itemId} ${clip(task.title, 120)}`
     if (task.status === "completed") groups.verified.push(label)
     else if (task.status === "blocked") groups.blocked.push(`${label}${task.blockedReason ? `: ${clip(task.blockedReason, 160)}` : ""}`)
-    else if (task.problems.length || task.unmetCriteria.length) groups.rejected.push(`${label}: ${clip(task.problems[0] ?? task.unmetCriteria[0], 160)}`)
+    else if (task.awaitingDependencies.length) groups.dependencies.push(`${label}: ${task.awaitingDependencies.map((title) => clip(title, 120)).join(", ")}`)
     else groups.pending.push(label)
   }
   const section = (name: string, values: string[]) => `${name} (${values.length}):${values.slice(0, MAX_REPORT_ITEMS).map((value) => `\n- ${value}`).join("") || " none"}`
@@ -26,7 +26,6 @@ export const authoritativeExecutionReport = (outline: IntentPlanOutline, failedO
     `Authoritative TODO status for plan ${outline.planId} (revision ${outline.revision}). This overrides any progress claimed in the reply above.`,
     section("Verified complete", groups.verified),
     section("Awaiting dependencies", groups.dependencies),
-    section("Awaiting evidence correction", groups.rejected),
     section("Failed or blocked", groups.blocked),
     section("Not yet verified", groups.pending),
     section("Failed tool operations", failedOperations),
@@ -58,7 +57,7 @@ const renderAcceptedEvidence = (accepted: AcceptedFactStatus[], omitted: number)
 }
 
 /**
- * The plan Feedback synchronized, as the executor must see it on every
+ * The synchronized plan, as the executor must see it on every
  * request: stable item IDs, current versions and outstanding evidence.
  */
 export const renderPlanContext = (outline: IntentPlanOutline, accepted: AcceptedFactStatus[] = [], omitted = 0): string => {
@@ -66,8 +65,7 @@ export const renderPlanContext = (outline: IntentPlanOutline, accepted: Accepted
     const state = [task.status, `verification ${task.verification}`, `version ${task.version}`].join(", ")
     const detail = [
       ...(task.blockedReason ? [`  blocked: ${clip(task.blockedReason, 160)}`] : []),
-      ...task.unmetCriteria.slice(0, 4).map((criterion) => `  needs evidence: ${clip(criterion, 180)}`),
-      ...task.problems.slice(0, 2).map((problem) => `  problem: ${clip(problem, 180)}`)
+      ...task.awaitingDependencies.slice(0, 4).map((dependency) => `  waiting for: ${clip(dependency, 180)}`)
     ]
     return [`- ${task.itemId} (${state}) ${clip(task.title, 180)}`, ...detail, ...renderChildren(task.itemId, outline.children, 1, new Set([task.itemId]))].join("\n")
   })

@@ -12,8 +12,8 @@
  */
 import { createHash } from "node:crypto"
 
-import type { CaptureCompleteness, CaptureMode, TerminationReason } from "../../common/types"
 import { containsProviderCredential } from "../../common/secret-shield"
+import type { CaptureCompleteness, CaptureMode, TerminationReason } from "../../common/types"
 import { redactEvidence } from "../todos/evidence"
 import type { EvidenceStoragePolicy } from "../todos/evidence-config"
 import type { CaptureScope, EvidenceStream, ProjectEvidenceStore, StorageGapReason, StoredOutcome, StoredStreamState } from "../todos/evidence-store"

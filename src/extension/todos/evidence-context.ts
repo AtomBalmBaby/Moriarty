@@ -1,7 +1,7 @@
 import type { SourceIdentity, TodoToolObservation, TypedCriterion } from "../../common/types"
 
-import { codeIdentifiers } from "./evidence"
 import { type AcceptedFactStatus, assessAcceptedFacts, type CurrentSource, factMatchesSymbol, factNamedBy } from "./deterministic-verifier"
+import { codeIdentifiers } from "./evidence"
 import { acceptedFactEntry } from "./plan-context"
 import type { AcceptedFact, AcceptedFactUsage } from "./types"
 

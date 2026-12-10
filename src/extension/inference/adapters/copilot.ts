@@ -1,7 +1,6 @@
 import { TwinnyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
-import { CopilotSdkInferenceProvider } from "./copilot-sdk"
 import {
   ChatChunk,
   ChatRequest,
@@ -11,6 +10,8 @@ import {
   InferenceOptions,
   InferenceProvider
 } from "../types"
+
+import { CopilotSdkInferenceProvider } from "./copilot-sdk"
 
 const vscodeRuntime = (): typeof import("vscode") => {
   try {

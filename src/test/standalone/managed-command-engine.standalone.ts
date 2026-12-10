@@ -8,16 +8,16 @@ import type {
   AuthorizationSnapshot,
   ExecutionLifecycleEvent,
   ExecutionRequest,
+  ExecutionStartOutcome,
   ManagedCommandConfig,
   ManagedCommandScope,
-  ExecutionStartOutcome,
 } from "../../common/managed-command-contract"
 import { type ChildProcessTransport,LinuxPersistentShellTransport } from "../../extension/command/child-process-transport"
 import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension/command/managed-execution"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
-function asRecord(result: ExecutionStartOutcome): import("../../common/managed-command-contract").EngineExecutionRecord { return result as any }
+function asRecord(result: ExecutionStartOutcome): import("../../common/managed-command-contract").EngineExecutionRecord { return result as unknown as import("../../common/managed-command-contract").EngineExecutionRecord }
 
 const config: ManagedCommandConfig = {
   defaultSessionMode: "single",

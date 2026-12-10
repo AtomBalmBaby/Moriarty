@@ -16,7 +16,7 @@ const owner = new AsyncLocalStorage<Operation>()
 let operationCount = 0
 
 /**
- * One chat operation can span Feedback planning, several model turns with
+ * One chat operation can span several model turns with
  * automatic continuations, and reviews. Nested runs share one operation: the
  * terminal event is announced once, when the outermost run settles, or when
  * the operation is cancelled. Cancellation does not wait for the work it

@@ -11,9 +11,9 @@ import {
   followLatest,
   GROWTH_ROOM,
   isAtTail,
-  lockLatest,
-  lockedViewport,
   lockedScrollTarget,
+  lockedViewport,
+  lockLatest,
   scrollAway,
   TAIL_THRESHOLD,
   unlockLatest

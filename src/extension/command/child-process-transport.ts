@@ -61,16 +61,16 @@ function requireMkfifo(fifo: string): void {
 
 function spawnCaptureHelper(fifo: string, outputFile: string, truncatedFile: string, maxBytes: number): ChildProcess {
   const script = [
-    'const fs=require("node:fs")',
-    'const fifo=process.argv[1]',
-    'const output=process.argv[2]',
-    'const truncated=process.argv[3]',
-    'const max=Number(process.argv[4])',
-    'const fd=fs.openSync(fifo,"r")',
-    'const buf=Buffer.alloc(65536)',
-    'let total=0',
-    'while(true){const n=fs.readSync(fd,buf,0,buf.length,null); if(n===0)break; const remaining=max-total; if(remaining>0){const length=Math.min(n,remaining);fs.appendFileSync(output,buf.subarray(0,length));total+=length;if(n>length){try{fs.writeFileSync(truncated,"1")}catch{}}}else{try{fs.writeFileSync(truncated,"1")}catch{}}}',
-    'fs.closeSync(fd)'
+    "const fs=require(\"node:fs\")",
+    "const fifo=process.argv[1]",
+    "const output=process.argv[2]",
+    "const truncated=process.argv[3]",
+    "const max=Number(process.argv[4])",
+    "const fd=fs.openSync(fifo,\"r\")",
+    "const buf=Buffer.alloc(65536)",
+    "let total=0",
+    "while(true){const n=fs.readSync(fd,buf,0,buf.length,null); if(n===0)break; const remaining=max-total; if(remaining>0){const length=Math.min(n,remaining);fs.appendFileSync(output,buf.subarray(0,length));total+=length;if(n>length){try{fs.writeFileSync(truncated,\"1\")}catch{}}}else{try{fs.writeFileSync(truncated,\"1\")}catch{}}}",
+    "fs.closeSync(fd)"
   ].join(";")
   return spawn(process.execPath, ["-e", script, fifo, outputFile, truncatedFile, String(maxBytes)], {
     stdio: "ignore"

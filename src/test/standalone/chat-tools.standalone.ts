@@ -1506,7 +1506,7 @@ test("handing off a saved reply's steps leaves the next steps to show alone, wit
   steps.finish({ id: "0.0", index: 0, mode: "native", summary: "searched", output: "hits", promptChars: 0 })
   steps.handOff()
   assert.deepStrictEqual(steps.steps, [], "the saved reply's steps are not kept for the next emission")
-  steps.review("review.1", "Reviewing the task", "running")
+  steps.start({ id: "review.1", name: "read_file", args: { path: "src/a.ts" } })
   assert.deepStrictEqual(sent[sent.length - 1].map((step) => step.id), ["review.1"])
   steps.handOff()
   steps.start({ id: "1.0", name: "read_file", args: { path: "src/a.ts" } })

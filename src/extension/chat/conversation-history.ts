@@ -10,12 +10,12 @@ import {
   CONVERSATION_STORAGE_KEY,
   TITLE_GENERATION_PROMPT_MESAGE
 } from "../../common/constants"
+import { logger } from "../../common/logger"
 import { Conversation, TwinnyProvider } from "../../common/types"
 import { ExtensionBridge } from "../messaging/bridge"
 import { Base } from "../providers/base"
 
 import { Chat } from "./index"
-import { logger } from "../../common/logger"
 
 type Conversations = Record<string, Conversation> | undefined
 

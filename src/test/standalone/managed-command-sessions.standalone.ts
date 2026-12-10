@@ -6,8 +6,8 @@ import { test } from "node:test"
 
 import type { ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import type { ChildProcessTransport } from "../../extension/command/child-process-transport"
-import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 import { ManagedSessionManager } from "../../extension/command/session-manager"
+import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
 const config: ManagedCommandConfig = {
   defaultSessionMode: "single",

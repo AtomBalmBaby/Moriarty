@@ -73,9 +73,9 @@ import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository } 
 import { closeTodoDatabases, prepareProjectTodoStorage } from "./extension/todos/sqlite"
 import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmProvider } from "./extension/tools/fingerprint"
 import { delayExecution } from "./extension/utils"
+import { shouldAutoloadMoriartyUiLab,UiLabProvider } from "./extension/webview/lab"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
-import { UiLabProvider, shouldAutoloadMoriartyUiLab } from "./extension/webview/lab"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
 
 /**

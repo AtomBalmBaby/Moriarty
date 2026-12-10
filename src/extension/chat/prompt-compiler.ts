@@ -65,7 +65,7 @@ interface ActiveCompilation {
 
 /**
  * Explicit, user-requested rewriting of a composer draft. It only returns
- * text: it never sends a message, plans TODOs or touches feedback state.
+ * text: it never sends a message or plans TODOs.
  * At most one compilation runs; a newer one cancels the older.
  */
 export class PromptCompiler {

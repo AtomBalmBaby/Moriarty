@@ -26,7 +26,7 @@ test("the native todo update tool is located by its exact registered name, and n
   const text = fs.readFileSync(path.join(process.cwd(), file), "utf8")
   const analysis = analysed(file, text)
   const tool = registrationOf(analysis, "twinny_todo_update")
-  const nameLine = text.split("\n").findIndex((line) => line.includes('lookupRequired("twinny_todo_update")')) + 1
+  const nameLine = text.split("\n").findIndex((line) => line.includes("lookupRequired(\"twinny_todo_update\")")) + 1
   assert.equal(tool.nameLine, nameLine)
   assert.ok(tool.startLine <= nameLine && tool.endLine > nameLine, JSON.stringify(tool))
   assert.equal(declarationsNamed(analysis, "twinnyTodoUpdate").length, 0)

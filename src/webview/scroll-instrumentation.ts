@@ -1,5 +1,5 @@
-import type { ScrollGeometry } from "./scroll-geometry"
 import { webviewDebugLog } from "./debug"
+import type { ScrollGeometry } from "./scroll-geometry"
 
 /** Where a scroll decision came from, so a movement can be traced to one path. */
 export type ScrollOrigin =
