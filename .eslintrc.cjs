@@ -8,6 +8,7 @@ module.exports = {
         "no-unused-vars": "off",
         "@typescript-eslint/no-unused-vars": "warn",        
         "quotes": ["warn", "double"],
+        "brace-style": ["warn", "allman", { "allowSingleLine": false }],
         "simple-import-sort/exports": "warn",
         "import/first": "warn",
         "import/newline-after-import": "warn",
