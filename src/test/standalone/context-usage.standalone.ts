@@ -49,6 +49,8 @@ import {
   setContextClock
 } from "../../extension/inference/context-window"
 import { ChatChunk, ChatRequest } from "../../extension/inference/types"
+import { ContextDiagnostics, usageForDisplay } from "../../extension/tools/budget"
+import { formatContextLog } from "../../extension/tools/context-breakdown"
 import {
   CopilotSdkClient,
   CopilotSdkModel,
@@ -598,6 +600,43 @@ test("a hosted API is not asked and is never assumed to hold 64K; an invalid set
     assert.deepStrictEqual([invalid.tokens, invalid.source], [8_192, "fallback"])
     assert.match(invalid.warning ?? "", /"8k" is not a token count/)
     assert.match(invalid.warning ?? "", /planning for 8192 tokens/)
+  }))
+
+test("a server that reports a window above the plausible maximum confirms nothing, and planning says it is an assumption", () =>
+  discovery(async () => {
+    const server = await fakeServer({
+      "/props": () => ({ default_generation_settings: { n_ctx: 20_000_000 }, total_slots: 1 })
+    })
+    try {
+      const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), auto)
+      assert.deepStrictEqual(
+        [capacity.tokens, capacity.source, capacity.confirmed, capacity.assumed, capacity.basis],
+        [65_536, "fallback", false, true, "assumed-default"]
+      )
+      assert.match(capacity.warning ?? "", /planning for 65536 tokens/)
+      assert.ok(!/memory|VRAM|physical/i.test(capacity.warning ?? ""), `the wording is an estimate of prompt planning, not a physical measurement: ${capacity.warning}`)
+    } finally {
+      server.close()
+    }
+  }))
+
+test("a user's figure is shown as the user's own assumption, and a confirmed size is never called assumed", () =>
+  discovery(async () => {
+    const server = await fakeServer({
+      "/props": () => ({ default_generation_settings: { n_ctx: 32768 }, total_slots: 4 })
+    })
+    try {
+      const capacity = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), { setting: "131072", fallback: 65_536 })
+      assert.deepStrictEqual([capacity.tokens, capacity.source, capacity.basis, capacity.assumed, capacity.slots], [131_072, "override", "user-setting", true, 4])
+      assert.ok(capacity.confirmed === false, "a setting is not a server confirmation")
+      assert.match(capacity.warning ?? "", /the server confirmed 32768/)
+      const shown = knownContextCapacity(provider("llamacpp", { ...at(server.port), modelName: "m" }), { setting: "131072", fallback: 65_536 })
+      assert.strictEqual(shown?.assumed, true, "the composer shows the figure as assumed, not as what the server holds")
+      const exact = await contextCapacityOf(provider("llamacpp", { ...at(server.port), modelName: "m" }), auto)
+      assert.deepStrictEqual([exact.confirmed, exact.assumed, exact.basis], [true, false, "server-confirmed"])
+    } finally {
+      server.close()
+    }
   }))
 
 test("answers are kept while fresh, asked again once stale, kept per model, and forgotten on a configuration change", () =>
@@ -2197,5 +2236,72 @@ test("live usage without a conversation id is kept under the empty key, not mist
   assert.deepStrictEqual(store.read(""), { tokens: 900, counted: false })
   assert.deepStrictEqual(store.read(undefined), { tokens: 900, counted: false })
   assert.strictEqual(store.read("chat-a"), undefined)
+})
+
+
+test("the display shows configured capacity, estimated usage and projected threshold, and never labels the estimate as physical memory", () => {
+  const locale = JSON.parse(fs.readFileSync(path.join(process.cwd(), "src", "webview", "assets", "locales", "en.json"), "utf8")) as Record<string, string>
+  const row = locale["context-projection-display"]
+  assert.ok(row !== undefined, "the composer row is written from the display state")
+  for (const part of ["{{capacity}}", "{{planningBudget}}", "{{used}}", "{{projectedThreshold}}", "{{thresholdPercent}}", "{{stale}}", "{{valid}}", "{{favourites}}"]) {
+    assert.ok(row.includes(part), `the row carries ${part}`)
+  }
+  assert.match(row, /configured capacity/i, "the configured capacity is named as itself")
+  assert.match(row, /projected threshold/i, "the projected threshold is named as itself")
+  assert.match(row, /not physical memory or KV-cache occupancy/i, "and the row says what the estimate is not")
+  for (const key of ["agent-settings-pruning-title", "agent-settings-max-utilization-title"]) {
+    const text = locale[key] ?? ""
+    assert.ok(text.length > 0, `${key} exists`)
+    assert.match(text, /not physical memory or KV-cache occupancy/i, `${key} keeps the estimate distinction`)
+    assert.ok(!/\b(VRAM|GPU memory|per-slot occupancy)\b/i.test(text), `${key} does not call it physical memory`)
+  }
+})
+
+test("projection diagnostics reach the log and the display counters with actual numbers", () => {
+  const entry: ContextDiagnostics = {
+    request: 2,
+    capacity: { tokens: 4096, source: "override", confirmed: true },
+    reserved: 819,
+    margin: 409,
+    promptBudget: 2668,
+    estimatedPromptTokens: 2723,
+    remainingTokens: 0,
+    utilizationPercent: 66.4,
+    threshold: 2668,
+    thresholdUtilizationPercent: 102.1,
+    projection: {
+      enabled: true,
+      thresholdPercent: 80,
+      projectedThreshold: 2134,
+      targetTokens: 1997,
+      removedStale: 2,
+      removedValid: 1,
+      compactedFavourites: 0,
+      reason: "crossed the 80% threshold; 2 oldest non-favourite stale body(-ies) pruned first, then 1 body that is not stale",
+      problems: ["what cannot be pruned comes to 2,723 tokens against a 2,668-token planning budget: the request cannot be carried inside it, and no user text was written to make it fit"]
+    },
+    fresh: { total: 3, retained: 3, cut: 0, omitted: 0 },
+    removed: { olderResults: { results: 0, chars: 0, tokens: 0 }, freshResults: { results: 0, chars: 0, tokens: 0 } },
+    reason: "still over budget after trimming",
+    exhausted: true,
+    configuredOutputTokens: 1024,
+    effectiveOutputTokens: 819,
+    outputCapped: true
+  }
+  const line = formatContextLog("test-model", entry)
+  assert.ok(line.includes("stale=2 valid=1 favourites_compacted=0"), line)
+  assert.ok(line.includes("projected threshold at 80% of the planning budget (2,134 tokens, stopping at 1,997)"), line)
+  assert.ok(line.includes("0 left"), "the room left is reported as zero when the request is over the threshold, never negative")
+  assert.match(line, /exhausted=true/, "and the overflow itself is still reported alongside utilization")
+  const shown = usageForDisplay(entry)
+  assert.equal(shown.capacity, 4096, "the configured capacity, not only the budget")
+  assert.equal(shown.planningBudget, 2668)
+  assert.equal(shown.projectedThreshold, 2134, "the projector's own threshold inside the planning budget")
+  assert.equal(shown.thresholdPercent, 80)
+  assert.deepEqual([shown.removedStale, shown.removedValid, shown.compactedFavourites], [2, 1, 0], "the counters are what the row shows")
+  const store = new ContextUsageStore()
+  store.record("chat-a", shown)
+  assert.equal(store.read("chat-a")?.removedStale, 2, "this conversation reads its own counters")
+  assert.equal(store.read("chat-b")?.removedStale, undefined, "another conversation reads nothing")
 })
 

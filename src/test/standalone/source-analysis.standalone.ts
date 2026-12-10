@@ -215,3 +215,22 @@ test("arbitrary command text is never read as a dependency: the analysis reports
   assert.deepEqual(commented.registrations, [])
   assert.deepEqual(commented.opaqueNames, [])
 })
+
+test("a tool name written as a constant is a dynamic registration, so this analysis proves the declaration and not the name", () => {
+  const file = "src/extension/tools/evidence.ts"
+  const text = fs.readFileSync(path.join(process.cwd(), file), "utf8")
+  const analysis = analysed(file, text)
+  assert.equal(analysis.registrations.length, 0, "every tool name in this file is computed from a constant, so none is a fixed registration")
+  const lookup = declarationsNamed(analysis, "resolveCurrentEvidence")[0]
+  assert.equal(lookup.kind, "function", JSON.stringify(lookup))
+  const body = text.split("\n").slice(lookup.startLine - 1, lookup.endLine).join("\n")
+  assert.ok(body.includes("name: RESOLVE_CURRENT_TOOL"), body)
+  assert.ok(body.includes("readOnly: true"), "the lookup is registered as read-only inside its own declaration")
+  assert.ok(analysis.dynamicRegistrations.some((registration) => registration.line >= lookup.startLine && registration.line <= lookup.endLine), JSON.stringify(analysis.dynamicRegistrations))
+})
+
+test("a sentence about the lookup establishes no dependency, and a name it mentions is no declaration", () => {
+  const commented = analysed("entry.ts", lines("// the lookup records a supersedes edge", "export const readFile = 1"))
+  assert.deepEqual(declarationsNamed(commented, "supersedes"), [])
+  assert.deepEqual(commented.registrations, [])
+})

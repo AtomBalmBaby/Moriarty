@@ -305,6 +305,11 @@ async function main() {
   const grep = process.env.TWINNY_TEST_GREP?.trim() || ""
   const override = process.env.TWINNY_DEV_PROVIDERS_OVERRIDE?.trim() ||
     (process.env.TWINNY_LIVE === "1" ? "1" : "1")
+  // The variable decides how the editor process starts, and it is inherited from whatever ran this
+  // script; the launcher merges its own environment into the child's, so setting only the child copy
+  // does not change the start. Suites that need node-through-Electron set it for their own children,
+  // so dropping it here affects only this launch.
+  delete process.env.ELECTRON_RUN_AS_NODE
   const env: Record<string, string | undefined> = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: undefined,
@@ -343,7 +348,7 @@ async function main() {
       extensionTestsEnv: env,
       reuseMachineInstall: false,
       launchArgs: [
-            codeWorkspaceFile,
+        codeWorkspaceFile,
         `--user-data-dir=${userDataDir}`,
         `--extensions-dir=${extensionsDir}`,
         "--disable-extensions",

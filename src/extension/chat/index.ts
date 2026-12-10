@@ -58,6 +58,8 @@ import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CON
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
+import { project } from "../context/projector"
+import { readProjectorSettings } from "../context/settings"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
 import type { EditorVisibility } from "../edit/line-edit"
 import type { ChatEditMode } from "../edit/service"
@@ -95,24 +97,27 @@ import { resolveProviderEndpoint } from "../providers/endpoint"
 import { describeProviderError, describeProviderErrorPlain, stripThinking } from "../providers/errors"
 import { ProviderStore } from "../providers/store"
 import { TemplateProvider } from "../templates/provider"
+import type { CurrentEvidenceResolver } from "../todos/current-resolution"
 import { checkDelivery } from "../todos/delivery"
 import { type SourceEvent } from "../todos/dependency-index"
 import { type AcceptedFactStatus, type CurrentSource, EVIDENCE_CHECK_TOOL, evidenceCheckRecord, evidencePreflight, isEvidenceFirstRequest, renderEvidencePreflight, taskRequiresWorkspaceChanges } from "../todos/deterministic-verifier"
 import { EVIDENCE_BUDGET, fitForSection, projectEvidence, renderRecentObservations, renderRequiredEvidence, unresolvedFailures } from "../todos/evidence-context"
+import type { FavouriteService } from "../todos/favourites"
 import { authoritativeExecutionReport, renderPlanContext } from "../todos/plan-context"
 import { createDocumentSource, DocumentSource } from "../todos/project-config"
 import { currentProjectTodoStorage } from "../todos/project-storage"
 import { editDigest, PROJECT_FINGERPRINT, TodoRepository } from "../todos/repository"
 import { toPosixPath } from "../todos/source-roots"
 import { SourceValidityBoundary } from "../todos/source-validity"
+import { SqliteFile } from "../todos/sqlite"
 import type { GitDurableBackend, GitTaskRestrictions } from "../todos/types"
 import { EditOperationStatus, RUNTIME_INVENTORY_TOOL, TodoListRequest, TodoWriteRequest, UnresolvedEditOperation } from "../todos/types"
 import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig, resolveAbeEncodingDescription, resolveAbePolicy } from "../tools/abe"
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
-import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS } from "../tools/budget"
-import { formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
+import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
+import { formatContextLog, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
@@ -144,6 +149,7 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "./reasoning-interruption"
+import { RegisteredToolInventory } from "./registered-tools"
 import { ChangeStore, hydrateConversationChanges, ReplyChanges, viewOf } from "./reply-changes"
 import { ReplyChangesEditor } from "./reply-changes-editor"
 import { type RoleReply, type RoleResolution, structuredReply } from "./role-inference"
@@ -169,6 +175,8 @@ import {
 } from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
+
+export type { EvidenceProjectionFacts } from "../todos/types"
 
 /** Templates whose answer benefits from `@workspace`-style lookups. */
 const TEMPLATES_WITH_RAG = ["explain"]
@@ -1151,12 +1159,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     return text || undefined
   }
 
+  /** The tools registered for the reply in progress. Every reply records its own set; guidance names a tool only when it is on this reply's list (Rule 6). */
+  private readonly _registeredTools = new RegisteredToolInventory()
   /** Options for the native TODO tools and evidence access. */
   private todoToolOptions(): TodoToolOptions {
     return {
       isUserAuthorized: () => this._userRequestsTodo,
       readCurrentSource: this.currentSourceReader(),
-      executionId: this._activeExecution?.executionId
+      executionId: this._activeExecution?.executionId,
+      registeredTools: () => this._registeredTools.tools
     }
   }
 
@@ -1962,8 +1973,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
 
   /** The size the composer's bar and footer show for a provider. */
   public async contextWindowOf(provider: TwinnyProvider): Promise<ContextWindowStatus> {
-    const { tokens, source, confirmed } = await this.contextCapacity(provider)
-    return { tokens, source, confirmed }
+    const capacity = await this.contextCapacity(provider)
+    return {
+      tokens: capacity.tokens,
+      source: capacity.source,
+      confirmed: capacity.confirmed,
+      assumed: capacity.assumed,
+      basis: capacity.basis,
+      ...(capacity.advertised === undefined ? {} : { advertised: capacity.advertised }),
+      ...(capacity.slots === undefined ? {} : { slots: capacity.slots })
+    }
   }
 
   /** Memory only; answers the bar's timer without any model or network call. */
@@ -1984,12 +2003,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
   private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics) {
     this.logContext(provider, entry)
-    this._contextUsage.record(conversationId, { tokens: entry.estimatedPromptTokens, counted: false })
+    this._contextUsage.record(conversationId, usageForDisplay(entry))
   }
 
   private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) {
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
-    this._contextUsage.record(conversationId, { tokens: promptTokens, counted: true })
+    this._contextUsage.record(conversationId, { ...this._contextUsage.read(conversationId), tokens: promptTokens, counted: true })
   }
 
   /** The full request for the trace log, only when `twinny.toolTrace.fullRequests` is on. */
@@ -2004,21 +2023,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     }
   }
 
-  /** Counts only; no prompt or tool content is logged. */
+  /** Counts only; no prompt or tool content is logged. The projector's own counts are part of the line.
+ */
   private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) {
-    const { capacity, fresh, removed } = entry
-    logger.debug(
-      `[Context] request=${entry.request} model=${provider.modelName} ` +
-        `capacity=${capacity.tokens} source=${capacity.source}${capacity.confirmed ? "" : " (unconfirmed)"}` +
-        `${capacity.advertised === undefined ? "" : ` advertised=${capacity.advertised}`}` +
-        `${capacity.slots === undefined ? "" : ` slots=${capacity.slots}`} ` +
-        `promptBudget=${entry.promptBudget} reserved=${entry.reserved} margin=${entry.margin} ` +
-        `estimatedPrompt=${entry.estimatedPromptTokens} remaining=${entry.remainingTokens} ` +
-        `utilization=${entry.utilizationPercent}% ` +
-        `fresh=${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} ` +
-        `removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} ` +
-        `exhausted=${entry.exhausted} reason=${entry.reason}`
-    )
+    logger.debug(formatContextLog(provider.modelName, entry))
   }
 
   /** Thresholds the provider-independent guard reads, and what it records. */
@@ -3134,7 +3142,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       }
     }
     const reader = await this.evidenceAccessFor(scope)
-    const offered = reader ? withEvidenceTools(combined, reader) : combined
+    const current = reader === undefined ? undefined : await this.currentResolverFor(scope)
+    const writer = reader === undefined ? undefined : await this.favouritesFor(scope)
+    const offered = reader ? withEvidenceTools(combined, reader, current, writer) : combined
+    this._registeredTools.register(offered.tools)
     // TODO tools are always offered: agent profile tool restrictions must not hide task tracking.
     logger.debug(`[ToolTrace] outgoing=${offered.tools.length} native TODO tools: ${offered.tools.map((tool) => tool.name).join(", ")}`)
     hooks.onTools(offered)
@@ -3145,6 +3156,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       DEFAULT_RESULT_CHARS
     )
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    const projectorRead = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
+    const projectionFacts = reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined
+    if (projectorRead.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorRead.problems.join("; ")}`)
+    const projectorFunction = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
@@ -3165,6 +3180,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
+      registeredTools: this._registeredTools.tools,
+      projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      project: projectorFunction,
+      projectionFacts,
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
       conversationId: () => conversationId,
@@ -3213,6 +3232,37 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       return undefined
     }
   }
+
+  /**
+   * Stage 5's explicit stale-to-current lookup, read through the access service, boundary and index the
+   * repository owns. It grants nothing: the host's own path rules are what decide a refusal here, as they do
+   * for every other call this chat makes.
+   */
+  private async currentResolverFor(scope: TodoWriteRequest | undefined): Promise<CurrentEvidenceResolver | undefined> {
+    if (!this._todoRepository || !scope) return undefined
+    try {
+      const view = this.workspaceView()
+      return await this._todoRepository.currentResolution(scope, { refused: (absolute) => view?.refusal(absolute) })
+    } catch (error) {
+      logger.debug(`[Evidence] no current resolver for this chat: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+  /**
+   * Stage 6's single-item preference write for this project, as the repository scopes it: it writes only the
+   * preference and its request record, decides no state, and is offered only when the host holds this chat's
+   * project scope. Without it the tool is not registered, so no message can recommend a tool that is not there.
+   */
+  private async favouritesFor(scope: TodoWriteRequest | undefined): Promise<FavouriteService | undefined> {
+    if (!this._todoRepository || !scope) return undefined
+    try {
+      return await this._todoRepository.favourites(scope)
+    } catch (error) {
+      logger.debug(`[Evidence] no preference writer for this chat: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
 
   private async toolsClient(
     provider: TwinnyProvider,
@@ -3290,6 +3340,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
       writer: this._activeConversationId
     } : undefined
     const reader = await this.evidenceAccessFor(todoScope)
+    const writer = reader === undefined ? undefined : await this.favouritesFor(todoScope)
     const managedConfig = await this._managedCommandConfig()
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
@@ -3300,7 +3351,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
         .filter((document) => document.uri.scheme === "file")
         .map((document) => document.uri.fsPath),
       access: createAccessPreflight({ store: this._accessStore, view, approve: chatAccessApprover }),
-      evidence: reader ? { access: reader } : undefined,
+      evidence: reader ? { access: reader, favourites: writer } : undefined,
       edits: editorEdits(view, editMode, approveChange, changes, safety, this.config.get<EditorVisibility>("chatToolsEditorVisibility", "background")),
       editor: editorKnowledge(view, editMode, approveChange, changes, safety),
       ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
@@ -3461,15 +3512,25 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => {
     for (const tool of available.tools) logger.trace(`[ToolTrace] schema ${tool.name}: ${JSON.stringify(toolDefinition(tool)).length} chars`)
     if (adaptiveExposure) logger.debug("[ToolTrace] adaptive projection retained " + projection.native.length + " native, " + projection.mcp.length + " MCP; excluded=" + (projection.excluded.map((entry) => entry.name + " (" + entry.reason + ")").join(", ") || "none") + "; schema chars " + beforeSchemaChars + " (~" + Math.ceil(beforeSchemaChars / 4) + " tokens) -> " + outgoingSchemaChars + " (~" + Math.ceil(outgoingSchemaChars / 4) + " tokens)")
     const missingFromOutgoing = [...selectedNames].filter((name) => !outgoingNames.includes(name))
+    // The inventory is recorded for every reply, not only when a selected tool is missing: a reply that sends
+    // exactly what was selected still has its own set, and an earlier reply's set must not be carried into it.
+    this._registeredTools.register(available.tools)
     if (missingFromOutgoing.length) {
       logger.warn(`[ToolTrace] selected tools absent from outgoing definitions: ${missingFromOutgoing.join(", ")}`)
     }
     hooks.onTools(available)
 
+    const projectorReadTools = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
+    if (projectorReadTools.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorReadTools.problems.join("; ")}`)
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    const projectorFunctionTools = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
+      registeredTools: available.tools.map((tool) => tool.name),
+      projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      project: projectorFunctionTools,
+      projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
       model: provider.modelName,
       strataRecovery: isStrataProvider(provider),
       onStrataRecovery: async () => {

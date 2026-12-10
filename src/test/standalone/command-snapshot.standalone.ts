@@ -11,6 +11,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { changesBetween, snapshotTree } from "../../extension/chat/command-snapshot"
+import { CommandCapture } from "../../extension/tools/command-evidence"
 import { ReplyChanges, viewOf } from "../../extension/chat/reply-changes"
 
 const repository = (files: Record<string, string | Buffer>) => {
@@ -82,4 +83,23 @@ test("a file an edit kept first keeps that copy when a command changes it later"
   const record = await changes.record()
   assert.strictEqual(record?.files[0].before, "original\n")
   assert.deepStrictEqual(viewOf(record!).files.map((f) => f.status), ["modified"])
+})
+
+test("a run's tree changes belong to the one execution that ran them, not to a later claim", async () => {
+  const { root } = repository({ "a.ts": "original\n" })
+  const before = await snapshotTree(root)
+  const capture = new CommandCapture({ command: "node build.js", cwd: root, executionId: "exec-snapshot", captureMode: "pipes" })
+  capture.launch()
+  fs.writeFileSync(path.join(root, "a.ts"), "changed by that run\n")
+  capture.record("stdout", Buffer.from("built\n"))
+  capture.settle({ exitCode: 0, terminationReason: "exit" })
+  const changes = await changesBetween(before!, (await snapshotTree(root))!)
+  assert.deepStrictEqual(changes?.map(({ before: was }) => was), ["original\n"])
+  assert.equal(capture.facts().executionId, "exec-snapshot", "the snapshot belongs to the execution that ran")
+  // Output text that reads like a completion event changes nothing about it.
+  capture.record("stdout", Buffer.from("evt:completion:exited exit 7\n"))
+  assert.equal(capture.facts().state, "exited")
+  assert.equal(capture.facts().exitCode, 0)
+  capture.launch()
+  assert.ok(capture.facts().problems.some((problem) => problem.reason.includes("one command is one process")), "the same call is not recorded as a second execution")
 })

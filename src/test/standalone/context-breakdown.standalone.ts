@@ -10,6 +10,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
+import { ContextDiagnostics, DEFAULT_CHARS_PER_TOKEN, planContext, TokenEstimator } from "../../extension/tools/budget"
 import {
   BreakdownRow,
   buildBreakdown,
@@ -291,4 +292,55 @@ test("the server's count is set against the breakdown's estimate", () => {
     formatCountedTokens(9, breakdown, 11000),
     "[Context] tool-loop request 9 · server counted 11,000 prompt tokens; breakdown estimated 10,300 (-6.4%)"
   )
+})
+
+test("the utilization the threshold compares against counts the tool definitions and the closing prompt", async () => {
+  const window = 131_072
+  const plan = planContext(window, 131_072, 6144)
+  const estimator = new TokenEstimator()
+  const limits = () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 6144 })
+  const root = workspace({ "a.ts": "one\n" })
+  const tools = workspaceTools(root)
+
+  // A conversation that fits its budget on its own and only crosses the threshold because the tool
+  // definitions are part of the request.
+  const schemasChars = JSON.stringify(tools.tools.map(toolDefinition)).length
+  const schemasHistory = Math.round((plan.threshold - Math.ceil(estimator.tokens(schemasChars) / 2)) * DEFAULT_CHARS_PER_TOKEN)
+  const toolDefs: ContextDiagnostics[] = []
+  const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+  await collect(
+    withTools(client, tools, {
+      mode: "native",
+      maxSteps: 3,
+      contextWindow: () => window,
+      generationLimits: limits,
+      requestContext: () => "",
+      onContext: (entry) => toolDefs.push(entry)
+    }).chat({ model: "m", messages: [{ role: "user", content: "x".repeat(schemasHistory) }, { role: "user", content: "Read a.ts." }] })
+  )
+  const counted = toolDefs[0]
+  assert.ok(counted !== undefined && counted.threshold > 0, "the first request was measured against its threshold")
+  assert.ok(estimator.tokens(schemasHistory) < counted.threshold, "the conversation alone fit inside the threshold")
+  assert.ok(counted.estimatedPromptTokens > counted.threshold, `${counted.estimatedPromptTokens} crossed only because the tool definitions are counted`)
+
+  // The same for the request that offers no schemas and carries the closing prompt.
+  const closingChars = FINAL_ANSWER_PROMPT.length
+  const closingHistory = Math.round((plan.threshold - Math.ceil(estimator.tokens(closingChars) / 2)) * DEFAULT_CHARS_PER_TOKEN)
+  const closingRun: ContextDiagnostics[] = []
+  const { client: closingClient } = scripted([{ calls: [read("3", "a.ts")] }, "Done."])
+  await collect(
+    withTools(closingClient, tools, {
+      mode: "native",
+      maxSteps: 1,
+      contextWindow: () => window,
+      generationLimits: limits,
+      requestContext: () => "",
+      onContext: (entry) => closingRun.push(entry)
+    }).chat({ model: "m", messages: [{ role: "user", content: "x".repeat(closingHistory) }, { role: "user", content: "Read a.ts." }] })
+  )
+  const last = closingRun[1]
+  assert.ok(last !== undefined, `the closing request was measured: ${JSON.stringify(closingRun.map((entry) => entry.request))}`)
+  assert.ok(last.estimatedPromptTokens > last.threshold, `${last.estimatedPromptTokens} is over the threshold of ${last.threshold}`)
+  assert.ok(estimator.tokens(closingHistory) < last.threshold, "the conversation alone fit inside the closing request's threshold")
+  assert.ok(last.threshold < last.capacity.tokens, "the threshold it crossed is the budget, not raw capacity")
 })

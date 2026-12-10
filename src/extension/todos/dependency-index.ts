@@ -70,6 +70,7 @@ export interface RecordedEventOutcome {
  */
 export class DependencyIndex {
   private readonly events = new Map<string, ValidityEvent>()
+  private readonly renames = new Map<string, string>()
 
   constructor(
     private readonly database: Database,
@@ -147,8 +148,10 @@ export class DependencyIndex {
     if (!this.recordsSource(named)) return { reason: `${named} is not a source this project recorded, so no record depends on it` }
     const event = { path: canonical, reason: input.reason, origin: input.origin, observedAt: new Date().toISOString(), reconciled: false }
     const limit = this.options.limit ?? MAX_RECORDED_EVENTS
-    if (!this.events.has(canonical) && this.events.size >= limit) return { reason: `the event index is full at ${limit} paths, so this change was not recorded` }
+    if (!this.events.has(canonical) && this.events.size >= limit) return { reason: `the event index is full at ${limit} entries, so this change was not recorded` }
     this.events.set(canonical, event)
+    // A rename keeps the pair it named, so a later lookup can follow the link instead of guessing from content.
+    if (input.reason === "rename" && input.from !== undefined) this.renames.set(toPosixPath(input.from), canonical)
     return { event }
   }
 
@@ -156,6 +159,11 @@ export class DependencyIndex {
   eventFor(path: string): ValidityEvent | undefined {
     const canonical = toPosixPath(path.trim())
     return canonical ? this.events.get(canonical) : undefined
+  }
+  /** The path a recorded rename moved this source to. What an event reported is a link, not a state it decides. */
+  renamesFrom(path: string): string | undefined {
+    const canonical = toPosixPath(path.trim())
+    return canonical === "" ? undefined : this.renames.get(canonical)
   }
 
   /** A read through the boundary settled this path: what it showed is now the recorded state for it. */

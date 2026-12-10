@@ -6,9 +6,13 @@ import * as vscode from "vscode"
 
 import { chatAccessApprover } from "../../extension/chat/access-approval"
 import { EditCommandRunner, editorEdits, editorKnowledge, type EditSafetyOptions } from "../../extension/chat/tool-sinks"
+import { observedSourceReferences } from "../../extension/todos/evidence"
+import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
+import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
 import { AccessGrant, AccessStore, GrantMemento } from "../../extension/tools/access-grants"
 import { currentAccessHostKey } from "../../extension/tools/access-host"
 import { AccessApprover, AccessChoice, AccessPrompt, createAccessPreflight } from "../../extension/tools/access-preflight"
+import { withEvidenceTools } from "../../extension/tools/evidence"
 import { contentHash } from "../../extension/tools/line-edit"
 import { OperationAuthorization } from "../../extension/tools/operation-authorization"
 import { ToolCall } from "../../extension/tools/protocol"
@@ -280,6 +284,66 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.equal(fs.readFileSync(target, "utf8"), "escaped-content-marker\n")
   })
 
+  /**
+   * A lookup answers what it verified; it grants nothing. The hash it names is not a write authorization,
+   * and it is not a guarantee: the fingerprint is checked again at write time.
+   */
+  suite("a lookup grants nothing", () => {
+    const hashOf = (text: string): string => (text.match(/content_hash: ([^\s;]+)/) ?? ["", ""])[1]
+
+    test("a lookup cannot be used to obtain a current hash for an edit that would otherwise fail its expected_hash check", async () => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-lookup-grants-"))
+      const storage = resolveProjectTodoStorage([{ scheme: "file", fsPath: scratch }])
+      const databasePath = await prepareProjectTodoStorage(storage)
+      const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [outside])
+      const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${outside}`]), conversationId: "lookupgrants", writer: "lookupgrants" }
+      await repository.initialize()
+      await repository.getList(scope)
+      const view = new WorkspaceView(outside, [], undefined, [])
+      const access = await repository.evidenceAccess(scope)
+      const resolver = await repository.currentResolution(scope, { refused: (absolute) => view.refusal(absolute) })
+
+      // The read is granted; the write is not. The record is for the version that was read.
+      const h = harness((prompt) => (prompt.access === "read" ? sessionFile : "deny"), undefined, currentAccessHostKey(), true)
+      const tools = withEvidenceTools(h.tools, access, resolver)
+      const first = await read(tools, logFile)
+      assert.ok(!first.failed, first.output)
+      const observed = hashOf(first.output)
+      const observationId = (await repository.recordToolObservation(scope, {
+        toolName: "read_file", arguments: { path: logFile }, output: first.output, evidenceOutput: first.output,
+        failed: false, requestId: "lookup-read",
+        sources: observedSourceReferences({ name: "read_file", args: { path: logFile }, output: first.output, failed: false })
+      })).id
+
+      // An external change is what would make an edit on the recorded hash fail.
+      fs.writeFileSync(logFile, "first line\nsecond line, changed outside\nthird line\n")
+      const stale = await tools.run(editLines(logFile, observed))
+      assert.equal(stale.failed, true, stale.output)
+
+      const answer = JSON.parse((await tools.run({ name: "resolve_current_evidence", args: { observation_id: observationId } })).output) as Record<string, unknown>
+      assert.equal(answer.state, "current")
+      assert.equal(String(answer.content_hash), await contentHash(fs.readFileSync(logFile, "utf8")), "the lookup names the version it verified on disk, not the one it was asked about")
+      assert.notEqual(String(answer.content_hash), observed)
+
+      // The current hash carries no write grant with it: the same edit is still refused for authorization.
+      const refused = await tools.run(editLines(logFile, String(answer.content_hash)))
+      assert.equal(refused.failed, true, refused.output)
+      assert.match(refused.output, /permission_denied|write/)
+      assert.equal(fs.readFileSync(logFile, "utf8"), "first line\nsecond line, changed outside\nthird line\n")
+
+      // And it is not a guarantee: with a write grant, the fingerprint is still verified at write time.
+      const granted = harness(() => sessionFile, undefined, currentAccessHostKey(), true)
+      assert.ok(!(await read(granted.tools, logFile)).failed)
+      fs.writeFileSync(logFile, "first line\nsecond line, changed again\nthird line\n")
+      const late = await granted.tools.run(editLines(logFile, String(answer.content_hash)))
+      assert.equal(late.failed, true, late.output)
+      assert.match(late.output, /stale_hash/)
+      assert.equal(fs.readFileSync(logFile, "utf8"), "first line\nsecond line, changed again\nthird line\n")
+
+      repository.close()
+      fs.rmSync(scratch, { recursive: true, force: true })
+    })
+  })
   const publicOutcome = (value: unknown) => value as { ok: boolean; message: string } | undefined
 
   const activateExtension = async () => {

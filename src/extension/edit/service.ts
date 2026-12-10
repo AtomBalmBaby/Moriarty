@@ -13,6 +13,7 @@ import { currentAccessHostKey } from "../tools/access-host"
 import { authorizedRootOf, normalizeAuthorizedRoots } from "../tools/authorized-paths"
 import { contentHash, ContentSource, EditReconciliation, LineEditFailure, lineEditFailure, LineEditRequest, MutationVerification, RefreshedRange, RequestedEditVerification } from "../tools/line-edit"
 import { claimWrites, WriteOperation } from "../tools/operation-authorization"
+import { staleHashGuidance } from "../tools/response-guidance"
 import { linesOf } from "../tools/view"
 
 import { DiffLayout, layoutDiff, locateSnippet } from "./diff"
@@ -371,7 +372,7 @@ export class InlineEditService extends Base {
     if (proposal.endLine >= document.lineCount || current !== proposal.original) {
       return {
         ok: false,
-        message: "Not changed: the file changed while you were working. Read it again and retry."
+        message: `Not changed: the file changed while you were working. ${staleHashGuidance()}`
       }
     }
     const lines =

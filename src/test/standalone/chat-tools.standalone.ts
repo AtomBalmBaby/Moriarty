@@ -14,7 +14,7 @@ import { SelectionDeduper, selectionSignature } from "../../common/messaging/sel
 import { replyParts } from "../../common/reply-parts"
 import { toolActivityDescription } from "../../common/tool-activity"
 import { ToolStepView } from "../../common/types"
-import { isRecordableToolResult, recordToolResult } from "../../extension/chat/tool-evidence"
+import { isRecordableToolResult, recordToolResult, toolObservationInput } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
@@ -24,6 +24,7 @@ import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../exte
 import { type AbePolicy,parseAbeDocument } from "../../extension/tools/abe"
 import { normalizeDeclaredArguments, prepareTargetedArgumentRepair, recoverEncodedArgument, ToolArgumentError } from "../../extension/tools/arguments"
 import { fitResult } from "../../extension/tools/budget"
+import { CommandCapture } from "../../extension/tools/command-evidence"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { patchedText, planLineEdits } from "../../extension/tools/line-edit"
@@ -1643,6 +1644,140 @@ test("the hook hands back the observation it recorded, and a retrieval is not st
     steps.start({ id: "1.0", name: "grep", args: { pattern: "foo" } })
     steps.finish({ id: "1.0", index: 1, mode: "native", name: "grep", summary: "searched for `foo`", output: "a:1", promptChars: 0 })
     assert.equal(steps.steps[1].observationId, undefined, "and none is invented for a step that has none")
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("Stage 6's single-item preference is offered only when the host holds the project scope, and a refused call is recorded as an attempt", async () => {
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage6-chat-tools", writer: "stage6-chat-tools" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const access = await repository.evidenceAccess(scope)
+    assert.strictEqual(workspaceTools(root, [], { evidence: { access } }).tools.some((tool) => tool.name === "set_evidence_favourite"), false,
+      "without the project scope the preference tool is not offered, so no message can recommend it")
+    const tools = workspaceTools(root, [], { evidence: { access, favourites: await repository.favourites(scope) } })
+    assert.ok(tools.tools.some((tool) => tool.name === "set_evidence_favourite"), "with it, the tool runs on the same dispatch path as `query_evidence`")
+
+    const read = { name: "read_file", args: { path: "src/warmer.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage6-chat-read" })
+    const marked = await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: true, request_id: "stage6-chat-mark" } })
+    assert.ok(marked.output.startsWith("{"), `the answer for one record is an object: ${marked.output}`)
+    assert.deepStrictEqual(JSON.parse(marked.output), { state: "changed", observation_id: recorded.id }, "the state, and nothing the model was not given")
+
+    const refused = await tools.run({ name: "set_evidence_favourite", args: { observation_id: [recorded.id], favourite: true, request_id: "stage6-chat-refused" } }, { diagnostic: { operationId: "stage6-chat-refusal" } })
+    assert.ok(refused.failed)
+    assert.strictEqual(refused.error?.executed, false, "a refused call never claims it executed")
+    const attempt = await recordToolResult({ repository, scope }, { name: "set_evidence_favourite", args: { observation_id: [recorded.id], favourite: true, request_id: "stage6-chat-refused" } }, refused, { invocationId: "stage6-chat-attempt" })
+    const storedAttempt = (await repository.projectObservations(scope, { toolName: "set_evidence_favourite" })).find((entry) => entry.observationId === attempt.id)
+    assert.ok(storedAttempt?.outcome !== undefined, "the refusal is recorded as a real attempt")
+    assert.strictEqual(storedAttempt!.outcome!.executed, false, "and as an attempt that never ran")
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+test("Stage 6's answer for one record never sends the default back", async () => {
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage6-sparse", writer: "stage6-sparse" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { evidence: { access, favourites: await repository.favourites(scope) } })
+    // A short read answers as plain text; the envelope is what carries the fields, so this record needs one.
+    fs.writeFileSync(path.join(root, "src", "big.ts"), "x".repeat(2000))
+    const read = { name: "read_file", args: { path: "src/big.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage6-sparse-read" })
+    const before = JSON.parse((await tools.run({ name: "query_evidence", args: { observation_id: recorded.id } })).output) as Record<string, unknown>
+    assert.ok(!JSON.stringify(before).includes("favourite"), "no preference is reported as a default")
+    await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: true, request_id: "stage6-sparse-mark" } })
+    const held = JSON.parse((await tools.run({ name: "query_evidence", args: { observation_id: recorded.id } })).output) as Record<string, unknown>
+    assert.strictEqual(held.favourite, true, "a preference that exists is reported")
+    const released = JSON.parse((await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: false, request_id: "stage6-sparse-release" } })).output) as Record<string, unknown>
+    assert.deepStrictEqual(released, { state: "changed", observation_id: recorded.id })
+    assert.ok(!JSON.stringify(released).includes("false"), "releasing it is answered with the state, not by sending `favourite: false`")
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a command hands the hook its streams in arrival order, not as one merged tail", async () => {
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage10-order", writer: "stage10-order" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const capture = new CommandCapture({ command: "npm test", cwd: root, executionId: "exec-order", captureMode: "pipes", maxCaptureBytes: 200 })
+    capture.launch()
+    capture.record("stdout", Buffer.from("first\n"), "2026-12-06T00:00:01.000Z")
+    capture.record("stderr", Buffer.from("second\n"), "2026-12-06T00:00:02.000Z")
+    capture.record("stdout", Buffer.from("third\n"), "2026-12-06T00:00:03.000Z")
+    capture.settle({ exitCode: 0, terminationReason: "exit" })
+    const call = { name: "run_command", args: { command: "npm test" } }
+    const result = await workspaceTools(root, [], { commands: { mode: "allow", run: async () => ({ ran: true, output: "", capture: capture.facts() }) } }).run(call)
+    assert.equal(isRecordableToolResult(call, result), true, "a real run stays recordable by the hook")
+    const input = toolObservationInput({ repository, scope }, call, result, "stage10-order-1", "exec-order")
+    assert.ok(input.capture, "the hook records the capture, not a count-only summary")
+    assert.deepEqual(input.capture!.chunks.map((chunk) => [chunk.stream, chunk.seq, chunk.bytes.toString(), chunk.receivedAt]), [
+      ["stdout", 0, "first\n", "2026-12-06T00:00:01.000Z"],
+      ["stdout", 1, "third\n", "2026-12-06T00:00:03.000Z"],
+      ["stderr", 0, "second\n", "2026-12-06T00:00:02.000Z"]
+    ], "each stream keeps the order its bytes arrived in, with the time it arrived")
+    assert.equal(input.capture!.captureMode, "pipes")
+    assert.equal(input.capture!.capture.originalBytes, 19, "what arrived is recorded, apart from what the display copy shows")
+    assert.equal(input.capture!.capture.capturedBytes, 19, "the capture took every arrival it received")
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("Stage 11: the lookup counts accepted facts and recorded observations apart, and names a retrieval tool only when this reply has one", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage11-lookup-"))
+  fs.mkdirSync(path.join(root, "src"), { recursive: true })
+  fs.writeFileSync(path.join(root, "src", "known.ts"), "one\ntwo\nthree\n")
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage11-lookup", writer: "stage11-lookup" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => ["query_evidence"] } } })
+    const read = { name: "read_file", args: { path: "src/known.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage11-lookup-read" })
+
+    const answer = JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.equal((answer.accepted_facts as { count: number }).count, 0, "no fact was proven for this path")
+    const observations = answer.recorded_observations as { count: number; items: { observationId: string; retained: string; coverage: { fromLine: number }[]; gaps: unknown[]; retrievable: boolean }[] }
+    assert.equal(observations.count, 1, "the recorded observation is still reported when facts are absent")
+    assert.ok(String(answer.statement).includes("accepted facts are absent"), "zero facts is not read as no evidence")
+    assert.equal(observations.items[0].observationId, recorded.id)
+    assert.deepEqual(observations.items[0].coverage, [{ fromLine: 1, toLine: 3 }], "the coverage reported is what the store holds")
+    assert.equal(answer.retrievable_through, "query_evidence", "named because this reply has it registered")
+
+    const second = JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.deepEqual(second.recorded_observations, answer.recorded_observations, "a repeated lookup answers from the same stored record")
+
+    // With no retrieval tool registered for the reply, the answer must not recommend one.
+    const bare = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => [] } } })
+    const withoutTool = JSON.parse((await bare.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.ok(!JSON.stringify(withoutTool).includes("query_evidence"), "no unregistered tool is named")
+    assert.equal(withoutTool.retrievable_through, undefined)
   } finally {
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })

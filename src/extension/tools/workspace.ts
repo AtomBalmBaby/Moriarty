@@ -16,12 +16,14 @@ import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"
+import type { FavouriteService } from "../todos/favourites"
 import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
 import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, normalizeToolArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
+import { captureNotes, type CommandCaptureFacts } from "./command-evidence"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
 import { getContentHashAlgorithm } from "./fingerprint"
@@ -89,6 +91,8 @@ export interface ToolResult {
   /** The bytes as they arrived on each stream, before any presentation view. Stage 10 fills these from the real command sink. */
   rawStreams?: { stdout?: Buffer; stderr?: Buffer; terminal?: Buffer }
   /** The observation this result is an account of: the one the host recorded for this call, or the one a retrieval answered from. Written only when there is a real one. */
+  /** What the transport actually delivered for this call, in arrival order. Only a real execution has one; it grants nothing (Rule 7). */
+  capture?: CommandCaptureFacts
   observationId?: string
   /** Structured fields the host records with this observation. Verification reads them; the model does not see them. */
   observation?: { arguments: Record<string, string> }
@@ -1233,6 +1237,8 @@ export interface CommandOutcome {
    */
   streams?: { stdout?: string | Uint8Array; stderr?: string | Uint8Array; terminal?: string | Uint8Array }
   captureMode?: CaptureMode
+  /** The bytes each stream actually gave, recorded in arrival order, with what the bound lost. A merged transcript is one stream, named as one. */
+  capture?: CommandCaptureFacts
 }
 
 /** A hit from the embeddings index. Lines are 0-based, inclusive. */
@@ -1353,6 +1359,10 @@ const runCommand = (sink: CommandSink): Tool => ({
           terminalText === undefined ? undefined : `terminal:\n${terminalText}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
+    const facts = outcome.capture
+    const notes = facts ? captureNotes(facts) : []
+    // A call that never ran is not reported as if it had; the state the transport reached is what is said.
+    const statusLine = facts && !facts.executed ? `never ran (${facts.state})` : status
     return {
       failed: outcome.timedOut === "running"
         ? undefined
@@ -1379,7 +1389,8 @@ const runCommand = (sink: CommandSink): Tool => ({
         ...(stderrBytes === undefined ? {} : { stderr: stderrBytes }),
         ...(terminalBytes === undefined ? {} : { terminal: terminalBytes })
       } : undefined,
-      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
+      ...(facts === undefined ? {} : { capture: facts }),
+      output: `$ ${line}\n(${statusLine})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}${notes.length > 0 ? `\n${notes.join("\n")}` : ""}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }
@@ -1519,8 +1530,8 @@ export interface ToolExtras {
   fingerprintIndex?: FingerprintCandidates
   /** Files open in the editor, whose buffer may not be what the index recorded. */
   openFiles?: () => string[]
-  /** Stage 2's read-only access service for this project, when the host holds one: it registers `query_evidence`. Without it the tool is not offered, so no message may recommend it. */
-  evidence?: { access: EvidenceAccess }
+  /** Stage 2's read-only access service for this project, when the host holds one: it registers `query_evidence`. Without it the tool is not offered, so no message may recommend it. Stage 6's single-item preference write is registered only when the host also holds the project scope (design §7). */
+  evidence?: { access: EvidenceAccess; favourites?: FavouriteService }
   /** Stage 3's Git service options, when the host has the stores and the conversation this call belongs to. */
   gitOptions?: Omit<GitServiceOptions, "view">
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
@@ -1670,7 +1681,7 @@ export const workspaceTools = (
   if (commands) tools.push(runCommand(commands))
   if (extras.managedCommands) tools.push(...managedCommandTools(extras.managedCommands))
   if (extras.todos) tools.push(...todoTools(extras.todos.repository, extras.todos.scope, extras.todos.onChanged, extras.todos.options))
-  if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access))
+  if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access, undefined, extras.evidence.favourites))
   for (const spec of extras.mcp?.tools ?? []) tools.push(mcpTool(spec, extras.mcp!))
   const top = view.entries(view.root).map((e) => (e.dir ? `${e.name}/` : e.name))
   const reading = extras.instructions !== false

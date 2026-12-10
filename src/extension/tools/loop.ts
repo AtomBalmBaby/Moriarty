@@ -27,6 +27,7 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "../chat/reasoning-interruption"
+import type { ProjectedSegment, ProjectionResult, ProjectorSettings } from "../context/projector"
 import { diagnosticEvent } from "../diagnostics"
 import {
   ChatChunk,
@@ -51,10 +52,13 @@ import {
 import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
+import { prunableOf } from "../todos/protected-intent"
+import type { EvidenceProjectionFacts, SegmentKind } from "../todos/types"
+import { QUERY_EVIDENCE_TOOL_NAME } from "../todos/types"
 
 import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
-import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
+import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, OUTPUT_TOKENS_SETTING, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
 import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "./context-breakdown"
 import type { StoredResultReader } from "./evidence"
 import { logToolFailure } from "./failure-log"
@@ -74,6 +78,7 @@ import {
   toolResultEnd,
   toolResultMessage
 } from "./protocol"
+import { type GuidanceAction, type GuidanceExecution, type GuidanceFacts, guidanceFor } from "./response-guidance"
 import { toolInstructionService } from "./tool-instructions"
 import { ToolResult, WorkspaceTools } from "./workspace"
 
@@ -380,7 +385,19 @@ export interface ToolLoopOptions {
   onBudget?(entry: ResultBudget): void
   /** What one inference request was budgeted with, as counts and tokens; no content. */
   onContext?(entry: ContextDiagnostics): void
-  /** Wait before re-sending a provider request that failed; tests shorten it. */
+  /**
+   * Stage 8: what one request carries, decided by the pure projector. Without it `fit()` trims exactly as
+   * before; with it a body the projector decided against is replaced by its bounded reference inside its own
+   * message, so every call keeps the result it produced and no decision runs a tool again.
+   */
+  project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number }): ProjectionResult
+  /** The settings `project` is called with. The host reads them; nothing here decides them. */
+  projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
+  /** The boundary's measured facts for a result this request carries, read at planning time; never assumed when absent. */
+  projectionFacts?(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> | Map<string, EvidenceProjectionFacts>
+  /** The tools actually registered for this reply, so a message can name only one of them. */
+  registeredTools?: readonly string[]
+  /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
   /**
    * Asked before each request after the first: messages the user sent
@@ -680,8 +697,8 @@ export interface ResultBudget {
   serialized?: number
   /** What the conversation holds for it once the context was budgeted. */
   budgeted: number
-  reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room"
-  /** Tokens left under the window's limit when the request was budgeted; negative when over. */
+  reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room" | "replaced by an evidence reference"
+  /** Non-negative tokens left under the window's limit when the request was budgeted; over-budget usage is reported separately. */
   remainingTokens?: number
   /** Whether the result's text is in the next request, rather than a notice in its place. */
   retained?: boolean
@@ -727,7 +744,7 @@ interface ResultSlot {
 
 const toCapacity = (raw: number | ContextCapacity | undefined): ContextCapacity | undefined => {
   if (typeof raw === "number") {
-    return raw > 0 ? { tokens: raw, source: "unspecified", confirmed: false, considered: [] } : undefined
+    return raw > 0 ? { tokens: raw, source: "unspecified", confirmed: false, assumed: true, basis: "unspecified", considered: [] } : undefined
   }
   return raw && raw.tokens > 0 ? raw : undefined
 }
@@ -1627,7 +1644,7 @@ class ToolLoop {
             }
           : repeated?.slot?.omitted
           ? {
-              output: `${name} was not run again: its result for these same arguments did not fit in the model's context, so it was left out. Ask for a smaller part, such as a narrower line range, or try something different.`,
+              output: `${name} was not run again: its result for these same arguments did not fit in the model's context, so it was left out. ${this.trimGuidance(repeated.slot as ResultSlot, "not_run", "retrieve")}`,
               summary: `${repeated.summary} · repeated, left out for lack of room`,
               failed: true
             }
@@ -1916,7 +1933,7 @@ class ToolLoop {
         : capacity?.outputTokens && capacity.outputTokens > 0
           ? capacity.outputTokens
           : 0
-    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, outputCap) : undefined
+    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, outputCap, this._estimator.charsPerToken) : undefined
     const plan = this._plan
     if (!capacity || !plan) return
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
@@ -1924,7 +1941,22 @@ class ToolLoop {
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
-    if (estimate() > plan.limit) {
+    const projectorSettings = typeof this._options.projectorSettings === "function" ? this._options.projectorSettings() : this._options.projectorSettings
+    // What the boundary and the store decided for each result this request carries, read at planning time.
+    const facts = projectorSettings !== undefined && this._options.projectionFacts !== undefined
+      ? await this.projectionFacts()
+      : undefined
+    this.plannedFacts = facts
+    const projection = this._options.project !== undefined && projectorSettings !== undefined
+      ? this._options.project(this.projectSegments(facts), projectorSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
+      : undefined
+    if (projection !== undefined) {
+      const replaced = this.applyProjection(projection, changed)
+      if (replaced) this._options.onTrim?.(replaced, estimate())
+    }
+    // The provider's hard limit is enforced whatever the projector decided. Its own threshold decides trimming when the projector did not run, was off or could not plan.
+    const fitAgainst = projection === undefined || projectorSettings === undefined || !projectorSettings.enabled || projection.problems.length > 0 ? plan.threshold : plan.limit
+    if (!plan.refused && estimate() > fitAgainst) {
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
       let trimmed = 0
       for (const eligible of passes) {
@@ -1960,7 +1992,7 @@ class ToolLoop {
         name: slot.name,
         budgeted: textOf(message?.content).length,
         reason: changed.get(slot) ?? (slot.omitted ? "omitted: no room" : "kept whole"),
-        remainingTokens: plan.limit - estimate(),
+        remainingTokens: Math.max(0, plan.limit - estimate()),
         retained: !slot.omitted,
         integrity: slot.integrity
       })
@@ -1976,13 +2008,15 @@ class ToolLoop {
     const freshResults = removedFrom(["cut to remaining room", "omitted: no room"])
     const cut = freshSlots.filter((slot) => changed.get(slot) === "cut to remaining room").length
     const omitted = freshSlots.length - freshSlots.filter((slot) => !slot.omitted).length
-    const exhausted = used > plan.limit
+    const exhausted = !plan.refused && used > plan.threshold
     const reasons = [
+      plan.refused,
       olderResults.results ? `${olderResults.results} older result(s) trimmed` : undefined,
       cut ? `${cut} fresh result(s) cut` : undefined,
       omitted ? `${omitted} fresh result(s) omitted` : undefined,
-      plan.outputCapped ? `configured output maximum ${plan.configuredOutputTokens} capped to ${plan.effectiveOutputTokens}` : undefined,
-      plan.limit < 512 ? "prompt capacity below 512 tokens; increase context window or reduce output maximum" : undefined,
+      plan.reservation.cannotFit
+        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.threshold}-token prompt budget. That is a reservation, not context in use.`
+        : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
     this._options.onContext?.({
@@ -1991,6 +2025,8 @@ class ToolLoop {
         tokens: capacity.tokens,
         source: capacity.source,
         confirmed: capacity.confirmed,
+        assumed: capacity.assumed,
+        basis: capacity.basis,
         advertised: capacity.advertised,
         slots: capacity.slots
       },
@@ -1998,8 +2034,21 @@ class ToolLoop {
       margin: plan.margin,
       promptBudget: plan.limit,
       estimatedPromptTokens: used,
-      remainingTokens: plan.limit - used,
+      remainingTokens: plan.refused ? 0 : Math.max(0, plan.threshold - used),
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
+      threshold: plan.threshold,
+      thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,
+      projection: projection === undefined ? undefined : {
+        enabled: projectorSettings?.enabled ?? false,
+        thresholdPercent: projectorSettings?.thresholdPercent ?? 0,
+        projectedThreshold: projection.threshold,
+        targetTokens: projection.targetTokens,
+        removedStale: projection.removedStale,
+        removedValid: projection.removedValid,
+        compactedFavourites: projection.compactedFavourites,
+        problems: projection.problems,
+        reason: projection.reason
+      },
       fresh: { total: freshSlots.length, retained: freshSlots.length - omitted, cut, omitted },
       removed: { olderResults, freshResults },
       reason: reasons.length ? reasons.join("; ") : "none",
@@ -2008,6 +2057,77 @@ class ToolLoop {
       effectiveOutputTokens: plan.effectiveOutputTokens,
       outputCapped: plan.outputCapped
     })
+  }
+
+  /** The request as §4.6's segments. What the loop cannot know - what the boundary decided for a record and whether the store can still answer content for it - is filled in by the caller that supplies the projector. */
+  private projectSegments(facts?: Map<string, EvidenceProjectionFacts>): ProjectedSegment[] {
+    return this._messages.map((message, index) => {
+      const slot = this._results.find((result) => result.message === index)
+      const kind: SegmentKind = slot !== undefined
+        ? "evidence_projection"
+        : message.role === SYSTEM ? "system_policy" : message.role === ASSISTANT ? "assistant_reply" : "user_instruction"
+      const chars = textOf(message.content).length
+      const callId = (message as { tool_call_id?: string }).tool_call_id
+      const factsFor = slot?.observationId === undefined ? undefined : facts?.get(slot.observationId)
+      return {
+        id: slot?.id ?? `turn${index}`,
+        kind,
+        ...(slot?.observationId === undefined ? {} : { observationId: slot.observationId }),
+        ...(factsFor === undefined ? {} : factsFor),
+        protected: !prunableOf(kind),
+        favourite: factsFor?.favourite ?? false,
+        ageOrder: index + 1,
+        chars,
+        tokens: this._estimator.tokens(chars),
+        relevance: 0,
+        ...(callId === undefined ? {} : { callId })
+      }
+    })
+  }
+
+  /** The boundary's facts for the results this request carries. An unavailable boundary leaves every fact unknown, which the projector must not read as current or retained.
+ */
+  private async projectionFacts(): Promise<Map<string, EvidenceProjectionFacts> | undefined> {
+    const ids = this._results.map((slot) => slot.observationId).filter((id): id is string => id !== undefined)
+    if (this._options.projectionFacts === undefined || ids.length === 0) return undefined
+    try {
+      return await this._options.projectionFacts(ids)
+    } catch (error) {
+      logger.warn(`[Context] projector facts unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
+  /** A body the projector decided against is replaced by its bounded reference inside the same message, never dropped, so each call keeps the result it produced. */
+  private applyProjection(projection: ProjectionResult, changed: Map<ResultSlot, ResultBudget["reason"]>): number {
+    const slotOf = new Map<string, ResultSlot>()
+    for (const slot of this._results) slotOf.set(slot.id, slot)
+    let replaced = 0
+    for (const segment of projection.segments) {
+      if (segment.decision === undefined || segment.decision === "kept" || segment.decision === "removed") continue
+      const reference = projection.references.find((entry) => entry.segmentId === segment.id)
+      if (reference === undefined) continue
+      const slot = slotOf.get(segment.id)
+      if (slot === undefined) {
+        const index = Number(segment.id.slice(4)) - 1
+        const message = this._messages[index]
+        if (message === undefined) continue
+        this.replace(index, { ...message, content: reference.text } as ChatMessage)
+        replaced++
+        continue
+      }
+      const parts = this.split(slot)
+      if (parts === undefined) continue
+      slot.integrity = {
+        ...(slot.integrity ?? { status: "complete" }),
+        status: "partial",
+        truncation: { stage: "context_compaction", reason: "replaced by an evidence reference", omittedChars: parts.output.length }
+      }
+      this.rewrite(slot, reference.text)
+      changed.set(slot, "replaced by an evidence reference")
+      replaced++
+    }
+    return replaced
   }
 
   /** A result's output as the conversation holds it, apart from the folder's instructions and any text after it. */
@@ -2062,7 +2182,7 @@ class ToolLoop {
         omittedChars: parts.output.length
       }
     }
-    this.rewrite(slot, trimmedResult(parts.output))
+    this.rewrite(slot, trimmedResult(parts.output, this.guidanceFacts(slot, "executed", "retrieve")))
   }
 
   /**
@@ -2085,7 +2205,7 @@ class ToolLoop {
           omittedChars: Math.ceil(excess)
         }
       }
-      this.rewrite(slot, fitResult(parts.output, room))
+    this.rewrite(slot, fitResult(parts.output, room, this.guidanceFacts(slot, "executed", "retrieve")))
       return "cut to remaining room"
     }
     slot.integrity = {
@@ -2099,11 +2219,38 @@ class ToolLoop {
     }
     this.rewrite(
       slot,
-      `[Not included: this result (${parts.output.length} characters) did not fit in the model's context. Ask for a smaller part, such as a narrower line range.]`
+      `[Not included: this result (${parts.output.length} characters) did not fit in the model's context. ${this.trimGuidance(slot, "executed", "retrieve")}]`
     )
     slot.omitted = true
     return "omitted: no room"
   }
+
+  /** The facts the boundary and the store gave for the results this request planned, kept so a notice can say what is actually held. */
+  private plannedFacts?: Map<string, EvidenceProjectionFacts>
+
+  /** The facts a message may state for one result: only what this reply has, never what it assumes. */
+  private guidanceFacts(slot: ResultSlot, execution: GuidanceExecution, action: GuidanceAction): GuidanceFacts | undefined {
+    const tools = this._options.registeredTools
+    if (tools === undefined) return undefined
+    const known = slot.observationId === undefined || slot.observationId === "" ? undefined : this.plannedFacts?.get(slot.observationId)
+    const runs = known?.storedRange !== undefined ? [known.storedRange] : known?.consolidatedCoverage ?? []
+    return {
+      trigger: "the result is not carried in this request",
+      execution,
+      retained: known?.retrievable && runs.length > 0 ? "full" : "prefix",
+      ...(slot.observationId === undefined || slot.observationId === "" ? {} : { observationIds: [slot.observationId] }),
+      ...(runs.length === 0 ? {} : { coverage: { runs, gaps: [] } }),
+      freshness: known?.validity === "superseded" ? "historical" : known?.validity ?? "unknown",
+      registeredTools: tools,
+      action: known?.retrievable && tools.includes(QUERY_EVIDENCE_TOOL_NAME) && runs.length > 0 ? "retrieve" : action
+    }
+  }
+  /** What a result that is not carried in this request gets said about it: only what the store and the reply actually have. */
+  private trimGuidance(slot: ResultSlot, execution: "executed" | "not_run", action: "retrieve" | "acquire"): string {
+    const facts = this.guidanceFacts(slot, execution, action)
+    return facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)
+  }
+
 
   /** The calls made and what they returned, cut to a size worth carrying into the next turn. */
   private notes(): string | undefined {

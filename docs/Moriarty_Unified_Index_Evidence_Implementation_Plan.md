@@ -1,7 +1,7 @@
 `# Moriarty: Unified Project Database, Synchronous Index and Evidence — Implementation Plan
 
 **Audience:** Claude Haiku (or any implementer) working in fresh conversations, one stage at a time.
-**Repository:** `/home/stark/source/twinny` · **Base commit:** `0ca082a` on `feature/todo` · **Work branch:** `feature/unified-project-db` (created in Stage 0).
+**Repository:** the currently assigned working tree · **Base commit:** `0ca082a` on `feature/todo` · **Work branch:** `feature/unified-project-db` (created in Stage 0).
 **Status of this document:** written from a verified investigation of the base commit. Every file path, symbol and baseline number below was checked against that commit. Line numbers drift as stages land: **locate code by symbol name with `grep -n`, treat line numbers as hints.**
 
 > Nothing in this plan has been implemented. Do not skip stages, reorder them, or merge them unless a stage says so.
@@ -164,7 +164,7 @@ Stage N report
 Each stage ends with a prompt block. If you are the maintainer starting a stage, paste that block as the first message of a fresh conversation. The block always has this shape:
 
 ```
-You are implementing Stage N of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage N of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §1, §2, the Progress Log, Stage N, and the appendices Stage N cites. Confirm the stages Stage N depends on are done.
 Do only Stage N. Satisfy its acceptance criteria, run its gates, update the Progress Log, and finish with the §0.5 report.
 ```
@@ -336,7 +336,7 @@ LanceDB and `src/extension/embeddings`; `run_command` semantics and working dire
 **Do not:** edit source, commit, install packages.
 
 ```
-You are implementing Stage 0 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny. Do not commit.
+You are implementing Stage 0 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree. Do not commit.
 Read §0 and Stage 0 only. Create branch feature/unified-project-db, run the baseline commands, record the real numbers in the Progress Log, and finish with the §0.5 report. Change no source files.
 ```
 
@@ -399,7 +399,7 @@ Read §0 and Stage 0 only. Create branch feature/unified-project-db, run the bas
 **Do not:** add UI; authorize `/`; change `run_command`, `git`, `search_workspace`, `files()`; read `.gitignore` for external paths; change `WorkspaceView.root` semantics; weaken any existing assertion.
 
 ```
-You are implementing Stage 1 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 1 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §1, §2.3, the Progress Log, Stage 1. Confirm Stage 0 is done.
 Do only Stage 1. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -518,7 +518,7 @@ Rules: all methods are synchronous; `host` is always `""` in this plan; `locate(
 **Do not:** wire it into `sqlite.ts` or the repository (Stage 4), add providers, hosts or remote logic, or cache rows in memory.
 
 ```
-You are implementing Stage 3 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 3 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.2, Appendix A (the source_root DDL), the Progress Log, Stage 3. Confirm Stage 0 is done.
 Do only Stage 3. Satisfy its acceptance criteria, run its gates, update the Progress Log, and finish with the §0.5 report.
 ```
@@ -584,7 +584,7 @@ Rules: prepared statements are cached per `Database` in a bounded `Map` (clear i
 **Do not:** edit `workspace-index/index.ts` here, add a connection pool, or expose an iterator API.
 
 ```
-You are implementing Stage 5 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 5 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.1, the Progress Log, Stage 5. Confirm Stage 0 is done.
 Do only Stage 5. Satisfy its acceptance criteria, run its gates, update the Progress Log, and finish with the §0.5 report.
 ```
@@ -624,7 +624,7 @@ Do only Stage 5. Satisfy its acceptance criteria, run its gates, update the Prog
 **Do not:** change search ranking or result shape, add the refresh API (Stage 7), delete the old global database, or hold a transaction across an `await`.
 
 ```
-You are implementing Stage 6 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 6 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §1, §2.1, Appendix A (index tables), Appendix B (index map), the Progress Log, Stage 6. Confirm Stages 4 and 5 are done.
 Do only Stage 6. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -667,7 +667,7 @@ Do only Stage 6. Satisfy its acceptance criteria, run its gates (including the V
 **Do not:** wire any tool to `refresh` yet; add debouncing or queues; change watcher behaviour.
 
 ```
-You are implementing Stage 7 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 7 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.5, Appendix B (index map), the Progress Log, Stage 7. Confirm Stage 6 is done.
 Do only Stage 7. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -706,7 +706,7 @@ Do only Stage 7. Satisfy its acceptance criteria, run its gates (including the V
 **Do not:** put the refresh in the tool layer, debounce it, repeat the filesystem edit on refresh failure, or change `expected_hash` handling.
 
 ```
-You are implementing Stage 8 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 8 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.4, §2.5, the Progress Log, Stage 8. Confirm Stage 7 is done.
 Do only Stage 8. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -737,7 +737,7 @@ Do only Stage 8. Satisfy its acceptance criteria, run its gates (including the V
 **Do not:** add directory support, change approval/checkpoint behaviour, or delete evidence.
 
 ```
-You are implementing Stage 9 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 9 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.4, §2.5, the Progress Log, Stage 9. Confirm Stage 8 is done.
 Do only Stage 9. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -766,7 +766,7 @@ Do only Stage 9. Satisfy its acceptance criteria, run its gates (including the V
 **Do not:** refresh before `applyAndSave` ran, or alter `files: string[]`'s meaning.
 
 ```
-You are implementing Stage 10 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 10 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.4, §2.5, the Progress Log, Stage 10. Confirm Stage 8 is done.
 Do only Stage 10. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -844,7 +844,7 @@ Implement Stage 12 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.m
 **Do not:** rewrite historical paths, auto-select a candidate, or search the filesystem for hashes (the index is the only source).
 
 ```
-You are implementing Stage 13 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 13 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.6, the Progress Log, Stage 13. Confirm Stages 6, 11 and 12 are done.
 Do only Stage 13. Satisfy its acceptance criteria, run its gates, update the Progress Log, and finish with the §0.5 report.
 ```
@@ -869,7 +869,7 @@ Do only Stage 13. Satisfy its acceptance criteria, run its gates, update the Pro
 **Do not:** make `files()`/`allFiles()` external-aware, follow symlinks, or search outside authorized roots.
 
 ```
-You are implementing Stage 14 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 14 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.3, the Progress Log, Stage 14. Confirm Stage 1 is done.
 Do only Stage 14. Satisfy its acceptance criteria, run its gates, update the Progress Log, and finish with the §0.5 report.
 ```
@@ -889,7 +889,7 @@ Do only Stage 14. Satisfy its acceptance criteria, run its gates, update the Pro
 **Do not:** keep both display forms, or change single-root output (it is already home-relative).
 
 ```
-You are implementing Stage 15 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 15 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §2.2, the Progress Log, Stage 15. Confirm Stages 4 and 6 are done. Stage 15 is mandatory.
 Do only Stage 15. Satisfy its acceptance criteria, run its gates (including the VS Code suite or record NOT RUN with the error), update the Progress Log, and finish with the §0.5 report.
 ```
@@ -913,7 +913,7 @@ Do only Stage 15. Satisfy its acceptance criteria, run its gates (including the 
 **Do not:** remove `better-sqlite3`, touch the gateway's `node:sqlite`, or delete user data.
 
 ```
-You are implementing Stage 16 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 16 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §1, the Progress Log, Stage 16. Confirm Stage 6 is done and Stages 7–15 are done or explicitly skipped.
 Do only Stage 16. Satisfy its acceptance criteria, run its gates, update the Progress Log, and finish with the §0.5 report.
 ```
@@ -936,7 +936,7 @@ Do only Stage 16. Satisfy its acceptance criteria, run its gates, update the Pro
 **Acceptance criteria:** all gates green (or each exception recorded with its exact error); audits 2–4 show no unexplained match; Appendix C executed or explicitly marked not run.
 
 ```
-You are implementing Stage 17 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in /home/stark/source/twinny (branch feature/unified-project-db, base 0ca082a). Do not commit.
+You are implementing Stage 17 of docs/Moriarty_Unified_Index_Evidence_Implementation_Plan.md in the currently assigned working tree (branch feature/unified-project-db, base 0ca082a). Do not commit.
 Read first: §0, §1, §2, Appendix C, Appendix D, the Progress Log, Stage 17. Confirm every earlier stage is done or explicitly skipped.
 Do only Stage 17: verify and audit, change no behaviour, update the Progress Log, and finish with the §0.5 report.
 ```

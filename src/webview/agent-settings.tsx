@@ -103,6 +103,14 @@ const NumberSetting = ({
       <span className={styles.unit}>{unit}</span>
     </span>
   </label>
+ )
+
+const RangeSetting = ({ label, value, min, max, step, title, onChange }: { label: string; value: number; min: number; max: number; step: number; title: string; onChange: (value: number) => void }) => (
+  <label className={styles.row} aria-label={label}>
+    <span className={styles.label} title={title}>{label}</span>
+    <input type="range" min={min} max={max} step={step} value={value} aria-label={label} title={title} onChange={(event) => onChange(Number(event.target.value))} />
+    <span className={styles.unit}>{value}%</span>
+  </label>
 )
 
 const Choices = <T extends string | number>({
@@ -514,6 +522,9 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const [maxSteps, setMaxSteps] = useSetting<number>("chatToolsMaxSteps", DEFAULT_AGENT_STEPS)
   const [maxReadLines, setMaxReadLines] = useSetting<number>("chatToolsMaxReadLines", 1000)
   const [maxResultChars, setMaxResultChars] = useSetting<number>("chatToolsMaxResultChars", 100000)
+  const [autoPruning, setAutoPruning] = useSetting<boolean>("chatContextAutoPruning", true)
+  const [maxUtilization, setMaxUtilization] = useSetting<number>("chatContextMaxUtilization", 80)
+  const [pruneStrategy, setPruneStrategy] = useSetting<string>("chatContextPruneStrategy", "two-tier")
   const [promptCompilerEnabled, setPromptCompilerEnabled] = useSetting<boolean>(PROMPT_COMPILER_ENABLED_KEY, false)
   const [promptCompilerMaxTurns, setPromptCompilerMaxTurns] = useSetting<number>(PROMPT_COMPILER_MAX_TURNS_KEY, 3)
   const [promptCompilerTrace, setPromptCompilerTrace] = useSetting<boolean>(PROMPT_COMPILER_TRACE_KEY, false)
@@ -683,6 +694,12 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
           title: t("agent-settings-steps-title", { count: steps })
         }))}
       />
+      <label className={styles.row}>
+        <span className={styles.label} title={t("agent-settings-pruning-title")}>{t("agent-settings-pruning")}</span>
+        <input type="checkbox" checked={autoPruning} onChange={(event) => setAutoPruning(event.target.checked)} />
+      </label>
+      <RangeSetting label={t("agent-settings-max-utilization")} title={t("agent-settings-max-utilization-title")} value={maxUtilization} min={40} max={95} step={5} onChange={setMaxUtilization} />
+      <Choices label={t("agent-settings-strategy")} value={pruneStrategy} onChange={setPruneStrategy} choices={[{ value: "two-tier", label: t("agent-settings-strategy-two-tier") }, { value: "stale-first", label: t("agent-settings-strategy-stale-first") }]} />
       <NumberSetting
         label={t("agent-settings-read-lines")}
         value={maxReadLines}

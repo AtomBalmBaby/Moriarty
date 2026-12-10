@@ -740,4 +740,52 @@ suite("Chat edit_file", () => {
       collection.dispose()
     }
   })
+  test("the background sink records each pipe on its own stream, in arrival order", async function () {
+    this.timeout(20000)
+    const commands = terminalCommands(() => "allow", path.dirname(file))
+    const outcome = await commands.run("printf 'on stdout\\n'; printf 'on stderr\\n' >&2")
+    assert.strictEqual(outcome.exitCode, 0)
+    const capture = outcome.capture
+    assert.ok(capture, "the run is recorded with what each pipe gave")
+    assert.strictEqual(capture!.captureMode, "pipes", "a pipe transport is reported as pipes")
+    assert.deepStrictEqual(capture!.streams.map((stream) => stream.stream).sort(), ["stderr", "stdout"])
+    const stdout = capture!.streams.find((stream) => stream.stream === "stdout")
+    assert.ok(stdout)
+    assert.strictEqual(stdout!.arrivedBytes, Buffer.byteLength("on stdout\n"))
+    assert.strictEqual(capture!.inputEvents.length, 0, "nothing was typed into it")
+    assert.ok(capture!.executionId, "the record names the execution that ran")
+    const again = await commands.run("printf 'again\\n'")
+    assert.notStrictEqual(again.capture?.executionId, capture!.executionId, "a second run is a second execution, not the first read again")
+
+    const merged = await terminalCommands(() => "allow", path.dirname(file), undefined, { place: "terminal" }).run("printf 'merged\\n'")
+    if (merged.capture?.captureMode === "terminal_merged") {
+      assert.deepStrictEqual(merged.capture.streams.map((stream) => stream.stream), ["terminal"], "a merged transcript stays one stream, named as one")
+    } else {
+      assert.ok(merged.capture, "the transport that actually ran is the one reported")
+    }
+  })
+  test("a run that died on a signal is recorded as a signal death, not as an exit code it never reported", async function () {
+    this.timeout(20000)
+    const commands = terminalCommands(() => "allow", path.dirname(file))
+    const capture = (await commands.run("kill -9 $$")).capture
+    assert.ok(capture, "the run is recorded even when the shell did not report a code")
+    assert.strictEqual(capture!.state, "exited", "it ended; nothing was stopped by the caller")
+    assert.strictEqual(capture!.exitCode, undefined, "a signal death has no exit code to claim")
+    assert.strictEqual(capture!.signal, "SIGKILL", "the control event says what ended it")
+    assert.strictEqual(capture!.terminationReason, "signal")
+  })
+  test("bytes that arrive after the shell exits, inside the grace window, are still recorded in order", async function () {
+    this.timeout(20000)
+    const commands = terminalCommands(() => "allow", path.dirname(file))
+    const outcome = await commands.run("printf 'one\n'; ((sleep 0.3; printf 'two\n') &); exit 6")
+    const capture = outcome.capture
+    assert.ok(capture)
+    assert.strictEqual(capture!.state, "exited", "the shell ended with its own code")
+    assert.strictEqual(capture!.exitCode, 6)
+    const stdout = capture!.streams.find((stream) => stream.stream === "stdout")
+    assert.ok(stdout)
+    assert.deepStrictEqual(stdout!.chunks.map((chunk) => [chunk.seq, chunk.bytes.toString()]), [[0, "one\n"], [1, "two\n"]], "the later arrival is recorded on its own stream, in the order it came")
+    assert.strictEqual(capture!.problems.length, 0, "nothing arrived after the record was closed")
+    assert.ok(capture!.finishedAt)
+  })
 })

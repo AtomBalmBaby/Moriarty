@@ -13,6 +13,7 @@
  */
 import { ChildProcess, execFile, spawn } from "child_process"
 import { randomUUID } from "crypto"
+import { StringDecoder } from "node:string_decoder"
 import { existsSync, readFileSync, statSync } from "fs"
 import path from "path"
 import {
@@ -43,7 +44,7 @@ import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRec
 import type { CompletedDelivery } from "../command/completion-delivery"
 import type { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { ManagedCommandPolicyRejection, ManagedExecutionEngine, ManagedSessionBusyError } from "../command/managed-execution"
-import { EditorVisibility, nativeEditDebugSnapshot, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
+import { EditorVisibility, nativeEditDebugSnapshot, revealEditor, UNSAVED_REQUIRES_VISIBLE } from "../edit/line-edit"
 import { type ChatEditMode, type ChatEditOutcome, preauthorizedNow } from "../edit/service"
 import { WorkspaceSearch } from "../embeddings/search"
 import { ABSENT_STATE_DIGEST } from "../git/ownership"
@@ -51,6 +52,7 @@ import { stripAnsi, tailOutput } from "../terminal/output"
 import { editDigest } from "../todos/repository"
 import type { EditOperationInput } from "../todos/types"
 import { currentAccessHostKey } from "../tools/access-host"
+import { CommandCapture, type CommandStream } from "../tools/command-evidence"
 import type { Replacement } from "../tools/edit"
 import { isProtectedPath } from "../tools/helpers"
 import { changedSpan, contentHash, LineEditError, lineEditFailure, patchedText, planLineEdits } from "../tools/line-edit"
@@ -1265,13 +1267,16 @@ const execute = (
   run: () => ReturnType<TerminalShellIntegration["executeCommand"]>,
   timeoutMs: number,
   signal?: AbortSignal,
-  onOutput?: (output: string) => void
+  onOutput?: (output: string) => void,
+  /** Shell integration delivers one merged transcript; it is recorded as that, never split into streams it cannot prove. */
+  capture?: CommandCapture
 ) => {
   const execution = run()
   busy.add(terminal)
   let output = ""
   const reading = (async () => {
     for await (const chunk of execution.read()) {
+      capture?.record("terminal", Buffer.from(String(chunk), "utf8"))
       output = (output + chunk).slice(-MAX_CAPTURE_CHARS)
       onOutput?.(output)
     }
@@ -1344,7 +1349,9 @@ const runInTerminal = async (
   cwd: string,
   fresh: boolean,
   signal?: AbortSignal,
-  onOutput?: (output: string) => void
+  onOutput?: (output: string) => void,
+  /** The transcript this path can prove is the merged one; the capture names what the transport actually gave. */
+  capture?: CommandCapture
 ): Promise<CommandOutcome> => {
   // Commands are promised the workspace root, and an earlier one may have
   // left the shell elsewhere. Unless the shell is new, or has sat idle
@@ -1353,14 +1360,19 @@ const runInTerminal = async (
   if (!fresh && !(idle && integration.cwd?.fsPath === cwd)) {
     await execute(terminal, () => integration.executeCommand("cd", [cwd]), 5000, signal).ended
   }
-  const run = execute(terminal, () => integration.executeCommand(command), COMMAND_TIMEOUT_MS, signal, onOutput)
+  const run = execute(terminal, () => integration.executeCommand(command), COMMAND_TIMEOUT_MS, signal, onOutput, capture)
   const ended = await run.ended
   // The last chunk can land just after the end event.
   await Promise.race([run.reading, new Promise((resolve) => setTimeout(resolve, 300))])
   const tail = tailOutput(stripAnsi(run.output()), OUTPUT_TAIL)
-  if (ended === "timeout") return { ran: true, output: tail, timedOut: "running" }
-  if (ended === "stopped") return { ran: true, output: tail, timedOut: "stopped" }
-  return { ran: true, output: tail, exitCode: ended.exitCode }
+  if (ended === "timeout") { capture?.transition("timed_out"); capture?.settle({ terminationReason: "timeout" }) }
+  else if (ended === "stopped") { capture?.transition("cancelled"); capture?.settle({ terminationReason: "cancel" }) }
+  else { capture?.settle({ ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }), terminationReason: ended.exitCode === undefined ? "lost" : "exit" }) }
+  const facts = capture?.facts()
+  const seen = facts ? { capture: facts } : {}
+  if (ended === "timeout") return { ran: true, output: tail, timedOut: "running", ...seen }
+  if (ended === "stopped") return { ran: true, output: tail, timedOut: "stopped", ...seen }
+  return { ran: true, output: tail, exitCode: ended.exitCode, ...seen }
 }
 
 /**
@@ -1410,7 +1422,9 @@ const runInBackground = (
   cwd: string,
   signal?: AbortSignal,
   onOutput?: (output: string) => void,
-  timeoutMs = COMMAND_TIMEOUT_MS
+  timeoutMs = COMMAND_TIMEOUT_MS,
+  /** Each pipe is recorded on its own, in arrival order; the display stays the rolling tail it always was. */
+  capture?: CommandCapture
 ): Promise<CommandOutcome> =>
   new Promise((resolve) => {
     const group = process.platform !== "win32"
@@ -1424,19 +1438,23 @@ const runInBackground = (
     })
     let output = ""
     let ended: "stopped" | undefined
+    let byTimeout = false
+    let spawnFailed = false
     let settled = false
     let leftovers = false
     let exitCode: number | undefined
+    let deathSignal: string | undefined
     const timers: ReturnType<typeof setTimeout>[] = []
-    const take = (chunk: string) => {
-      output = (output + chunk).slice(-MAX_CAPTURE_CHARS)
+    const take = (stream: CommandStream, bytes: Buffer, text: string) => {
+      capture?.record(stream, bytes)
+      output = (output + text).slice(-MAX_CAPTURE_CHARS)
       onOutput?.(output)
     }
-    // Whole characters, however the bytes fall across chunks.
-    child.stdout?.setEncoding("utf8")
-    child.stderr?.setEncoding("utf8")
-    child.stdout?.on("data", take)
-    child.stderr?.on("data", take)
+    // Whole characters for the display, raw bytes for the record.
+    const decoders: Record<CommandStream, StringDecoder> = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8"), terminal: new StringDecoder("utf8") }
+    child.stdout?.on("data", (bytes: Buffer) => take("stdout", bytes, decoders.stdout.write(bytes)))
+    child.stderr?.on("data", (bytes: Buffer) => take("stderr", bytes, decoders.stderr.write(bytes)))
+    const recorded = () => (capture && !spawnFailed ? { capture: capture.facts() } : {})
     const finish = () => {
       if (settled) return
       settled = true
@@ -1446,7 +1464,13 @@ const runInBackground = (
       if (leftovers || ended) killTree(child, group, "SIGKILL")
       const note = leftovers && !ended ? "\n(it left processes running in the background; they were ended with it)" : ""
       const tail = tailOutput(stripAnsi(output), OUTPUT_TAIL) + note
-      resolve(ended ? { ran: true, output: tail, timedOut: ended } : { ran: true, output: tail, exitCode })
+      if (!spawnFailed && capture) {
+        if (byTimeout) capture.settle({ terminationReason: "timeout" })
+        else if (ended === "stopped") capture.settle({ terminationReason: "cancel" })
+        else capture.settle({ ...(exitCode === undefined ? {} : { exitCode }), ...(deathSignal === undefined ? {} : { signal: deathSignal }), terminationReason: exitCode === undefined ? (deathSignal === undefined ? "lost" : "signal") : "exit" })
+      }
+      const seen = recorded()
+      resolve(ended ? { ran: true, output: tail, timedOut: ended, ...seen } : { ran: true, output: tail, exitCode, ...seen })
     }
     function stop() {
       if (ended || settled) return
@@ -1457,16 +1481,23 @@ const runInBackground = (
       timers.push(setTimeout(() => killTree(child, group, "SIGKILL"), KILL_AFTER_MS))
       timers.push(setTimeout(finish, KILL_AFTER_MS + EXIT_GRACE_MS))
     }
-    timers.push(setTimeout(stop, timeoutMs))
+    timers.push(setTimeout(() => {
+      byTimeout = true
+      stop()
+    }, timeoutMs))
     if (signal?.aborted) stop()
     else signal?.addEventListener("abort", stop, { once: true })
     child.on("error", (error) => {
+      // Nothing ran, so no exit code is claimed for it.
+      spawnFailed = true
       output += `\n${error.message}`
-      exitCode = 127
+      capture?.notExecuted("failed_to_start", "spawn_error")
       finish()
     })
-    child.on("exit", (code) => {
+    child.on("exit", (code, termSignal) => {
       exitCode = code ?? undefined
+      // A death by signal is recorded as the control event it was, never as an exit code the shell did not report.
+      if (termSignal !== null && termSignal !== undefined) deathSignal = String(termSignal)
       // The shell is done; its output follows within a moment unless
       // something it started still holds the pipes.
       timers.push(
@@ -1518,13 +1549,21 @@ export const terminalCommands = (
     return mode("")
   },
   async run(command, signal) {
+    // One call is one execution identity: what it printed is recorded against it, and a call refused
+    // before anything started stays an attempt that ran nothing.
+    const executionId = randomUUID()
+    const capture = new CommandCapture({ command, cwd, executionId, hostKey: currentAccessHostKey(), maxCaptureBytes: MAX_CAPTURE_CHARS, captureMode: "not_applicable" })
     if (mode(command) === "ask") {
       if (!(await approve(command))) {
         logger.info(`Chat command skipped: ${command}`)
-        return { ran: false, output: "" }
+        capture.notExecuted("unknown")
+        return { ran: false, output: "", capture: capture.facts() }
       }
     }
-    if (signal?.aborted) return { ran: false, output: "" }
+    if (signal?.aborted) {
+      capture.notExecuted("cancelled")
+      return { ran: false, output: "", capture: capture.facts() }
+    }
     logger.info(`Chat command: ${command}`)
     // Output is passed on while this step lasts: a command left running in
     // the terminal after the wait keeps printing, and that is not the next
@@ -1545,20 +1584,27 @@ export const terminalCommands = (
     // The tree before it runs, so what it changed can be undone with the reply.
     const before = options.changes ? await snapshotTree(cwd) : undefined
     try {
+      capture.launch(executionId)
       const outcome = await (async () => {
-        if (options.place !== "terminal") return runInBackground(command, cwd, own.signal, onOutput, options.timeoutMs)
+        if (options.place !== "terminal") {
+          capture.setTransport("pipes")
+          return runInBackground(command, cwd, own.signal, onOutput, options.timeoutMs, capture)
+        }
         const { terminal, fresh } = toolsTerminal(cwd)
         terminal.show(true)
         const integration = await integrationOf(terminal)
         // Experiment D negative control: trust API presence without the readiness probe.
         if (integration) {
-          return runInTerminal(terminal, integration, command, cwd, fresh, own.signal, onOutput)
+          capture.setTransport("terminal_merged")
+          return runInTerminal(terminal, integration, command, cwd, fresh, own.signal, onOutput, capture)
         }
         if (own.signal.aborted) return { ran: false, output: "" }
         logger.info("Chat command: no verified shell integration in the tools terminal, running in the background")
-        return runInBackground(command, cwd, own.signal, onOutput, options.timeoutMs)
+        capture.setTransport("pipes")
+        return runInBackground(command, cwd, own.signal, onOutput, options.timeoutMs, capture)
       })()
-      return stoppedByUser && outcome.timedOut === "stopped" ? { ...outcome, stoppedByUser: true } : outcome
+      const recorded = { executionId, capture: capture.facts() }
+      return stoppedByUser && outcome.timedOut === "stopped" ? { ...outcome, ...recorded, stoppedByUser: true } : { ...outcome, ...recorded }
     } finally {
       current = false
       signal?.removeEventListener("abort", follow)

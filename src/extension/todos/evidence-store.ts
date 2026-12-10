@@ -556,22 +556,24 @@ export class ProjectEvidenceStore implements EvidenceStore {
 
 
   /**
-   * Room for this write. Stage 6 owns the favourite tier; until then this is today's order, oldest
-   * first, and only the state it reports is made honest here. Inline bytes are what the database holds,
-   * so byte objects on disk are not deleted by this stage.
+   * Room for this write, in the order the policy names (Stage 6): a record with no preference first, then the
+   * oldest one that has a preference when the cap still cannot be met. A preference orders retention only - it is
+   * not immunity from the cap, it decides no validity and it grants no permission - so an eviction that had to
+   * reach past a preferred record reports itself as what it was. Inline bytes are what the database holds; byte
+   * objects on disk are not deleted by this path.
    */
   private evictForRoom(database: Database, projectId: string, policy: EvidenceStoragePolicy, needed: number): number {
     if (!policy.enabled) return 0
     let freed = 0
     while (freed < needed) {
-      const candidate = rows<{ id: string; stored_bytes: number }>(database,
-        "SELECT b.id, b.stored_bytes FROM evidence_blobs AS b WHERE b.project_id = ? AND b.evicted_at IS NULL AND b.storage_kind = 'inline' AND NOT EXISTS (SELECT 1 FROM evidence_favourites AS f JOIN evidence_outcomes AS o ON o.observation_id = f.observation_id WHERE o.project_id = b.project_id AND (o.stdout_blob_id = b.id OR o.stderr_blob_id = b.id OR o.terminal_blob_id = b.id OR o.payload_blob_id = b.id)) ORDER BY b.created_at, b.id LIMIT 1", [projectId])[0]
+      const candidate = rows<{ id: string; stored_bytes: number; preferred: number }>(database,
+        "SELECT b.id, b.stored_bytes, (SELECT COUNT(*) AS n FROM evidence_favourites AS f JOIN evidence_outcomes AS o ON o.observation_id = f.observation_id WHERE o.project_id = b.project_id AND (o.stdout_blob_id = b.id OR o.stderr_blob_id = b.id OR o.terminal_blob_id = b.id OR o.payload_blob_id = b.id)) AS preferred FROM evidence_blobs AS b WHERE b.project_id = ? AND b.evicted_at IS NULL AND b.storage_kind = 'inline' ORDER BY preferred, b.created_at, b.id LIMIT 1", [projectId])[0]
       if (!candidate) break
       execute(database, "UPDATE evidence_blobs SET inline_bytes = NULL, evicted_at = ? WHERE id = ?", [nowIso(), candidate.id])
       for (const owner of rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE ? IN (stdout_blob_id, stderr_blob_id, terminal_blob_id, payload_blob_id)", [candidate.id])) {
         const stream = STREAMS.find((name) => blobColumnOf(owner, name) === candidate.id)
         if (!stream) continue
-        this.recordGap(database, owner.id, stream, "eviction", 0, candidate.stored_bytes, 0, { evictedBlob: candidate.id, retained: 0, capturedComplete: "complete" })
+        this.recordGap(database, owner.id, stream, "eviction", 0, candidate.stored_bytes, 0, { evictedBlob: candidate.id, retained: 0, capturedComplete: "complete", ...(candidate.preferred > 0 ? { despitePreference: true } : {}) })
         execute(database, "UPDATE evidence_outcomes SET storage_complete = 0, gap_reason = 'eviction' WHERE id = ?", [owner.id])
       }
       freed += candidate.stored_bytes

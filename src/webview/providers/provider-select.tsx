@@ -141,16 +141,26 @@ export const ProviderSelect = ({
     })
   }
 
-  // The line shows the size itself; the tooltip explains what it means.
+  // The line shows the size planning uses; the tooltip says what that number is a claim about.
   const contextSizeText = contextWindow
-    ? t(contextWindow.confirmed ? "context-size-value" : "context-size-approx-value", {
+    ? t(contextWindow.basis === "assumed-default" ? "context-size-approx-value" : "context-size-value", {
         size: compactCount(contextWindow.tokens)
       })
     : undefined
   const contextSizeTitle = contextWindow
-    ? contextWindow.confirmed
-      ? t("context-size-title", { size: compactCount(contextWindow.tokens) })
-      : t("context-size-unconfirmed-title", { size: compactCount(contextWindow.tokens) })
+    ? [
+        contextWindow.basis === "user-setting"
+          ? t("context-size-user-title", { size: compactCount(contextWindow.tokens) })
+          : contextWindow.confirmed
+            ? t("context-size-title", { size: compactCount(contextWindow.tokens) })
+            : t("context-size-unconfirmed-title", { size: compactCount(contextWindow.tokens) }),
+        contextWindow.advertised === undefined
+          ? ""
+          : t("context-size-advertised", { advertised: compactCount(contextWindow.advertised) }),
+        contextWindow.slots === undefined ? "" : t("context-size-slots", { slots: contextWindow.slots })
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : undefined
 
   if (chatProviders.length === 0) {

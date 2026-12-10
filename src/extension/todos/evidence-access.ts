@@ -32,15 +32,18 @@ import { isWithin } from "../tools/access-grants"
 
 import { MAX_EXCERPT_CHARS, type ObservedVersion, redactEvidence, samePath, type SourceRole } from "./evidence"
 import type { PolicySource } from "./evidence-config"
+import { type ConsolidationComponent, EvidenceConsolidator, gapsOf, heldBy, runsOf, sourceLineOf } from "./evidence-consolidation"
 import { MAX_INDEXED_LINES, type StoredOutcome, storedOutcomeForObservation, type StoredStreamState } from "./evidence-store"
 import { PROJECT_TODO_DIRECTORY } from "./project-home"
 import { toPosixPath } from "./source-roots"
-import type { SourceValidityBoundary } from "./source-validity"
+import { type SourceValidityBoundary, type StaleReason, staleReasonOf, type ValidityClass } from "./source-validity"
 import { type Database, SqliteFile } from "./sqlite"
 import type {
-  ByteRange, EvidenceAccess, EvidenceAccessScope, EvidenceFilter, EvidenceMatch, EvidenceObservation,
-  RangeRequest, RetrievalState, RetrievedSpan, SearchMode, SearchPage, SearchRequest, SpanCoverage
+  ByteRange, ConsolidatedRecord, ConsolidationExclusion, ConsolidationRefusal, ConsolidationRequest, DerivedRangeRequest, DerivedReference, DerivedSpan,
+  EvidenceAccess, EvidenceAccessScope, EvidenceFilter, EvidenceLookupSummary, EvidenceMatch, EvidenceObservation, EvidenceProjectionFacts, HonestNextAction,
+  RangeRequest, RetrievalPlan, RetrievalPlanRequest, RetrievalState, RetrievedSpan, SearchMode, SearchPage, SearchRequest, SpanCoverage
 } from "./types"
+import { QUERY_EVIDENCE_TOOL_NAME } from "./types"
 
 type SqlValue = string | number | bigint | Buffer | null
 
@@ -271,6 +274,8 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     result.streams = [...snapshot.streams.values()].map((view) => ({ stream: view.stream, coverage: view.state.coverage }))
     result.lineIndex = { lines: snapshot.outcome.lineIndex.lines, bounded: snapshot.outcome.lineIndex.bounded }
     if (await this.labelled(snapshot)) result.historical = true
+    /** Stage 6's preference for this record, reported only when it is held. Absence is the default, so nothing is written as false (Rule 4). */
+    if (await this.favoured(observation.id)) result.favourite = true
     return result
   }
 
@@ -524,6 +529,56 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return matches
   }
 
+  /**
+   * Facts for segments in this exact project/host/root scope. Source freshness comes from the repository's
+   * validity boundary; retention, ranges and favourites come from the store, never from transcript text.
+   */
+  async projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> {
+    const result = new Map<string, EvidenceProjectionFacts>()
+    const ids = [...new Set(observationIds.map((id) => id.trim()).filter(Boolean))]
+    if (!ids.length || this.boundary === undefined) return result
+    const policy = await this.policySource.effective()
+    if (policy.state !== "effective" || !policy.reading.policy.enabled) return result
+    const favourites = new Set(await this.sqlite.read((database) => rows<{ observation_id: string }>(
+      database,
+      `SELECT observation_id FROM evidence_favourites WHERE project_id = ? AND observation_id IN (${ids.map(() => "?").join(", ")})`,
+      [this.scope.projectId, ...ids]
+    ).map((row) => row.observation_id)))
+    for (const id of ids) {
+      const snapshot = await this.snapshot(id)
+      if (!snapshot.observation || !this.decide(snapshot).ok || !snapshot.outcome || snapshot.outcome.pending || snapshot.outcome.state !== "recorded") continue
+      const references = snapshot.references.filter((reference) => this.mayRead(reference.root_id))
+      const assessment = await this.boundary.classifyRecord(references.map((reference) => ({
+        path: this.canonicalOf(reference),
+        role: reference.role as SourceRole,
+        ...(reference.content_hash === null ? {} : { contentHash: reference.content_hash }),
+        observedVersion: reference.observed_version as ObservedVersion
+      })), snapshot.observation.id)
+      const available = [...snapshot.streams.values()].filter((view) =>
+        view.bytes !== undefined && view.bytes.length > 0 && view.state.coverage.some((range) => range.toByte > range.fromByte) &&
+        view.state.storageComplete !== "evicted" && view.state.storageComplete !== "inaccessible"
+      )
+      const soleStream = available.length === 1 && snapshot.streams.size === 1 ? available[0] : undefined
+      const storedRange = soleStream && snapshot.outcome.lineIndex.lines > 0 && !snapshot.outcome.lineIndex.bounded
+        ? { fromLine: 1, toLine: snapshot.outcome.lineIndex.lines }
+        : undefined
+      const stale = assessment.references.find((reference) => reference.notice !== undefined)
+      const observedHash = stale?.notice?.originalHash
+      // Stage 11: a record already proved for this contributor is carried as one compact reference, not as the whole graph.
+      const derived = await this.reader().recordContaining(snapshot.observation.id)
+      result.set(id, {
+        validity: assessment.class ?? "unknown",
+        ...(stale?.notice === undefined ? {} : { staleReason: stale.notice.reason }),
+        ...(observedHash === undefined ? {} : { observedHash }),
+        retrievable: available.length > 0,
+        ...(storedRange === undefined ? {} : { storedRange }),
+        ...(derived === undefined ? {} : { derivedRecordId: derived.derivedRecordId, consolidatedCoverage: derived.coverage }),
+        favourite: favourites.has(snapshot.observation.id)
+      })
+    }
+    return result
+  }
+
   /** One read: the rows Stage 1 wrote for this observation, plus the bytes those rows point at. */
   private async snapshot(observationId: string, alias?: string): Promise<Snapshot> {
     return this.sqlite.read((database) => {
@@ -606,7 +661,166 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
     return false
   }
 
-  /** The retrieval itself is an event: arguments and outcome, no copy of the bytes it read. */
+  /** Whether this record carries a stored preference. This reports what is stored; it decides no state and grants nothing. */
+  private async favoured(observationId: string): Promise<boolean> {
+    return this.sqlite.read((database) => (rows<{ n: number }>(database, "SELECT COUNT(*) AS n FROM evidence_favourites WHERE project_id = ? AND observation_id = ?", [this.scope.projectId, observationId])[0]?.n ?? 0) === 1)
+  }
+
+  /**
+   * Stage 11: one contributor as this service can prove it. The same scope decision that every lookup uses
+   * runs first, the bytes are checked against the digest their own row claims, and content the store no longer
+   * holds is reported as unavailable rather than reconstructed. Nothing here creates an observation or a blob.
+   */
+  async componentOf(observationId: string, stream?: ResultStream): Promise<ConsolidationComponent | ConsolidationExclusion> {
+    const snapshot = await this.snapshot(observationId)
+    // A record this project cannot read is reported without echoing the identity it names (Rule 7).
+    if (snapshot.observation === undefined) return { observationId: "", reason: "no observation with that identity is readable from this project" }
+    const id = snapshot.observation.id
+    const decision = this.decide(snapshot)
+    // A denied component names no restricted candidate (Rule 7): the reason is reported, not the identity.
+    if (!decision.ok) return { observationId: "", reason: decision.reason }
+    if (snapshot.outcome === undefined) return { observationId: id, reason: "the record holds no outcome, so it can contribute no content" }
+    const reference = snapshot.references.filter((row) => this.mayRead(row.root_id) && row.role === "read" && row.content_hash !== null)[0]
+    if (reference === undefined) return { observationId: id, reason: "the record names no readable source with an observed fingerprint, so it is not a slice of one source version" }
+    const views = [...snapshot.streams.values()]
+    const view = stream === undefined ? (views.length === 1 ? views[0] : views.find((entry) => entry.stream === "output") ?? views[0]) : views.find((entry) => entry.stream === stream)
+    if (view === undefined) return { observationId: id, reason: `the outcome recorded no ${stream ?? "output"} stream for this record` }
+    if (view.state.storageComplete === "evicted") return { observationId: id, reason: `the byte object for ${view.stream} was evicted${view.evictedAt === undefined ? "" : ` at ${view.evictedAt}`}, so its content is not reconstructed` }
+    if (view.bytes === undefined || view.blobDigest === undefined) return { observationId: id, reason: `no bytes are stored for the ${view.stream} stream${view.state.gapReason === undefined ? "" : ` (${view.state.gapReason})`}` }
+    if (createHash("sha256").update(view.bytes).digest("hex") !== view.blobDigest) {
+      return { observationId: id, reason: `the stored bytes no longer match the digest ${view.blobDigest} claims, so this contributor is not merged on trust` }
+    }
+    const lines = view.lines
+      .map((row) => ({ sourceLine: sourceLineOf(view.bytes!.subarray(row.byte_start, row.byte_end).toString("utf8")), fromByte: row.byte_start, toByte: row.byte_end }))
+      .filter((row): row is { sourceLine: number; fromByte: number; toByte: number } => row.sourceLine !== undefined && heldBy(view.state.coverage, row.fromByte, row.toByte))
+    if (lines.length === 0) return { observationId: id, reason: `the stored text for ${view.stream} carries no source line inside what the store still holds, so it cannot be placed in a shared content version` }
+    return {
+      observationId: id,
+      rootId: reference.root_id,
+      path: this.canonicalOf(reference),
+      contentHash: reference.content_hash as string,
+      stream: view.stream,
+      blobDigest: view.blobDigest,
+      storageComplete: view.state.storageComplete,
+      capturedComplete: view.state.capturedComplete,
+      coverage: view.state.coverage,
+      lines
+    }
+  }
+
+  /** The stored bytes for a half-open range, exactly as the byte object holds them. */
+  async storedText(observationId: string, fromByte: number, toByte: number, stream?: ResultStream): Promise<string> {
+    const snapshot = await this.snapshot(observationId)
+    if (snapshot.observation === undefined) return ""
+    if (!this.decide(snapshot).ok) return ""
+    const view = stream === undefined ? [...snapshot.streams.values()][0] : [...snapshot.streams.values()].find((entry) => entry.stream === stream)
+    if (view?.bytes === undefined) return ""
+    return view.bytes.subarray(fromByte, toByte).toString("utf8")
+  }
+
+  private consolidator: EvidenceConsolidator | undefined
+  private reader(): EvidenceConsolidator {
+    if (this.consolidator === undefined) this.consolidator = new EvidenceConsolidator({ sqlite: this.sqlite, scope: this.scope, reader: this })
+    return this.consolidator
+  }
+
+  /** Lazy consolidation of compatible contributors. It writes the derived record, never a copy of its bytes. */
+  async consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal> {
+    return this.reader().consolidate(request)
+  }
+
+  /** Read a range of the shared version through the contributors that hold it. */
+  async readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan> {
+    return this.reader().readDerived(derivedRecordId, request)
+  }
+
+  /** The record already proved for these contributors. Read-only: the projection carries its id and runs, not the graph. */
+  async derivedReference(observationIds: readonly string[]): Promise<DerivedReference | undefined> {
+    return this.reader().referenceFor(observationIds)
+  }
+
+  /**
+   * What a lookup can say without reading current source: accepted facts and recorded observations are counted
+   * apart, each observation reports its own retention, the class the existing boundary decided for it with the
+   * reason that class carries, the runs the store holds and the gaps it does not. Zero facts with observations
+   * present is reported as facts absent, never as no evidence, and nothing unknown is written as a default (Rule 4).
+   */
+  async lookupSummary(path: string, acceptedFacts: number, registeredTools: readonly string[] = []): Promise<EvidenceLookupSummary> {
+    const observations = await this.find({ path })
+    const items: EvidenceLookupSummary["items"] = []
+    for (const match of observations) {
+      const snapshot = await this.snapshot(match.observationId)
+      const view = [...snapshot.streams.values()][0]
+      const state = this.findState(snapshot)
+      const covered = (view?.lines ?? [])
+        .filter((row) => view?.bytes !== undefined && heldBy(view.state.coverage, row.byte_start, row.byte_end))
+        .map((row) => sourceLineOf(view!.bytes!.subarray(row.byte_start, row.byte_end).toString("utf8")))
+        .filter((line): line is number => line !== undefined)
+      const runs = runsOf(covered)
+      const gaps = gapsOf(covered)
+      const decided = await this.classifySnapshot(snapshot)
+      items.push({
+        observationId: match.observationId,
+        validity: decided.class,
+        ...(decided.reason === undefined ? {} : { validityReason: decided.reason }),
+        ...(decided.detail === undefined ? {} : { validityDetail: decided.detail }),
+        retained: state,
+        ...(runs.length === 0 ? {} : { coverage: runs }),
+        ...(gaps.length === 0 ? {} : { gaps }),
+        retrievable: view !== undefined && view.bytes !== undefined && state !== "evicted"
+      })
+    }
+    const plan = items.length === 0 ? undefined : await this.planRetrieval({ observationIds: items.map((item) => item.observationId) })
+    const canRetrieve = registeredTools.includes(QUERY_EVIDENCE_TOOL_NAME)
+    const nextAction = plan === undefined ? undefined : canRetrieve && plan.action !== "acquire" ? "retrieve" : plan.action
+    return {
+      acceptedFacts,
+      observations: items.length,
+      items,
+      ...(plan === undefined ? {} : { currentResolution: plan.action === "reuse" ? "retained_content" : plan.action === "consolidate" ? "consolidated_record" : "fresh_acquisition" }),
+      ...(acceptedFacts === 0 && items.length > 0 ? { statement: "accepted facts are absent for this source; recorded observations are present and counted separately from any fact" } : {}),
+      ...(nextAction === undefined ? {} : { nextAction }),
+      ...(nextAction === undefined || !canRetrieve || nextAction === "acquire" ? {} : { retrievableThrough: QUERY_EVIDENCE_TOOL_NAME })
+    }
+  }
+
+  async planRetrieval(request: RetrievalPlanRequest): Promise<RetrievalPlan> {
+    return this.reader().plan(request)
+  }
+
+  /** Whether this record's own source still matches what the boundary reads now. Unknown is not read as current. */
+  async matchesCurrentSource(observationId: string): Promise<boolean> {
+    const snapshot = await this.snapshot(observationId)
+    if (snapshot.observation === undefined || !this.decide(snapshot).ok) return false
+    if (this.boundary === undefined) return false
+    const reference = snapshot.references.filter((row) => this.mayRead(row.root_id) && row.content_hash !== null)[0]
+    if (reference === undefined) return false
+    const checked = await this.boundary.check({ path: this.canonicalOf(reference), role: reference.role as SourceRole, contentHash: reference.content_hash as string, observedVersion: reference.observed_version as ObservedVersion })
+    return checked.validity === "valid"
+  }
+
+  /** The class the existing boundary decides for one record, with the reason that class carries. Read-only; it changes nothing. */
+  async freshnessOf(observationId: string): Promise<{ class: ValidityClass; reason?: StaleReason }> {
+    const decided = await this.classifySnapshot(await this.snapshot(observationId))
+    return { class: decided.class, ...(decided.reason === undefined ? {} : { reason: decided.reason }) }
+  }
+
+  /** The class, its reason and, when the source could not be read, the boundary's own words for one record. */
+  private async classifySnapshot(snapshot: Snapshot): Promise<{ class: ValidityClass; reason?: StaleReason; detail?: string }> {
+    if (this.boundary === undefined) return { class: "unknown" }
+    const reference = snapshot.references.filter((row) => this.mayRead(row.root_id) && row.content_hash !== null)[0]
+    if (reference === undefined) return { class: "unknown" }
+    const recorded = { path: this.canonicalOf(reference), role: reference.role as SourceRole, contentHash: reference.content_hash as string, observedVersion: reference.observed_version as ObservedVersion }
+    const context = this.boundary.recorded()?.context(recorded, snapshot.observation?.id) ?? {}
+    const classified = await this.boundary.classify(recorded, context)
+    const reason = staleReasonOf(classified.validity, context)
+    return {
+      class: classified.class,
+      ...(reason === undefined ? {} : { reason }),
+      ...(classified.validity === "unverifiable" ? { detail: classified.reason } : {})
+    }
+  }
+  /** The retrieval itself is an event: arguments and outcome, no copy of the bytes it read. A lookup never becomes evidence about evidence. */
   private async record(snapshot: Snapshot, operation: "get" | "range" | "search" | "find", args: object, outcome: string): Promise<void> {
     if (!snapshot.observation) return
     const observationId = snapshot.observation.id
@@ -616,7 +830,6 @@ export class ProjectEvidenceAccess implements EvidenceAccess {
       execute(database, "INSERT INTO evidence_access_events(id, project_id, observation_id, operation, arguments_json, outcome, execution_id, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)", [randomUUID(), project, observationId, operation, JSON.stringify(args), outcome, new Date().toISOString()])
     })
   }
-
   /** Which stream a request is answered from. A merged presentation is only offered where chunk order allows it. */
   private serveStream(snapshot: Snapshot, requested: ResultStream | undefined, mergesAllowed: boolean): { ok: true; view: StreamView } | { ok: false; stream: ResultStream; reason: string } {
     const views = [...snapshot.streams.values()]

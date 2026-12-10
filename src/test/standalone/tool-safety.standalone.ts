@@ -13,12 +13,16 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { TwinnyProvider } from "../../common/types"
+import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { mapJsonStrings, shieldClient } from "../../extension/inference/shield"
+import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
+import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
 import { accessTargetsOf } from "../../extension/tools/access-preflight"
 import { gitNamedPaths, isProtectedPath, withoutHiddenDiffs } from "../../extension/tools/helpers"
+import { contentHash, LineEditError, patchedText, planLineEdits } from "../../extension/tools/line-edit"
 import { WorkspaceView } from "../../extension/tools/view"
-import { workspaceTools } from "../../extension/tools/workspace"
+import { type EditSink,workspaceTools } from "../../extension/tools/workspace"
 
 const write = (root: string, file: string, content: string | Buffer) => {
   fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -654,4 +658,52 @@ test("a git command through run_command is not intercepted, and the native tool'
   const throughGitTool = await tools.run({ name: "git", args: { args: "log -1 --format=%s" } })
   assert.ok(!throughGitTool.failed, throughGitTool.output)
   assert.match(throughGitTool.output, /stop tracking \.env/, "the read-only contract still answers for history")
+})
+
+test("Stage 11: an observation id conveys no permission, and a stale fingerprint refuses a write before anything is applied", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safety-permissions-"))
+  fs.mkdirSync(path.join(root, "src"), { recursive: true })
+  fs.writeFileSync(path.join(root, "src", "one.ts"), "export const one = 1\n")
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage11-permissions", writer: "stage11-permissions" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root)
+    const read = { name: "read_file", args: { path: "src/one.ts" } }
+    const recorded = await recordToolResult({ repository, scope }, read, await tools.run(read), { invocationId: "stage11-permissions-read" })
+    // The other project exists, so the refusal is a scope decision, not an absent row.
+    await repository.getList({ projectFingerprint: "another-project-fingerprint", conversationId: "another-project" })
+    assert.equal((await access.get(recorded.id)).access, "found", "the owner project can still read what it recorded")
+    const foreign = await repository.evidenceAccess({ projectFingerprint: "another-project-fingerprint", writer: "another" })
+    const crossProject = await foreign.get(recorded.id)
+    assert.equal(crossProject.access, "missing", "the other project holds nothing for that id and is not told what it is")
+    assert.ok(!JSON.stringify(crossProject).includes("one.ts"), "and the answer names no file it cannot name")
+    const sink: EditSink = {
+      mode: "apply",
+      read: async (target) => fs.existsSync(target) ? fs.readFileSync(target, "utf8") : undefined,
+      edit: async () => ({ ok: false, message: "exact-text editing is not exercised here" }),
+      editLines: async (file, request) => {
+        const text = fs.readFileSync(file, "utf8")
+        const patched = patchedText(text, await planLineEdits(text, request))
+        fs.writeFileSync(file, patched)
+        return { ok: true, message: "applied", contentHash: await contentHash(patched), contentSource: "disk" }
+      },
+      create: async () => ({ ok: false, message: "exact-text editing is not exercised here" })
+    }
+    const refused = await workspaceTools(root, [], { edits: sink }).run({ name: "edit_lines", args: { path: "src/one.ts", expected_hash: "xxh64:0000000000000000", edits: [{ operation: "replace", line: 1, content: ["changed"] } ] } })
+    assert.ok(refused.failed, `a fingerprint that does not match is refused: ${refused.output}`)
+    const refusal = JSON.parse(refused.output) as { ok: boolean; error?: { code?: string; message?: string } }
+    assert.equal(refusal.error?.code, "stale_hash", "the refusal is reported as a stale fingerprint, not as a applied edit")
+    assert.match(String(refusal.error?.message ?? ""), /nothing was changed|no changes were applied/, "and it says plainly that nothing ran")
+    const refusedEdit = await planLineEdits("export const one = 1\n", { expected_hash: "xxh64:0000000000000000", edits: [{ operation: "replace", line: 1, content: ["changed"] }] }).catch((error) => error)
+    assert.ok(refusedEdit instanceof LineEditError, "the write path itself refuses a fingerprint that no longer matches")
+    assert.match(String((refusedEdit as LineEditError).detail.recovery ?? ""), /fresh authorized read is required before relying on this record or editing/, "and the guidance says the next step is an authorized read, not a retry with the old hash")
+    assert.equal(fs.readFileSync(path.join(root, "src", "one.ts"), "utf8"), "export const one = 1\n", "nothing was applied")
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

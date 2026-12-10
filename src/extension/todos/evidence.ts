@@ -3,6 +3,8 @@ import { createHash } from "node:crypto"
 import { redactSecrets } from "../../common/secret-shield"
 import type { ToolResultIntegrity } from "../../common/types"
 
+import { canRetrieveThrough, guidanceFor } from "../tools/response-guidance"
+
 export interface ToolEvidenceInput {
   name: string
   args: Record<string, unknown>
@@ -654,17 +656,45 @@ export const evidenceGaps = (anchors: EvidenceAnchors, records: EvidenceRecord[]
   return gaps
 }
 
-export const describeGap = (gap: CoverageGap): string => {
-  switch (gap.reason) {
-    case "missing_source":
-      return `no successful observation covers ${gap.anchor}; read it with read_file, or change it with an edit tool`
-    case "absent_symbol":
-      return `\`${gap.anchor}\` does not appear in any retained observation; find it with search_workspace or read_file`
-    case "evicted":
-      return `retained evidence that may contain ${gap.anchor} was evicted from storage; read the relevant lines again`
-    case "inaccessible":
-      return `retained evidence for ${gap.anchor} could not be loaded; read the relevant lines again`
-    case "incomplete":
-      return `retained output was cut at the storage limit, so ${gap.anchor} may lie in the omitted part; read the relevant lines again`
-  }
+/**
+ * What the store can say about one gap, so its next step is the cheapest honest action instead of a standing
+ * instruction to reread. Content it can still serve is retrieved; content it cannot is reported as what it is,
+ * and nothing unknown is written as a default (Rules 4 and 6).
+ */
+export interface GapGuidanceFacts {
+  observationId?: string
+  /** The tools registered for this reply. A tool outside the list is never named. */
+  registeredTools: readonly string[]
+  /** Whether the content this gap is about can still be served from stored bytes. Unknown is not read as yes. */
+  retrievable: boolean
+}
+
+const GAP_DESCRIPTIONS: Record<CoverageGap["reason"], (anchor: string) => string> = {
+  missing_source: (anchor) => `no successful observation covers ${anchor}`,
+  absent_symbol: (anchor) => `\`${anchor}\` does not appear in any retained observation`,
+  evicted: (anchor) => `retained evidence that may contain ${anchor} was evicted from storage`,
+  inaccessible: (anchor) => `retained evidence for ${anchor} could not be loaded`,
+  incomplete: (anchor) => `retained output was cut at the storage limit, so ${anchor} may lie in the omitted part`
+}
+
+const GAP_DEFAULT_ACTIONS: Record<CoverageGap["reason"], string> = {
+  missing_source: "read it with read_file, or change it with an edit tool",
+  absent_symbol: "find it with search_workspace or read_file",
+  evicted: "read the relevant lines again",
+  inaccessible: "read the relevant lines again",
+  incomplete: "read the relevant lines again"
+}
+
+export const describeGap = (gap: CoverageGap, facts?: GapGuidanceFacts): string => {
+  const description = GAP_DESCRIPTIONS[gap.reason](gap.anchor)
+  if (facts === undefined) return `${description}; ${GAP_DEFAULT_ACTIONS[gap.reason]}`
+  return `${description}. ${guidanceFor({
+    trigger: `the coverage gap for ${gap.anchor}`,
+    execution: "executed",
+    retained: facts.retrievable ? (gap.reason === "incomplete" ? "prefix" : "full") : gap.reason === "evicted" ? "evicted" : "nothing",
+    ...(facts.observationId === undefined || facts.observationId === "" ? {} : { observationIds: [facts.observationId] }),
+    freshness: "historical",
+    registeredTools: facts.registeredTools,
+    action: facts.retrievable && canRetrieveThrough(facts.registeredTools) ? "retrieve" : "acquire"
+  })}`
 }

@@ -1,5 +1,8 @@
 import type { ToolResultIntegrity } from "../../common/types"
 
+import { type GuidanceFacts,guidanceFor } from "./response-guidance"
+
+
 /**
  * Keeping a tool conversation inside the model's context. Pure sums: the
  * loop asks how much a request may hold, how large one result may be, and
@@ -24,6 +27,24 @@ export const SUPPORTED_CONTEXT_TOKENS = 65_536
 /** Planned for when no server confirms a model's context and the user has not set one. */
 export const FALLBACK_CONTEXT_TOKENS = SUPPORTED_CONTEXT_TOKENS
 
+/** The share of a window held back against token-estimation error (design §8's buffer). */
+export const ESTIMATION_MARGIN_SHARE = 0.1
+
+/** The most of a window the reply may take, so a large output setting cannot starve the prompt. */
+export const OUTPUT_RESERVE_SHARE = 0.25
+
+/** The smallest prompt budget worth planning for; below it there is nothing to trim into. */
+export const MINIMUM_PROMPT_TOKENS = 512
+
+/** The room assumed for a reply when the user has asked for none. */
+export const DEFAULT_REPLY_RESERVE_TOKENS = 2048
+
+/** The setting that asks for the reply's room, named when that room cannot fit. */
+export const OUTPUT_TOKENS_SETTING = "twinny.chatInferenceMaxOutputTokens"
+
+/** How far below the threshold trimming stops, so it is not needed again a step later. */
+export const TRIMMING_TARGET_SHARE = 0.65
+
 export type CapacitySource = "override" | "runtime" | "configured" | "listing" | "fallback" | "unspecified"
 
 export interface ConfirmedCapacity {
@@ -31,10 +52,27 @@ export interface ConfirmedCapacity {
   tokens: number
 }
 
+/** What the capacity figure is a claim about: what a server stated, what the user set, or what planning assumes. */
+export type CapacityBasis = "server-confirmed" | "user-setting" | "assumed-default" | "unspecified"
+
+/** The reply's room as its own fact, so a reservation is never reported as context in use. */
+export interface OutputReservation {
+  /** The setting that asked for it. */
+  setting: string
+  configured: number
+  effective: number
+  /** Whether the figure asked for can fit beside a usable prompt budget. */
+  cannotFit: boolean
+}
+
 export interface ContextCapacity {
   tokens: number
   source: CapacitySource
   confirmed: boolean
+  /** True when nothing a server stated backs the number: planning runs on an assumption. */
+  assumed: boolean
+  /** What `tokens` is a claim about, so it is never read as physical memory or KV occupancy. */
+  basis: CapacityBasis
   advertised?: number
   slots?: number
   /** Combined provider context capacity, when exposed separately from usable input. */
@@ -47,15 +85,49 @@ export interface ContextCapacity {
   warning?: string
 }
 
+/**
+ * What one projector run decided, as counts only: the percent it was told to prune at,
+ * that percent inside the planning budget, where it stopped for the next step, and how many
+ * bodies each tier took. Nothing here is content, and nothing here is memory occupancy.
+ */
+export interface ProjectionReport {
+  enabled: boolean
+  /** The configured utilization percent (§4.6), as the setting gives it. */
+  thresholdPercent: number
+  /** That percent as tokens of the planning budget; the projector's own projected threshold. */
+  projectedThreshold: number
+  /** Where the projector stops so the next step does not need pruning again. */
+  targetTokens: number
+  removedStale: number
+  removedValid: number
+  compactedFavourites: number
+  reason: string
+  /** What the projector could not carry, stated as an actionable error rather than a silent fallback. */
+  problems: string[]
+}
+
 export interface ContextDiagnostics {
   request: number
-  capacity: { tokens: number; source: CapacitySource; confirmed: boolean; advertised?: number; slots?: number }
+  capacity: {
+    tokens: number;
+    source: CapacitySource;
+    confirmed: boolean;
+    assumed?: boolean;
+    basis?: CapacityBasis;
+    advertised?: number;
+    slots?: number;
+  }
   reserved: number
   margin: number
   promptBudget: number
   estimatedPromptTokens: number
   remainingTokens: number
   utilizationPercent: number
+  /** The budget the projector compares utilization against: the prompt budget, never raw capacity. */
+  threshold: number
+  /** The estimate as a share of that threshold, kept apart from utilization against raw capacity. */
+  thresholdUtilizationPercent: number
+  projection?: ProjectionReport
   fresh: { total: number; retained: number; cut: number; omitted: number }
   removed: {
     olderResults: { results: number; chars: number; tokens: number }
@@ -91,30 +163,60 @@ export interface ContextPlan {
   effectiveOutputTokens: number
   /** Whether the configured output maximum was capped. */
   outputCapped: boolean
+  /** What utilization is compared against. Same as `limit` here, and named so a projector cannot read raw capacity as the threshold. */
+  threshold: number
+  /** The reply's room as its own fact, with the setting that asked for it. */
+  reservation: OutputReservation
+  /** When nothing can be planned: names which part is the reservation instead of reporting a negative budget. */
+  refused?: string
 }
 
-/** How a context of `window` tokens is shared out, given the output cap each request sends. */
-export const planContext = (window: number, maxResultChars = 100_000, outputTokens = 0): ContextPlan => {
-  const margin = Math.floor(window * 0.1)
+/** How a context of `window` tokens is shared out, given the output cap each request sends and the ratio the estimator learned. */
+export const planContext = (
+  window: number,
+  maxResultChars = 100_000,
+  outputTokens = 0,
+  charsPerToken = DEFAULT_CHARS_PER_TOKEN
+): ContextPlan => {
+  const margin = Math.floor(window * ESTIMATION_MARGIN_SHARE)
   const configured = Number.isFinite(outputTokens) && outputTokens > 0 ? Math.floor(outputTokens) : 0
-  const desired = configured > 0 ? configured : 2048
-  const reserveCap = Math.floor(window * 0.25)
-  const effective = Math.max(0, Math.min(desired, reserveCap, window - margin - 512))
-  const reply = effective
-  const reserved = Math.max(0, Math.min(reply, window - margin - 512))
-  const limit = window - reserved - margin
+  const wanted = configured > 0 ? configured : DEFAULT_REPLY_RESERVE_TOKENS
+  const room = window - margin - MINIMUM_PROMPT_TOKENS
   const ceiling = Number.isFinite(maxResultChars) ? Math.max(2000, Math.min(200_000, Math.round(maxResultChars))) : 100_000
+  if (room < 0) {
+    // The margin and the smallest usable prompt already fill the window: refuse to plan rather than report a negative budget.
+    return {
+      window,
+      reserved: 0,
+      margin,
+      limit: 0,
+      threshold: 0,
+      target: 0,
+      resultChars: 0,
+      notesChars: 0,
+      configuredOutputTokens: configured,
+      effectiveOutputTokens: 0,
+      outputCapped: configured > 0,
+      reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective: 0, cannotFit: true },
+      refused:
+        `${OUTPUT_TOKENS_SETTING} asks ${wanted} tokens for the reply, but a ${window}-token window holds back ${margin} for estimation margin against the ${MINIMUM_PROMPT_TOKENS} its smallest usable prompt needs. The reservation cannot fit; nothing was planned. This is a reservation problem, not context in use.`
+    }
+  }
+  const effective = Math.min(wanted, Math.floor(window * OUTPUT_RESERVE_SHARE), room)
+  const limit = window - margin - effective
   return {
     window,
-    reserved,
+    reserved: effective,
     margin,
     limit,
-    target: Math.floor(limit * 0.65),
-    resultChars: clamp(Math.floor(window * DEFAULT_CHARS_PER_TOKEN * 0.2), 2000, ceiling),
-    notesChars: clamp(Math.floor(window * DEFAULT_CHARS_PER_TOKEN * 0.08), 1200, 6000),
+    threshold: limit,
+    target: Math.floor(limit * TRIMMING_TARGET_SHARE),
+    resultChars: clamp(Math.floor(window * charsPerToken * 0.2), 2000, ceiling),
+    notesChars: clamp(Math.floor(window * charsPerToken * 0.08), 1200, 6000),
     configuredOutputTokens: configured,
-    effectiveOutputTokens: reserved,
-    outputCapped: configured > 0 && reserved < configured
+    effectiveOutputTokens: effective,
+    outputCapped: configured > 0 && effective < configured,
+    reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective, cannotFit: configured > 0 && configured > room }
   }
 }
 
@@ -148,12 +250,13 @@ export const cutToLine = (text: string, max: number): string => {
 }
 
 /** One result held to its share of the context, saying what was left out. */
-export const fitResult = (output: string, maxChars: number): string =>
+export const fitResult = (output: string, maxChars: number, facts?: GuidanceFacts): string =>
   output.length <= maxChars
     ? output
-    : `${cutToLine(output, maxChars)}\n… cut to fit the model's context (${output.length - maxChars} more characters); ask for less at a time`
+    : `${cutToLine(output, maxChars)}\n… cut to fit the model's context (${output.length - maxChars} more characters)${facts === undefined ? "; ask for less at a time" : `; ${guidanceFor(facts)}`}`
 
 const RESULT_INTEGRITY_PREFIX = "[result_integrity]"
+/** Reported by Stage 11, left as found: this matches a literal backslash, so an emitted `[result_integrity]{...}` line is not stripped and a second compaction carries it twice. Rewriting it changes delivered sizes, so the stage measures the cost instead of silently altering behavior. */
 const RESULT_INTEGRITY_LINE = /^\\[result_integrity\\].*$/
 
 /** A model-readable copy of structured delivery metadata, kept as a single stable line. */
@@ -285,20 +388,57 @@ export const fitFileResult = (
 }
 
 /** What stands in for a result trimmed out of the conversation: its first line, so the model knows what it was. */
-export const trimmedResult = (output: string): string => {
-  const first = output.split("\n", 1)[0].slice(0, 160)
-  return `${first}\n[The rest was trimmed to save context. Run the tool again if you need it.]`
+export const trimmedResult = (output: string, facts?: GuidanceFacts): string => {
+  const first = output.split("\n")[0].slice(0, 160)
+  return `${first}\n[The rest was trimmed to save context. ${facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)}]`
 }
 
 /** The prompt size of a conversation's latest model request: the server's count once it reports one, otherwise Twinny's estimate. */
 export interface ContextUsage {
   tokens: number
   counted: boolean
+  /** What the request was planned against: the user's setting, or the size the server confirmed. */
+  capacity?: number
+  /** That capacity after the reply reserve and the estimate margin: what a prompt may take. */
+  planningBudget?: number
+  /** The utilization percent the projector was told to prune at, and that percent as tokens of the planning budget. */
+  thresholdPercent?: number
+  projectedThreshold?: number
+  /** Utilization against the planning capacity, and against the projected threshold: both estimates. */
+  utilizationPercent?: number
+  thresholdUtilizationPercent?: number
+  reason?: string
+  pruningEnabled?: boolean
+  projectionReason?: string
+  removedStale?: number
+  removedValid?: number
+  compactedFavourites?: number
   tokenLimit?: number
   systemTokens?: number
   conversationTokens?: number
   toolDefinitionsTokens?: number
 }
+
+
+/** The request as the composer row shows it: configured capacity, planning budget, projected threshold and what was pruned.
+ * Every number here is an estimate of prompt tokens unless the server counted it; none of it is physical memory.
+ */
+export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
+  tokens: entry.estimatedPromptTokens,
+  counted: false,
+  capacity: entry.capacity.tokens,
+  planningBudget: entry.promptBudget,
+  thresholdPercent: entry.projection?.thresholdPercent ?? 0,
+  projectedThreshold: entry.projection?.projectedThreshold ?? entry.threshold,
+  utilizationPercent: entry.utilizationPercent,
+  thresholdUtilizationPercent: entry.thresholdUtilizationPercent,
+  reason: entry.reason,
+  pruningEnabled: entry.projection?.enabled ?? false,
+  projectionReason: entry.projection?.reason,
+  removedStale: entry.projection?.removedStale ?? 0,
+  removedValid: entry.projection?.removedValid ?? 0,
+  compactedFavourites: entry.projection?.compactedFavourites ?? 0
+})
 
 /** Holds live usage for the conversation that is running. Another conversation reads as no usage. */
 export class ContextUsageStore {

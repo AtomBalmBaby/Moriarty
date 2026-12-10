@@ -17,6 +17,8 @@ import { ChatCompletionMessage, ToolStepView } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
+import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
+import { readProjectorSettings } from "../../extension/context/settings"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceError, InferenceErrorKind, InferenceOptions, isCancelled, isInferenceError } from "../../extension/inference"
 import { abortable } from "../../extension/inference/stream"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -1977,6 +1979,323 @@ test("repeated identical read-only calls reuse the stored content while validity
     assert.equal(reads.length, 3, "three runs recorded, and the reuse recorded none")
   } finally {
     repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a projection decision never runs a tool: a write is not answered from a previous call", async () => {
+  const ran: string[] = []
+  const tools = fakeTools(async (name) => {
+    ran.push(name)
+    return { output: "written", summary: "wrote" }
+  })
+  const { client, requests } = scripted([
+    { calls: [{ id: "1", name: "wait", arguments: "{}" }] },
+    { calls: [{ id: "2", name: "wait", arguments: "{}" }] },
+    "Done."
+  ])
+  await collect(withTools(client, tools, { mode: "native", maxSteps: 5 }).chat(ask("Do it twice.")))
+  assert.deepStrictEqual(ran, ["wait", "wait"], `a call that is not read-only runs both times: ${ran.join(", ")}`)
+  const toolMessages = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
+  assert.ok(!toolMessages.some((content) => content.includes("not run again")), "nothing was answered from a previous side-effecting call")
+})
+test("fit() trims exactly as it did before when no projector is supplied", async () => {
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body })
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { calls: [read("2", "b.ts")] },
+    { calls: [read("3", "c.ts")] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat(ask("Read all three.")))
+  const results = requests[requests.length - 1].messages.filter((message) => message.role === "tool").map((message) => String(message.content))
+  assert.strictEqual(results.length, 3, "every call keeps its own result message")
+  assert.ok(results.some((content) => content.includes("[The rest was trimmed to save context")), `the oldest result is trimmed as before:\n${results[0]}`)
+  assert.ok(!results.some((content) => content.includes("observation_id")), "and nothing was replaced by a reference the projector did not decide")
+})
+
+test("a projector hook replaces a compacted body inside its own message and keeps every call paired", async () => {
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body })
+  const observations = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333"
+  ]
+  const plan = planContext(4096)
+  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+  const decisions: string[] = []
+  const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => {
+    const bodies = segments.filter((segment) => segment.kind === "evidence_projection")
+    const result = project(segments.map((segment) => {
+      if (segment.kind !== "evidence_projection") return segment
+      const index = bodies.indexOf(segment)
+      return {
+        ...segment,
+        validity: "stale",
+        retrievable: true,
+        observationId: observations[index],
+        observedHash: `xxh64:${index + 1}11111111111111`,
+        toolName: "read_file"
+      }
+    }), settings, { plan, estimator: new TokenEstimator(), overheadChars: 0 })
+    decisions.push(...result.segments.map((segment) => `${segment.id}:${String(segment.decision)}`))
+    return result
+  }
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { calls: [read("2", "b.ts")] },
+    { calls: [read("3", "c.ts")] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings,
+    project: projectWithFacts
+  }).chat(ask("Read all three.")))
+  const request = requests[requests.length - 1]
+  const results = request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))
+  assert.strictEqual(results.length, 3, "the pairing is intact: every call still has its result message")
+  const compacted = results.filter((content) => content.includes("observation_id"))
+  assert.ok(compacted.length >= 1, `the projection compacted at least one body of a multi-call reply: ${decisions.join(", ")}`)
+  assert.ok(compacted.every((content) => content.includes("query_evidence")), "and every reference names only the read-only retrieval call")
+  assert.ok(!compacted.some((content) => content.includes("Run the tool again")), "a compacted body is never answered by running the tool again (Rule 2)")
+  const calls = request.messages.flatMap((message) => (message as { tool_calls?: Array<{ id: string }> }).tool_calls ?? []).map((call) => call.id)
+  assert.deepStrictEqual(calls, ["1", "2", "3"], "the calls themselves are still carried")
+  assert.ok(decisions.some((entry) => entry.endsWith(":reference")), `the hook was consulted: ${decisions.join(", ")}`)
+})
+
+test("disabled projection still applies the hard capacity limit and reports why content could not fit", async () => {
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body })
+  const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+  const diagnostics: ContextDiagnostics[] = []
+  let settingsReads = 0
+  let thresholdPercent = 80
+  const seenThresholds: number[] = []
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings: () => { settingsReads++; return { enabled: false, thresholdPercent, strategy: "two-tier", hysteresisPoints: 5 } },
+    project: (segments, projectorSettings, context) => { seenThresholds.push(projectorSettings.thresholdPercent); return project(segments, projectorSettings, context) },
+    onContext: (entry) => { diagnostics.push(entry); if (entry.request === 1) thresholdPercent = 40 }
+  }).chat(ask("Read a.ts.")))
+  assert.ok(requests[1].messages.filter((message) => message.role === "tool").every((message) => String(message.content).length < body.length), "the hard prompt budget prevents the full result from reaching the provider")
+  assert.ok(diagnostics.length > 0 && diagnostics.every((entry) => Number.isFinite(entry.remainingTokens)), "the request outcome and remaining hard-budget capacity are reported")
+  assert.equal(diagnostics.at(-1)?.capacity.tokens, 4096)
+  assert.ok(settingsReads >= 2, "settings are refreshed for the next request rather than captured once at reply construction")
+  assert.ok(seenThresholds.includes(80) && seenThresholds.includes(40), `the changed threshold reaches a subsequent request: ${seenThresholds.join(", ")}`)
+})
+
+test("no projection decision runs a side-effecting tool again", async () => {
+  const root = workspace({ "a.ts": "const value = 1\n" })
+  const base = workspaceTools(root)
+  const ran: string[] = []
+  const tools = { ...base, run: async (call, context) => { ran.push(call.name); return base.run(call, context) } } as WorkspaceTools
+  const plan = planContext(4096)
+  const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => project(segments.map((segment) => ({
+    ...segment,
+    validity: "stale",
+    retrievable: true,
+    observationId: "44444444-4444-4444-8444-444444444444",
+    toolName: segment.kind === "evidence_projection" ? "read_file" : undefined
+  })), settings, { plan, estimator: new TokenEstimator(), overheadChars: 0 })
+  const scriptedClient = scripted([{ calls: [read("1", "a.ts")] }, "Done."]).client
+  await collect(withTools(scriptedClient, tools, {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings: { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 },
+    project: projectWithFacts
+  }).chat(ask("Read a.ts.")))
+  assert.deepStrictEqual(ran, ["read_file"], "the projection consulted the record it already had and executed nothing extra")
+})
+
+test("the inline setting changes the threshold the projector uses and the change reaches the next request", async () => {
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  try {
+    const seen: { percent: number; threshold: number; planned: number }[] = []
+    let percent = 80
+    const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: () => ({ enabled: true, thresholdPercent: percent, strategy: "two-tier", hysteresisPoints: 5 }),
+      project: (segments, settings, context) => {
+        const result = project(segments, settings, context)
+        seen.push({ percent: settings.thresholdPercent, threshold: result.threshold, planned: context.plan.limit })
+        return result
+      },
+      onContext: (entry) => { if (entry.request === 1) percent = 40 }
+    }).chat(ask("Read a.ts.")))
+    assert.ok(seen.length >= 2, `the fit ran for each request: ${seen.map((entry) => entry.percent).join(", ")}`)
+    assert.equal(seen[0]?.percent, 80, "the first request projected with the setting as it was")
+    assert.equal(seen[1]?.percent, 40, "the change is seen on the next fit, not applied to the one already sent")
+    assert.equal(seen[1]?.threshold, Math.floor((seen[1]?.planned ?? 0) * 0.4), "and its threshold is that percent of the planning budget, not of raw capacity")
+    assert.ok(requests.length >= 2, "the second request was the one that carried the projection")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the hysteresis target prevents pruning on the step after a threshold crossing", async () => {
+  const many = Array.from({ length: 130 }, (_, index) => `const value${index} = "x".repeat(20)`).join("\n")
+  const root = workspace({ "a.ts": many, "b.ts": many, "c.ts": "one small line\n" })
+  try {
+    const perFit: { pruned: number; before: number; threshold: number; target: number; referenceNamesRetrieval: boolean }[] = []
+    const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"]
+    let recorded = 0
+    const { client, requests } = scripted([
+      { calls: [read("1", "a.ts")] },
+      { calls: [read("2", "b.ts")] },
+      { calls: [read("3", "c.ts")] },
+      "Done."
+    ])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 },
+      projectionFacts: (facted) => new Map(facted.map((id) => [id, { validity: "current" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 130 }, favourite: false }])),
+      onToolResult: async () => ids[recorded++],
+      project: (segments, settings, context) => {
+        const result = project(segments, settings, context)
+        perFit.push({ pruned: result.removedStale + result.removedValid + result.compactedFavourites, before: result.tokensBefore, threshold: result.threshold, target: result.targetTokens, referenceNamesRetrieval: result.references.some((entry) => entry.retrieve?.tool === "query_evidence") })
+        return result
+      }
+    }).chat(ask("Read a.ts, b.ts, then c.ts.")))
+    const crossing = perFit.findIndex((fit) => fit.pruned > 0)
+    assert.ok(crossing >= 0, `a fit crossed the projected threshold and pruned: ${JSON.stringify(perFit)}`)
+    assert.ok(perFit[crossing]?.before >= (perFit[crossing]?.threshold ?? 0), `the crossing is against the projected threshold, not raw capacity: ${JSON.stringify(perFit)}`)
+    assert.ok(perFit[crossing]?.referenceNamesRetrieval, `the pruned body is carried as its reference, not dropped: ${JSON.stringify(perFit)}`)
+    const next = perFit[crossing + 1]
+    assert.ok(next !== undefined, `the step after the crossing was projected too: ${JSON.stringify(perFit)}`)
+    assert.equal(next.pruned, 0, `that step is already under the target the crossing stopped at: ${JSON.stringify(perFit)}`)
+    const kept = requests[requests.length - 1]?.messages.find((message) => String(message.content).includes("query_evidence"))
+    assert.ok(kept !== undefined, "and that reference is the text the next request carries")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("production path verification: a real recorded read, the real access service and the settings mapping drive one projector decision", async () => {
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], {}, { hostKey: "stage9-host" })
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage9-production", writer: "stage9-production" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try {
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { evidence: { access } })
+    const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
+    const settingsRead = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback)
+    assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }, "the registered keys map to the fields the projector decides with")
+    assert.equal(settingsRead.problems.length, 0, settingsRead.problems.join("; "))
+    const decisions: { id: string; validity?: string; observationId?: string }[] = []
+    const diagnostics: ContextDiagnostics[] = []
+    const ids: string[] = []
+    let sourceHash = ""
+    const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+    await collect(withTools(client, tools, {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: settingsRead.settings,
+      projectionFacts: (observationIds) => access.projectionFacts(observationIds),
+      project: (segments, settings, context) => {
+        const result = project(segments, settings, context)
+        decisions.push(...result.segments.map((segment) => ({ id: segment.id, validity: segment.validity, observationId: segment.observationId })))
+        return result
+      },
+      onToolResult: async (call, result) => {
+        const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage9-production-read" })
+        ids.push(observation.id)
+        sourceHash = (await repository.projectObservations(scope))[0].sources[0]?.contentHash ?? ""
+        fs.writeFileSync(path.join(root, "a.ts"), "y".repeat(20_000) + "\n")
+        return observation.id
+      },
+      onContext: (entry) => diagnostics.push(entry)
+    }).chat(ask("Read a.ts.")))
+    const facts = decisions.filter((decision) => decision.observationId !== undefined)
+    assert.ok(facts.length > 0, `a real tool run recorded an observation the projector could read: ${decisions.map((d) => d.id).join(", ")}`)
+    assert.equal(facts[0]?.observationId, ids[0], "the segment names the record the hook stored")
+    assert.equal(facts[0]?.validity, "stale", "with the class the real boundary decided after the source changed")
+    const sent = requests[1]?.messages.find((message) => message.role === "tool")
+    assert.ok(String(sent?.content).includes(ids[0]), "the reference in the request names that observation")
+    assert.ok(String(sent?.content).includes(sourceHash), "and the hash as this record observed it, not the changed one")
+    assert.ok(String(sent?.content).includes("query_evidence"), "and names only the call the store can answer")
+    const last = diagnostics[diagnostics.length - 1]
+    assert.ok(last !== undefined, "the request was reported with its projection")
+    assert.equal(last?.projection?.thresholdPercent, 80, "the configured percent is reported as itself")
+    assert.equal(last?.projection?.projectedThreshold, Math.floor((last?.promptBudget ?? 0) * 0.8), "against the planning budget, not raw capacity")
+    assert.ok((last?.projection?.removedStale ?? 0) > 0, `the counters say what was pruned: ${JSON.stringify(last?.projection)}`)
+  } finally {
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a provider reporting a window smaller than the settings range reports what cannot be pruned, with no negative numbers", async () => {
+  const many = Array.from({ length: 120 }, (_, index) => `const value${index} = "x".repeat(30)`).join("\n")
+  const root = workspace({ "a.ts": many, "b.ts": many, "c.ts": many })
+  try {
+    const seen: ContextDiagnostics[] = []
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "c.ts")] }, "Done."])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 1500,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      project: (segments, settings, context) => project(segments, settings, context),
+      onContext: (entry) => seen.push(entry)
+    }).chat(ask("Read a.ts, b.ts and c.ts.")))
+    assert.ok(seen.length >= 2, `the projector was asked for each request: ${seen.length}`)
+    assert.ok(seen.every((entry) => entry.promptBudget > 0 && entry.remainingTokens >= 0), `no negative planning numbers: ${JSON.stringify(seen.map((entry) => [entry.promptBudget, entry.remainingTokens]))}`)
+    const overflow = seen.filter((entry) => (entry.projection?.problems ?? []).length > 0)
+    assert.ok(overflow.length > 0, `the request that cannot fit inside the window is stated as such: ${JSON.stringify(seen.map((entry) => entry.projection?.reason))}`)
+    assert.ok(overflow.every((entry) => (entry.projection?.thresholdPercent ?? 0) === 40), "and says the configured percent rather than a silent fallback")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+const askWithHistory = (content: string, history: number): ChatRequest => ({ model: "m", messages: [...longHistory(history), { role: "user", content }] })
+
+test("Stage 11: a trimmed result whose content is still stored sends the model to retrieval, and never names a tool this reply does not have", async () => {
+  const many = Array.from({ length: 300 }, (_, index) => `const value${index} = "x".repeat(40)`).join("\n")
+  const root = workspace({ "a.ts": many })
+  try {
+    const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+    const factsOf = (facted: readonly string[]) => new Map(facted.map((id) => [id, { validity: "historical" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 300 }, favourite: false }]))
+
+    const first = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+    let taken = 0
+    await collect(withTools(first.client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      registeredTools: ["query_evidence"],
+      projectionFacts: factsOf,
+      onToolResult: async () => ids[taken++]
+    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("[The rest was trimmed") || content.includes("[Not included"))
+    const trimmed = said(first)
+    assert.ok(trimmed.length > 0, "the pressure cut an older result out of the request")
+    assert.ok(trimmed.every((content) => content.includes("retrievable through query_evidence") && !content.includes("Run the tool again")), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
+
+    const second = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+    let again = 0
+    await collect(withTools(second.client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      registeredTools: [],
+      projectionFacts: factsOf,
+      onToolResult: async () => ids[again++]
+    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    const quiet = second.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content)))
+    assert.ok(said(second).length > 0, "the same pressure cut again")
+    assert.ok(said(second).every((content) => !content.includes("query_evidence")), `no tool outside what this reply registered is named:\n${said(second).join("\n---\n")}`)
+  } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

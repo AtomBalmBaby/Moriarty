@@ -5,6 +5,8 @@
  * (see `formatCountedTokens`) is the real figure.
  */
 
+import type { ContextDiagnostics } from "./budget"
+
 export const BREAKDOWN_ROWS = {
   system: "system / agent instructions",
   toolInstructions: "tool instructions",
@@ -87,4 +89,25 @@ export const formatFullRequestTrace = (step: number, payload: FullRequestPayload
   const header = `[Context] tool-loop request ${step + 1} full payload (${payload.mode}; Twinny-side, not provider-serialized; ${groupDigits(body.length)} chars)`
   if (body.length <= limit) return `${header}\n${body}`
   return `${header}\n${body.slice(0, limit)}\n… truncated at ${groupDigits(limit)} of ${groupDigits(body.length)} chars`
+}
+
+/**
+ * One tool-loop request as counts for the log, including what the projector pruned and why. Counts only,
+ * no content; every token figure is an estimate unless the server counted it (`formatCountedTokens`), and
+ * utilization is prompt tokens, not memory occupancy.
+ */
+export const formatContextLog = (model: string, entry: ContextDiagnostics): string => {
+  const { capacity, fresh, removed, projection } = entry
+  const pruning = projection === undefined
+    ? "projection not configured"
+    : `${projection.enabled ? "projected threshold" : "pruning is off"} at ${projection.thresholdPercent}% of the planning budget (${groupDigits(projection.projectedThreshold)} tokens, stopping at ${groupDigits(projection.targetTokens)}), pruned stale=${projection.removedStale} valid=${projection.removedValid} favourites_compacted=${projection.compactedFavourites}; ${projection.reason}`
+  return [
+    `[Context] tool-loop request ${entry.request} (${model})`,
+    `planned for ${groupDigits(capacity.tokens)} tokens from the ${capacity.basis ?? capacity.source}${capacity.assumed ? " (assumed)" : ""}`,
+    `threshold ${groupDigits(entry.threshold)}, reserve ${groupDigits(entry.reserved)}, margin ${groupDigits(entry.margin)}, prompt budget ${groupDigits(entry.promptBudget)}`,
+    `estimated ${groupDigits(entry.estimatedPromptTokens)} tokens of that threshold, ${groupDigits(entry.remainingTokens)} left`,
+    `utilization against the planning capacity ${entry.utilizationPercent}% (a prompt-token estimate, not what the server holds in memory)`,
+    pruning,
+    `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} exhausted=${entry.exhausted}; reason=${entry.reason}`
+  ].join(" · ")
 }
