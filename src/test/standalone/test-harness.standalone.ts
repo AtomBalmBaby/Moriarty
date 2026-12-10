@@ -208,6 +208,43 @@ test("shared debug lock recovers after abnormal child termination", async () => 
   }
 })
 
+test("test harness rejects overlapping scratch and report roots", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-overlap-"))
+  try {
+    const result = spawnSync(process.execPath, [harness, "--mode=standalone", `--scratch-root=${root}`, `--report-root=${root}`], {
+      cwd: repositoryRoot,
+      encoding: "utf8"
+    })
+    assert.strictEqual(result.status, 2)
+    assert.match(result.stderr, /Scratch root .* and report root .* overlap/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("test harness status returns latest absolute run paths without starting tests", () => {
+  const env = { ...process.env }
+  delete env.TWINNY_TEST_SCRATCH_ROOT
+  delete env.TWINNY_TEST_REPORT_ROOT
+  delete env.TWINNY_TEST_RUN_ID
+  const result = spawnSync(process.execPath, [harness, "--status"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+    env
+  })
+  assert.strictEqual(result.status, 0, result.stderr)
+  const status = JSON.parse(result.stdout)
+  assert.ok(status.runId)
+  assert.ok(status.statusDetail)
+  assert.equal(path.isAbsolute(status.reportDirectory), true)
+  assert.equal(path.isAbsolute(status.manifestPath), true)
+  assert.equal(status.manifestPath.endsWith("run.json"), true)
+  assert.ok(Array.isArray(status.failedTests))
+})
+
+
+
+
 test("test artifact freshness detects changed TypeScript and orphan compiled tests", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-test-artifacts-"))
   try {

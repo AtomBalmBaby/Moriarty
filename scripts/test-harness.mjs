@@ -100,11 +100,36 @@ if (statusRunId || hasOption("status")) {
     for (const name of fs.readdirSync(activeDir)) {
       if (!name.endsWith(".lock")) continue
       const lock = readJson(path.join(activeDir, name))
-      if (lock && processAlive(lock.pid)) return lock
+      if (lock && lock.runId === report?.runId && processAlive(lock.pid)) return lock
     }
     return null
   })()
-  const enriched = { ...report, worktreeKey, lockOwner: lockOwner ? { runId: lockOwner.runId, pid: lockOwner.pid, active: true } : null }
+  const failedTests = (report?.tests || []).filter((test) => test.state === "fail")
+  const runManifestPath = report?.testConfiguration?.runReport
+    ? path.join(path.resolve(report.testConfiguration.runReport), "run.json")
+    : report?.runId
+      ? path.join(partitionedReportRoot, report.runId, "run.json")
+      : path.resolve(file)
+  const reportDirectory = path.dirname(runManifestPath)
+  const enriched = {
+    ...report,
+    worktreeKey,
+    reportDirectory,
+    manifestPath: runManifestPath,
+    lockOwner: lockOwner ? { runId: lockOwner.runId, pid: lockOwner.pid, active: true } : null,
+    statusDetail: lockOwner ? "running" : report?.status || "unknown",
+    failedTests: failedTests.map((test) => ({
+      title: test.title,
+      suite: test.suite,
+      source: test.source || test.file,
+      assertionMessage: test.assertionMessage || test.message || test.failureMessage,
+      expected: test.expected,
+      actual: test.actual,
+      stack: test.stack,
+      location: test.location,
+      infrastructureFailure: test.infrastructureFailure
+    }))
+  }
   console.log(JSON.stringify(enriched, null, 2))
   process.exit(0)
 }
@@ -160,18 +185,12 @@ if (hasOption("parallel")) {
   console.error("--parallel is not supported: Moriarty test and debug harness operations use one host-wide lock.")
   process.exit(2)
 }
-
-fs.mkdirSync(runScratch, { recursive: true })
-fs.mkdirSync(runReport, { recursive: true })
-fs.mkdirSync(activeDir, { recursive: true })
-fs.mkdirSync(path.join(runScratch, "user-data"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "extensions"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "workspace"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "storage"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "databases"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "logs"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "repos"), { recursive: true })
-fs.mkdirSync(path.join(runScratch, "providers"), { recursive: true })
+const resolvedScratch = path.resolve(scratchRoot)
+const resolvedReport = path.resolve(reportRoot)
+if (resolvedReport === resolvedScratch || resolvedReport.startsWith(resolvedScratch + path.sep) || resolvedScratch.startsWith(resolvedReport + path.sep)) {
+  console.error(`Scratch root ${resolvedScratch} and report root ${resolvedReport} overlap; scratch cleanup could remove retained reports. Configure distinct, non-overlapping scratch and report roots.`)
+  process.exit(2)
+}
 
 let debugLock
 if (process.env.TWINNY_TEST_LOCKED !== "1") {
@@ -181,16 +200,62 @@ if (process.env.TWINNY_TEST_LOCKED !== "1") {
   })
   const lockResult = debugLock.acquire()
   if (!lockResult.ok) {
-    if (lockResult.locked) {
-      console.error(lockResult.message)
-      process.exit(3)
-    }
-    console.error(lockResult.error)
+    if (lockResult.locked) console.error(lockResult.message)
+    else console.error(lockResult.error)
     process.exit(3)
   }
 }
+fs.mkdirSync(activeDir, { recursive: true })
 
-writeJson(lockPath, { runId, pid: process.pid, startedAt: now(), scratch: runScratch, report: runReport })
+const partitionDir = path.join(resolvedScratch, worktreeKey)
+const partitionStat = fs.lstatSync(partitionDir, { throwIfNoEntry: false })
+if (partitionStat?.isSymbolicLink()) {
+  if (debugLock) debugLock.release()
+  console.error(`Scratch partition ${partitionDir} is a symlink; refusing cleanup that could redirect removal outside the intended directory.`)
+  process.exit(4)
+}
+if (partitionStat && !partitionStat.isDirectory()) {
+  if (debugLock) debugLock.release()
+  console.error(`Scratch partition ${partitionDir} is not a directory.`)
+  process.exit(4)
+}
+
+const cleanupErrors = []
+const removedScratchRuns = []
+if (partitionStat?.isDirectory()) {
+  for (const name of fs.readdirSync(partitionDir)) {
+    const previousScratch = path.join(partitionDir, name)
+    try {
+      const previousStat = fs.lstatSync(previousScratch, { throwIfNoEntry: false })
+      if (!previousStat?.isDirectory() || previousStat.isSymbolicLink()) continue
+      const previousManifest = readJson(path.join(previousScratch, "manifest.json"))
+      if (previousManifest?.runId === runId) continue
+      if (previousManifest?.pid && processAlive(previousManifest.pid)) continue
+      if (previousManifest?.processResults?.some((result) => processAlive(result.pid))) continue
+      fs.rmSync(previousScratch, { recursive: true, force: true })
+      removedScratchRuns.push(previousScratch)
+    } catch (error) {
+      cleanupErrors.push(`Could not remove previous scratch ${previousScratch}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+if (cleanupErrors.length) {
+  if (debugLock) debugLock.release()
+  console.error(`Scratch cleanup could not complete safely for worktree ${worktreeKey}: ${cleanupErrors.join("; ")}`)
+  process.exit(4)
+}
+
+fs.mkdirSync(runScratch, { recursive: true })
+fs.mkdirSync(runReport, { recursive: true })
+fs.mkdirSync(path.join(runScratch, "user-data"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "extensions"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "workspace"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "storage"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "databases"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "logs"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "repos"), { recursive: true })
+fs.mkdirSync(path.join(runScratch, "providers"), { recursive: true })
+
 
 const manifest = {
   schemaVersion: 1,
@@ -199,9 +264,12 @@ const manifest = {
   testConfiguration: {
     mode,
     workers,
-    scratchRoot: runScratch,
-    reportRoot: runReport,
-    live: mode === "live" || process.env.TWINNY_LIVE === "1",    worktreeKey
+    scratchRoot: resolvedScratch,
+    reportRoot: resolvedReport,
+    runScratch,
+    runReport,
+    live: mode === "live" || process.env.TWINNY_LIVE === "1",
+    worktreeKey
   },
   requestedSelection: {
     mode,
@@ -216,6 +284,7 @@ const manifest = {
     integrationFiles: suiteFiles.length
   },
   status: "starting",
+  exitCode: null,
   phase: "initializing",
   pid: process.pid,
   startTime: now(),
@@ -317,27 +386,7 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
   child.on("close", settle)
 })
 
-const orphanRecovery = () => {
-  const partitionDir = path.join(scratchRoot, worktreeKey)
-  if (!fs.existsSync(partitionDir)) return
-  for (const name of fs.readdirSync(partitionDir)) {
-    const root = path.join(partitionDir, name)
-    if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) continue
-    const manifestFile = path.join(root, "manifest.json")
-    if (!fs.existsSync(manifestFile)) continue
-    const old = readJson(manifestFile)
-    if (!old?.runId || old.runId === runId) continue
-    if (processAlive(old.pid)) continue
-    try {
-      fs.rmSync(root, { recursive: true, force: true })
-      appendEvent({ time: now(), runId, event: "orphan_recovered", recoveredRunId: old.runId, root })
-    } catch (error) {
-      manifest.infrastructureErrors.push(`Could not recover orphan run ${old.runId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-}
 
-orphanRecovery()
 
 const buildIfNeeded = async () => {
   const stale = findStaleCompiledArtifacts(repositoryRoot)
@@ -431,10 +480,29 @@ const runStandalone = async () => {
       ? subtestNames.length
       : (summaryCount("tests") || subtestNames.length)
     const executed = pass + fail + pending + skip
-    const tests = subtestNames.map((title) => ({
-      title,
-      state: resultLines.find((result) => result.title === title)?.state || "pending"
-    }))
+    const tests = subtestNames.map((title) => {
+      const result = resultLines.find((entry) => entry.title === title)
+      if (result?.state !== "fail") return { title, state: result?.state || "pending" }
+      const titleIndex = text.indexOf(title)
+      const resultIndex = text.indexOf("not ok", titleIndex)
+      const nextResult = text.indexOf("# Subtest:", resultIndex + 1)
+      const block = text.slice(resultIndex, nextResult === -1 ? text.length : nextResult)
+      const messageMatch = block.match(/(?:error:|message:)\s*([^\n]+)/)
+      const stackMatch = block.match(/stack:\s*\|?\s*\n((?:\s+.*\n?)+)/)
+      const locationMatch = block.match(/(?:location:|at )\s*([^\n]+)/)
+      const expectedMatch = block.match(/expected:\s*([^\n]+)/)
+      const actualMatch = block.match(/actual:\s*([^\n]+)/)
+      return {
+        title,
+        state: "fail",
+        suite: "standalone",
+        assertionMessage: messageMatch?.[1]?.trim(),
+        expected: expectedMatch?.[1]?.trim(),
+        actual: actualMatch?.[1]?.trim(),
+        stack: stackMatch?.[1]?.replace(/^\s{4}/gm, "").trim(),
+        location: locationMatch?.[1]?.trim()
+      }
+    })
     updateManifest({
       discovered: selected,
       selected,
@@ -529,6 +597,35 @@ const runVscode = async () => {
   return result
 }
 
+const printExecutionSummary = () => {
+  const durationSeconds = (manifest.durationMs / 1000).toFixed(3)
+  const discovered = manifest.discovered
+  const selected = manifest.selected
+  const executed = manifest.executed
+  const failedTests = (manifest.tests || []).filter((test) => test.state === "fail")
+  if (!jsonOnly) {
+    console.log(`[${runId}] status=${manifest.status} exitCode=${manifest.exitCode ?? "unknown"} duration=${durationSeconds}s counts(discovered=${discovered},selected=${selected},executed=${executed},pass=${manifest.pass},fail=${manifest.fail},pending=${manifest.pending},skipped=${manifest.skip})`)
+    console.log(`[${runId}] report=${path.resolve(runReport)} manifest=${path.resolve(manifestPath)}`)
+  }
+  if (failedTests.length) {
+    for (const test of failedTests.slice(0, 20)) {
+      console.error(`[${runId}] failed: ${test.title || test.suite || "unnamed test"}`)
+      if (test.suite) console.error(`  suite: ${test.suite}`)
+      if (test.source || test.file) console.error(`  source: ${test.source || test.file}`)
+      if (test.assertionMessage || test.message || test.failureMessage) console.error(`  assertion: ${test.assertionMessage || test.message || test.failureMessage}`)
+      if (test.expected !== undefined) console.error(`  expected: ${typeof test.expected === "string" ? test.expected : JSON.stringify(test.expected)}`)
+      if (test.actual !== undefined) console.error(`  actual: ${typeof test.actual === "string" ? test.actual : JSON.stringify(test.actual)}`)
+      if (test.location) console.error(`  location: ${test.location}`)
+      if (test.stack) console.error(`  stack:\n${test.stack}`)
+      if (test.infrastructureFailure) console.error(`  infrastructure: ${test.infrastructureFailure}`)
+    }
+    if (failedTests.length > 20) console.error(`[${runId}] ${failedTests.length - 20} additional failures omitted; retrieve all details with: npm run test:status -- --status=${runId}`)
+  }
+  if (manifest.infrastructureErrors.length) {
+    for (const error of manifest.infrastructureErrors) console.error(`[${runId}] infrastructure: ${error}`)
+  }
+}
+
 const cleanup = () => {
   let cleanupError
   const removed = []
@@ -558,6 +655,7 @@ const cleanup = () => {
   writeJson(manifestPath, manifest)
   writeJson(path.join(partitionedReportRoot, "latest.json"), manifest)
   appendEvent({ time: now(), runId, event: "run_completed", status: manifest.status, cleanup: manifest.cleanup.status })
+  printExecutionSummary()
 }
 
 let interrupted = false
@@ -566,11 +664,13 @@ const onSignal = (signal) => {
   if (interrupted) return
   interrupted = true
   if (activeChild) terminateProcessGroup(activeChild)
-  manifest.infrastructureErrors.push(`Run interrupted by ${signal}`)
-  appendEvent({ time: now(), runId, event: "interruption", signal })
-  updateManifest({ status: "interrupted", phase: "cancelling" })
+  const status = signal === "SIGTERM" ? "cancelled" : "interrupted"
+  const exitCode = status === "cancelled" ? 143 : 130
+  manifest.infrastructureErrors.push(status === "cancelled" ? `Run cancelled by ${signal}` : `Run interrupted by ${signal}`)
+  appendEvent({ time: now(), runId, event: status, signal })
+  updateManifest({ status, phase: "cancelling", exitCode })
   cleanup()
-  process.exit(signal === "SIGINT" ? 130 : 143)
+  process.exit(exitCode)
 }
 process.on("SIGINT", () => onSignal("SIGINT"))
 process.on("SIGTERM", () => onSignal("SIGTERM"))
@@ -596,6 +696,7 @@ try {
   updateManifest({
     status: manifest.status,
     phase: "complete",
+    exitCode: finalExitCode || 0,
     fail: finalExitCode === 0 ? manifest.fail : Math.max(manifest.fail, 1)
   })
   cleanup()
@@ -603,8 +704,9 @@ try {
 } catch (error) {
   manifest.status = "failed"
   manifest.phase = "failed"
+  manifest.exitCode = 1
   manifest.infrastructureErrors.push(error instanceof Error ? error.message : String(error))
-  updateManifest({ status: "failed", phase: "failed" })
+  updateManifest({ status: "failed", phase: "failed", exitCode: 1 })
   cleanup()
   console.error(error instanceof Error ? error.message : String(error))
   process.exit(1)
