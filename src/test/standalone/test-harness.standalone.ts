@@ -222,24 +222,32 @@ test("test harness rejects overlapping scratch and report roots", () => {
   }
 })
 
-test("test harness status returns latest absolute run paths without starting tests", () => {
+test("test harness status returns latest and specific absolute run paths without starting tests", () => {
   const env = { ...process.env }
   delete env.TWINNY_TEST_SCRATCH_ROOT
   delete env.TWINNY_TEST_REPORT_ROOT
   delete env.TWINNY_TEST_RUN_ID
-  const result = spawnSync(process.execPath, [harness, "--status"], {
+  const latest = spawnSync(process.execPath, [harness, "--status"], {
     cwd: repositoryRoot,
     encoding: "utf8",
     env
   })
-  assert.strictEqual(result.status, 0, result.stderr)
-  const status = JSON.parse(result.stdout)
+  assert.strictEqual(latest.status, 0, latest.stderr)
+  const status = JSON.parse(latest.stdout)
   assert.ok(status.runId)
   assert.ok(status.statusDetail)
   assert.equal(path.isAbsolute(status.reportDirectory), true)
   assert.equal(path.isAbsolute(status.manifestPath), true)
   assert.equal(status.manifestPath.endsWith("run.json"), true)
   assert.ok(Array.isArray(status.failedTests))
+
+  const specific = spawnSync(process.execPath, [harness, "--status", `--status=${status.runId}`], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+    env
+  })
+  assert.strictEqual(specific.status, 0, specific.stderr)
+  assert.equal(JSON.parse(specific.stdout).runId, status.runId)
 })
 
 

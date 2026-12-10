@@ -14,10 +14,11 @@ const repositoryRoot = path.resolve(scriptDir, "..")
 const args = process.argv.slice(2)
 
 const optionValue = (name) => {
+  const equals = args.find((arg) => arg.startsWith(`--${name}=`))
+  if (equals) return equals.slice(name.length + 3)
   const direct = args.find((arg) => arg === `--${name}`)
   if (direct) return args[args.indexOf(direct) + 1]
-  const equals = args.find((arg) => arg.startsWith(`--${name}=`))
-  return equals?.slice(name.length + 3)
+  return undefined
 }
 
 const hasOption = (name) => args.includes(`--${name}`) || args.some((arg) => arg.startsWith(`--${name}=`))
