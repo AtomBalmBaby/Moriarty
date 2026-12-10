@@ -96,7 +96,7 @@ test("empty create_file content is rejected before write approval or creation", 
     const calls = noCalls()
     const { store, tools } = dispatcher(root, approve, calls)
 
-    for (const content of ["", "   ", "\n\t", null, undefined]) {
+    for (const content of ["", null, undefined]) {
       const args: Record<string, unknown> = { path: target }
       if (content !== undefined) args.content = content
       const result = await tools.run({ name: "create_file", args })

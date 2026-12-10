@@ -314,6 +314,6 @@ test("failed attempts and requests stay visible at WARN and ERROR when TRACE is 
 })
 
 test("an explicit level overrides the event default", () => {
-  const { records } = captureAllLevels(() => inferenceEvent("feedback.failed", { reason: "x" }, "warn"))
+  const { records } = captureAllLevels(() => inferenceEvent("request.terminal", { reason: "x" }, "warn"))
   assert.equal(records[0]?.level, "warn")
 })

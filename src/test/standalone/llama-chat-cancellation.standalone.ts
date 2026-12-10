@@ -6,7 +6,7 @@ import { logger } from "../../common/logger"
 import { TwinnyProvider } from "../../common/types"
 import { ChatRequest } from "../../extension/inference"
 import { fluencyChat } from "../../extension/inference/adapters/fluency"
-import { isInferenceError, isRetryableProviderFailure } from "../../extension/inference/errors"
+import { InferenceError, isInferenceError, isRetryableProviderFailure, isStrataEngineStoppedError, isStrataIllegalMemoryError, isStrataRecoveryError } from "../../extension/inference/errors"
 
 const provider: TwinnyProvider = {
   id: "llama-test",
@@ -401,6 +401,20 @@ test("a reply cut off by the connection after some text is interrupted, and that
     assert.equal(error.kind, "provider-unavailable")
     assert.equal(isRetryableProviderFailure(error), true)
   })
+})
+
+test("Strata engine failures are identified for internal recovery only", () => {
+  assert.equal(isStrataIllegalMemoryError(new InferenceError("provider-unavailable", "an illegal memory access was encountered")), true)
+  assert.equal(isStrataIllegalMemoryError(new InferenceError("provider-unavailable", "connection reset")), false)
+  assert.equal(isStrataIllegalMemoryError(new Error("an illegal memory access was encountered")), false)
+
+  const oom = new InferenceError(
+    "provider-unavailable",
+    "strata serve: engine stopped unexpectedly (process exited; status unavailable): the usual cause is running out of RAM"
+  )
+  assert.equal(isStrataEngineStoppedError(oom), true)
+  assert.equal(isStrataRecoveryError(oom), true)
+  assert.equal(isStrataEngineStoppedError(new InferenceError("provider-unavailable", "engine stopped unexpectedly: configuration error")), false)
 })
 
 test("a final line cut off mid-JSON after real content is interrupted, not silently dropped", async () => {

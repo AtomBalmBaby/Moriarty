@@ -1,4 +1,4 @@
-import type { AnswerRequirement, CaptureCompleteness, ResultStream, StorageCompleteness, TodoEvaluation, TodoEvidence, TodoItem, TodoPriority, TodoSourceFact, TodoStatus, TodoToolObservation, TodoVerification, ToolResultIntegrity, TypedCriterion } from "../../common/types"
+import type { AnswerRequirement, CaptureCompleteness, ResultStream, StorageCompleteness, TodoEvidence, TodoItem, TodoPriority, TodoSourceFact, TodoStatus, TodoToolObservation, TodoVerification, ToolResultIntegrity, TypedCriterion } from "../../common/types"
 import type { ToolErrorDetail } from "../tools/arguments"
 
 import type { EvidenceHit, EvidenceSource, ObservedSourceReference, ObservedVersion } from "./evidence"
@@ -6,7 +6,7 @@ import type { CapturedResult, StoredOutcome } from "./evidence-store"
 import type { SourceRootRecord, SourceRoots } from "./source-roots"
 import type { SourceValidity, SourceValidityAssessment, StaleReason, ValidityClass } from "./source-validity"
 /** Stage 4's validity contract (§6): the classes, what an operation recorded as a dependency, and the notice a stale record may be rendered as. */
-export type { TodoAssessmentReaction, TodoAssessmentScoreValue, TodoAssessmentView, TodoEvaluation, TodoEvaluationCriterion, TodoEvaluationDecision, TodoEvidence, TodoItem, TodoListSnapshot, TodoObservation, TodoObservationStatus, TodoPriority, TodoSource, TodoStatus, TodoToolEvidenceStatus, TodoToolObservation, TodoVerification } from "../../common/types"
+export type { TodoEvidence, TodoItem, TodoListSnapshot, TodoPriority, TodoSource, TodoStatus, TodoToolEvidenceStatus, TodoToolObservation, TodoVerification } from "../../common/types"
 export type { ClassificationContext, ClassifiedSourceReference, DependencyEdge, DependencyKind, RecordedContextSource, StaleNotice, StaleReason, ValidityClass, ValidityEvent } from "./source-validity"
 export type TodoActor = "user" | "model"
 
@@ -18,7 +18,6 @@ export interface IntentPlanOutline {
   revision: number
   goal: string
   tasks: IntentPlanOutlineTask[]
-  /** Child TODOs Feedback accepted under plan tasks. They are not plan tasks and add no dependencies. */
   children: IntentPlanOutlineChild[]
 }
 
@@ -29,54 +28,6 @@ export interface IntentPlanOutlineChild {
   status: TodoStatus
 }
 
-/** An agent's request to add a child under a plan TODO, before Feedback reviews it. */
-export interface ChildTodoProposal {
-  parentId: string
-  title: string
-  details?: string
-  reason: string
-  priority: TodoPriority
-  requestId: string
-}
-
-export type ChildTodoDecisionKind = "accepted" | "existing_task" | "revised" | "rejected" | "needs_clarification"
-
-/** A Feedback decision after the host has validated it. `revised` may change the title, details, or parent. */
-export interface ChildTodoDecision {
-  decision: ChildTodoDecisionKind
-  itemId?: string
-  title?: string
-  details?: string
-  parentId?: string
-  instruction: string
-}
-
-/** The authoritative result of a child TODO proposal, as stored and returned to the agent. */
-export interface ChildTodoOutcome {
-  decision: ChildTodoDecisionKind
-  parentId: string
-  itemId?: string
-  planRevision: number
-  instruction: string
-}
-
-/** The plan state Feedback reviews a child proposal against. */
-export interface ChildTodoContext {
-  planId: string
-  revision: number
-  goal: string
-  parent: { id: string; title: string; details?: string; status: TodoStatus; acceptance: string[]; dependsOn: string[] }
-  children: IntentPlanOutlineChild[]
-  planItems: { id: string; title: string; status: TodoStatus }[]
-}
-
-export type ChildTodoReviewOutcome =
-  | { ok: true; decision: ChildTodoDecision }
-  | { ok: false; error: string }
-
-/** Reviews an agent's child proposal on the Feedback provider. A failure never authorizes a mutation. */
-export type ChildTodoReview = (proposal: ChildTodoProposal, context: ChildTodoContext, signal?: AbortSignal) => Promise<ChildTodoReviewOutcome>
-
 export interface IntentPlanOutlineTask {
   taskId: string
   itemId: string
@@ -85,10 +36,6 @@ export interface IntentPlanOutlineTask {
   verification: TodoVerification
   version: number
   blockedReason?: string
-  /** Criteria the latest Feedback evaluation did not pass, with the reason it gave. */
-  unmetCriteria: string[]
-  problems: string[]
-  /** Titles of prerequisite tasks that are not yet completed; a claim waits on these rather than failing review. */
   awaitingDependencies: string[]
 }
 
@@ -104,7 +51,6 @@ export interface IntentPlanContext {
   dependencies: { id: string; title: string; status: TodoItem["status"] }[]
   evidence: TodoEvidence[]
   observations?: TodoToolObservation[]
-  lastEvaluation?: TodoEvaluation
 }
 
 export interface TodoListRequest {
@@ -166,7 +112,7 @@ export interface TodoToolObservationInput {
   toolName: string
   arguments: Record<string, string>
   output: string
-  /** Full tool output, kept for Feedback retrieval; `output` remains the bounded summary. */
+  /** Full tool output kept for evidence retrieval; `output` remains the bounded summary. */
   evidenceOutput?: string
   /** Raw and model-observed completeness metadata for the same tool operation. */
   integrity?: ToolResultIntegrity
@@ -306,41 +252,10 @@ export interface SymbolAlias {
   createdAt: string
 }
 
-export interface TodoReviewPackage {
-  projectFingerprint: string
-  conversationId: string
-  planId: string
-  planRevision: number
-  goal: string
-  constraints: string[]
-  planTaskId: string
-  task: TodoItem
-  criteria: TypedCriterion[]
-  dependencies: { id: string; title: string; status: TodoItem["status"] }[]
-  evidence: TodoEvidence[]
-  observations: TodoToolObservation[]
-  /**
-   * The observations this review can use: this task's own tool records plus the retained observations of the
-   * other tasks on its plan. A record keeps the item it was recorded under, and relevance to a criterion is
-   * decided by what the criterion names, never by which task recorded it. Model notes are shown as context
-   * but cannot satisfy a criterion on their own.
-   */
-  retainedEvidence: RetainedObservationEvidence[]
-  /** Current accepted source facts for this conversation, so verification can reuse them across TODOs. */
-  acceptedEvidence: AcceptedFact[]
-  /** Proven tool-name to implementation relationships in this project. */
-  symbolAliases: SymbolAlias[]
-  /** The latest requirement activation or renewal for this task, if any. */
-  requirementActivation?: RequirementActivation
-  lastEvaluation?: TodoEvaluation
-}
-
 /** Outcome of a completion claim: recorded once, then acknowledged idempotently. */
 export interface TodoCompletionClaim {
   disposition: "accepted"
   item: TodoItem
-  /** Legacy historical field; new autonomous completions do not use review paths. */
-  review?: "feedback_turn_end" | "user_approval"
 }
 
 /** Outcome of a create: a model create that matches an existing task reuses it. */

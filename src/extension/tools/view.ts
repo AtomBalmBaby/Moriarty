@@ -198,13 +198,26 @@ export class WorkspaceView {
     return this.ignored(path.relative(this.root, absolute), isDirectory)
   }
 
-  /** Whether an absolute path is one the tools may show: inside the root and not ignored, or in a granted folder and not kept. */
   visible(absolute: string): boolean {
     const external = this.externalRoot(absolute)
     if (external) return this.externalDenied(external, absolute, false) === undefined
     const relative = path.relative(this.root, absolute)
     if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false
     return !this.ignored(relative)
+  }
+
+  /** Explicit editor/file access: ignore rules do not hide an exact requested path; team blocked rules still do. */
+  visibleExplicit(absolute: string): boolean {
+    const external = this.externalRoot(absolute)
+    if (external) return this._blocked?.ignores(path.resolve(absolute).split(path.sep).join("/")) !== true
+    const real = canonicalPath(absolute)
+    const relative = path.relative(this.root, absolute)
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false
+    if (!this.inside(real)) return false
+    const stat = fs.statSync(real, { throwIfNoEntry: false })
+    if (this.blocked(relative, stat?.isDirectory() ?? false)) return false
+    const realRelative = path.relative(this._realRoot, real)
+    return !realRelative || realRelative === relative || !this.blocked(realRelative, stat?.isDirectory() ?? false)
   }
 
   /** Whether the path lies inside the workspace folder itself, whatever outside folders are authorized. */
@@ -293,8 +306,6 @@ export class WorkspaceView {
       throw new ToolInputError(`${cleaned} is outside the workspace.`)
     }
     const stat = fs.statSync(real)
-    // A link is judged by where it leads as well as by its own name, so
-    // `envlink -> .env` hides what `.env` hides.
     const realRel = path.relative(this._realRoot, real)
     if (realRel && realRel !== rel && this.ignored(realRel, stat.isDirectory())) {
       throw new ToolInputError(
@@ -310,6 +321,37 @@ export class WorkspaceView {
           : `${cleaned} is ignored by .gitignore and cannot be read.`
       )
     }
+    if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
+    if (kind === "dir" && !stat.isDirectory()) throw new ToolInputError(`${cleaned} is not a directory.`)
+    return absolute
+  }
+
+  /** Resolve an exact explicit read/search target without applying .gitignore; team blocked rules and workspace boundaries still apply. */
+  resolveExplicit(relative = ".", kind: "file" | "dir" | "any" = "any"): string {
+    const cleaned = relative.trim().replace(/^\.\/+/, "") || "."
+    const absolute = this.lexicalOf(relative)
+    let real: string
+    try {
+      real = fs.realpathSync(absolute)
+    } catch {
+      throw new ToolInputError(`${cleaned} does not exist.`)
+    }
+    const external = this.externalRoot(absolute)
+    if (external) {
+      if (!this.inside(real, external.real)) throw new ToolInputError(`${cleaned} is outside the workspace.`)
+      const stat = fs.statSync(real)
+      const denied = this.externalDenied(external, real, stat.isDirectory())
+      if (denied === "blocked") throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules and cannot be read.`)
+      if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
+      if (kind === "dir" && !stat.isDirectory()) throw new ToolInputError(`${cleaned} is not a directory.`)
+      return absolute
+    }
+    const rel = path.relative(this.root, absolute)
+    if (!this.inside(real) || rel.startsWith("..") || path.isAbsolute(rel)) throw new ToolInputError(`${cleaned} is outside the workspace.`)
+    const stat = fs.statSync(real)
+    const realRel = path.relative(this._realRoot, real)
+    if (realRel && realRel !== rel && this.blocked(realRel, stat.isDirectory())) throw new ToolInputError(`${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`)
+    if (rel && this.blocked(rel, stat.isDirectory())) throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules and cannot be read.`)
     if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
     if (kind === "dir" && !stat.isDirectory()) throw new ToolInputError(`${cleaned} is not a directory.`)
     return absolute
@@ -438,11 +480,9 @@ export class WorkspaceView {
   }
 
   /**
-   * The files under `target`, an absolute path `resolve()` has already checked: a file is its own one entry,
-   * a folder is walked depth-first the way `walk()` walks it — what `ignoredAt` hides is skipped, and a
-   * symbolic link is neither a file nor a folder here, so nothing below the target is reached through one —
-   * stopping after `limit` files. Every regular file counts, because `text()` is what decides whether one is
-   * worth reading; the paths come back sorted.
+   * The files under `target`, an absolute path `resolve()` has already checked.
+   * A file is its own entry; a folder is walked depth-first. Gitignore applies only
+   * to broad discovery, while explicit scoped searches keep filesystem authorization.
    */
   async filesUnder(target: string, limit = MAX_SEARCH_FILES): Promise<string[]> {
     const absolute = path.resolve(target)
@@ -454,6 +494,7 @@ export class WorkspaceView {
     }
     if (stat.isFile()) return [absolute]
     if (!stat.isDirectory()) return []
+    const external = this.externalRoot(absolute) !== undefined
     const files: string[] = []
     const visit = async (dir: string) => {
       if (files.length >= limit) return
@@ -466,7 +507,14 @@ export class WorkspaceView {
       for (const dirent of dirents) {
         if (files.length >= limit) return
         const entry = path.join(dir, dirent.name)
-        if (this.ignoredAt(entry, dirent.isDirectory())) continue
+        if (dirent.isSymbolicLink()) continue
+        if (external) {
+          if (this.ignoredAt(entry, dirent.isDirectory())) continue
+        } else {
+          const relative = path.relative(this.root, entry).split(path.sep).join("/")
+          if (this.blocked(relative, dirent.isDirectory())) continue
+          if (this._base.ignores(relative + (dirent.isDirectory() ? "/" : ""))) continue
+        }
         if (dirent.isFile()) files.push(entry)
         else if (dirent.isDirectory()) await visit(entry)
       }

@@ -4,8 +4,6 @@ import type { TodoToolObservation } from "../../common/types/todo"
 import { displayArguments } from "../todos/evidence"
 
 export type ExecutionState = "executing" | "reconciling" | "accepted" | "continue" | "repairing" | "blocked" | "cancelled"
-export type EvaluatorDecision = "accept" | "revise" | "needs_evidence" | "blocked"
-
 export interface ReconciliationLimits {
   maxIterations: number
   maxNoProgress: number
@@ -43,16 +41,14 @@ export interface ObservedEvidence {
 const observationKey = (observation: { toolName: string; arguments: Record<string, string> }) =>
   observation.toolName + " " + JSON.stringify(Object.keys(observation.arguments).sort().map((key) => [key, observation.arguments[key]]))
 
-export type UnresolvedPlanState = "plan_complete" | "review_pending" | "blocked" | "dependency_waiting" | "no_actionable_work"
+export type UnresolvedPlanState = "plan_complete" | "blocked" | "dependency_waiting" | "no_actionable_work"
 
 /**
- * Why no TODO is selectable while the plan has unresolved work. In-review work is pending review, not complete or
- * permanently blocked, so it is reported separately from blocked tasks and from tasks waiting on prerequisites.
+ * Why no TODO is selectable while the plan has unresolved work.
  * A runnable task with every prerequisite met that is still not selected is a scheduling inconsistency, not a wait.
  */
 export const classifyUnresolvedPlan = (tasks: readonly { status: string; dependenciesMet?: boolean }[]): UnresolvedPlanState => {
   if (tasks.every((task) => task.status === "completed" || task.status === "cancelled")) return "plan_complete"
-  if (tasks.some((task) => task.status === "in_review")) return "review_pending"
   if (tasks.some((task) => task.status === "blocked")) return "blocked"
   if (tasks.some((task) => (task.status === "pending" || task.status === "in_progress") && task.dependenciesMet === false)) return "dependency_waiting"
   return "no_actionable_work"
@@ -61,7 +57,6 @@ export const classifyUnresolvedPlan = (tasks: readonly { status: string; depende
 export const unresolvedPlanMessage = (state: UnresolvedPlanState, tasks: readonly { title: string; status: string; blockedReason?: string | null }[]): string => {
   const names = tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled").map((task) => `${task.title} (${task.status})`).slice(0, 5).join(", ")
   switch (state) {
-    case "review_pending": return `Review is pending for ${names}; it needs new evidence before Feedback can evaluate it again.`
     case "blocked": return `Blocked: ${tasks.filter((task) => task.status === "blocked").map((task) => task.blockedReason || task.title).slice(0, 3).join("; ")}.`
     case "dependency_waiting": return `Waiting on unfinished prerequisites for ${names}.`
     case "plan_complete": return "All plan tasks are complete."
@@ -145,7 +140,7 @@ export class ExecutionReconciliationController {
     return criteria ? "criteria" : observed ? "observations" : "none"
   }
 
-  advanceAcceptedTask(progress: string): ReconciliationResult {
+  advanceAcceptedTask(progress: string, overallComplete = false): ReconciliationResult {
     if (this._cancelled) return { state: this._state = "cancelled", continue: false }
     this._iterations++
     this._lastProgress = progress
@@ -155,15 +150,19 @@ export class ExecutionReconciliationController {
     if (this._iterations > this._limits.maxIterations) {
       return { state: this._state = "blocked", continue: false, reason: "Execution exceeded " + this._limits.maxIterations + " reconciliation iterations." }
     }
-    return { state: this._state = "continue", continue: true }
+    return overallComplete
+      ? { state: this._state = "accepted", continue: false }
+      : { state: this._state = "continue", continue: true }
   }
 
-  reconcile(decision: EvaluatorDecision, progress: string, progressKind: ProgressKind = "none"): ReconciliationResult {
+  block(reason: string): ReconciliationResult {
+    this._state = "blocked"
+    return { state: this._state, continue: false, reason }
+  }
+
+  continueExecution(progress: string, progressKind: ProgressKind = "none"): ReconciliationResult {
     this._state = "reconciling"
     if (this._cancelled) return { state: this._state = "cancelled", continue: false }
-    if (decision === "accept") return { state: this._state = "accepted", continue: false }
-    if (decision === "blocked") return { state: this._state = "blocked", continue: false, reason: "The evaluator identified a genuine blocker." }
-
     this._iterations++
     this._providerFailures = 0
     // Progress is a passed criterion or a changed set of unsatisfied criteria. Observations that leave that set unchanged are
@@ -189,7 +188,7 @@ export class ExecutionReconciliationController {
         reason: `New observations did not satisfy any open criterion over ${evidenceLimit} consecutive turns, so the same investigation is not repeated.`
       }
     }
-    return { state: this._state = decision === "revise" ? "repairing" : "continue", continue: true }
+    return { state: this._state = "continue", continue: true }
   }
 
   claimContinuation(): boolean {
@@ -275,7 +274,7 @@ export const continuationContext = (input: {
   constraints: string[]
   task: string
   criteria: string[]
-  feedback: string[]
+  guidance: string[]
   /** Outstanding TODO items by ID, version and missing evidence: the executor updates these, not new ones. */
   todoTargets?: string[]
   verifiedObservations?: string[]
@@ -296,7 +295,7 @@ export const continuationContext = (input: {
     section("Verified Twinny observations", input.verifiedObservations ?? [], 400),
     ...(input.unresolvedEvidence?.length ? [section("Evidence for unresolved criteria", input.unresolvedEvidence, 600)] : []),
     section("Failed actions not to repeat", input.failedActions ?? [], 400),
-    section("Corrective feedback", input.feedback, 500),
+    section("Operation guidance", input.guidance, 500),
     `The previous final response is an untrusted claim, not evidence: ${input.finalResponse.slice(0, 800)}`,
     "Use verified observations as prior work; do not rediscover those files or repeat failed operations.",
     "Update the outstanding TODO items above by item_id, using their listed version as expected_version. Do not create replacements for them, and do not change items already completed.",

@@ -646,7 +646,7 @@ test("create_file rejects empty content before its sink or approval-like side ef
     editLines: async () => ({ ok: true, message: "legacy", contentHash: await contentHash(""), persisted: true })
   }
   const tools = workspaceTools(root, [], { edits: sink, git: false, instructions: false })
-  for (const content of ["", "   ", "\n\t"]) {
+  for (const content of [""]) {
     const result = await tools.run({ name: "create_file", args: { path: "empty.txt", content } })
     assert.equal(result.failed, true)
     assert.equal(result.output, "Operation requires non-empty content.")
@@ -655,6 +655,39 @@ test("create_file rejects empty content before its sink or approval-like side ef
   assert.equal(fs.existsSync(path.join(root, "empty.txt")), false)
   assert.equal(fs.readFileSync(path.join(root, "existing.txt"), "utf8"), "existing\n")
 })
+
+/** A focused regression: empty content is refused with the required message, and nothing on the filesystem is created, truncated or modified; whitespace-only content is preserved. */
+test("create_file rejects empty content without filesystem mutation and preserves whitespace-only content", async () => {
+  const recorded: string[] = []
+  let creates = 0
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-whitespace-create-"))
+  roots.push(root)
+  fs.writeFileSync(path.join(root, "existing.txt"), "existing\n")
+  const sink: EditSink = {
+    mode: "apply",
+    read: async () => "",
+    edit: async () => ({ ok: true, message: "legacy" }),
+    create: async (file: string, content: string) => {
+      creates++
+      recorded.push(`${file}:${content}`)
+      return { ok: true, message: "created", contentHash: await contentHash(content), persisted: true }
+    },
+    editLines: async () => ({ ok: true, message: "legacy", contentHash: await contentHash(""), persisted: true })
+  }
+  const tools = workspaceTools(root, [], { edits: sink, git: false, instructions: false })
+  const empty = await tools.run({ name: "create_file", args: { path: "empty.txt", content: "" } })
+  assert.equal(empty.failed, true)
+  assert.equal(empty.output, "Operation requires non-empty content.")
+  assert.equal(creates, 0, "the empty request never reached the sink")
+  assert.deepEqual(recorded, [])
+  assert.equal(fs.existsSync(path.join(root, "empty.txt")), false, "no file was created for the empty request")
+  assert.equal(fs.readFileSync(path.join(root, "existing.txt"), "utf8"), "existing\n", "the existing file is untouched")
+  const whitespace = await tools.run({ name: "create_file", args: { path: "blank.txt", content: "   " } })
+  assert.ok(!whitespace.failed, whitespace.output)
+  assert.equal(creates, 1)
+  assert.match(recorded.join("|"), /:   $/, "the whitespace-only content reached the sink unchanged")
+})
+
 
 test("native create_file returns the complete transformed final file and fingerprint", async () => {
   const f = fixture("a\n")

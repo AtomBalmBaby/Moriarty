@@ -22,6 +22,11 @@ export class CopilotSdkTextAggregator {
     return deltaContent
   }
 
+  public has(messageId: string): boolean {
+    const state = this.states.get(messageId)
+    return !!state && state.text.length > 0
+  }
+
   public reset(messageId?: string): void {
     if (messageId) this.states.delete(messageId)
     else this.states.clear()

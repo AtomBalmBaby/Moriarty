@@ -1,13 +1,13 @@
-import * as vscode from "vscode"
 import fs from "node:fs"
 import path from "node:path"
+import * as vscode from "vscode"
 
 import { EVENT_NAME } from "../../common/constants"
 import { CONVERSATION_STORAGE_KEY } from "../../common/constants/storage"
-import type { Conversation } from "../../common/types"
-import { liveObservationHub } from "../live-observation-hub"
-import { redactLiveObservationPayload } from "../live-observation"
 import { logger } from "../../common/logger"
+import type { Conversation } from "../../common/types"
+import { redactLiveObservationPayload } from "../live-observation"
+import { liveObservationHub } from "../live-observation-hub"
 import { ExtensionBridge } from "../messaging/bridge"
 import { getNonce } from "../utils"
 

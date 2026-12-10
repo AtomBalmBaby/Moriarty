@@ -10,7 +10,6 @@ import {
   TWINNY_COMMAND_NAME,
   WORKSPACE_STORAGE_KEY
 } from "../../common/constants"
-import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/feedback-settings"
 import { logger, redact } from "../../common/logger"
 import {
   ContextValue,
@@ -19,6 +18,7 @@ import {
   PromptInstructionsResponse
 } from "../../common/messaging/protocol"
 import { SelectionDeduper } from "../../common/messaging/selection"
+import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/role-settings"
 import {
   AnyContextItem,
   Conversation,
@@ -444,7 +444,7 @@ export class BaseProvider {
       [EVENT_NAME.twinnySetConfigValue]: async ({ key, value }) => {
         const configuration = vscode.workspace.getConfiguration("twinny")
         // Written where the user already set it, so a workspace value is not left overriding the change.
-        const scopedSetting = key === "agents" || key.startsWith("agents.") || key.startsWith("chatBaseInstructions") || key.startsWith("promptCompiler.") || key.startsWith("feedback.")
+        const scopedSetting = key === "agents" || key.startsWith("agents.") || key.startsWith("chatBaseInstructions") || key.startsWith("promptCompiler.")
         const scope = scopedSetting ? configuration.inspect(key) : undefined
         const target = scope?.workspaceFolderValue !== undefined
           ? vscode.ConfigurationTarget.WorkspaceFolder

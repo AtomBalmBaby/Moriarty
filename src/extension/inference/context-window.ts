@@ -475,6 +475,11 @@ export const rememberContextProbe = (
   known.set(keyOf(provider), { probe, at: clock() })
 }
 
+/** Forget one provider's cached probe so recovery can redetect its live context capacity. */
+export const forgetContextWindow = (provider: TwinnyProvider): void => {
+  known.delete(keyOf(provider))
+}
+
 /** For configuration changes and tests: forget every answer. */
 export const forgetContextWindows = () => known.clear()
 

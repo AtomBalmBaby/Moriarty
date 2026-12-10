@@ -6,7 +6,6 @@ import { logger } from "../../common/logger"
 export type InferenceOperationKind =
   | "chat"
   | "tool_loop"
-  | "feedback"
   | "prompt_compiler"
   | (string & {})
 

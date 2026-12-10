@@ -9,8 +9,8 @@ import {
   followingViewport,
   followLatest,
   isAtTail,
-  lockLatest,
   lockedScrollTarget,
+  lockLatest,
   scrollAway,
   unlockLatest,
   type ViewportAnchor

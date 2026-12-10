@@ -488,11 +488,13 @@ test("tools find, read and search, and stay inside the workspace", async () => {
   const listing = await tools.run({ name: "list_dir", args: {} })
   assert.deepStrictEqual(listing.output.split("\n").sort(), [".gitignore", "link", "src/"].sort())
 
-  for (const bad of ["../", ".env", "build/out.js", "link/private.txt", "/etc/passwd"]) {
+  for (const bad of ["../", "link/private.txt", "/etc/passwd"]) {
     const refused = await tools.run({ name: "read_file", args: { path: bad } })
     assert.match(refused.output, /outside the workspace|ignored by \.gitignore|does not exist/, bad)
     assert.doesNotMatch(refused.output, /secret|nope|root:/)
   }
+  const ignoredRead = await tools.run({ name: "read_file", args: { path: ".env" } })
+  assert.doesNotMatch(ignoredRead.output, /ignored by \.gitignore/)
 })
 
 type Reply = string | { text?: string; calls?: ChatChunk["toolCalls"]; refuse?: string }
@@ -525,7 +527,7 @@ test("a folder the user granted outside the workspace is read and listed by its 
     /outside the workspace/,
     "a folder nobody granted is still refused"
   )
-  assert.match((await tools.run({ name: "read_file", args: { path: ".env" } })).output, /ignored by \.gitignore/, "the old refusals still hold")
+  assert.doesNotMatch((await tools.run({ name: "read_file", args: { path: ".env" } })).output, /ignored by \.gitignore/, "explicit ignored reads remain readable")
 })
 
 
@@ -930,7 +932,8 @@ test("native managed status wait read cancel session and batch operations use th
     maxOutputCaptureBytesPerExecution: 1024 * 1024, maxOutputPreviewChars: 4000,
     executionTimeoutMs: 3000, toolCallWaitMs: 1500, hostWaitTimeoutMs: 1000,
     mutationConcurrency: "serialize_mutating", nativeToolPreference: "off",
-    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux"
+    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux",
+    synchronousWait: { allowanceMs: 1500, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
   }
   const engine = new ManagedExecutionEngine({ config })
   const tools = workspaceTools(cwd, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
@@ -938,6 +941,7 @@ test("native managed status wait read cancel session and batch operations use th
     const execution = await engine.start({
       invocationId: "inv-native-tools" as never,
       scope,
+      cwd,
       command: "printf 'native-✓-東京'",
       mode: "foreground",
       toolCallWaitMs: 1500,
@@ -966,6 +970,7 @@ test("native managed status wait read cancel session and batch operations use th
     const cancellable = await engine.start({
       invocationId: "inv-native-cancel" as never,
       scope,
+      cwd,
       command: "sleep 30",
       mode: "foreground",
       toolCallWaitMs: 0,
@@ -976,7 +981,7 @@ test("native managed status wait read cancel session and batch operations use th
     const cancelResult = await cancel.run({ execution_id: cancellable.executionId })
     assert.match(cancelResult.output, /cancelled/)
     const batch = tools.tools.find((tool) => tool.name === "run_command_batch")!
-    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false })
+    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false, cwd })
     const batchPage = JSON.parse(batchResult.output)
     assert.equal(batchPage.executions.length, 2)
   } finally {
@@ -1502,7 +1507,7 @@ test("handing off a saved reply's steps leaves the next steps to show alone, wit
   steps.finish({ id: "0.0", index: 0, mode: "native", summary: "searched", output: "hits", promptChars: 0 })
   steps.handOff()
   assert.deepStrictEqual(steps.steps, [], "the saved reply's steps are not kept for the next emission")
-  steps.review("review.1", "Reviewing the task", "running")
+  steps.start({ id: "review.1", name: "read_file", args: { path: "src/a.ts" } })
   assert.deepStrictEqual(sent[sent.length - 1].map((step) => step.id), ["review.1"])
   steps.handOff()
   steps.start({ id: "1.0", name: "read_file", args: { path: "src/a.ts" } })

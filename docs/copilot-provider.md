@@ -65,9 +65,8 @@ API does not advertise a provider-neutral control for them.
 
 ## Official Copilot SDK findings
 
-The current official TypeScript package was observed as
-`@microsoft/copilot-sdk` 1.0.34, formerly associated with
-`@github/copilot-sdk`. It requires Node.js 20.19 or 22.12+ and includes an
+The pinned official TypeScript package is `@microsoft/copilot-sdk` 2.0.8.
+It requires Node.js 20.19 or 22.12+ and includes an
 optional native runtime package or can use `COPILOT_CLI_PATH`.
 
 The SDK is an agent runtime, not a stateless inference transport: it owns sessions,
@@ -77,11 +76,37 @@ authority to that runtime without weakening its architectural boundary.
 
 The SDK can use signed-in Copilot CLI credentials, supported GitHub tokens or
 BYOK. It is independently usable on Linux and VSCodium. Moriarty uses `"empty"`
-mode, a fresh in-memory session per inference round, no infinite-session state,
-no cross-session retrieval, no built-in or MCP tools, and no SDK-owned tool
-handler. Model tool calls arrive through `external_tool.requested`; Moriarty
-executes them and returns evidence through its own tool loop. The SDK runtime
+mode, one resident in-memory session per operation/model/context-tier binding,
+no infinite-session state, no cross-session retrieval, no built-in or MCP tools,
+and no SDK-owned tool handler. A resident session is replaced for context,
+model or tier changes and after uncertain resumption. Model tool calls arrive
+through `external_tool.requested`; Moriarty executes them and returns evidence
+through its own tool loop. The SDK runtime
 uses the native platform package and does not require the Copilot IDE extension.
+
+## Resident continuation and recovery
+
+Moriarty keeps one SDK session for an operation/model/context-tier binding
+while that session can continue Moriarty-controlled tool rounds. Native
+`assistant.message` and `assistant.message_delta` events stay separate: a
+complete-message snapshot is not appended to streamed text. Reasoning and text
+remain in separate channels, and native tool-call arguments are assembled by
+`toolCallId` across `assistant.tool_call_delta` fragments.
+
+Moriarty executes external tools itself. The SDK result is delivered through
+`session.rpc.tools.handlePendingToolCall` using the exact SDK request ID from
+`external_tool.requested`. A known request ID bypasses reconciliation;
+`listPendingRequests` is fallback reconciliation, not a prerequisite for an
+already-known request. Completion is observed through
+`external_tool.completed`, while resumed inference is observed through assistant
+and idle events.
+
+Reconciliation calls are serialized and only unknown request IDs are
+reconciled. A successful tool result does not re-run Moriarty's tool. If
+acknowledged delivery does not produce resumed inference, Moriarty evicts that
+resident session and uses a fresh SDK session with the authoritative Moriarty
+transcript for recovery. This never substitutes repetition filtering or textual
+`TOOL_CALL`/`TOOL_RESULT` markers for the SDK protocol.
 
 ## Authentication and security
 
@@ -187,9 +212,12 @@ Moriarty's cached context probe.
 ## Verification
 
 Deterministic coverage is present for provider registration, capability discovery,
-provider normalization and exactly-once stream completion patterns through the
-existing inference suite. Live VS Code model discovery and a bounded subscription
-smoke test remain separate maintainer-operated verification steps.
+provider normalization, complete-message and delta assembly, reasoning/tool
+channel separation, fragmented and parallel native tool calls, session
+continuation, listener cleanup, known-ID delivery, serialized reconciliation,
+timeout eviction, duplicate-delivery prevention and exactly-once stream
+completion. Live VS Code model discovery and bounded subscription smoke tests
+remain separate maintainer-operated verification steps.
 
 A live smoke test is included behind `TWINNY_LIVE=1`. It performs one harmless
 native `add_one` tool-call round trip and reports 42. The isolated harness run

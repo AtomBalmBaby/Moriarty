@@ -1,15 +1,16 @@
+import type { ExtensionContext } from "vscode"
+
 import type {
   ServerEventName,
   ServerPayloadOf,
+  UiLabImportRecordingResult,
   UiLabObservationMetrics,
   UiLabObservationUpdate,
-  UiLabReplayEvent,
-  UiLabReplayFixture,
   UiLabRecordingPackage,
-  UiLabImportRecordingResult
-} from "../common/messaging/protocol"
+  UiLabReplayEvent,
+  UiLabReplayFixture} from "../common/messaging/protocol"
 import { redactSecrets } from "../common/secret-shield"
-import type { ExtensionContext } from "vscode"
+
 import type { ExtensionBridge } from "./messaging/bridge"
 import { UiLabReplayStore } from "./ui-lab-replay-store"
 

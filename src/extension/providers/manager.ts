@@ -21,9 +21,9 @@ import {
 import type { TeamOpen } from "../../common/team"
 import { TwinnyProvider } from "../../common/types"
 import { ChatGPTPlanSession } from "../chatgpt-plan/session"
-import { CopilotSdkAuth } from "./copilot-sdk"
 import { ExtensionBridge } from "../messaging/bridge"
 
+import { CopilotSdkAuth } from "./copilot-sdk"
 import { RemoteCredentials } from "./credentials"
 import { applyDiscoveredServer, discoverLocalServers } from "./discovery"
 import { resolveProviderEndpoint } from "./endpoint"
@@ -74,7 +74,7 @@ const chatGPTPlanRequestsFor = (context: ExtensionContext) => {
   return created
 }
 
-const TEAM_FEATURE_LABEL: Record<ProviderType, string> = { chat: "chat", intent: "feedback", fim: "autocomplete", embedding: "embeddings" }
+const TEAM_FEATURE_LABEL: Record<ProviderType, string> = { chat: "chat", intent: "intent", fim: "autocomplete", embedding: "embeddings" }
 
 export class ProviderManager {
   private readonly _store: ProviderStore

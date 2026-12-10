@@ -84,7 +84,7 @@ export const AGENT_GLYPHS: Record<AgentGlyphState, { glyph: string; label: strin
   blocked: { glyph: "🚧", label: "Blocked or failed" },
   waiting: { glyph: "💤", label: "Waiting for you" },
   tools: { glyph: "🚀", label: "Running tools" },
-  verifying: { glyph: "🔍", label: "Feedback is reviewing the plan" },
+  verifying: { glyph: "🔍", label: "Verifying work" },
   thinking: { glyph: "🧠", label: "Thinking" },
   milestone: { glyph: "🎆", label: "A task was verified" },
   complete: { glyph: "🎉", label: "The plan was verified complete" },

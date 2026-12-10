@@ -1,11 +1,15 @@
 import * as os from "os"
 import * as path from "path"
-
 import { env, Uri } from "vscode"
 
 import { logger } from "../../common/logger"
 import { CopilotSdkStatus } from "../../common/messaging/protocol"
-import { COPILOT_SDK_VERSION, OptionalComponentInstaller } from "../optional/component-installer"
+import {
+  COPILOT_SDK_VERSION,
+  CopilotSdkClient,
+  CopilotSdkSession,
+  OptionalComponentInstaller
+} from "../optional/component-installer"
 
 const statusWithComponent = (
   connected: boolean,
@@ -29,7 +33,7 @@ const statusWithComponent = (
 export class CopilotSdkAuth {
   private readonly flows = new Map<
     string,
-    { client: any; session: any; browserOpened: boolean }
+    { client: CopilotSdkClient; session: CopilotSdkSession; browserOpened: boolean }
   >()
 
   constructor(
@@ -73,7 +77,7 @@ export class CopilotSdkAuth {
     )
   }
 
-  private async withClient<T>(run: (client: any) => Promise<T>): Promise<T> {
+  private async withClient<T>(run: (client: CopilotSdkClient) => Promise<T>): Promise<T> {
     const sdk = this._installer.loadSdk()
     const runtimePath = await this._installer.ensureRuntimePath()
     const client = new sdk.CopilotClient({
@@ -83,11 +87,12 @@ export class CopilotSdkAuth {
         baseDirectory: path.join(os.homedir(), ".copilot")
       })
     })
+    if (!client.start) throw new Error("The optional Copilot SDK client cannot start.")
     await client.start()
     try {
       return await run(client)
     } finally {
-      await client.stop().catch(() => undefined)
+      await client.stop?.().catch(() => undefined)
     }
   }
 
@@ -109,11 +114,12 @@ export class CopilotSdkAuth {
         baseDirectory: path.join(os.homedir(), ".copilot")
       })
     })
+    if (!client.start) throw new Error("The optional Copilot SDK client cannot start.")
     await client.start()
     try {
       const auth = await client.getAuthStatus()
       if (auth.isAuthenticated) {
-        await client.stop().catch(() => undefined)
+        await client.stop?.().catch(() => undefined)
         return statusWithComponent(true, this._installer, {
           authType: auth.authType,
           login: auth.login,
@@ -121,6 +127,7 @@ export class CopilotSdkAuth {
           statusMessage: "GitHub Copilot authentication completed."
         })
       }
+      if (!client.createSession) throw new Error("The optional Copilot SDK client cannot create sessions.")
       const session = await client.createSession({
         tools: { availableTools: [], excludedTools: ["builtin:*", "mcp:*"] },
         permissions: { mode: "allow-all" },
@@ -152,7 +159,7 @@ export class CopilotSdkAuth {
       })
     } catch (error) {
       logger.error(`[Copilot SDK] Sign-in failed: ${error instanceof Error ? error.message : String(error)}`)
-      await client.stop().catch(() => undefined)
+      await client.stop?.().catch(() => undefined)
       throw error
     }
   }
@@ -171,7 +178,7 @@ export class CopilotSdkAuth {
       if (auth.isAuthenticated) {
         this.flows.delete(flowId)
         await session.disconnect().catch(() => undefined)
-        await client.stop().catch(() => undefined)
+        await client.stop?.().catch(() => undefined)
         return statusWithComponent(true, this._installer, {
           signInFlowId: flowId,
           signInStep: "connected",
@@ -183,7 +190,7 @@ export class CopilotSdkAuth {
       const step = await session.rpc.accounts.login.advance({ flowId })
       logger.info(`[Copilot SDK] Login advance step: ${step.kind}`)
       if (step.kind === "completed") {
-        if (step.result.status === "needs-plaintext-consent") {
+        if (step.result?.status === "needs-plaintext-consent") {
           return statusWithComponent(false, this._installer, {
             signInFlowId: flowId,
             signInStep: "awaiting",
@@ -191,19 +198,19 @@ export class CopilotSdkAuth {
             statusMessage: "Allow Moriarty to store the Copilot SDK credential?"
           })
         }
-        if (step.result.status === "needs-account-selection") {
+        if (step.result?.status === "needs-account-selection") {
           return statusWithComponent(false, this._installer, {
             signInFlowId: flowId,
             signInStep: "awaiting",
             statusMessage: "The SDK received credentials but needs account selection."
           })
         }
-        if (step.result.status === "completed") {
+        if (step.result?.status === "completed") {
           const refreshed = await client.getAuthStatus()
           if (refreshed.isAuthenticated) {
             this.flows.delete(flowId)
             await session.disconnect().catch(() => undefined)
-            await client.stop().catch(() => undefined)
+            await client.stop?.().catch(() => undefined)
             return statusWithComponent(true, this._installer, {
               signInFlowId: flowId,
               signInStep: "connected",
@@ -241,12 +248,12 @@ export class CopilotSdkAuth {
       flowId,
       input: allow ? "allow" : "decline"
     })
-    if (step.kind === "completed" && step.result.status === "completed") {
+    if (step.kind === "completed" && step.result?.status === "completed") {
       const auth = await entry.client.getAuthStatus()
       if (auth.isAuthenticated) {
         this.flows.delete(flowId)
         await entry.session.disconnect().catch(() => undefined)
-        await entry.client.stop().catch(() => undefined)
+        await entry.client.stop?.().catch(() => undefined)
         return statusWithComponent(true, this._installer, {
           signInFlowId: flowId,
           signInStep: "connected",
@@ -255,7 +262,7 @@ export class CopilotSdkAuth {
         })
       }
     }
-    if (step.kind === "completed" && step.result.status === "declined") {
+    if (step.kind === "completed" && step.result?.status === "declined") {
       return statusWithComponent(false, this._installer, {
         signInFlowId: flowId,
         signInStep: "cancelled",
@@ -278,7 +285,7 @@ export class CopilotSdkAuth {
       await entry.session.rpc.accounts.login.cancel({ flowId }).catch(() => undefined)
       await entry.session.disconnect().catch(() => undefined)
       this.flows.delete(flowId)
-      await entry.client.stop().catch(() => undefined)
+      await entry.client.stop?.().catch(() => undefined)
     }
     return statusWithComponent(false, this._installer, {
       signInFlowId: flowId,

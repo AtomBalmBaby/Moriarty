@@ -44,6 +44,7 @@ import {
   InferenceProgressTracker,
   isCancelled,
   isRepetition,
+  isStrataRecoveryError,
   type RepetitionConfig,
   type RepetitionDetected,
   type RepetitionReport,
@@ -370,6 +371,10 @@ export interface ToolLoopOptions {
   onUsage?(usage: ToolLoopUsage): void
   /** Called when native tool-calling, or the reasoning effort, was refused and the loop carried on without it. */
   onFallback?(reason: string, what: "tools" | "reasoning-effort" | "repetition"): void
+  /** Whether this request targets a Strata endpoint. */
+  strataRecovery?: boolean
+  /** Redetect capacity and emit recovery status for a Strata engine interruption. */
+  onStrataRecovery?(attempt: number): Promise<void> | void
   /** Thresholds the provider-independent repetition guard reads before each request. */
   repetition?(): RepetitionConfig
   /** What a pathological continuation measured, and whether the loop carried on after it. */
@@ -899,6 +904,7 @@ class ToolLoop {
     let settled = false
     let requestSequence = 0
     let providerRetries = 0
+    let strataRecoveryAttempts = 0
     let preservedPrefixMessages = request.strataPrefix?.messages
     let previousSent: ChatMessage[] | undefined
     let previousPromptChars = 0
@@ -1123,6 +1129,9 @@ class ToolLoop {
         interruptionContinuation = false
         for await (const chunk of chunks) {
           tracker.communicate()
+          if (chunk.phase) {
+            if (tracker.setPhase(chunk.phase)) emitProgress()
+          }
           interruptionMonitor.updateConfig(
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )
@@ -1249,6 +1258,7 @@ class ToolLoop {
           }
         }
         providerRetries = 0
+        strataRecoveryAttempts = 0
       } catch (error) {
         if (error instanceof CooperativeReasoningInterrupt) {
           const config = this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
@@ -1397,6 +1407,38 @@ class ToolLoop {
           emitProgress()
           throw error
         }
+        const continuationMessage = error instanceof Error ? error.message : String(error)
+        const continuationTimeout =
+          /did not emit resumed inference|tool-result delivery remains uncertain|tool-result acknowledgement timed out/i.test(continuationMessage)
+        if (continuationTimeout) {
+          tracker.setPhase("timeout")
+          emitProgress()
+        }
+        if (
+          this._options.strataRecovery &&
+          isStrataRecoveryError(error) &&
+          strataRecoveryAttempts < 3 &&
+          !outer?.aborted
+        ) {
+          strataRecoveryAttempts++
+          const status = `Recovering Strata engine (attempt ${strataRecoveryAttempts}/3); redetecting context capacity`
+          tracker.setPhase("automatic-retry")
+          tracker.providerError(status)
+          emitProgress()
+          inferenceEvent("tool_loop.retry_decision", {
+            operation_id: operationId,
+            request_id: requestId,
+            tool_loop_step: step + 1,
+            reason: "strata-engine-recovery",
+            attempt: strataRecoveryAttempts,
+            max_attempts: 3,
+            next_action: "redetect-context-resend-same-request-without-incomplete-calls"
+          }, "warn")
+          await this._options.onStrataRecovery?.(strataRecoveryAttempts)
+          if (outer?.aborted) throw cancelled(outer.reason)
+          await pause((this._options.providerRetryDelayMs ?? PROVIDER_RETRY_DELAY_MS) * strataRecoveryAttempts, outer)
+          continue
+        }
         // Nothing was shown, reasoned, or called, so the same request is safe to send again.
         if (
           isRetryableProviderFailure(error) &&
@@ -1419,6 +1461,8 @@ class ToolLoop {
             delay_ms: delay,
             next_action: "re-send-same-request"
           }, "warn")
+          tracker.setPhase("automatic-retry")
+          emitProgress()
           await pause(delay, outer)
           step--
           continue

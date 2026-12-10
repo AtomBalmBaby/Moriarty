@@ -14,7 +14,6 @@ import type { AgentProfileSummary, AgentSelection } from "../common/agents"
 import { nextAgentSelection, withAgentSelection } from "../common/agents"
 import { API_PROVIDERS, ASSISTANT, EVENT_NAME, TODO_EVENT_NAME, USER } from "../common/constants"
 import { exportEntireChat } from "../common/conversation-export"
-import { PROMPT_COMPILER_ENABLED_KEY } from "../common/feedback-settings"
 import { isStaleTodoSnapshot } from "../common/guards"
 import { CARRY_ON_PROMPT, CONTINUE_PROMPT } from "../common/messaging/chat-continuation"
 import { shouldResumeQueuedChat } from "../common/messaging/chat-stop"
@@ -22,6 +21,7 @@ import type { EntireChatAction, PromptCompileResult } from "../common/messaging/
 import { isChatGPTPlanProvider, supportsReasoningEffort } from "../common/provider-validation"
 import { buildChatRows, type ChatRow } from "../common/reply-parts"
 import { attachLateSteps } from "../common/reply-steps"
+import { PROMPT_COMPILER_ENABLED_KEY } from "../common/role-settings"
 import { messageText } from "../common/text"
 import {
   AnyContextItem,
@@ -1313,7 +1313,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   useServerEvent(EVENT_NAME.twinnyExportEntireChat, handleEntireChatExport)
 
-  // A feedback review finishes after its reply was saved, so it joins that reply.
+  // A review step that arrives after its reply was saved joins that reply.
   useServerEvent(EVENT_NAME.twinnyReplySteps, (late) => {
     const last = messages[messages.length - 1]
     if (!last || last.role !== ASSISTANT || !late?.length) return

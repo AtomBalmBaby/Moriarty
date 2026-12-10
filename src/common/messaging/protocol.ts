@@ -582,7 +582,7 @@ export interface PromptCompileRequest {
 
 /**
  * The compiler's answer. It only ever proposes text for the composer; it
- * never sends a message, plans TODOs or changes feedback state.
+ * never sends a message or plans TODOs.
  */
 export type PromptCompileResult =
   | { requestId: string; status: "compiled"; prompt: string }

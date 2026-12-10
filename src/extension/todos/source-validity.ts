@@ -2,7 +2,7 @@
  * Source-reference validity, decided in one place (Stage 12).
  *
  * The project evidence repository owns this boundary. A file reference is checked when it
- * is stored and again when it is read back, so storage, project lookup, preflight, Feedback
+ * is stored and again when it is read back, so storage, project lookup, and preflight
  * packages, retained evidence and accepted facts all report the same states from the same
  * rules. A consumer never opts in to correctness by passing a reader: the boundary reads the
  * authoritative source itself, and the only thing the host hands it is what the editor has open,

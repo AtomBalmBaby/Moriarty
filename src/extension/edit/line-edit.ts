@@ -1,7 +1,7 @@
 import { EndOfLine, Range, TabInputText, TextDocument, TextEditor, Uri, window, workspace, WorkspaceEdit } from "vscode"
 
-import { sourceLineCount } from "../../common/source-lines"
 import { logger } from "../../common/logger"
+import { sourceLineCount } from "../../common/source-lines"
 import { diagnosticEvent } from "../diagnostics"
 import { contentHash, ContentSource, LineEditError, lineEditFailure, LineEditFailureCode, LineEditRequest, LinePatch, patchedText, planLineEdits, reconcileLineEdits, refreshedRangesForEdit, verifyLineEdits } from "../tools/line-edit"
 

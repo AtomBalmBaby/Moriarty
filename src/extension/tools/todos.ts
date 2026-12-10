@@ -1,11 +1,11 @@
-import { toolInstructionCatalog } from "./tool-instructions"
 import { logger } from "../../common/logger"
-import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/feedback"
+import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/deterministic-verifier"
 import { TodoRepository } from "../todos/repository"
 import { aggregateValidity } from "../todos/source-validity"
 import { AcceptedFact, QUERY_EVIDENCE_TOOL_NAME, TodoActor, TodoPriority, TodoStatus, TodoWriteRequest } from "../todos/types"
 
 import { argumentFailure, argumentReader, textArgument, ToolArgumentError, type ToolArguments } from "./arguments"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { Tool, ToolResult } from "./workspace"
 
 export interface TodoToolOptions {
@@ -245,7 +245,6 @@ export const todoTools = (
           }, outcome.reused ? "matched an existing native TODO" : "created a native TODO")
         }
         if (!parentId) throw new Error("todo_parent_id is required: add work beneath an existing plan TODO")
-        await repository.childTodoContext(scope, parentId)
         const outcome = await repository.createItemOutcome(scope, {
           title,
           details,

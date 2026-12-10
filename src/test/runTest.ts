@@ -312,6 +312,12 @@ async function main() {
   delete process.env.ELECTRON_RUN_AS_NODE
   const env: Record<string, string | undefined> = {
     ...process.env,
+    ELECTRON_RUN_AS_NODE: undefined,
+    ELECTRON_NO_ATTACH_CONSOLE: undefined,
+    VSCODE_CLI: undefined,
+    VSCODE_IPC_HOOK: undefined,
+    VSCODE_PID: undefined,
+    VSCODE_CWD: undefined,
     TWINNY_TEST_RUN_ID: runId,
     TWINNY_TEST_SCRATCH_ROOT: runScratch,
     TWINNY_TEST_REPORT_ROOT: runReport,

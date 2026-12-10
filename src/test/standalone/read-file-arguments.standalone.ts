@@ -21,6 +21,7 @@ const read = (tools: ReturnType<typeof fixture>, args: Record<string, string>) =
   tools.run({ name: "read_file", args: { path: "three.ts", ...args } })
 
 const isFailure = (result: { failed?: boolean }) => assert.equal(result.failed, true)
+const isSuccess = (result: { failed?: boolean }) => assert.notEqual(result.failed, true)
 
 test("read_file's original native schema keeps every optional argument out of required", () => {
   const tool = fixture().tools.find((entry) => entry.name === "read_file")!
@@ -455,14 +456,14 @@ test("a refused oversized read produces no accepted source evidence", async () =
   }
 })
 
-test("the full-file override does not reach files outside the workspace or ignored files, with or without range arguments", async () => {
+test("the full-file override remains limited to workspace paths, while ignored files are explicitly readable", async () => {
   const tools = workspace({ readFileAllowFullFile: true }, ["secret.env"])
   isFailure(await readFrom(tools, {}, "../outside.txt"))
   isFailure(await readFrom(tools, { full_file: "true" }, "../outside.txt"))
   isFailure(await readFrom(tools, { full_file: "true", start_line: "1", end_line: "2" }, "../outside.txt"))
-  isFailure(await readFrom(tools, {}, "secret.env"))
-  isFailure(await readFrom(tools, { full_file: "true" }, "secret.env"))
-  isFailure(await readFrom(tools, { full_file: "true", end_line: "2" }, "secret.env"))
+  isSuccess(await readFrom(tools, {}, "secret.env"))
+  isSuccess(await readFrom(tools, { full_file: "true" }, "secret.env"))
+  isSuccess(await readFrom(tools, { full_file: "true", end_line: "2" }, "secret.env"))
 })
 
 test("the configuration reader supplies the maximum and the override to the tool", async () => {

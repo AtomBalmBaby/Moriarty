@@ -9,7 +9,6 @@
  * is held to the same rules as everything else: a place outside the
  * workspace, or in a file `.gitignore` ignores, is named but never read.
  */
-import { toolInstructionCatalog } from "./tool-instructions"
 import fs from "fs"
 import path from "path"
 
@@ -46,6 +45,7 @@ import {
   withoutHiddenLines
 } from "./helpers"
 import type { OperationAuthorization } from "./operation-authorization"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, plural, ToolInputError, WorkspaceView } from "./view"
 import type { EditOutcome, Tool, ToolContext, ToolResult, WorkspaceSearchProvider } from "./workspace"
 
@@ -620,13 +620,13 @@ export const editorContext = (view: WorkspaceView, editor: EditorSink): Tool => 
 
   async run() {
     const context = await editor.context()
-    const active = context.activeFile && view.visible(context.activeFile) ? view.relative(context.activeFile) : undefined
-    const open = context.openFiles.filter((f) => view.visible(f)).map((f) => view.relative(f)).filter((f) => f !== active)
+    const active = context.activeFile && view.visibleExplicit(context.activeFile) ? view.relative(context.activeFile) : undefined
+    const open = context.openFiles.filter((f) => view.visibleExplicit(f)).map((f) => view.relative(f)).filter((f) => f !== active)
     const lines = [
       active
         ? `Active file: ${active}${context.cursorLine ? `, cursor on line ${context.cursorLine}` : ""}`
         : context.activeFile
-          ? "The active file is outside the workspace or ignored by .gitignore; it cannot be read."
+          ? "The active file is outside the workspace or kept by the team's rules; it cannot be read."
           : "No file is active.",
       ...(context.selection && active
         ? [`Selected, lines ${context.selection.startLine}-${context.selection.endLine}:`, context.selection.text]

@@ -1,19 +1,20 @@
-import { createRoot } from "react-dom/client"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { createRoot } from "react-dom/client"
+
+import "./i18n"
 
 import { EVENT_NAME, TODO_EVENT_NAME } from "../common/constants"
-import { redactSecrets } from "../common/secret-shield"
 import type {
   UiLabHistorySummary,
+  UiLabImportRecordingResult,
   UiLabObservationUpdate,
   UiLabReplayEvent,
-  UiLabReplayFixture,
-  UiLabImportRecordingResult
-} from "../common/messaging/protocol"
+  UiLabReplayFixture} from "../common/messaging/protocol"
+import { redactSecrets } from "../common/secret-shield"
 import type { ChatCompletionMessage, Conversation } from "../common/types"
-import { bridge, useServerEvent } from "./messaging"
+
 import { Message } from "./message"
-import "./i18n"
+import { bridge, useServerEvent } from "./messaging"
 
 import styles from "./styles/lab.module.css"
 

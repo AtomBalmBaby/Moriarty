@@ -10,6 +10,7 @@
 import type { ShieldReport } from "../../common/secret-shield"
 import { ChatCompletionMessage, FimContextFile } from "../../common/types"
 
+import type { InferencePhase } from "./progress"
 import type { RepetitionConfig } from "./repetition"
 import type { InferenceTraceContext } from "./trace"
 
@@ -240,6 +241,8 @@ export type ChatFinishReason = "stop" | "length"
 
 export interface ChatChunk {
   content: string
+  /** Provider-neutral continuation state used by the live operation widget. */
+  phase?: InferencePhase
   /** Usually on the last chunk, from backends that count. */
   usage?: InferenceUsage
   /** Structured provider prompt progress, used in place of visible output as a health signal. */

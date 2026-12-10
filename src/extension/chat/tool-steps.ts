@@ -173,25 +173,6 @@ export class ToolSteps {
     })
   }
 
-  /**
-   * An independent Feedback review of the active task, in the same timeline:
-   * shown as running while it is evaluated, then as done or failed (rejected).
-   * `output` is the whole verdict when `summary` had to be cut short.
-   */
-  public review(id: string, summary: string, status: "running" | "done" | "failed", output?: string) {
-    const exists = this._steps.some((step) => step.id === id)
-    const change = {
-      summary,
-      status,
-      ...(status !== "running" ? { endedAtMs: Date.now() } : {}),
-      ...(output ? { output } : {})
-    }
-    this._steps = exists
-      ? this._steps.map((step) => (step.id === id ? { ...step, ...change } : step))
-      : [...this._steps, { id, name: "feedback", args: {}, startedAtMs: Date.now(), ...(status !== "running" ? { endedAtMs: Date.now() } : {}), ...change }]
-    this.send()
-  }
-
   /** A message the user sent mid-reply, shown where the model read it. */
   public said(id: string, text: string) {
     this._steps = [...this._steps, { id: `said.${id}`, name: "said", summary: text, status: "done", said: true }]
@@ -208,7 +189,7 @@ export class ToolSteps {
 
   /**
    * The reply's steps were saved with it: the list starts again, so the
-   * steps that follow (a Feedback review, the next turn) are not sent twice.
+   * later steps are not sent twice.
    */
   public handOff() {
     this._steps = []

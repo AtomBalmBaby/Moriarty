@@ -1,16 +1,17 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-
-import { LiveObservationHub, redactLiveObservationPayload } from "../../extension/live-observation"
-import { UiLabReplayStore, UI_LAB_REPLAY_LEGACY_KEY } from "../../extension/ui-lab-replay-store"
-import { redactEvidence } from "../../extension/todos/evidence"
-import { registerProviderCredential } from "../../common/secret-shield"
-import { shouldShield, type SecretShieldMode } from "../../extension/inference/shield"
-import type { TwinnyProvider } from "../../common/types"
-import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { test } from "node:test"
+
+import { registerProviderCredential } from "../../common/secret-shield"
+import type { TwinnyProvider } from "../../common/types"
+import { type SecretShieldMode,shouldShield } from "../../extension/inference/shield"
+import { LiveObservationHub, redactLiveObservationPayload } from "../../extension/live-observation"
+import type { ExtensionBridge } from "../../extension/messaging/bridge"
+import { redactEvidence } from "../../extension/todos/evidence"
+import { UI_LAB_REPLAY_LEGACY_KEY,UiLabReplayStore } from "../../extension/ui-lab-replay-store"
+
 test("UI Lab live observation replays a bounded journal and reconnects read-only", () => {
   const hub = new LiveObservationHub(3)
   const deliveries: Array<{ type: string; data: unknown }> = []
@@ -364,7 +365,7 @@ test("observation storm unfiltered mode retains every sanitized event and source
   for (let index = 0; index < 500; index++) {
     hub.publish("twinny-on-completion", {
       role: "assistant",
-      content: `x`.repeat(index + 1)
+      content: "x".repeat(index + 1)
     } as never)
   }
   assert.ok(hub.unfilteredSnapshot().length >= 500)

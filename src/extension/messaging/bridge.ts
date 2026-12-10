@@ -10,8 +10,9 @@ import {
   ServerEventName,
   ServerPayloadOf
 } from "../../common/messaging/protocol"
-import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
 import { liveObservationHub } from "../live-observation-hub"
+
+import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
 
 export type Handler<K extends ClientEventName> = (
   payload: PayloadOf<K>

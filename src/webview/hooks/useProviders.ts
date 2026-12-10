@@ -4,9 +4,9 @@ import { EVENT_NAME, PROVIDER_EVENT_NAME } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import {
   ChatGPTPlanStatus,
-  CopilotSdkStatus,
   ContextUsageStatus,
   ContextWindowStatus,
+  CopilotSdkStatus,
   ProviderModelList,
   ProviderSaveResult,
   ProviderTestResult
@@ -30,9 +30,13 @@ export const useContextWindow = (
   refreshKey: number
 ): ContextWindowStatus | null => {
   const [status, setStatus] = useState<ContextWindowStatus | null>(null)
+  const [recoveryRefresh, setRecoveryRefresh] = useState(0)
   const key = provider
     ? [provider.id, provider.provider, provider.modelName, provider.apiProtocol, provider.apiHostname, provider.apiPort, provider.apiPath, provider.deviceId].join("|")
     : ""
+  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => {
+    if (update?.progress?.phase === "automatic-retry") setRecoveryRefresh((value) => value + 1)
+  })
 
   useEffect(() => {
     if (!provider) {
@@ -51,7 +55,7 @@ export const useContextWindow = (
     return () => {
       cancelled = true
     }
-  }, [key, refreshKey])
+  }, [key, refreshKey, recoveryRefresh])
 
   return status
 }

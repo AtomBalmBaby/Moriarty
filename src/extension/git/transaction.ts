@@ -92,6 +92,8 @@ export interface GitCommitRecord {
   model?: { provider?: string; name?: string }
   headBefore: string | null
   branchBefore: string | null
+  /** Merge parents beyond HEAD, captured from MERGE_HEAD at preparation. */
+  mergeParents?: string[]
   realIndexDigest: string
   /** Exact copy of the user's real index at preparation, replayed atomically after a successful local commit. */
   realIndexSnapshot: string
@@ -195,7 +197,10 @@ const messageMatches = (record: GitCommitRecord, candidate: GitCommitCandidate):
   candidate.message.trim() === record.message.trim()
 
 const parentMatches = (record: GitCommitRecord, candidate: GitCommitCandidate): boolean =>
-  candidate.parents.length === 0 ? record.headBefore === null : candidate.parents[0] === record.headBefore
+  candidate.parents.length === 0
+    ? record.headBefore === null
+    : candidate.parents[0] === record.headBefore &&
+      candidate.parents.slice(1).join("\n") === (record.mergeParents ?? []).join("\n")
 
 /**
  * Recovery reads the repository, never an exit code or a timeout: a matching commit is reused, a verified
@@ -395,6 +400,11 @@ export interface GitCommitReading {
     message: string
     files: string[]
   }
+  /** Exact intended and committed inventories, with explicit omissions if they differ. */
+  intendedFiles?: string[]
+  committedFiles?: string[]
+  omittedFiles?: string[]
+  discrepancies?: string[]
   /** A duplicate call answers with the state it already had; it never creates a second commit. */
   duplicate?: boolean
   basis?: string

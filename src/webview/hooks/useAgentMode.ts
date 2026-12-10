@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { webviewDebugLog } from "../debug"
 
 import type { AgentSelection, AgentStartupSelection } from "../../common/agents"
 import {
@@ -12,6 +11,7 @@ import {
   resolveStartupAgentSelection
 } from "../../common/agents"
 import { EVENT_NAME } from "../../common/constants"
+import { webviewDebugLog } from "../debug"
 import { bridge, useServerEvent } from "../messaging"
 
 import { StorageType, useStorageContext } from "./useStorageContext"

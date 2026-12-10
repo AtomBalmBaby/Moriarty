@@ -2,13 +2,13 @@ import { createHash } from "crypto"
 import * as path from "path"
 import { ExtensionContext, window, workspace } from "vscode"
 
+import { logger } from "../../common/logger"
+import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
 import {
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY,
   readSettingWithLegacy
-} from "../../common/feedback-settings"
-import { logger } from "../../common/logger"
-import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
+} from "../../common/role-settings"
 
 export { AGENT_RUNTIME_IDENTITY, composeChatBaseInstructions } from "../../common/prompt-instructions"
 

@@ -1,5 +1,5 @@
+import { assessAcceptedFacts, type CurrentSource, factNamedBy } from "./deterministic-verifier"
 import { samePath } from "./evidence"
-import { assessAcceptedFacts, type CurrentSource, factNamedBy } from "./feedback"
 import { type AcceptedFact, type AnswerField, type AnswerRequirement } from "./types"
 
 /** An objective value the answer must state, taken from a current accepted fact. */

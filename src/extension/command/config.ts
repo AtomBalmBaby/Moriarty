@@ -42,7 +42,9 @@ export const DEFAULT_COMMAND_CONFIG: ManagedCommandConfig = {
   nativeToolPreference: "recommend",
   terminalPresentation: "tools_terminal",
   recovery: "host_restart_lost",
-  platformTarget: "linux"
+  platformTarget: "linux",
+  synchronousWait: { allowanceMs: 6000, enforce: true },
+  pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: true }
 }
 
 /** The documented default counts as the plan freezes them. */
@@ -80,6 +82,45 @@ const ENUMS: Record<string, readonly string[]> = {
 /** A key that would name more than one duration is refused: the three waits must not be aliased. */
 const ALIASED_DURATION_KEYS = ["timeoutMs", "timeout", "waitTimeoutMs", "waitMs", "maxRuntimeMs"]
 
+/** Nested object keys with their sub-field bounds. */
+const NESTED_OBJECT_KEYS = {
+  synchronousWait: {
+    numeric: { allowanceMs: { min: 100, max: 600000 } },
+    boolean: ["enforce"]
+  },
+  pollingBackoff: {
+    numeric: { initialMs: { min: 100, max: 120000 }, multiplier: { min: 1, max: 64 }, maxMs: { min: 1000, max: 300000 } },
+    boolean: ["enforced"]
+  }
+}
+
+/** Validate one nested object against its sub-key rules. */
+const validateNested = (given: Record<string, unknown>, file: string): ConfigProblem | undefined => {
+  const problems: string[] = []
+  for (const [parentKey, schema] of Object.entries(NESTED_OBJECT_KEYS)) {
+    if (given[parentKey] === undefined) continue
+    const obj = given[parentKey]
+    if (!isRecord(obj)) {
+      problems.push(`commands.${parentKey} must be a JSON object`)
+      continue
+    }
+    for (const [subKey, bounds] of Object.entries(schema.numeric)) {
+      if ((obj as Record<string, unknown>)[subKey] === undefined) continue
+      const value = wholeNumber((obj as Record<string, unknown>)[subKey])
+      if (value === undefined) problems.push(`commands.${parentKey}.${subKey} must be a whole positive number`)
+      else if (value < bounds.min || value > bounds.max)
+        problems.push(`commands.${parentKey}.${subKey} ${value} is outside the documented range ${bounds.min}-${bounds.max}`)
+    }
+    for (const subKey of schema.boolean) {
+      if ((obj as Record<string, unknown>)[subKey] === undefined) continue
+      if (typeof (obj as Record<string, unknown>)[subKey] !== "boolean")
+        problems.push(`commands.${parentKey}.${subKey} must be true or false`)
+    }
+  }
+  if (problems.length === 0) return undefined
+  return { path: file, reason: `${problems.join("; ")}; the file was left as it is` }
+}
+
 const wholeNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 
@@ -109,6 +150,8 @@ const validateCommands = (given: Record<string, unknown>, file: string): ConfigP
   }
   if ("experimentalConcurrency" in given && typeof given.experimentalConcurrency !== "boolean")
     problems.push("commands.experimentalConcurrency must be true or false")
+  const nestedProblem = validateNested(given, file)
+  if (nestedProblem) return { path: file, reason: `${problems.join("; ")}${problems.length ? "; " : ""}${nestedProblem.reason.replace(/; the file was left as it is$/, "")}; the file was left as it is` }
   if (problems.length === 0) return undefined
   return { path: file, reason: `${problems.join("; ")}; the file was left as it is` }
 }
@@ -140,7 +183,7 @@ const commandReadingOf = (document: DocumentReading): CommandReading => {
   const given = commands as Record<string, unknown>
   const invalid = validateCommands(given, file)
   if (invalid) return { state: "invalid", path: file, reason: invalid.reason }
-  const ignoredKeys = Object.keys(given).filter((key) => !(NUMERIC_KEYS as readonly string[]).includes(key) && !(ENUM_KEYS as readonly string[]).includes(key) && !(key in FIXED) && key !== "experimentalConcurrency")
+  const ignoredKeys = Object.keys(given).filter((key) => !(NUMERIC_KEYS as readonly string[]).includes(key) && !(ENUM_KEYS as readonly string[]).includes(key) && !(key in FIXED) && key !== "experimentalConcurrency" && key !== "synchronousWait" && key !== "pollingBackoff")
   const config: ManagedCommandConfig = { ...DEFAULT_COMMAND_CONFIG }
   for (const key of NUMERIC_KEYS) {
     if (given[key] === undefined) continue
@@ -151,6 +194,18 @@ const commandReadingOf = (document: DocumentReading): CommandReading => {
   if (given.terminalPresentation !== undefined) config.terminalPresentation = given.terminalPresentation as "tools_terminal" | "session_terminal" | "none"
   if (given.recovery !== undefined) config.recovery = given.recovery as "host_restart_lost" | "session_reconnect"
   if (given.experimentalConcurrency !== undefined) config.experimentalConcurrency = given.experimentalConcurrency as boolean
+  if (isRecord(given.synchronousWait)) {
+    const sw = given.synchronousWait as Record<string, unknown>
+    if (typeof sw.allowanceMs === "number" && Number.isSafeInteger(sw.allowanceMs)) config.synchronousWait = { ...config.synchronousWait, allowanceMs: sw.allowanceMs }
+    if (typeof sw.enforce === "boolean") config.synchronousWait = { ...config.synchronousWait, enforce: sw.enforce }
+  }
+  if (isRecord(given.pollingBackoff)) {
+    const pb = given.pollingBackoff as Record<string, unknown>
+    if (typeof pb.initialMs === "number" && Number.isSafeInteger(pb.initialMs)) config.pollingBackoff = { ...config.pollingBackoff, initialMs: pb.initialMs }
+    if (typeof pb.multiplier === "number" && Number.isSafeInteger(pb.multiplier)) config.pollingBackoff = { ...config.pollingBackoff, multiplier: pb.multiplier }
+    if (typeof pb.maxMs === "number" && Number.isSafeInteger(pb.maxMs)) config.pollingBackoff = { ...config.pollingBackoff, maxMs: pb.maxMs }
+    if (typeof pb.enforced === "boolean") config.pollingBackoff = { ...config.pollingBackoff, enforced: pb.enforced }
+  }
   return { state: "effective", reading: { path: file, source: source.source, config, otherKeys, ignoredKeys } }
 }
 
@@ -254,7 +309,7 @@ export const describeCommandConfig = (reading: CommandReading): string => {
     `mutationConcurrency=${config.mutationConcurrency}`,
     `nativeToolPreference=${config.nativeToolPreference}`,
     `terminalPresentation=${config.terminalPresentation}`,
-    `recovery=${config.recovery}`
+    `recovery=${config.recovery}`,    `synchronousWait=${JSON.stringify(config.synchronousWait)}`,    `pollingBackoff=${JSON.stringify(config.pollingBackoff)}`
   ]
   const ineffective = effectiveSessionLimits(reading.reading).ineffective
   if (ineffective.length > 0) lines.push(`ineffective: ${ineffective.join("; ")}`)

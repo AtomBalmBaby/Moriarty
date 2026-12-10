@@ -6,18 +6,18 @@ import {
   VSCodeTextField} from "@vscode/webview-ui-toolkit/react"
 
 import { EVENT_NAME } from "../../common/constants"
-import { ContextWindowStatus } from "../../common/messaging/protocol"
-import { usesEndpoint } from "../../common/provider-validation"
-import { useModels } from "../hooks/useModels"
-import { useProviders } from "../hooks/useProviders"
-import { emit } from "../messaging"
-import { compactCount } from "../utils"
-import type { CopilotModelBilling } from "../../extension/inference/types"
 import {
   copilotCompactCost,
   copilotPricingTooltip,
   sortCopilotModels
 } from "../../common/copilot-model-pricing"
+import { ContextWindowStatus } from "../../common/messaging/protocol"
+import { usesEndpoint } from "../../common/provider-validation"
+import type { CopilotModelBilling } from "../../extension/inference/types"
+import { useModels } from "../hooks/useModels"
+import { useProviders } from "../hooks/useProviders"
+import { emit } from "../messaging"
+import { compactCount } from "../utils"
 
 import styles from "../styles/providers.module.css"
 

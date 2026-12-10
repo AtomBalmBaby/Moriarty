@@ -1649,6 +1649,8 @@ export const managedTerminalCommands = (
     const managedEngine = await engine()
     const managedConfig = await config()
     const currentScope = scope()
+    const managedCwd = runOptions?.cwd ?? currentScope.workspaceRoots[0] ?? process.cwd()
+    const before = options.changes ? await snapshotTree(managedCwd) : undefined
     const ticket = authorization()
     const evidence = options.evidence?.()
     const lifecycleEvents = new Map<ExecutionId, ExecutionLifecycleEvent[]>()
@@ -1725,19 +1727,35 @@ export const managedTerminalCommands = (
       })
     }
 
-    let execution: EngineExecutionRecord
+    // The step is running from here, so its stop has to reach the engine during the bounded tool-call
+    // wait. Handing the stop over only after that wait returns means a command cannot be stopped at
+    // all while the tool call is still waiting for its result.
+    const invocationId = `inv-${randomUUID()}` as ExecutionRequest["invocationId"]
+    const callAbort = new AbortController()
+    let stoppedByUser = false
+    const stop = () => {
+      if (stoppedByUser) return
+      stoppedByUser = true
+      callAbort.abort("the user stopped the running command")
+    }
+    options.onStart?.(stop)
+    signal?.addEventListener("abort", stop, { once: true })
+    options.lifetime?.addEventListener("abort", stop, { once: true })
+
+    let execution: EngineExecutionRecord | import("../../common/managed-command-contract").ClaimTicketDelivery
     try {
       execution = await managedEngine.start({
-        invocationId: `inv-${randomUUID()}` as ExecutionRequest["invocationId"],
+        invocationId,
         scope: currentScope,
         ...(runOptions?.sessionId ? { sessionId: runOptions.sessionId as never } : {}),
-        ...(runOptions?.cwd ? { cwd: runOptions.cwd } : {}),
+        ...(runOptions?.cwd ? { cwd: runOptions.cwd } : runOptions?.sessionId ? {} : { cwd: managedCwd }),
         ...(runOptions?.temporary ? { temporary: true } : {}),
         command,
         mode: runOptions?.mode === "background" ? "background" : "foreground",
         toolCallWaitMs: managedConfig.toolCallWaitMs,
         executionTimeoutMs: managedConfig.executionTimeoutMs,
-        authorization: ticket
+        authorization: ticket,
+        signal: callAbort.signal
       })
     } catch (error) {
       if (error instanceof ManagedCommandPolicyRejection) {
@@ -1763,6 +1781,26 @@ export const managedTerminalCommands = (
       }
       throw error
     }
+    if (!("state" in execution)) {
+      executionIdentity.id = execution.executionId
+      if (evidence) {
+        const record = await managedEngine.status(execution.executionId)
+        await evidence.recordStarted(record)
+        for (const missed of lifecycleEvents.get(execution.executionId) ?? []) {
+          void evidence.recordLifecycle(missed)
+          if (terminalTypes.has(missed.type)) void finalizeTerminal(record)
+        }
+      }
+      return {
+        ran: true,
+        executionId: execution.executionId,
+        sessionId: execution.sessionId,
+        cwd: execution.cwd,
+        output: "",
+        timedOut: "running",
+        claimTicket: `Command "${execution.command}" is running in background. Results will be delivered at the next inference boundary without polling.`,
+      }
+    }
     executionIdentity.id = execution.executionId
     if (evidence) {
       await evidence.recordStarted(execution)
@@ -1771,14 +1809,6 @@ export const managedTerminalCommands = (
         if (terminalTypes.has(missed.type)) void managedEngine.status(execution.executionId).then(finalizeTerminal)
       }
     }
-    let stoppedByUser = false
-    const stop = () => {
-      stoppedByUser = true
-      void managedEngine.cancel(execution.executionId)
-    }
-    options.onStart?.(stop)
-    signal?.addEventListener("abort", stop, { once: true })
-    options.lifetime?.addEventListener("abort", stop, { once: true })
     let settled = execution
     if (runOptions?.mode !== "background" && ["accepted", "queued", "starting", "running"].includes(settled.state)) {
       await managedEngine.wait({
@@ -1789,6 +1819,9 @@ export const managedTerminalCommands = (
         hostWaitTimeoutMs: managedConfig.hostWaitTimeoutMs
       })
       settled = await managedEngine.status(settled.executionId)
+    }
+    if (before && options.changes) {
+      await options.changes.hold(keepCommandChanges(before, managedCwd, command, options.changes, options.visible, options.ownership))
     }
     const page = await managedEngine.readOutput(settled.executionId)
     const stdout = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stdout").map(chunk => Buffer.from(chunk.bytes))).toString()

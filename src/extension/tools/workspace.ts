@@ -9,7 +9,6 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
-import { toolInstructionCatalog } from "./tool-instructions"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
@@ -51,6 +50,7 @@ import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 
 export interface ToolResult {
@@ -237,7 +237,7 @@ const listDir = (view: WorkspaceView): Tool => ({
   async run(raw) {
     const a = argumentReader("list_dir", raw)
     const dir = a.text("path")
-    const absolute = view.resolve(dir, "dir")
+    const absolute = view.resolveExplicit(dir, "dir")
     const entries = view.entries(absolute)
     const shown = entries.slice(0, MAX_LIST_ENTRIES)
     const more = entries.length - shown.length
@@ -387,12 +387,14 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) throw new ToolInputError("run_command_batch needs commands.")
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2)}` as BatchId
         const sessionId = typeof args.session_id === "string" ? args.session_id as SessionId : undefined
+        const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined
         const coordinator = new BatchCoordinator(engine)
         const result = await coordinator.execute({
           invocationId: `inv-batch-${batchId}` as InvocationId,
           batchId,
           scope: scope(),
           sessionId,
+          cwd,
           commands,
           stopOnFailure: args.stop_on_failure !== false,
           executionTimeoutMsPerCommand: config.executionTimeoutMs,
@@ -463,7 +465,7 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
       const a = argumentReader("read_file", raw)
       const file = a.text("path") ?? context?.source?.path
       if (!file) throw new ToolInputError("read_file needs a path, or an expected_hash that names exactly one file.")
-      const absolute = view.resolve(file, "file")
+      const absolute = view.resolveExplicit(file, "file")
       const rel = view.relative(absolute)
       /** A character offset: the number as it came, or its text spelling. Anything else is refused, not made into text. */
       const offsetText = (name: string): string | undefined => {
@@ -687,7 +689,7 @@ const grep = (view: WorkspaceView): Tool => ({
       recovery: "Send pattern as a JSON regular expression."
     }))
     rejectInternalIdentifier("grep", pattern.trim())
-    const target = dir ? view.resolve(dir, "any") : undefined
+    const target = dir ? view.resolveExplicit(dir, "any") : undefined
     /** An authorized folder outside the root is searched by walking it here; `files()` stays the workspace's own. */
     const outside = target !== undefined && view.isExternal(target)
     const scope = target ? view.relative(target) : "."
@@ -700,7 +702,7 @@ const grep = (view: WorkspaceView): Tool => ({
       let shown = 0
       let total = 0
       let unsearched = 0
-      const all = outside && target ? await view.filesUnder(target) : await view.files()
+      const all = target ? await view.filesUnder(target) : await view.files()
       /** A walk that stopped at its limit is not an empty search; the model needs to know which one it got. */
       const capped = outside && target !== undefined && all.length >= MAX_SEARCH_FILES
       for (const [index, file] of all.entries()) {
@@ -1748,7 +1750,7 @@ export const workspaceTools = (
       }
       if (call.name === "create_file") {
         const content = rawArgs.content
-        if (typeof content !== "string" || content.trim().length === 0) {
+        if (typeof content !== "string" || content.length === 0) {
           const message = "Operation requires non-empty content."
           const result: ToolResult = {
             output: message,

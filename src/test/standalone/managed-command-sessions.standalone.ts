@@ -26,7 +26,9 @@ const config: ManagedCommandConfig = {
   nativeToolPreference: "recommend",
   terminalPresentation: "none",
   recovery: "host_restart_lost",
-  platformTarget: "linux"
+  platformTarget: "linux",
+  synchronousWait: { allowanceMs: 0, enforce: false },
+  pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
 }
 
 class StubTransport implements ChildProcessTransport {

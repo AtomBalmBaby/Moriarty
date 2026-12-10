@@ -7,6 +7,9 @@ export {
   isInferenceError,
   isRepetition,
   isRetryableProviderFailure,
+  isStrataEngineStoppedError,
+  isStrataIllegalMemoryError,
+  isStrataRecoveryError,
   toInferenceError,
   unsupportedCapability
 } from "./errors"
@@ -45,6 +48,22 @@ export {
 export { leavesMachine, type SecretShieldMode, shieldClient, shouldShield } from "./shield"
 export type { ChatReply } from "./stream"
 export { abortable, readReply, readText } from "./stream"
+export type {
+  InferenceEventLevel,
+  InferenceOperationKind,
+  InferenceTraceContext
+} from "./trace"
+export {
+  activeInferenceRequestSnapshot,
+  cancelInferenceOperation,
+  createInferenceAttemptId,
+  createInferenceTrace,
+  defaultInferenceEventLevel,
+  finishInferenceOperation,
+  inferenceEvent,
+  startInferenceAttempt,
+  startInferenceRequest
+} from "./trace"
 export type {
   ChatChunk,
   ChatFinishReason,

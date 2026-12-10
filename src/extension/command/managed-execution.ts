@@ -2,6 +2,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 
 import type {
+  ClaimTicketDelivery,
   EngineExecutionRecord,
   EngineOutputPage,
   ExecutionEngine,
@@ -13,6 +14,7 @@ import type {
   ManagedCommandConfig,
   ManagedCommandScope,
   OutputChunk,
+  PollingBackoffState,
   SessionId} from "../../common/managed-command-contract"
 import type { ExecutionState, TerminationReason } from "../../common/types"
 
@@ -48,12 +50,13 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   readonly sessions: ManagedSessionManager
   private readonly config: ManagedCommandConfig
   private readonly settledExecutions = new Set<ExecutionId>()
+  private readonly pollingBackoff = new Map<ExecutionId, PollingBackoffState>()
   private readonly waiters = new Set<{
     ids: ReadonlySet<ExecutionId>
     condition: "one" | "any" | "all"
     resolve: (result: ExecutionWaitResult) => void
     timeout: NodeJS.Timeout
-    request: ExecutionWaitRequest
+    request: ExecutionWaitRequest | null
   }>()
 
   constructor(options: ManagedExecutionOptions) {
@@ -62,7 +65,28 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     this.sessions.setEngineCancelCoordinator(sessionId => this.cancelSession(sessionId))
   }
 
-  async start(request: ExecutionRequest): Promise<EngineExecutionRecord> {
+  async start(request: ExecutionRequest): Promise<EngineExecutionRecord | ClaimTicketDelivery> {
+    if (!request.sessionId && (!request.cwd || !request.cwd.trim())) {
+      throw new Error("A working directory is required when starting a new session. Provide a non-empty cwd.")
+    }
+    const requestedCwd = request.cwd ? path.resolve(request.cwd) : undefined
+    if (requestedCwd) {
+      let stat: fs.Stats
+      try {
+        stat = fs.statSync(requestedCwd)
+      } catch {
+        throw new Error(`Requested working directory does not exist: ${requestedCwd}`)
+      }
+      if (!stat.isDirectory()) throw new Error(`Requested working directory is not a directory: ${requestedCwd}`)
+      const realCwd = fs.realpathSync(requestedCwd)
+      const authorizedRoots = [...new Set([...request.scope.workspaceRoots, ...request.authorization.workspaceRoots])]
+      const authorized = authorizedRoots.some((root) => {
+        const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root)
+        const relative = path.relative(realRoot, realCwd)
+        return relative === "" || (!path.isAbsolute(relative) && !relative.startsWith(`..${path.sep}`) && relative !== "..")
+      })
+      if (!authorized) throw new Error(`Requested working directory is outside authorized roots: ${requestedCwd}`)
+    }
     const policy = new CommandPolicy({
       config: this.config,
       enabledTools: new Set(["read_file", "grep"]),
@@ -128,6 +152,21 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       this.resolveWaiters()
       return failed
     }
+    // The bounded tool-call wait has to end when the caller cancels it; this is the signal the user's
+    // stop on the running step raises. A command that was never dispatched does not run: it is
+    // recorded as cancelled, with no exit code.
+    let dispatched = false
+    const cancelFromSignal = () => {
+      const current = this.registry.get(executionId)
+      if (!current || this.isTerminal(current.state)) return
+      if (!dispatched) {
+        this.settleBeforeDispatch(executionId, session.sessionId)
+        return
+      }
+      void this.cancel(executionId)
+    }
+    if (request.signal?.aborted) return this.settleBeforeDispatch(executionId, session.sessionId)
+    request.signal?.addEventListener("abort", cancelFromSignal, { once: true })
 
     const prefixedCommand = this.shellCommandForRequest(request)
     const startedAt = new Date().toISOString()
@@ -135,6 +174,7 @@ export class ManagedExecutionEngine implements ExecutionEngine {
     const running = this.registry.get(executionId)!
     this.emitLifecycle(running, "running")
 
+    dispatched = true
     const completionPromise = transport.dispatch({
       executionId,
       sessionId: session.sessionId,
@@ -184,13 +224,18 @@ export class ManagedExecutionEngine implements ExecutionEngine {
         stderrBytes: 0
       })
     })
-
-    const waitMs = request.toolCallWaitMs ?? this.config.toolCallWaitMs
-    if (waitMs > 0) {
-      await this.waitUntil(executionId, waitMs)
-      await new Promise(resolve => setImmediate(resolve))
+    const allowanceMs = this.config.synchronousWait.allowanceMs
+    if (this.config.synchronousWait.enforce) {
+      await this.waitUntil(executionId, allowanceMs)
+    } else {
+      const waitMs = request.toolCallWaitMs ?? this.config.toolCallWaitMs
+      if (waitMs > 0) await this.waitUntil(executionId, waitMs)
     }
-    return this.registry.get(executionId)!
+    const currentRecord = this.registry.get(executionId)!
+    if (!this.isTerminal(currentRecord.state)) {
+      return this.claimTicketIfStillRunning(executionId, session.sessionId, request.command, cwd, startedAt)
+    }
+    return currentRecord
   }
 
   private settleExecution(
@@ -250,6 +295,39 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       state === "failed_to_start" ? "failed_to_start" : "exited"
     this.emitLifecycle(finalRecord, lifecycleType)
     this.resolveWaiters()
+  }
+
+  /** A command cancelled before it was dispatched never ran, so it is recorded as cancelled with no capture. */
+  private settleBeforeDispatch(executionId: ExecutionId, sessionId: SessionId): EngineExecutionRecord {
+    const cancelled = this.registry.update(executionId, {
+      state: "cancelled",
+      finishedAt: new Date().toISOString(),
+      terminationReason: "cancel",
+      capturedComplete: "not_captured"
+    })
+    this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
+    this.emitLifecycle(cancelled, "cancelled")
+    this.resolveWaiters()
+    return cancelled
+  }
+
+  private claimTicketIfStillRunning(
+    executionId: ExecutionId,
+    sessionId: SessionId,
+    command: string,
+    cwd: string,
+    startedAt: string
+  ): ClaimTicketDelivery {
+    return {
+      executionId,
+      sessionId,
+      command,
+      cwd,
+      startedAt,
+      status: "running",
+      deliveryRegistered: true,
+      synchronousAllowanceExpired: true
+    }
   }
 
   private shellCommandForRequest(request: ExecutionRequest): string {
@@ -345,7 +423,9 @@ export class ManagedExecutionEngine implements ExecutionEngine {
       const ready = request.executionIds.some(id => this.isTerminal(this.registry.get(id)?.state))
       if (ready) return this.waitSatisfied(request)
     }
+    const backoffDelayMs = this.recordPollAndComputeBackoff(request.executionIds)
     const timeoutMs = request.hostWaitTimeoutMs ?? this.config.hostWaitTimeoutMs
+    const effectiveTimeoutMs = Math.max(timeoutMs, backoffDelayMs)
     return new Promise(resolve => {
       const waiter = {
         ids: new Set(request.executionIds),
@@ -359,10 +439,34 @@ export class ManagedExecutionEngine implements ExecutionEngine {
             state: "wait_timeout",
             executions: request.executionIds.map(id => this.registry.get(id)).filter((record): record is EngineExecutionRecord => !!record)
           })
-        }, timeoutMs)
+        }, effectiveTimeoutMs)
       }
       this.waiters.add(waiter)
     })
+  }
+
+  private recordPollAndComputeBackoff(executionIds: readonly ExecutionId[]): number {
+    if (!this.config.pollingBackoff.enforced) return 0
+    const now = Date.now()
+    let maxRemainingDelayMs = 0
+    for (const id of executionIds) {
+      let state = this.pollingBackoff.get(id)
+      if (!state) {
+        state = { executionId: id, nextAllowedAtMs: 0, pollCount: 0 }
+        this.pollingBackoff.set(id, state)
+      }
+      const intervalMs = Math.min(
+        this.config.pollingBackoff.maxMs,
+        this.config.pollingBackoff.initialMs * Math.pow(this.config.pollingBackoff.multiplier, state.pollCount)
+      )
+      if (state.pollCount > 0 && now < state.nextAllowedAtMs) {
+        const remaining = state.nextAllowedAtMs - now
+        maxRemainingDelayMs = Math.max(maxRemainingDelayMs, remaining)
+      }
+      state.pollCount++
+      state.nextAllowedAtMs = now + intervalMs
+    }
+    return maxRemainingDelayMs
   }
 
   private waitSatisfied(request: ExecutionWaitRequest): ExecutionWaitResult {
@@ -376,12 +480,16 @@ export class ManagedExecutionEngine implements ExecutionEngine {
   private async waitUntil(executionId: ExecutionId, timeoutMs: number): Promise<void> {
     const record = this.registry.get(executionId)
     if (!record || this.isTerminal(record.state)) return
-    await this.wait({
-      invocationId: record.invocationId,
-      scope: record.scope,
-      executionIds: [executionId],
-      condition: "one",
-      hostWaitTimeoutMs: timeoutMs
+    // Engine's own synchronous wait must not record polling backoff — it is not a poll.
+    await new Promise<void>(outerResolve => {
+      const waiter = {
+        ids: new Set([executionId]),
+        condition: "one" as const,
+        resolve: (_result: ExecutionWaitResult) => outerResolve(),
+        request: null,
+        timeout: setTimeout(() => { this.waiters.delete(waiter); outerResolve() }, timeoutMs)
+      }
+      this.waiters.add(waiter)
     })
   }
 
