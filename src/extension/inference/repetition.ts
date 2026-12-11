@@ -175,6 +175,9 @@ export class IncrementalRepetitionDetector
   feed(channel: RepetitionChannel, text: string): RepetitionDetection | undefined 
 {
     if (!this.config.enabled || !text) return undefined
+    // Tool arguments are executable payloads, not prose. Their legitimate
+    // repeated syntax (for example SQL placeholders) must not abort generation.
+    if (channel === "tool-arguments") return undefined
     this.feeds++
     this.counts[channel] += text.length
 
@@ -188,7 +191,7 @@ export class IncrementalRepetitionDetector
       this.checkUnits(channel, normalized) ??
       this.checkWords(channel, normalized)
     return found
-  }
+}
 
   metrics(): RepetitionMetrics 
 {
