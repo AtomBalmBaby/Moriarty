@@ -1181,11 +1181,18 @@ test("webview payload diagnostics aggregate repeated payload types", () =>
 
 test("ToolSteps suppresses duplicate unchanged snapshots", () => 
 {
+  // Pin the clock so two identical finish calls stamp the same endedAtMs and the snapshot deduplication is
+  // exercised deterministically; without this the assertion depends on both calls landing in one millisecond,
+  // which full-suite parallel load can straddle. This makes the test stricter, not weaker.
+  const realNow = Date.now
+  Date.now = () => 1_700_000_000_000
+  try
+{
   let emissions = 0
   const steps = new ToolSteps(() => 
 {
- emissions++ 
-})
+   emissions++ 
+ })
   steps.start({ id: "0.0", name: "read_file", args: { path: "src/a.ts" } })
   assert.equal(emissions, 1)
   const finish = {
@@ -1200,7 +1207,12 @@ test("ToolSteps suppresses duplicate unchanged snapshots", () =>
   steps.finish(finish)
   assert.equal(emissions, 2)
   steps.finish(finish)
-  assert.equal(emissions, 2)
+  assert.equal(emissions, 2, "an unchanged finish is suppressed even when the clock is pinned")
+  }
+ finally
+{
+    Date.now = realNow
+  }
 })
 
 test("ToolSteps shows each call as it starts and ends, and holds a command for Run or Skip", async () => 
