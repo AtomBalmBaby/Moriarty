@@ -28,7 +28,63 @@ export interface SessionJournalMetrics {
   recoveryTimeMs: number
   recoveryInterruptedBlobCount: number
   foregroundBlobId: string | null
+  journalRevision: number
+  subscriptionCount: number
+  sharedQueryCount: number
   unavailable: string[]
+}
+
+export type SessionJournalQueryKind =
+  | "events"
+  | "blobs"
+  | "foreground"
+  | "blob-detail"
+  | "chronological-range"
+  | "latest-activity"
+
+export interface SessionJournalQueryParams {
+  kind: SessionJournalQueryKind
+  workSessionId?: string
+  source?: UiFrameworkSource
+  sourceSessionId?: string
+  category?: string
+  correlationId?: string
+  blobId?: string
+  startSequence?: number
+  endSequence?: number
+  fromTimestamp?: number
+  toTimestamp?: number
+  cursor?: string
+  limit?: number
+}
+
+export interface SessionJournalSubscriptionOptions {
+  deliverInitial?: boolean
+  changedOnly?: boolean
+}
+
+export interface SessionJournalSubscriptionResult {
+  mode: "initial" | "changed" | "empty"
+  revision: number
+  cursor: string | null
+  hasMore: boolean
+  data: UiFrameworkEnvelope[] | SessionBlob[] | SessionBlob | null
+}
+
+export interface SessionJournalSubscription {
+  id: string
+  unsubscribe(): void
+  update(params: SessionJournalQueryParams): SessionJournalSubscriptionResult
+  snapshot(): SessionJournalSubscriptionResult
+}
+
+interface SessionJournalSubscriptionHandle {
+  id: string
+  params: SessionJournalQueryParams
+  listener: (result: SessionJournalSubscriptionResult) => void
+  changedOnly: boolean
+  lastJson: string | null
+  last: SessionJournalSubscriptionResult
 }
 
 export interface SessionBlob {
@@ -87,6 +143,11 @@ export class WidgetZeroSessionJournal {
   private readonly database: BetterSqlite.Database
   private readonly unsubscribe: () => void
   private readonly queue: UiFrameworkEnvelope[] = []
+  private readonly subscriptions = new Map<string, SessionJournalSubscriptionHandle>()
+  private subscriptionTimer: ReturnType<typeof setTimeout> | undefined
+  private subscriptionRevision = 0
+  private subscriptionSequence = 0
+
   private readonly maxQueueDepth: number
   private readonly batchSize: number
   private readonly flushIntervalMs: number
@@ -207,9 +268,69 @@ export class WidgetZeroSessionJournal {
     }))
   }
 
+  public journalRevision(): number {
+  return this.subscriptionRevision
+}
+  public query(params: SessionJournalQueryParams): SessionJournalSubscriptionResult {
+  return this.evaluateQuery(params)
+}
+  public evaluateQuery(params: SessionJournalQueryParams): SessionJournalSubscriptionResult {
+  return this.evaluateQueryForParams(params)
+}
+  public subscribe(
+  params: SessionJournalQueryParams,
+  listener: (result: SessionJournalSubscriptionResult) => void,
+  options: SessionJournalSubscriptionOptions = {}
+  ): () => void {
+  return this.subscribeQuery(params, listener, options).unsubscribe
+}
+  public subscribeQuery(
+  params: SessionJournalQueryParams,
+  listener: (result: SessionJournalSubscriptionResult) => void,
+  options: SessionJournalSubscriptionOptions = {}
+  ): SessionJournalSubscription {
+  const id = `journal-sub-${++this.subscriptionSequence}`
+  const initial = this.evaluateQueryForParams(params)
+  const handle: SessionJournalSubscriptionHandle = {
+  id, params: { ...params }, listener, changedOnly: options.changedOnly === true,
+  lastJson: options.changedOnly ? JSON.stringify(initial.data) : null,
+  last: initial
+}
+  this.subscriptions.set(id, handle)
+  if (options.deliverInitial !== false && !options.changedOnly) listener({ ...initial, mode: initial.data === null || (Array.isArray(initial.data) && initial.data.length === 0) ? "empty" : "initial" })
+  let unsubscribed = false
+  return {
+  id,
+  unsubscribe: () => {
+  if (unsubscribed) return
+  unsubscribed = true
+  this.subscriptions.delete(id)
+},
+  update: (nextParams) => {
+  handle.params = { ...nextParams }
+  const result = this.evaluateQueryForParams(nextParams)
+  handle.last = result
+  handle.lastJson = JSON.stringify(result.data)
+  listener({ ...result, mode: "changed" })
+  return result
+},
+  snapshot: () => handle.last
+}
+}
+  public subscribeToQuery(
+  params: SessionJournalQueryParams,
+  listener: (result: SessionJournalSubscriptionResult) => void,
+  options: SessionJournalSubscriptionOptions = {}
+  ): () => void {
+  return this.subscribe(params, listener, options)
+}
+
   public events(limit = 1000): UiFrameworkEnvelope[] {
     const rows = this.database.prepare(`
       SELECT payload_json FROM events ORDER BY sequence DESC LIMIT ?
+    this.database.prepare("INSERT OR IGNORE INTO journal_meta (key, value) VALUES ('reactive_revision', '0')").run()
+    const revisionRow = this.database.prepare("SELECT value FROM journal_meta WHERE key = 'reactive_revision'").get() as { value: string } | undefined
+    this.subscriptionRevision = Number(revisionRow?.value ?? "0")
     `).all(Math.max(1, limit)) as { payload_json: string }[]
     return rows.map((row) => JSON.parse(row.payload_json)).reverse()
   }
@@ -234,11 +355,16 @@ export class WidgetZeroSessionJournal {
       recoveryTimeMs: this.recoveryTimeMs,
       recoveryInterruptedBlobCount: this.recoveryInterruptedBlobCount,
       foregroundBlobId: foreground?.id ?? null,
+      journalRevision: this.subscriptionRevision,
+      subscriptionCount: this.subscriptions.size,
+      sharedQueryCount: this.sharedQueryCount(),
       unavailable: ["renderer heap", "renderer DOM", "layout/long-task cost"]
     }
   }
 
   public close(): void {
+    if (this.subscriptionTimer) clearTimeout(this.subscriptionTimer)
+    this.subscriptions.clear()
     if (this.closed) return
     if (this.timer) clearTimeout(this.timer)
     this.unsubscribe()
@@ -247,12 +373,122 @@ export class WidgetZeroSessionJournal {
     }
     if (this.timer) clearTimeout(this.timer)
     this.closed = true
+
     this.database.pragma("wal_checkpoint(PASSIVE)")
     this.database.close()
   }
 
+  private sharedQueryCount(): number {
+    const counts = new Map<string, number>()
+    for (const handle of this.subscriptions.values()) {
+      const key = JSON.stringify(handle.params)
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    let shared = 0
+    for (const count of counts.values()) if (count > 1) shared++
+    return shared
+  }
+
   public dispose(): void {
     this.close()
+  }
+
+  private scheduleSubscriptionEvaluation(): void {
+    if (this.closed || this.subscriptionTimer) return
+    this.subscriptionTimer = setTimeout(() => {
+      this.subscriptionTimer = undefined
+      const sharedResults = new Map<string, SessionJournalSubscriptionResult>()
+      for (const handle of [...this.subscriptions.values()]) {
+        const key = JSON.stringify(handle.params)
+        let result = sharedResults.get(key)
+        if (!result) {
+          result = this.evaluateQueryForParams(handle.params)
+          sharedResults.set(key, result)
+        }
+        const nextJson = JSON.stringify(result.data)
+        if (handle.changedOnly && nextJson === handle.lastJson) continue
+        if (!handle.changedOnly && nextJson === handle.lastJson && result.revision === handle.last.revision) continue
+        handle.last = result
+        handle.lastJson = nextJson
+        try {
+          handle.listener({ ...result, mode: result.data === null || (Array.isArray(result.data) && result.data.length === 0) ? "empty" : "changed" })
+        } catch (error) {
+          void error
+        }
+      }
+    }, 1)
+  }
+  private evaluateQueryForParams(params: SessionJournalQueryParams): SessionJournalSubscriptionResult {
+    const limit = Math.min(1000, Math.max(1, Math.floor(params.limit ?? 100)))
+    const revision = this.subscriptionRevision
+    if (params.kind === "blobs" || params.kind === "foreground" || params.kind === "blob-detail") {
+      if (params.kind === "blob-detail" && params.blobId) {
+        const row = this.database.prepare(
+          `SELECT id, work_session_id, source, category, title, description, state, foreground, started_at, completed_at, operation_id, request_id, invocation_id, execution_id, correlation_id
+          FROM blobs WHERE id = ? AND (? IS NULL OR work_session_id = ?) LIMIT 1`
+        ).get(params.blobId, params.workSessionId ?? null, params.workSessionId ?? null) as BlobDatabaseRow | undefined
+        const blob = row ? this.mapBlobRow(row) : null
+        return { mode: blob ? "initial" : "empty", revision, cursor: null, hasMore: false, data: blob }
+      }
+      const clauses: string[] = []
+      const values: unknown[] = []
+      if (params.workSessionId) { clauses.push("work_session_id = ?"); values.push(params.workSessionId) }
+      if (params.source) { clauses.push("source = ?"); values.push(params.source) }
+      if (params.sourceSessionId) { clauses.push("source_session_id = ?"); values.push(params.sourceSessionId) }
+      if (params.category) { clauses.push("category = ?"); values.push(params.category) }
+      if (params.correlationId) { clauses.push("correlation_id = ?"); values.push(params.correlationId) }
+      if (params.kind === "foreground") clauses.push("foreground = 1")
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""
+      const rows = this.database.prepare(
+        `SELECT id, work_session_id, source, category, title, description, state, foreground, started_at, completed_at, operation_id, request_id, invocation_id, execution_id, correlation_id
+        FROM blobs ${where} ORDER BY started_at DESC, sequence_position DESC LIMIT ?`
+      ).all(...values, limit + 1) as BlobDatabaseRow[]
+      const hasMore = rows.length > limit
+      const page = rows.slice(0, limit)
+      const data = page.map((row) => this.mapBlobRow(row))
+      const cursor = hasMore && page.length > 0 ? `blob:${page[page.length - 1].started_at}:${page[page.length - 1].id}` : null
+      return { mode: data.length === 0 ? "empty" : "initial", revision, cursor, hasMore, data }
+    }
+    const clauses: string[] = []
+    const values: unknown[] = []
+    if (params.workSessionId) { clauses.push("work_session_id = ?"); values.push(params.workSessionId) }
+    if (params.source) { clauses.push("source = ?"); values.push(params.source) }
+    if (params.sourceSessionId) { clauses.push("source_session_id = ?"); values.push(params.sourceSessionId) }
+    if (params.category) { clauses.push("category = ?"); values.push(params.category) }
+    if (params.correlationId) { clauses.push("correlation_id = ?"); values.push(params.correlationId) }
+    if (params.startSequence !== undefined) { clauses.push("sequence >= ?"); values.push(Math.floor(params.startSequence)) }
+    if (params.endSequence !== undefined) { clauses.push("sequence <= ?"); values.push(Math.floor(params.endSequence)) }
+    if (params.fromTimestamp !== undefined) { clauses.push("timestamp >= ?"); values.push(Math.floor(params.fromTimestamp)) }
+    if (params.toTimestamp !== undefined) { clauses.push("timestamp <= ?"); values.push(Math.floor(params.toTimestamp)) }
+    if (params.cursor) {
+      const cursorSequence = Number(params.cursor.replace(/^event:/, ""))
+      if (Number.isFinite(cursorSequence)) { clauses.push("sequence > ?"); values.push(cursorSequence) }
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""
+    const rows = this.database.prepare(
+      `SELECT payload_json FROM events ${where} ORDER BY timestamp ASC, sequence ASC LIMIT ?`
+    ).all(...values, limit + 1) as Array<{ payload_json: string }>
+    const hasMore = rows.length > limit
+    const page = rows.slice(0, limit)
+    const data: UiFrameworkEnvelope[] = []
+    for (const row of page) {
+      try {
+        data.push(JSON.parse(row.payload_json) as UiFrameworkEnvelope)
+      } catch {
+        data.push({ envelopeVersion: 1, id: "unavailable", workSessionId: params.workSessionId ?? "", sourceSessionId: params.sourceSessionId ?? "", source: params.source ?? "synthetic", sequence: 0, timestamp: 0, category: "payload.decode.failed", role: "notification", payload: { unavailable: true } })
+      }
+    }
+    const cursor = hasMore && data.length > 0 ? `event:${data[data.length - 1].sequence}` : null
+    return { mode: data.length === 0 ? "empty" : "initial", revision, cursor, hasMore, data }
+  }
+  private mapBlobRow(row: BlobDatabaseRow): SessionBlob {
+    return {
+      id: row.id, workSessionId: row.work_session_id, source: row.source, category: row.category,
+      title: row.title, description: row.description, state: row.state, foreground: row.foreground === 1,
+      startedAt: row.started_at, completedAt: row.completed_at, operationId: row.operation_id,
+      requestId: row.request_id, invocationId: row.invocation_id, executionId: row.execution_id,
+      correlationId: row.correlation_id
+    }
   }
 
   private initializeSchema(): void {
@@ -386,6 +622,9 @@ export class WidgetZeroSessionJournal {
     if (blob) {
       this.database.prepare("INSERT OR IGNORE INTO blob_events (blob_id, event_id) VALUES (?, ?)").run(blob.id, envelope.id)
     }
+    this.subscriptionRevision++
+    this.database.prepare("INSERT OR REPLACE INTO journal_meta (key, value) VALUES ('reactive_revision', ?)").run(String(this.subscriptionRevision))
+    this.scheduleSubscriptionEvaluation()
   }
 
   private associateBlob(envelope: UiFrameworkEnvelope): SessionBlob | null {

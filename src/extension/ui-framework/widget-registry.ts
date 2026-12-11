@@ -1,0 +1,62 @@
+export interface UiFrameworkWidgetTypeRegistration {
+  id: string
+  title: string
+  kind: "widget-one" | "widget-flex" | "custom"
+  readOnly: true
+}
+
+export interface UiFrameworkWidgetInstanceRegistration {
+  id: string
+  typeId: string
+  workSessionId?: string
+  parameters: Record<string, unknown>
+}
+
+export class UiFrameworkWidgetRegistry {
+  private readonly types = new Map<string, UiFrameworkWidgetTypeRegistration>()
+  private readonly instances = new Map<string, UiFrameworkWidgetInstanceRegistration>()
+
+  public constructor() {
+    this.registerType({ id: "widget-one", title: "Widget One", kind: "widget-one", readOnly: true })
+    this.registerType({ id: "widget-flex", title: "Widget Flex", kind: "widget-flex", readOnly: true })
+  }
+
+  public registerType(registration: UiFrameworkWidgetTypeRegistration): void {
+    this.types.set(registration.id, { ...registration, readOnly: true })
+  }
+
+  public registerInstance(registration: UiFrameworkWidgetInstanceRegistration): void {
+    if (!this.types.has(registration.typeId)) throw new Error(`Unknown widget type "${registration.typeId}".`)
+    this.instances.set(registration.id, {
+      ...registration,
+      parameters: { ...registration.parameters }
+    })
+  }
+
+  public type(id: string): UiFrameworkWidgetTypeRegistration | undefined {
+    const registration = this.types.get(id)
+    return registration ? { ...registration } : undefined
+  }
+
+  public instance(id: string): UiFrameworkWidgetInstanceRegistration | undefined {
+    const registration = this.instances.get(id)
+    return registration
+      ? { ...registration, parameters: { ...registration.parameters } }
+      : undefined
+  }
+
+  public typesSnapshot(): UiFrameworkWidgetTypeRegistration[] {
+    return [...this.types.values()].map((registration) => ({ ...registration }))
+  }
+
+  public instancesSnapshot(): UiFrameworkWidgetInstanceRegistration[] {
+    return [...this.instances.values()].map((registration) => ({
+      ...registration,
+      parameters: { ...registration.parameters }
+    }))
+  }
+
+  public unregisterInstance(id: string): boolean {
+    return this.instances.delete(id)
+  }
+}
