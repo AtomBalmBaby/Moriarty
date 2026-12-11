@@ -197,19 +197,40 @@ export class ProviderStore
   }
 
   /**
-   * An active entry can point at a provider that no longer exists (deleted
-   * from a file, or an older build that never cleared it). Fall back to any
-   * provider of the same type so the feature keeps working.
+   * An active entry that cannot be found is preserved until it is either
+   * explicitly deleted or explicitly replaced by the user. Initialization
+   * must never turn an unavailable selection into a different provider.
    */
-  public async repairActive(): Promise<void> 
-{
-    const providers = Object.values(await this.getProviders())
-    for (const type of PROVIDER_TYPES) 
-{
+  public async repairActive(): Promise<void>
+  {
+    const providers = await this.getProviders()
+    for (const type of PROVIDER_TYPES)
+    {
       const active = this.getActive(type)
-      if (active && providers.some((p) => p.id === active.id)) continue
-      const replacement = providers.find((p) => p.type === type)
-      if (replacement || active) await this.setActive(type, replacement)
+      if (!active) continue
+      if (this.isDeleted(active))
+      {
+        await this.setActive(type, undefined)
+        continue
+      }
+      if (!providers[active.id])
+      {
+        // Preserve genuinely unavailable selections for diagnostics and
+        // for a future reload/re-addition of the same provider.
+        continue
+      }
+      // Reconcile provider configuration without changing the selected
+      // provider or model binding.
+      const reconciled = {
+        ...providers[active.id],
+        modelName: active.modelName
+      }
+      if (reconciled.provider !== active.provider ||
+        reconciled.modelName !== active.modelName ||
+        reconciled.label !== active.label)
+      {
+        await this.setActive(type, reconciled)
+      }
     }
   }
 

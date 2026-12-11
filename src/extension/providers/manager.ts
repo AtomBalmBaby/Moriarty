@@ -32,7 +32,6 @@ import {
   isTeamProvider,
   policyRefusal,
   TeamPolicyStore,
-  teamProviderIdFor
 } from "./policy"
 import { listProviderModels, testProvider } from "./probe"
 import { whenProviderSetupDone } from "./setup"
@@ -198,23 +197,19 @@ export class ProviderManager
    * does not is replaced by the team's own entry for the job, else by any
    * allowed provider, else by nothing.
    */
-  private async enforcePolicy(): Promise<void> 
-{
+  private async enforcePolicy(): Promise<void>
+  {
     const state = this._policy.get()
     if (!state) return
-    const providers = await this._store.getProviders()
-    for (const type of PROVIDER_TYPES) 
-{
+    for (const type of PROVIDER_TYPES)
+    {
       const active = this._store.getActive(type)
       if (!active || !policyRefusal(state, "activate", active, type)) continue
-      const teamId = teamProviderIdFor(state, type)
-      const replacement =
-        (teamId && providers[teamId]) ||
-        Object.values(providers).find(
-          (p) => p.type === type && !policyRefusal(state, "activate", p, type)
-        )
-      await this._store.setActive(type, replacement)
+      await this._store.setActive(type, undefined)
       this.broadcastActive(type)
+      void window.showWarningMessage(
+        `The active ${type} provider is not allowed by the team's policy. It was cleared instead of being silently replaced.`
+      )
     }
   }
 
@@ -635,36 +630,17 @@ export class ProviderManager
     const provider = await this._stashToken(result.provider)
 
     const providers = await this._store.getProviders()
-    const previous = providers[provider.id]
+
     providers[provider.id] = provider
     await this._store.saveProviders(providers)
 
-    for (const type of PROVIDER_TYPES) 
-{
+    for (const type of PROVIDER_TYPES)
+    {
       if (this._store.getActive(type)?.id !== provider.id) continue
-      // Changing a provider's type leaves its old role without an active
-      // entry; the same rules as a delete apply there.
-      if (asType(provider.type) === type) 
-{
-        await this._store.setActive(type, provider)
-      }
- else 
-{
-        const replacement = Object.values(providers).find(
-          (p) => p.type === type && p.id !== provider.id
-        )
-        await this._store.setActive(type, replacement)
-      }
+      // Changing a provider's type leaves its old role with no selection.
+      // Never migrate the selection to a different provider.
+      await this._store.setActive(type, asType(provider.type) === type ? provider : undefined)
       this.broadcastActive(type)
-    }
-    if (previous?.type !== provider.type) 
-{
-      const type = asType(provider.type)
-      if (!this._store.getActive(type)) 
-{
-        await this._store.setActive(type, provider)
-        this.broadcastActive(type)
-      }
     }
 
     await this.broadcastProviders()
@@ -679,8 +655,8 @@ export class ProviderManager
     )
   }
 
-  public async removeProvider(provider?: TwinnyProvider) 
-{
+  public async removeProvider(provider?: TwinnyProvider)
+  {
     if (!provider) return
     await this._store.rememberDeleted(provider)
     const providers = await this._store.getProviders()
@@ -689,11 +665,10 @@ export class ProviderManager
     if (isRemoteProvider(provider.provider))
       await this._credentials.delete(provider.id)
 
-    for (const type of PROVIDER_TYPES) 
-{
+    for (const type of PROVIDER_TYPES)
+    {
       if (this._store.getActive(type)?.id !== provider.id) continue
-      const replacement = Object.values(providers).find((p) => p.type === type)
-      await this._store.setActive(type, replacement)
+      await this._store.setActive(type, undefined)
       this.broadcastActive(type)
     }
     await this.broadcastProviders()

@@ -70,7 +70,7 @@ suite("Provider deletion persistence", () =>
     const reloaded = new ProviderStore(context)
     await reloaded.repairActive()
     assert.deepStrictEqual(Object.keys(await reloaded.getProviders()), [ollama.id])
-    assert.strictEqual(reloaded.getActive("chat")?.id, ollama.id)
+    assert.strictEqual(reloaded.getActive("chat"), undefined)
 
     await reloaded.saveProviders({ [plan.id]: plan, [ollama.id]: ollama })
     assert.deepStrictEqual(Object.keys(await reloaded.getProviders()), [ollama.id])
@@ -107,6 +107,134 @@ suite("Provider deletion persistence", () =>
     await store.allowProvider(rediscovered)
     await store.saveProviders({ [rediscovered.id]: rediscovered })
     assert.strictEqual((await store.getProviders())[rediscovered.id]?.id, rediscovered.id)
+  })
+
+
+  test("missing provider and pending model discovery preserve the explicit selection", async () =>
+  {
+    const context = contextFor()
+    const copilot: TwinnyProvider = {
+      id: "copilot-1",
+      label: "Copilot",
+      modelName: "copilot-selected-model",
+      provider: API_PROVIDERS.Copilot,
+      type: "chat",
+      apiKey: "",
+      apiHostname: "",
+      apiPath: "",
+      apiProtocol: "https"
+    }
+    const store = new ProviderStore(context)
+    await store.setActive("chat", copilot)
+
+    await store.repairActive()
+    assert.strictEqual(store.getActive("chat")?.id, copilot.id)
+    assert.strictEqual(store.getActive("chat")?.modelName, "copilot-selected-model")
+  })
+
+  test("one store instance cannot initialize over another instance's selection", async () =>
+  {
+    const contextA = contextFor()
+    const contextB = contextFor()
+    const first = new ProviderStore(contextA)
+    const second = new ProviderStore(contextB)
+    const copilot: TwinnyProvider = {
+      id: "copilot-a",
+      label: "Copilot",
+      modelName: "copilot-model",
+      provider: API_PROVIDERS.Copilot,
+      type: "chat",
+      apiKey: "",
+      apiHostname: "",
+      apiPath: "",
+      apiProtocol: "https"
+    }
+    const ollama: TwinnyProvider = {
+      id: "ollama-b",
+      label: "Ollama",
+      modelName: "ollama-model",
+      provider: API_PROVIDERS.Ollama,
+      type: "chat",
+      apiKey: "",
+      apiHostname: "localhost",
+      apiPort: 11434,
+      apiPath: "",
+      apiProtocol: "http"
+    }
+    await first.setActive("chat", copilot)
+    await second.setActive("chat", ollama)
+    await first.repairActive()
+    await second.repairActive()
+
+    assert.strictEqual(first.getActive("chat")?.id, copilot.id)
+    assert.strictEqual(second.getActive("chat")?.id, ollama.id)
+  })
+
+  test("an active operation binding is not migrated by later provider discovery", async () =>
+  {
+    const context = contextFor()
+    const copilot: TwinnyProvider = {
+      id: "operation-copilot",
+      label: "Copilot",
+      modelName: "operation-model",
+      provider: API_PROVIDERS.Copilot,
+      type: "chat",
+      apiKey: "",
+      apiHostname: "",
+      apiPath: "",
+      apiProtocol: "https"
+    }
+    const jarvis: TwinnyProvider = {
+      id: "jarvis-discovered",
+      label: "Jarvis",
+      modelName: "jarvis-model",
+      provider: API_PROVIDERS.Ollama,
+      type: "chat",
+      apiKey: "",
+      apiHostname: "localhost",
+      apiPort: 11434,
+      apiPath: "",
+      apiProtocol: "http"
+    }
+    const store = new ProviderStore(context)
+    await store.saveProviders({ [copilot.id]: copilot })
+    await store.setActive("chat", copilot)
+    await store.saveProviders({ [copilot.id]: copilot, [jarvis.id]: jarvis })
+    await store.repairActive()
+
+    assert.strictEqual(store.getActive("chat")?.id, copilot.id)
+    assert.strictEqual(store.getActive("chat")?.modelName, "operation-model")
+  })
+
+
+
+  test("re-addition reconciles provider configuration but preserves the model binding", async () =>
+  {
+    const context = contextFor()
+    const copilot: TwinnyProvider = {
+      id: "copilot-readded",
+      label: "Old Copilot label",
+      modelName: "selected-model",
+      provider: API_PROVIDERS.Copilot,
+      type: "chat",
+      apiKey: "",
+      apiHostname: "old-host",
+      apiPath: "",
+      apiProtocol: "https"
+    }
+    const readded = {
+      ...copilot,
+      label: "Re-added Copilot",
+      apiHostname: "new-host"
+    }
+    const store = new ProviderStore(context)
+    await store.setActive("chat", copilot)
+    await store.saveProviders({ [readded.id]: readded })
+    await store.repairActive()
+
+    assert.strictEqual(store.getActive("chat")?.id, readded.id)
+    assert.strictEqual(store.getActive("chat")?.modelName, "selected-model")
+    assert.strictEqual(store.getActive("chat")?.label, "Re-added Copilot")
   })
 
   test("raw provider storage remains the existing persisted provider map", async () =>

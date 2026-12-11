@@ -1855,38 +1855,54 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return { operationId, state: "paused" }
   }
 
-  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined> 
-{
+  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined>
+  {
     const base = this.start()
-    if (!base || base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true) 
-{
-      return base
-    }
+    if (!base) return undefined
     if (!conversationId) return base
 
     const bound = this._conversationModelSelections.get(conversationId)
-    if (bound?.providerId === base.id) 
-{
-      return { ...base, modelName: bound.modelName }
+    if (bound)
+    {
+      const provider = (await new ProviderStore(this._extensionContext).getProviders())[bound.providerId]
+      if (!provider)
+      {
+        this._bridge.emit(EVENT_NAME.twinnyNotification,
+          `Cannot continue this chat: bound provider "${bound.providerId}" is unavailable. Select a provider/model before continuing.`)
+        return undefined
+      }
+      return { ...provider, modelName: bound.modelName }
     }
 
     const active = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
-    if (
-      active?.id === conversationId &&
-      active.modelSelectionMode === "automatic" &&
-      active.providerId === base.id &&
-      active.modelName
-    ) 
-{
+    if (active?.id === conversationId && active.providerId && active.modelName)
+    {
+      const provider = (await new ProviderStore(this._extensionContext).getProviders())[active.providerId]
+      if (!provider)
+      {
+        this._bridge.emit(EVENT_NAME.twinnyNotification,
+          `Cannot continue this chat: bound provider "${active.providerId}" is unavailable. Select a provider/model before continuing.`)
+        return undefined
+      }
       this._conversationModelSelections.set(conversationId, {
-        providerId: base.id,
+        providerId: active.providerId,
         modelName: active.modelName
       })
-      return { ...base, modelName: active.modelName }
+      return { ...provider, modelName: active.modelName }
     }
 
-    try 
-{
+    // A model already on the active provider is an explicit selection.
+    // Discovery is not allowed to replace it.
+    if (base.modelName) return base
+
+
+    if (base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true)
+    {
+      return base
+    }
+
+    try
+    {
       const listed = await resolveInferenceProvider(base).models()
       const selected = selectLowestCopilotModel(
         listed.map((model) => ({
@@ -1897,11 +1913,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
           totalContextWindow: model.totalContextWindow,
           capabilities: model.capabilities,
           billing: model.billing
-        })),
-        65536
+        }))
+        ,65536
       )
-      if (!selected) 
-{
+      if (!selected)
+      {
         throw new Error("No Copilot model has a known comparable cost and at least 65,536 usable prompt tokens.")
       }
       this._conversationModelSelections.set(conversationId, {
@@ -1909,8 +1925,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         modelName: selected.id
       })
       const savedActive = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
-      if (savedActive?.id === conversationId) 
-{
+      if (savedActive?.id === conversationId)
+      {
         const updated = {
           ...savedActive,
           providerId: base.id,
@@ -1933,8 +1949,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       this._bridge.emit(EVENT_NAME.twinnyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
       return { ...base, modelName: selected.id }
     }
- catch (error) 
-{
+    catch (error)
+    {
       const message = error instanceof Error ? error.message : String(error)
       logger.warn(`[Copilot] automatic lowest-cost model refresh failed conversation=${conversationId}: ${message}`)
       diagnosticEvent("transport", "copilot.sdk.auto_model.refresh_failed", {
@@ -3645,7 +3661,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       registeredTools: this._registeredTools.tools,
-      forceCompaction: () => { const forced = this._forceContextCompaction; this._forceContextCompaction = false; return forced },
+      forceCompaction: () =>
+      {
+        const forced = this._forceContextCompaction
+        this._forceContextCompaction = false
+        return forced
+      },
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunction,
       projectionFacts,
@@ -4030,7 +4051,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
       registeredTools: available.tools.map((tool) => tool.name),
-      forceCompaction: () => { const forced = this._forceContextCompaction; this._forceContextCompaction = false; return forced },
+      forceCompaction: () =>
+      {
+        const forced = this._forceContextCompaction
+        this._forceContextCompaction = false
+        return forced
+      },
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,

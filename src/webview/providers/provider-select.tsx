@@ -45,7 +45,12 @@ export const ProviderSelect = ({
     .sort((a, b) => a.modelName.localeCompare(b.modelName))
 
   const isActiveProviderInList = chatProvider && chatProviders.some(p => p.id === chatProvider.id)
-  const effectiveProvider = isActiveProviderInList ? chatProvider : (chatProviders[0] || null)
+  // Preserve an unavailable or pending active provider; discovery must not
+  // silently substitute a different provider.
+  const effectiveProvider = chatProvider || null
+  const providerOptions = chatProvider && !isActiveProviderInList
+    ? [chatProvider, ...chatProviders]
+    : chatProviders
 
   // A provider's own model comes first; the catalogue only fills a blank.
   const modelFor = (provider: { provider: string; modelName: string }) =>
@@ -53,17 +58,7 @@ export const ProviderSelect = ({
     models[provider.provider as keyof typeof models]?.models?.[0] ||
     ""
 
-  React.useEffect(() => 
-{
-    if (chatProvider && !isActiveProviderInList && chatProviders.length > 0) 
-{
-      const firstProvider = chatProviders[0]
-      setActiveChatProvider({
-        ...firstProvider,
-        modelName: modelFor(firstProvider)
-      })
-    }
-  }, [chatProvider, chatProviders, isActiveProviderInList])
+
 
   // A server (local, or a paired device) is asked what it has; a hosted
   // API's models come from the catalogue.
@@ -183,8 +178,8 @@ export const ProviderSelect = ({
         .join(" · ")
     : undefined
 
-  if (chatProviders.length === 0) 
-{
+  if (chatProviders.length === 0 && !chatProvider)
+  {
     return (
       <div className={styles.noProviderNotice}>
         <i className="codicon codicon-warning" />
@@ -212,7 +207,7 @@ export const ProviderSelect = ({
           name="provider"
           onChange={handleChangeChatProvider}
         >
-          {chatProviders.map((provider, index) => (
+          {providerOptions.map((provider, index) => (
             <VSCodeOption key={index} value={provider.id}>
               {t(provider.label)}
             </VSCodeOption>
@@ -222,8 +217,8 @@ export const ProviderSelect = ({
       <div>
         {effectiveProvider?.id && providerModels.length > 0 ? (
           <VSCodeDropdown
-            value={selectedModel || providerModels[0] || ""}
-            title={selectedModel || providerModels[0] || ""}
+            value={selectedModel || ""}
+            title={selectedModel || ""}
             name="model"
             disabled={effectiveProvider.copilotAutoLowestCost === true}
             onChange={(e: unknown) => 
