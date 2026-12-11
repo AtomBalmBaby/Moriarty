@@ -208,7 +208,8 @@ test("tool definitions and the closing prompt are counted in the utilization the
       withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "a.ts")] }, "Done."]), tools, {
         mode: "native",
         contextWindow: () => window,
-        maxSteps: 3,
+        // Enough steps to reach the closing request, which is what the assertions below measure.
+        maxSteps: 4,
         generationLimits: limitsFor(6144),
         requestContext: () => "Stage 7 task state.",
         onContext: (entry) => entries.push(entry),
@@ -423,7 +424,9 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
     }
   }
 
-  const withRetrieval = await runCase(12_000, ["read_file", "query_evidence"])
+  // Sized so the room left beside the conversation is smaller than MIN_FRESH_CHARS, which is the
+  // precondition for a result being left out for lack of room.
+  const withRetrieval = await runCase(20_000, ["read_file", "query_evidence"])
   const dropped = withRetrieval.budgets.filter((entry) => entry.reason === "omitted: no room")
   assert.ok(dropped.length > 0, `no room for ${MIN_FRESH_CHARS} characters of content, so the result was dropped: ${JSON.stringify(withRetrieval.budgets.map((b) => b.reason))}`)
   assert.ok(dropped.every((entry) => entry.retained === false), "a dropped result is reported as not carried in this request")
@@ -434,7 +437,7 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
   assert.match(refused!.output, /retrievable through query_evidence/, "the pointer names the tool this reply registered")
   assert.ok(withRetrieval.lookup.state === "retained", `the pointer claims what lookup can actually serve: ${withRetrieval.lookup.state}`)
   // The same situation with no retrieval tool on this reply's set must not name one (Rule 6).
-  const withoutRetrieval = await runCase(12_000, ["read_file"])
+  const withoutRetrieval = await runCase(20_000, ["read_file"])
   const alsoRefused = withoutRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
   assert.ok(alsoRefused !== undefined, "the repeat is still refused")
   assert.ok(!alsoRefused!.output.includes("query_evidence"), `no tool outside this reply's registered set is named: ${alsoRefused!.output}`)

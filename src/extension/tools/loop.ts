@@ -2304,7 +2304,10 @@ class ToolLoop
         : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
-    this._options.onContext?.({
+    // One normal context record per inference request. Forced compactions (provider exhaustion, context-driven
+    // truncation) are decisions inside a request: they are recorded through the diagnostics sink, not emitted as
+    // extra request records, so a consumer sees exactly one record per request it made.
+    if (!forced) this._options.onContext?.({
       request: step + 1,
       capacity: {
         tokens: capacity.tokens,
