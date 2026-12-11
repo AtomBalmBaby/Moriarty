@@ -435,7 +435,7 @@ export interface ToolLoopOptions {
    * before; with it a body the projector decided against is replaced by its bounded reference inside its own
    * message, so every call keeps the result it produced and no decision runs a tool again.
    */
-  project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number }): ProjectionResult
+     project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number; registeredTools?: readonly string[] }): ProjectionResult
   /** The settings `project` is called with. The host reads them; nothing here decides them. */
   projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
   /** Typed context diagnostics sink for this operation. Records are counts and durations only; they never carry prompt content and never feed the model's context. */
@@ -2226,7 +2226,7 @@ class ToolLoop
     this.plannedFacts = facts
     const forcedSettings = forced && projectorSettings ? { ...projectorSettings, thresholdPercent: 0, hysteresisPoints: 0 } : projectorSettings
     const projection = this._options.project !== undefined && forcedSettings !== undefined
-      ? this._options.project(this.projectSegments(facts), forcedSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
+      ? this._options.project(this.projectSegments(facts), forcedSettings, { plan, estimator: this._estimator, overheadChars: extraChars, registeredTools: this._options.registeredTools })
       : undefined
     if (projection !== undefined) 
 {
@@ -2489,7 +2489,12 @@ class ToolLoop
 {
     const parts = this.split(slot)
     if (!parts) return
-    const outputWithIntegrity = slot.integrity ? withResultIntegrity(output, slot.integrity) : output
+    // A body the compaction rewrote must still name the record it came from, even when it was complete when
+    // recorded and only became partial here: the reference is what retrieval is pointed at later.
+    const envelope = slot.integrity === undefined || slot.observationId === undefined || slot.observationId === ""
+      ? slot.integrity
+      : { ...slot.integrity, observationId: slot.observationId }
+    const outputWithIntegrity = envelope ? withResultIntegrity(output, envelope) : output
     const kept = parts.preface ? `${parts.preface}\n\n${outputWithIntegrity}` : outputWithIntegrity
     const { message, after } = parts
     this.replace(slot.message, (

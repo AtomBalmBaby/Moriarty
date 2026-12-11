@@ -111,6 +111,8 @@ export interface ProjectorOptions {
   estimator: TokenEstimator
   /** Tool definitions and the closing prompt: what the request carries besides segment bodies. */
   overheadChars: number
+  /** The retrieval tools this reply actually offers. A reference names one only when it is on this set (Rule 6). */
+  registeredTools?: readonly string[]
 }
 
 /** §4.6 as written; the additions say where each reference came from and what the projection refused to do. */
@@ -154,10 +156,12 @@ const prunableBy = (segment: ProjectedSegment): boolean => prunableOf(segment.ki
 const bounded = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value)
 
 /** Only a call the store can answer: the tool is named when content is retrievable, a bounded range only when one was recorded. */
-const retrieveFor = (segment: ProjectedSegment): RetrievedCall | undefined =>
-  segment.retrievable === true
-    ? { tool: "query_evidence", ...(segment.storedRange === undefined ? {} : { startLine: segment.storedRange.fromLine, endLine: segment.storedRange.toLine }) }
-    : undefined
+const retrieveFor = (segment: ProjectedSegment, registeredTools?: readonly string[]): RetrievedCall | undefined =>
+  segment.retrievable !== true
+    ? undefined
+    : registeredTools !== undefined && !registeredTools.includes("query_evidence")
+      ? undefined
+      : { tool: "query_evidence", ...(segment.storedRange === undefined ? {} : { startLine: segment.storedRange.fromLine, endLine: segment.storedRange.toLine }) }
 
 const referenceText = (reference: Omit<ProjectionReference, "text">): string => 
 {
@@ -242,7 +246,7 @@ export const project = (
       ...(segment.consolidatedCoverage === undefined || segment.consolidatedCoverage.length === 0 ? {} : { coverage: segment.consolidatedCoverage }),
       reason,
       ...(segment.staleReason === undefined ? {} : { staleReason: segment.staleReason }),
-      ...(retrieveFor(segment) === undefined ? {} : { retrieve: retrieveFor(segment) })
+      ...(retrieveFor(segment, options.registeredTools) === undefined ? {} : { retrieve: retrieveFor(segment, options.registeredTools) })
     }
     const reference: ProjectionReference = { ...base, text: referenceText(base) }
     references.push(reference)

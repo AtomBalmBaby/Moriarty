@@ -437,7 +437,9 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
   assert.match(refused!.output, /retrievable through query_evidence/, "the pointer names the tool this reply registered")
   assert.ok(withRetrieval.lookup.state === "retained", `the pointer claims what lookup can actually serve: ${withRetrieval.lookup.state}`)
   // The same situation with no retrieval tool on this reply's set must not name one (Rule 6).
-  const withoutRetrieval = await runCase(9_000, ["read_file"])
+  // The same situation with no retrieval tool on this reply's set must not name one (Rule 6). Its guidance is
+  // shorter without a retrieval tool, so it needs more pressure to leave a result out at all.
+  const withoutRetrieval = await runCase(14_000, ["read_file"])
   const alsoRefused = withoutRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
   assert.ok(alsoRefused !== undefined, "the repeat is still refused")
   assert.ok(!alsoRefused!.output.includes("query_evidence"), `no tool outside this reply's registered set is named: ${alsoRefused!.output}`)

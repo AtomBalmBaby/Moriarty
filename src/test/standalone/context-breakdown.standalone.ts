@@ -346,20 +346,23 @@ test("the utilization the threshold compares against counts the tool definitions
 
   // The same for the request that offers no schemas and carries the closing prompt.
   const closingChars = FINAL_ANSWER_PROMPT.length
-  const closingHistory = Math.round((plan.threshold - Math.ceil(estimator.tokens(closingChars) / 2)) * DEFAULT_CHARS_PER_TOKEN)
+  // A closing request offers no tool definitions, so its own composition is what it must be budgeted against: the
+  // history and the closing prompt. Sizing it against the schemas-bearing request instead makes the earlier request
+  // cross first and ends the run before the closing request is ever measured.
+  const closingHistory = Math.round((plan.threshold - 10) * DEFAULT_CHARS_PER_TOKEN)
   const closingRun: ContextDiagnostics[] = []
-  const { client: closingClient } = scripted([{ calls: [read("3", "a.ts")] }, "Done."])
+  const { client: closingClient } = scripted(["Done."])
   await collect(
     withTools(closingClient, tools, {
       mode: "native",
-      maxSteps: 1,
+      maxSteps: 0,
       contextWindow: () => window,
       generationLimits: limits,
       requestContext: () => "",
       onContext: (entry) => closingRun.push(entry)
     }).chat({ model: "m", messages: [{ role: "user", content: "x".repeat(closingHistory) }, { role: "user", content: "Read a.ts." }] })
   )
-  const last = closingRun[1]
+  const last = closingRun[0]
   assert.ok(last !== undefined, `the closing request was measured: ${JSON.stringify(closingRun.map((entry) => entry.request))}`)
   assert.ok(last.estimatedPromptTokens > last.threshold, `${last.estimatedPromptTokens} is over the threshold of ${last.threshold}`)
   assert.ok(estimator.tokens(closingHistory) < last.threshold, "the conversation alone fit inside the closing request's threshold")

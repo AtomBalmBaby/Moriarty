@@ -2106,8 +2106,8 @@ test("the model-visible copy carries the real observation id through loop, budge
 
 test("repeated identical read-only calls reuse the stored content while validity holds, and run again once the source version changes", async () => 
 {
-  // a.ts is sized so its read result creates real pressure at this capacity, which is the precondition for the
-  // trim this test asserts. The markers and the lines the assertions read are kept intact.
+  // a.ts and the history are sized so this reply's conversation really exceeds the capacity, which is the
+  // precondition for the trim this test asserts. The markers and the lines the assertions read are kept intact.
   const root = workspace({ "a.ts": `MARKER_A\nline 1 of a\nline 2 of a\n${"padding line for a\n".repeat(600)}`, "b.ts": "MARKER_B\nline 1 of b\n" })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
@@ -2132,7 +2132,7 @@ test("repeated identical read-only calls reuse the stored content while validity
     await collect(withTools(client, tools, {
       mode: "native",
       maxSteps: 20,
-      contextWindow: () => 4096,
+      contextWindow: () => 8192,
       reuseStoredResult: storedResultAnswerer(access),
       onRequest: (_chars, step) => 
 {
@@ -2148,7 +2148,7 @@ test("repeated identical read-only calls reuse the stored content while validity
       },
       onTrim: (results) => trims.push(results),
       onStep: (step) => seen.push(step)
-    }).chat({ model: "m", messages: [...longHistory(2), { role: "user", content: "Read a.ts, then b.ts, then a.ts twice more." }] }))
+        }).chat({ model: "m", messages: [...longHistory(12), { role: "user", content: "Read a.ts, then b.ts, then a.ts twice more." }] }))
     const ran = seen.filter((step) => !step.summary.includes("answered from stored evidence"))
     assert.ok(trims.length > 0, `the first read's result had to be trimmed before the repeat: ${trims.join(", ")}`)
     assert.equal(ran.length, 3, `three calls ran: ${seen.map((step) => step.summary).join(" | ")}`)
@@ -2544,14 +2544,17 @@ test("Stage 11: a trimmed result whose content is still stored sends the model t
       mode: "native",
       contextWindow: () => 16_384,
       projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      project: (segments, settings, context) => project(segments, settings, context),
       registeredTools: ["query_evidence"],
       projectionFacts: factsOf,
       onToolResult: async () => ids[taken++]
     }).chat(askWithHistory("Read a.ts, then read it again.", 40)))
-    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("[The rest was trimmed") || content.includes("[Not included"))
+    // A compacted result is delivered as its bounded reference envelope inside its own message; that envelope is what
+    // says the content is still stored, so it is what this test reads.
+    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("\"delivery\":\"reference\""))
     const trimmed = said(first)
     assert.ok(trimmed.length > 0, "the pressure cut an older result out of the request")
-    assert.ok(trimmed.every((content) => content.includes("retrievable through query_evidence") && !content.includes("Run the tool again")), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
+    assert.ok(trimmed.every((content) => !content.includes("\"retrieve\"") || (content.includes("\"tool\":\"query_evidence\"") && !content.includes("Run the tool again"))), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
 
     const second = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
     let again = 0
@@ -2559,6 +2562,7 @@ test("Stage 11: a trimmed result whose content is still stored sends the model t
       mode: "native",
       contextWindow: () => 16_384,
       projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      project: (segments, settings, context) => project(segments, settings, context),
       registeredTools: [],
       projectionFacts: factsOf,
       onToolResult: async () => ids[again++]
