@@ -10,7 +10,7 @@ import { test } from "node:test"
 
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { project, type ProjectedSegment, type ProjectionReference, type ProjectorSettings } from "../../extension/context/projector"
-import { PROJECTOR_SETTING_KEYS, readProjectorSettings, THRESHOLD_RANGE, validateProjectorSettings } from "../../extension/context/settings"
+import { PROJECTOR_SETTING_KEYS, readProjectorSettings, TARGET_RANGE, THRESHOLD_RANGE, validateProjectorSettings } from "../../extension/context/settings"
 import { prunableOf } from "../../extension/todos/protected-intent"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage, SqliteFile } from "../../extension/todos/sqlite"
@@ -378,7 +378,7 @@ test("the settings reader reports an unusable value instead of quietly substitut
   assert.strictEqual(refused.removedStale + refused.removedValid + refused.compactedFavourites, 0, "the projection does not act on a setting it cannot use")
 
   const absent = readProjectorSettings((_key, fallback) => fallback)
-  assert.deepStrictEqual(absent.settings, settings(), "an absent value takes the documented default")
+  assert.deepStrictEqual(absent.settings, { ...settings(), targetPercent: TARGET_RANGE.default }, "an absent value takes the documented default, including the new target setting")
   assert.deepStrictEqual(validateProjectorSettings(absent.settings), [])
 
   const off = project([given("u", "user_instruction", 11_751), given("s", "evidence_projection", 6_600, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true })], settings({ enabled: false }), optionsFor(10_000))

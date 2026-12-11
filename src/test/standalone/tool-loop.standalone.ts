@@ -18,7 +18,7 @@ import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
 import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
-import { readProjectorSettings } from "../../extension/context/settings"
+import { readProjectorSettings, TARGET_RANGE } from "../../extension/context/settings"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceError, InferenceErrorKind, InferenceOptions, isCancelled, isInferenceError } from "../../extension/inference"
 import { abortable } from "../../extension/inference/stream"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -2418,7 +2418,7 @@ test("production path verification: a real recorded read, the real access servic
     const tools = workspaceTools(root, [], { evidence: { access } })
     const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
     const settingsRead = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback)
-    assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }, "the registered keys map to the fields the projector decides with")
+        assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5, targetPercent: TARGET_RANGE.default }, "the registered keys map to the fields the projector decides with, and the absent target carries its documented default")
     assert.equal(settingsRead.problems.length, 0, settingsRead.problems.join("; "))
     const decisions: { id: string; validity?: string; observationId?: string }[] = []
     const diagnostics: ContextDiagnostics[] = []

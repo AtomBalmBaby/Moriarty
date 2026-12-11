@@ -98,6 +98,10 @@ export interface ProjectionReport {
   projectedThreshold: number
   /** Where the projector stops so the next step does not need pruning again. */
   targetTokens: number
+  /** The strategy that decided this projection, as the settings wrote it. */
+  strategy?: string
+  /** The effective post-compaction target as a percent of the planning budget, per the resolved strategy. */
+  targetPercent?: number
   removedStale: number
   removedValid: number
   compactedFavourites: number
@@ -462,6 +466,21 @@ export interface ContextUsage {
   systemTokens?: number
   conversationTokens?: number
   toolDefinitionsTokens?: number
+  /** The active compaction strategy, its trigger and its target, for the status line and diagnostics. */
+  strategy?: string
+  targetPercent?: number
+  targetTokens?: number
+  /** What the capacity figure is a claim about, and how it was discovered. */
+  capacitySource?: string
+  capacityBasis?: CapacityBasis
+  /** The planning budget's own parts: estimation margin and the two reservations. */
+  margin?: number
+  reasoningTokens?: number
+  outputTokens?: number
+  /** Prompt tokens still available inside the planning budget. */
+  headroomTokens?: number
+  /** Prompt tokens as a share of physical capacity, with the capacity as its explicit denominator. */
+  physicalUtilizationPercent?: number
 }
 
 
@@ -482,7 +501,17 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
   projectionReason: entry.projection?.reason,
   removedStale: entry.projection?.removedStale ?? 0,
   removedValid: entry.projection?.removedValid ?? 0,
-  compactedFavourites: entry.projection?.compactedFavourites ?? 0
+  compactedFavourites: entry.projection?.compactedFavourites ?? 0,
+  strategy: entry.projection?.strategy,
+  targetPercent: entry.projection?.targetPercent,
+  targetTokens: entry.projection?.targetTokens,
+  capacitySource: entry.capacity.source,
+  capacityBasis: entry.capacity.basis,
+  margin: entry.margin,
+  reasoningTokens: entry.reasoningTokens,
+  outputTokens: entry.effectiveOutputTokens,
+  headroomTokens: Math.max(0, entry.promptBudget - entry.estimatedPromptTokens),
+  physicalUtilizationPercent: entry.capacity.tokens > 0 ? Math.round((entry.estimatedPromptTokens / entry.capacity.tokens) * 1000) / 10 : 0
 })
 
 /** Holds live usage for the conversation that is running. Another conversation reads as no usage. */

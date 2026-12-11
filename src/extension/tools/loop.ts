@@ -33,6 +33,7 @@ import {
   ReasoningInterruptionConfig,
   ReasoningInterruptionMetrics
 } from "../chat/reasoning-interruption"
+import type { CompactionTrigger, ContextDiagnosticsSink } from "../context/diagnostics"
 import type { ProjectedSegment, ProjectionResult, ProjectorSettings } from "../context/projector"
 import { diagnosticEvent } from "../diagnostics"
 import {
@@ -434,6 +435,8 @@ export interface ToolLoopOptions {
   project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number }): ProjectionResult
   /** The settings `project` is called with. The host reads them; nothing here decides them. */
   projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
+  /** Typed context diagnostics sink for this operation. Records are counts and durations only; they never carry prompt content and never feed the model's context. */
+  contextDiagnostics?: ContextDiagnosticsSink
   /** The boundary's measured facts for a result this request carries, read at planning time; never assumed when absent. */
   projectionFacts?(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> | Map<string, EvidenceProjectionFacts>
   /** The tools actually registered for this reply, so a message can name only one of them. */
@@ -1203,6 +1206,7 @@ class ToolLoop
       let itemized: ToolLoopUsage["itemized"]
       let processedPromptTokens: number | undefined
       let cachedPromptTokens: number | undefined
+      let prefillMs: number | undefined
       const watch = monitor.timed
         ? setInterval(() => 
 {
@@ -1210,6 +1214,7 @@ class ToolLoop
           if (stop && !stepAbort.signal.aborted) stepAbort.abort(stop)
         }, GENERATION_CHECK_MS)
         : undefined
+      const requestStartedAt = Date.now()
       try 
 {
         const chunks = this._client.chat(
@@ -1254,6 +1259,7 @@ class ToolLoop
 {
             processedPromptTokens = chunk.promptProgress.processed
             cachedPromptTokens = chunk.promptProgress.cache
+            prefillMs = chunk.promptProgress.timeMs
             const progressChanged = monitor.progress(
               chunk.promptProgress.processed,
               chunk.promptProgress.total,
@@ -1552,6 +1558,8 @@ class ToolLoop
         if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
         {
           contextExhaustionAttempts++
+          this._options.contextDiagnostics?.recordContextRecovery("exhaustion")
+          this._options.contextDiagnostics?.recordContextRecovery("forced-recovery")
           const status = `Context exhausted; forcing compaction (attempt ${contextExhaustionAttempts}/2) and retrying without repeating completed tool operations`
           tracker.setPhase("automatic-retry")
           tracker.providerError(status)
@@ -1565,7 +1573,7 @@ class ToolLoop
             max_attempts: 2,
             next_action: "force-context-compaction-resend-same-request-no-tool-rerun"
           }, "warn")
-          await this.fit(0, step, true)
+          await this.fit(0, step, true, "provider-exhaustion")
           step--
           continue
         }
@@ -1656,6 +1664,30 @@ class ToolLoop
         aiCredits,
         premiumRequestCost,
         itemized
+      })
+      const reasoningUsage = itemized?.find((entry) => /reasoning/i.test(entry.tokenType))?.tokenCount
+      const totalMs = Date.now() - requestStartedAt
+      // Inference performance as measured: provider figures appear only when the provider reported them,
+      // generation time only when a provider prefill figure lets it be separated from the total.
+      this._options.contextDiagnostics?.recordRequestPerformance({
+        requestId,
+        step: step + 1,
+        ...(promptTokens === undefined
+          ? { promptTokens: this._estimator.tokens(promptChars), promptTokensSource: "host-estimate" as const }
+          : { promptTokens, promptTokensSource: "provider" as const }),
+        ...(cachedPromptTokens === undefined ? {} : { cachedPromptTokens }),
+        ...(processedPromptTokens === undefined ? {} : { processedPromptTokens }),
+        ...(prefillMs === undefined ? {} : { prefillMs }),
+        ...(reasoningUsage === undefined ? {} : { reasoningTokens: reasoningUsage }),
+        ...(completionTokens === undefined ? {} : { outputTokens: completionTokens }),
+        totalMs,
+        ...(prefillMs === undefined ? {} : { generationMs: Math.max(0, totalMs - prefillMs) }),
+        ...(this._plan && this._plan.limit > 0
+          ? {
+              budgetUtilizationPercent: Math.round((this._estimator.tokens(promptChars) / this._plan.limit) * 1000) / 10,
+              planningBudget: this._plan.limit
+            }
+          : {})
       })
       if (promptTokens) this._options.onRequestCounted?.(step, breakdown, promptTokens)
       if (this._options.promptContinuityDiagnostics) 
@@ -1837,6 +1869,7 @@ class ToolLoop
                   summary: `${repeated.summary} · repeated, not run again`
                 }
               : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
+        this._options.contextDiagnostics?.recordToolExecution(Date.now() - startedAt, name === QUERY_EVIDENCE_TOOL_NAME || name === "twinny_evidence_lookup")
         // A read that failed (a search that ran out of time, a language
         // server still starting) is worth trying again, so it is not kept.
         if (ran.failed && failureKey) 
@@ -1883,7 +1916,7 @@ class ToolLoop
             this._estimator.tokens(charsOf(this._messages) + ran.output.length) <= this._plan.limit
           if (!fullCanFitWithoutCompaction)
           {
-            await this.fit(ran.output.length, step, true)
+            await this.fit(ran.output.length, step, true, "tool-result-truncation")
           }
           const fullCanFit = fullCanFitWithoutCompaction || (!!this._plan &&
             this._estimator.tokens(charsOf(this._messages) + ran.output.length) <= this._plan.limit)
@@ -2141,9 +2174,13 @@ class ToolLoop
    * they are cut to the room left, never to a preview; a result with too little
    * room left is replaced by a notice saying it was left out.
    */
-  private async fit(extraChars: number, step: number, forced = false): Promise<string | undefined>
-{
-    forced = forced || this._options.forceCompaction?.() === true
+  private async fit(extraChars: number, step: number, forced = false, trigger: CompactionTrigger = "proactive"): Promise<string | undefined>
+  {
+    // An explicit `/compact` request is its own trigger; the other forced callers name what forced them.
+    const explicitRequest = this._options.forceCompaction?.() === true
+    forced = forced || explicitRequest
+    const effectiveTrigger: CompactionTrigger = explicitRequest ? "explicit" : trigger
+    const fitStartedAt = Date.now()
     let raw: number | ContextCapacity | undefined
     try 
 {
@@ -2177,6 +2214,7 @@ class ToolLoop
     if (!capacity || !plan) return undefined
     if (plan.refused) return `Context admission refused: ${plan.refused}`
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
+    const promptTokensBeforeCompaction = estimate()
     const sizeOf = (slot: ResultSlot) => textOf(this._messages[slot.message]?.content).length
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
@@ -2296,7 +2334,9 @@ class ToolLoop
         removedValid: projection.removedValid,
         compactedFavourites: projection.compactedFavourites,
         problems: projection.problems,
-        reason: projection.reason
+        reason: projection.reason,
+        strategy: projection.strategy,
+        targetPercent: projection.targetPercent,
       },
       fresh: { total: freshSlots.length, retained: freshSlots.length - omitted, cut, omitted },
       removed: { olderResults, freshResults },
@@ -2306,6 +2346,30 @@ class ToolLoop
       effectiveOutputTokens: plan.effectiveOutputTokens,
       outputCapped: plan.outputCapped
     })
+    // A compaction actually happened when the projection replaced bodies or the hard-capacity path removed some.
+    const projectionCounts = projection === undefined ? 0 : projection.removedStale + projection.removedValid + projection.compactedFavourites
+    const removedBodies = olderResults.results + freshResults.results
+    if (this._options.contextDiagnostics !== undefined && (projectionCounts > 0 || (projection !== undefined && projection.references.length > 0) || removedBodies > 0))
+    {
+      this._options.contextDiagnostics.recordCompaction({
+        strategy: projectorSettings?.strategy ?? "not-configured",
+        trigger: effectiveTrigger,
+        promptTokensBefore: promptTokensBeforeCompaction,
+        promptTokensAfter: used,
+        requestedTargetTokens: projection?.targetTokens ?? plan.target,
+        tokensReclaimed: Math.max(0, promptTokensBeforeCompaction - used),
+        referencesCreated: projection?.references.length ?? 0,
+        bodiesRemoved: removedBodies,
+        staleRemoved: projection?.removedStale ?? 0,
+        validRemoved: projection?.removedValid ?? 0,
+        favouritesCompacted: projection?.compactedFavourites ?? 0,
+        protectedRetained: projection === undefined ? 0 : projection.segments.filter((segment) => segment.reason === "protected_by_rule_0").length,
+        durationMs: Date.now() - fitStartedAt,
+        targetAchieved: projection?.targetAchieved ?? used <= plan.target,
+        ...(projection?.shortfallReason === undefined ? {} : { shortfallReason: projection.shortfallReason }),
+        ...(projection !== undefined && projection.problems.length > 0 ? { problems: projection.problems } : {})
+      })
+    }
     if (!plan.refused && used > plan.limit)
     {
       return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens, above the effective ${plan.limit}-token prompt capacity. Existing evidence remains retrievable with the evidence lookup mechanism.`

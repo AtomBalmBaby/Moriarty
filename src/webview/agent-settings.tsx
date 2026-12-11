@@ -604,6 +604,7 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const [autoPruning, setAutoPruning] = useSetting<boolean>("chatContextAutoPruning", true)
   const [maxUtilization, setMaxUtilization] = useSetting<number>("chatContextMaxUtilization", 80)
   const [pruneStrategy, setPruneStrategy] = useSetting<string>("chatContextPruneStrategy", "two-tier")
+  const [compactionTarget, setCompactionTarget] = useSetting<number>("chatContextCompactionTarget", 40)
   const [promptCompilerEnabled, setPromptCompilerEnabled] = useSetting<boolean>(PROMPT_COMPILER_ENABLED_KEY, false)
   const [promptCompilerMaxTurns, setPromptCompilerMaxTurns] = useSetting<number>(PROMPT_COMPILER_MAX_TURNS_KEY, 3)
   const [promptCompilerTrace, setPromptCompilerTrace] = useSetting<boolean>(PROMPT_COMPILER_TRACE_KEY, false)
@@ -786,7 +787,11 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
         <input type="checkbox" checked={autoPruning} onChange={(event) => setAutoPruning(event.target.checked)} />
       </label>
       <RangeSetting label={t("agent-settings-max-utilization")} title={t("agent-settings-max-utilization-title")} value={maxUtilization} min={40} max={95} step={5} onChange={setMaxUtilization} />
-      <Choices label={t("agent-settings-strategy")} value={pruneStrategy} onChange={setPruneStrategy} choices={[{ value: "two-tier", label: t("agent-settings-strategy-two-tier") }, { value: "stale-first", label: t("agent-settings-strategy-stale-first") }]} />
+      <Choices label={t("agent-settings-strategy")} value={pruneStrategy} onChange={setPruneStrategy} choices={[{ value: "two-tier", label: t("agent-settings-strategy-two-tier") }, { value: "stale-first", label: t("agent-settings-strategy-stale-first") }, { value: "aggressive", label: t("agent-settings-strategy-aggressive") }]} />
+      {/* Only the parameters the selected strategy reads are shown. */}
+      {pruneStrategy === "aggressive" && (
+        <RangeSetting label={t("agent-settings-compaction-target")} title={t("agent-settings-compaction-target-title")} value={compactionTarget} min={10} max={75} step={5} onChange={setCompactionTarget} />
+      )}
       <NumberSetting
         label={t("agent-settings-read-lines")}
         value={maxReadLines}

@@ -19,6 +19,7 @@ import type { SegmentKind } from "../todos/types"
 import type { ContextPlan, TokenEstimator } from "../tools/budget"
 
 import { validateProjectorSettings } from "./settings"
+import { resolveCompactionStrategy, targetPercentFor, type CompactionStrategyId } from "./strategies"
 
 /** What the projection decided for one segment. `removed` is only for a body not carried in this request. */
 export type SegmentDecision = "kept" | "reference" | "compact_reference" | "removed"
@@ -33,14 +34,16 @@ export type SegmentReason =
   | "not_carried_in_this_request"
   | "pruning_not_allowed"
 
-/** §4.6's settings as written. `two-tier` is the default; `stale-first` prunes stale bodies regardless of the threshold. */
+/** §4.6's settings as written. `two-tier` is the default control group; `stale-first` prunes stale bodies regardless of the threshold; `aggressive` reclaims deeply to a configured target. */
 export interface ProjectorSettings {
   enabled: boolean
   /** Design §8's range, a whole percent in steps of 5. */
   thresholdPercent: number
-  strategy: "two-tier" | "stale-first"
+  strategy: CompactionStrategyId
   /** How far below the threshold the projection stops, so it is not needed again a step later. */
   hysteresisPoints: number
+  /** The post-compaction target utilization in percent, read by strategies that use it. Absent takes the strategy's default. */
+  targetPercent?: number
 }
 
 /** §4.6's segment as written, plus what the boundary has to hand the projector to decide anything. */
@@ -130,6 +133,14 @@ export interface ProjectionResult {
   references: ProjectionReference[]
   /** What was refused or could not be planned, stated as an actionable error rather than a silent default. */
   problems: string[]
+  /** The strategy that decided this projection's when/what/how-much, as the settings wrote it. */
+  strategy: CompactionStrategyId
+  /** The effective post-compaction target as a percent of the planning budget, per the resolved strategy. */
+  targetPercent: number
+  /** Whether the result came to rest at or under the target. */
+  targetAchieved: boolean
+  /** Why the target could not be reached, when it was not: protected content, exhaustion of prunable bodies, or no compaction needed. */
+  shortfallReason?: string
 }
 
 /** A reference is held to this, so pruning cannot be replaced by a notice larger than the body it freed. */
@@ -139,10 +150,6 @@ const percentOf = (tokens: number, budget: number): number => (budget > 0 ? Math
 
 /** A kind that is protected by what it is, or protection the record already holds, keeps a segment out of every tier. */
 const prunableBy = (segment: ProjectedSegment): boolean => prunableOf(segment.kind) && !segment.protected
-
-/** Oldest first within a tier, with the caller's relevance as the tie-breaker (§4.6). */
-const rankInTier = (left: ProjectedSegment, right: ProjectedSegment): number =>
-  left.relevance !== right.relevance ? right.relevance - left.relevance : left.ageOrder - right.ageOrder
 
 const bounded = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value)
 
@@ -198,9 +205,10 @@ export const project = (
   const bodyTokens = (segment: ProjectedSegment): number => segment.tokens > 0 ? segment.tokens : tokensOf(segment.chars)
   const carriedTokens = (segment: ProjectedSegment): number => segment.carriedInRequest === false ? 0 : bodyTokens(segment)
 
+  const strategy = resolveCompactionStrategy(settings.strategy)
   const thresholdTokens = problems.length === 0 && budget > 0 ? Math.floor((budget * settings.thresholdPercent) / 100) : 0
-  const targetTokens = problems.length === 0 && budget > 0
-    ? Math.max(0, Math.floor((budget * (settings.thresholdPercent - settings.hysteresisPoints)) / 100))
+  const targetTokens = problems.length === 0 && budget > 0 && strategy !== undefined
+    ? strategy.targetTokens(budget, settings)
     : 0
 
   const tokensBefore = work.reduce((sum, segment) => sum + carriedTokens(segment), 0) + tokensOf(options.overheadChars)
@@ -260,38 +268,24 @@ export const project = (
       if (!prunableBy(segment)) decide(segment, "kept", "protected_by_rule_0")
     }
     const prunable = work.filter((segment) => prunableBy(segment) && segment.decision === undefined)
-    if (!crossing && settings.strategy !== "stale-first") 
-{
-      // 1. At or under the threshold every body stays in chronological order, each with the class the boundary
-      // gave it, so a stale body is never rendered as current.
-      for (const segment of prunable) decide(segment, "kept", "kept_in_order")
+    // The strategy's ordered phases decide when, what and how much to compact; everything around them - protection,
+    // pruning mechanics, bounded references, call/result pairing and the hard capacity check - is the shared machinery
+    // every strategy uses. At or under the trigger no phase gated on crossing runs, so every body stays in
+    // chronological order, each with the class the boundary gave it, and a stale body is never rendered as current.
+    if (strategy !== undefined) {
+      for (const phase of strategy.phases()) {
+        if (phase.onlyWhenCrossing && !crossing) continue
+        for (const segment of phase.select({ prunable, used, crossing, thresholdTokens, targetTokens })) {
+          if (phase.stopAt === "target" && used <= targetTokens) break
+          if (phase.stopAt === "threshold" && used <= thresholdTokens) break
+          prune(segment, phase.reason)
+          if (phase.countedAs === "stale") removedStale++
+          else if (phase.countedAs === "valid") removedValid++
+          else compactedFavourites++
+        }
+      }
     }
- else 
-{
-      // 2. The oldest non-favourite stale bodies first, then the rest of what can be pruned.
-      const staleTier = prunable.filter((segment) => !segment.favourite && segment.validity === "stale").sort(rankInTier)
-      const validTier = prunable.filter((segment) => !segment.favourite && segment.validity !== "stale").sort(rankInTier)
-      for (const segment of staleTier) 
-{
-        if (settings.strategy !== "stale-first" && used <= targetTokens) break
-        prune(segment, "oldest_stale_pruned")
-        removedStale++
-      }
-      for (const segment of validTier) 
-{
-        if (!crossing || used <= targetTokens) break
-        prune(segment, "current_body_pruned")
-        removedValid++
-      }
-      // 3. A preference is retention priority, not immunity: it is compacted only while the hard limit requires it.
-      for (const segment of prunable.filter((segment) => segment.favourite).sort(rankInTier)) 
-{
-        if (!crossing || used <= thresholdTokens) break
-        prune(segment, "favourite_compacted_to_reference")
-        compactedFavourites++
-      }
-      for (const segment of work) if (segment.decision === undefined) decide(segment, "kept", "kept_in_order")
-    }
+    for (const segment of work) if (segment.decision === undefined) decide(segment, "kept", "kept_in_order")
     if (used > budget) 
 {
       problems.push(
@@ -314,12 +308,28 @@ export const project = (
       : counted === 0
         ? `at or under the ${settings.thresholdPercent}% threshold (${used} tokens against a ${budget}-token planning budget); every body kept in chronological order, each with the class the boundary gave it, so a stale one is never rendered as current`
         : [
-            `crossed the ${settings.thresholdPercent}% threshold${settings.strategy === "stale-first" ? " with the stale-first strategy, so stale bodies go regardless of the threshold" : ""}`,
+            `crossed the ${settings.thresholdPercent}% threshold${
+              settings.strategy === "stale-first"
+                ? " with the stale-first strategy, so stale bodies go regardless of the threshold"
+                : settings.strategy === "aggressive" && strategy !== undefined
+                  ? ` with the aggressive strategy, reclaiming in one operation to the ${targetPercentFor(strategy, settings)}% target (${targetTokens} tokens)`
+                : ""
+            }`,
             `${removedStale} oldest non-favourite stale body(-ies) pruned first`,
             removedValid > 0 ? `then ${removedValid} body(ies) that are not stale` : undefined,
             compactedFavourites > 0 ? `then ${compactedFavourites} favourite body(ies) compacted to references because the hard limit required it` : undefined,
-            `stopped at the hysteresis target of ${targetTokens} tokens (${percentOf(targetTokens, budget)}% of the planning budget)`
+            `stopped at the ${settings.strategy === "aggressive" ? "target" : "hysteresis target"} of ${targetTokens} tokens (${percentOf(targetTokens, budget)}% of the planning budget)`
           ].filter((part) => part !== undefined).join(", ")
+
+  const targetAchieved = problems.length === 0 && tokensAfter <= targetTokens
+  const shortfallReason =
+    targetAchieved || problems.length > 0
+      ? undefined
+      : counted > 0
+        ? `every prunable body was compacted; the remaining ${tokensAfter} tokens are protected or kept content, above the ${targetTokens}-token target`
+        : crossing
+          ? `nothing prunable was available to compact; the request stands at ${tokensAfter} tokens, above the ${targetTokens}-token target`
+          : `the request stayed under the trigger and nothing was compacted, so the ${targetTokens}-token target below it was not exercised`
 
   return {
     segments: work,
@@ -336,6 +346,10 @@ export const project = (
     duplicateExecutionPrevented,
     targetTokens,
     references,
-    problems
+    problems,
+    strategy: settings.strategy,
+    targetPercent: strategy !== undefined ? targetPercentFor(strategy, settings) : 0,
+    targetAchieved,
+    ...(shortfallReason === undefined ? {} : { shortfallReason })
   }
 }
