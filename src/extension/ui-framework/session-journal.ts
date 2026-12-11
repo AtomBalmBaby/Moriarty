@@ -175,6 +175,9 @@ export class WidgetZeroSessionJournal {
     this.initializeSchema()
     const recoveryStarted = performance.now()
     this.recover(workSessionId)
+    this.database.prepare("INSERT OR IGNORE INTO journal_meta (key, value) VALUES ('reactive_revision', '0')").run()
+    const revisionRow = this.database.prepare("SELECT value FROM journal_meta WHERE key = 'reactive_revision'").get() as { value: string } | undefined
+    this.subscriptionRevision = Number(revisionRow?.value ?? "0")
     this.recoveryTimeMs = performance.now() - recoveryStarted
     this.unsubscribe = pipeline.subscribe("any", (envelope) => this.enqueue(envelope))
   }
@@ -328,11 +331,8 @@ export class WidgetZeroSessionJournal {
   public events(limit = 1000): UiFrameworkEnvelope[] {
     const rows = this.database.prepare(`
       SELECT payload_json FROM events ORDER BY sequence DESC LIMIT ?
-    this.database.prepare("INSERT OR IGNORE INTO journal_meta (key, value) VALUES ('reactive_revision', '0')").run()
-    const revisionRow = this.database.prepare("SELECT value FROM journal_meta WHERE key = 'reactive_revision'").get() as { value: string } | undefined
-    this.subscriptionRevision = Number(revisionRow?.value ?? "0")
-    `).all(Math.max(1, limit)) as { payload_json: string }[]
-    return rows.map((row) => JSON.parse(row.payload_json)).reverse()
+    `).all(Math.max(1, limit)) as Array<{ payload_json: string }>
+    return rows.map((row) => JSON.parse(row.payload_json) as UiFrameworkEnvelope).reverse()
   }
 
   public metrics(): SessionJournalMetrics {

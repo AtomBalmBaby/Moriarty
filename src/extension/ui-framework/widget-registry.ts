@@ -22,11 +22,13 @@ export class UiFrameworkWidgetRegistry {
   }
 
   public registerType(registration: UiFrameworkWidgetTypeRegistration): void {
+    if (this.types.has(registration.id)) throw new Error(`Widget type "${registration.id}" already exists.`)
     this.types.set(registration.id, { ...registration, readOnly: true })
   }
 
   public registerInstance(registration: UiFrameworkWidgetInstanceRegistration): void {
     if (!this.types.has(registration.typeId)) throw new Error(`Unknown widget type "${registration.typeId}".`)
+    if (this.instances.has(registration.id)) throw new Error(`Widget instance "${registration.id}" already exists.`)
     this.instances.set(registration.id, {
       ...registration,
       parameters: { ...registration.parameters }
