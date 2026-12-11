@@ -190,11 +190,15 @@ The tool-loop suite's 17 failures, the context-budget suite's 4 failures and the
 `b54e996b` (with the new files temporarily moved aside) and running the same suites, then comparing the retained
 `standalone.tap` failure sets — the post-change failure set is identical to the baseline set everywhere
 (zero new failures; the baseline full run had 1617 passing / 23 failing, this branch has 1633 passing /
-23 failing — 16 added passing tests). Two corrections were made where changes legitimately required them:
+16 added passing tests). Two corrections were made where changes legitimately required them:
 the settings-shape `deepEqual` in the production-path verification test was extended with the documented
-`targetPercent` default, and the flaky "ToolSteps suppresses duplicate unchanged snapshots" test (a pre-existing
-millisecond-boundary race, files byte-identical to baseline) was made deterministic by pinning the clock — both
-assertions strengthened, not weakened.
+`targetPercent` default, and a pre-existing race in the "ToolSteps suppresses duplicate unchanged snapshots"
+test was later root-caused as a **production idempotency defect**: `ToolSteps.finish()` unconditionally re-stamped
+`endedAtMs`, so a redundant finish for a completed step rewrote the real completion time, changed the serialized
+snapshot signature and re-emitted a duplicate webview update. The first correction (pinning the clock) masked the
+defect; commit `eaa09d4f` fixes it properly — finish now preserves the original completion timestamp, and the
+test deliberately advances the clock by 5 s between the two identical finish calls, asserting both suppression
+and timestamp preservation. Both assertions strengthened, not weakened.
 
 Regression coverage for the assignment's listed cases:
 
@@ -214,7 +218,8 @@ Regression coverage for the assignment's listed cases:
 
 Commits on `feature/context-compaction-strategies`, all pushed to `origin`:
 `ca8334e3` (implementation), `cded50c9` (documentation), `60be3df6` (loop-level regression tests),
-`7a049b0d` (documentation verification update), `e27ab15b` (deterministic ToolSteps test).
+`7a049b0d` (documentation verification update), `e27ab15b` (deterministic ToolSteps test, superseded by
+`eaa09d4f` — the production idempotency fix above).
 Not merged into `week50`.
 
 ## 8. Known limitations and remaining proposed strategies
