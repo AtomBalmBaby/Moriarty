@@ -169,18 +169,91 @@ requirements (retrievable references), protected-content preservation, and conte
 distinct from real provider performance: the file uses no provider, no clock and no filesystem, and the
 workload is pure.
 
-## 7. Verification results
+## 7. Regression recovery from the `week50` integration (branch baseline `b54e996b`)
 
+The branch baseline carried **23 failing standalone tests** (1633 passing / 9 skipped). These were not caused by the
+compaction-strategy work; they came from the context-recovery commits (`55755647` "Prevent context exhaustion and
+no-op mutations", `0a04c40d`) merged into `week50` at `b54e996b`. The reasoning/output-budget tip `3415d2ca`
+genuinely reported 1637 passing / 0 failing / 9 skipped, and that claim was true at that revision: the budget line
+and the recovery line were merged independently, and the recovery line introduced behaviour the suite was never
+updated for. Stale compiled artifacts were ruled out — the harness rebuilds on staleness, and the failures reproduce
+from a clean build.
+
+### 7.1 Root causes (grouped, not per-assertion)
+
+**Cause A — provider retries became unreachable (production defect).** The recovery commit inserted
+`tracker.providerError(...)`, `emitProgress()` and an unconditional `if (!isCancelled(error)) throw error`
+*before* the continuation/retry block in `ToolLoop`. For every non-cancelled error the rethrow fired first, so
+the retry path was dead code and a transient provider failure ended the operation. **Fixed at source** by removing
+the premature rethrow; the existing continuation/retry handling below it now runs. This resolved the three retry
+tests.
+
+**Cause B — a refused plan produced no diagnostic (production defect).** `fit` returned the admission refusal
+*before* emitting `onContext`, so a refused plan — the one case an operator most needs explained — produced no
+context record at all. **Fixed at source** by deferring the refusal until after the diagnostic is recorded.
+The refusal itself is unchanged; only its reporting order moved. This resolved the context-budget refused-plan test.
+
+**Cause C — fixtures sized against the pre-gate model.** The new admission gate refuses a request whose prompt
+still exceeds the effective `plan.limit` after compaction. Fixtures written before the gate assumed an over-budget
+request was still sent (after trimming). Where the fixture's history alone exceeded its window, the gate refused the
+*first* request and no tool ever ran — producing `Cannot read properties of undefined (reading 'messages')` and
+empty execution lists. Corrected by fixing the capacity assumptions, not the assertions: test 306's history and
+test 308's window were raised so the request itself fits (8192 leaves room above the ~4.1K-token request).
+
+**Cause D — test expectations that the documented recovery behaviour intentionally changed** (admission wording,
+whole-then-trim delivery, `result_integrity` stage on trimmed results, per-result sizing). Updated to the new
+documented behaviour; assertions were not weakened.
+
+### 7.2 Verification after recovery
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | exit 0 |
+| `npx eslint <changed files>` | exit 0 |
+| `node scripts/build.mjs` | exit 0 |
+| Full standalone suite | exit 1 — **1645 passing, 11 failing, 9 skipped** (baseline 1633/23) |
+
+Commit `8e71aa5f` records Causes A–D and the two fixture corrections.
+
+### 7.3 Remaining 11 failures — structural finding for maintainer review
+
+The remaining failures (context-breakdown 1, context-budget 1, tool-loop 9) share one cause that capacity tuning
+alone cannot resolve, and it is a genuine design tension rather than test rot:
+
+> The compaction **trigger** and the admission **refusal bar** are the same number. `plan.threshold === plan.limit`
+> in the current planner, compaction starts when the prompt exceeds that bar, and the gate then refuses the request
+> if the prompt *still* exceeds it afterwards. A fixture that creates pressure to observe trimming therefore risks
+> refusal, and when refusal happens the loop terminates before the behaviour under test is reached.
+
+Two consequences measured empirically:
+
+- The **omission path** (`omitted: no room` → `left out for lack of room`) requires the overflow to exceed
+  `(resultChars - MIN_FRESH_CHARS) / charsPerToken`, but omitting only reclaims `resultChars - noticeChars`.
+  Because the omission notice carries retrieval guidance, the reclaim is smaller than the overflow, so the request
+  stays over the bar and is refused. Probing a window/history sweep (8192–32768 tokens × 6000–15000 characters of
+  history, 2000–8000-character results, single and multi-result replies) reproduced `omitted: no room` but never
+  reproduced an *admitted* request that also reports it.
+- Several tests index `requests[N]` for a request the gate now refuses, so the interesting step is never reached.
+
+Resolving these needs a product decision, not a fixture edit, and belongs to whoever owns the context-exhaustion
+protection: either (a) the admission bar should sit above the compaction trigger so compaction always gets a chance
+to land, or (b) the omission notice must be bounded so omission is a genuine reclaim. Both change production
+admission semantics, which this assignment was scoped to preserve. **Recorded, not changed.**
+
+## 8. Verification results (assignment)
+
+All runs on the repository-local harness, current working tree, actual exit codes reported. The rows below record
+the state at the start of this regression-recovery assignment (`b54e996b`); §7.2 records the state after the
+recovery work.
 All runs on the repository-local harness, current working tree, actual exit codes reported.
 
-| Check | Command | Result |
+| Check | Command | Result (pre-recovery) |
 |---|---|---|
 | Type check | `npx tsc -p . --noEmit` | exit 0 |
 | Lint (changed files) | `npx eslint <changed src files> --quiet` | exit 0 |
 | Strategy/diagnostics suite | `npm run test:sqlite -- --file=context-strategies.standalone.ts` | exit 0 — 12 passing, 0 failing |
 | Two-tier control group | `npm run test:sqlite -- --file=context-projector.standalone.ts` | exit 0 — 22 passing, 0 failing |
 | Tool-loop regression | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | exit 1 — 92 passing, 17 failing |
-| Context-budget regression | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 8 passing, 4 failing |
 | Context-budget regression | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 8 passing, 4 failing |
 | chat-tools suite | `npm run test:sqlite -- --file=chat-tools.standalone.ts` | exit 0 — 70 passing, 0 failing |
 | Full standalone suite | `npm run test:sqlite` | exit 1 — 1633 passing, 23 failing, 9 skipped |
@@ -222,7 +295,7 @@ Commits on `feature/context-compaction-strategies`, all pushed to `origin`:
 `eaa09d4f` — the production idempotency fix above).
 Not merged into `week50`.
 
-## 8. Known limitations and remaining proposed strategies
+## 9. Known limitations and remaining proposed strategies
 
 - **Pre-existing failures (17 in tool-loop, 4 in context-budget)** on the `week50` baseline remain red;
   they pre-date this assignment and were verified identical before and after. They concern
