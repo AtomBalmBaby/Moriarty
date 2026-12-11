@@ -166,7 +166,7 @@ test("a failed call brings no instructions, and a later one under the same folde
 
 test("a folder's instructions outlast the output they came with when the context is short", async () => 
 {
-  const body = Array.from({ length: 80 }, (_, i) => `export const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const body = Array.from({ length: 45 }, (_, i) => `export const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "src/AGENTS.md": "Never use default exports.", "src/a.ts": body, "src/b.ts": body, "src/c.ts": body })
   const { client, requests } = scripted([
     { calls: [read("1", "src/a.ts")] },
@@ -176,7 +176,8 @@ test("a folder's instructions outlast the output they came with when the context
   ])
   await drain(withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat(ask("Read.")))
   const [first] = toolResults(requests[3])
-  assert.match(first, /^\[src\/AGENTS\.md: [^\n]*\]\nNever use default exports\.\n\nsrc\/a\.ts \(lines 1–80 of 80; partial delivery\)\n\[The rest was trimmed/)
+  assert.match(first, /^\[src\/AGENTS\.md: [^\n]*\]\nNever use default exports\.\n\nsrc\/a\.ts \(lines 1–45 of 45\)\n\[The rest was trimmed/)
+  assert.match(first, /\[result_integrity\].*"stage":"context_compaction"/, "the trimmed output still names the compaction stage")
 })
 
 test("text mode carries a folder's instructions in the result message too", async () => 

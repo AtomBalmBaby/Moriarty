@@ -5,6 +5,8 @@
  * (see `formatCountedTokens`) is the real figure.
  */
 
+import type { CompactionDecisionRecord, InferencePerformanceRecord, OperationStatistics } from "../context/diagnostics"
+
 import type { ContextDiagnostics, ContextUsage } from "./budget"
 
 export const BREAKDOWN_ROWS = {
@@ -117,9 +119,75 @@ export const formatContextLog = (model: string, entry: ContextDiagnostics): stri
   ].join(" · ")
 }
 
-/** Compact context statistics for the info log: capacity, planning budget and prompt usage in one line. */
+/** Compact context statistics for the info log: capacity and its discovery source, the planning budget with its
+ * reservations, prompt usage with every denominator named explicitly, the hard admission boundary as its own figure, and
+ * the active strategy's trigger and target. The planning budget, the admission boundary and the trigger are three
+ * different figures and must not be read as interchangeable percentages. */
 export const formatContextStats = (model: string, usage: ContextUsage): string =>
 {
   const counted = usage.counted ? "server counted" : "Twinny estimate"
-  return `[Context] ${model} · capacity ${groupDigits(usage.capacity ?? 0)} · planning budget ${groupDigits(usage.planningBudget ?? 0)} · prompt used ${usage.tokens} (${counted}) · threshold ${usage.thresholdPercent ?? 0}% (${groupDigits(usage.projectedThreshold ?? 0)} tokens)`
+  const capacity = usage.capacity ?? 0
+  const budget = usage.planningBudget ?? 0
+  const physical = capacity > 0 ? Math.round((usage.tokens / capacity) * 1000) / 10 : 0
+  const planning = budget > 0 ? Math.round((usage.tokens / budget) * 1000) / 10 : 0
+  const source = usage.capacityBasis ?? usage.capacitySource ?? "unspecified"
+  const reservations = usage.reasoningTokens || usage.outputTokens || usage.margin
+    ? ` · reasoning ${groupDigits(usage.reasoningTokens ?? 0)} · output ${groupDigits(usage.outputTokens ?? 0)} · margin ${groupDigits(usage.margin ?? 0)}`
+    : ""
+  const headroom = usage.headroomTokens ?? Math.max(0, budget - usage.tokens)
+  // The admission boundary is reported as its own figure with its own denominator, so it is never read as
+  // the planning budget or as the policy trigger.
+  const admission = usage.admissionLimitTokens ?? 0
+  const admissionPct = admission > 0 ? Math.round((usage.tokens / admission) * 1000) / 10 : 0
+  const strategy = usage.strategy === undefined || usage.strategy === ""
+    ? ""
+    : ` · strategy ${usage.strategy} · trigger ${usage.thresholdPercent ?? 0}% (${groupDigits(usage.projectedThreshold ?? 0)} tokens) · target ${usage.targetPercent ?? 0}% (${groupDigits(usage.targetTokens ?? 0)} tokens)`
+  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${planning}% of planning budget · ${physical}% of physical capacity · admission limit ${groupDigits(admission)} (${admissionPct}% of it) · headroom ${groupDigits(headroom)}${strategy}`
+}
+
+/** One compaction as it happened: what the strategy decided, what the shared machinery did, and whether the target was met. */
+export const formatCompactionDecision = (record: CompactionDecisionRecord): string =>
+{
+  const shortfall = record.targetAchieved ? ""
+    : ` · target not reached${record.shortfallReason === undefined ? "" : `: ${record.shortfallReason}`}`
+  const problems = record.problems === undefined || record.problems.length === 0 ? "" : ` · problems: ${record.problems.join("; ")}`
+  return [
+    `[Context] compaction #${record.sequence} (${record.operationId}) · ${record.strategy} · ${record.trigger}`,
+    `prompt ${groupDigits(record.promptTokensBefore)} → ${groupDigits(record.promptTokensAfter)} tokens · reclaimed ${groupDigits(record.tokensReclaimed)} · requested target ${groupDigits(record.requestedTargetTokens)}${shortfall}`,
+    `projection: stale ${record.staleRemoved}, valid ${record.validRemoved}, favourites ${record.favouritesCompacted} compacted; ${record.referencesCreated} body(ies) replaced by references (evidence stays retrievable in the store); ${record.bodiesRemoved} result(s) removed from the conversation; ${record.protectedRetained} protected segment(s) retained`,
+    `host-side duration ${record.durationMs} ms${problems}`
+  ].join("\n")
+}
+
+/** One inference request's measured performance. Provider figures are shown only when reported; nothing is fabricated. */
+export const formatInferencePerformance = (record: InferencePerformanceRecord): string =>
+{
+  const prompt = record.promptTokens === undefined
+    ? "prompt tokens not reported"
+    : `prompt ${groupDigits(record.promptTokens)} (${record.promptTokensSource === "provider" ? "provider" : "host estimate"})`
+  const cached = record.cachedPromptTokens === undefined ? "" : ` · cached ${groupDigits(record.cachedPromptTokens)}`
+  const processed = record.processedPromptTokens === undefined
+    ? ""
+    : ` · newly prefill ${groupDigits(record.processedPromptTokens)}${record.prefillMs === undefined ? "" : ` in ${groupDigits(record.prefillMs)} ms (provider, ${((record.processedPromptTokens / (record.prefillMs / 1000)) || 0).toFixed(1)} tok/s)`}`
+  const generation = record.generationMs === undefined
+    ? ""
+    : ` · generation ${groupDigits(record.generationMs)} ms (host-measured)${record.outputTokens === undefined ? "" : ` · ${((record.outputTokens / (record.generationMs / 1000)) || 0).toFixed(1)} tok/s`}`
+  const reasoning = record.reasoningTokens === undefined ? "reasoning tokens not reported" : `reasoning ${groupDigits(record.reasoningTokens)}`
+  const output = record.outputTokens === undefined ? "output tokens not reported" : `output ${groupDigits(record.outputTokens)}`
+  const total = record.totalMs === undefined ? "" : ` · total ${groupDigits(record.totalMs)} ms (host)`
+  return `[Context] request ${record.requestId} (step ${record.step}) · ${prompt}${cached}${processed}${generation} · ${reasoning} · ${output}${total}`
+}
+
+/** The cumulative performance report at operation termination, over whatever the operation accumulated. */
+export const formatOperationStatistics = (stats: OperationStatistics): string =>
+{
+  const c = stats.compactions
+  return [
+    `[Context] operation ${stats.operationId} (${stats.status}) cumulative`,
+    `${stats.requests} inference request(s) · ${c.total} compaction(s): proactive ${c.proactive}, explicit ${c.explicit}, provider-exhaustion ${c.providerExhaustion}, tool-result-truncation ${c.toolResultTruncation}`,
+    `tokens reclaimed ${groupDigits(stats.tokensReclaimed)} · prompt utilization peak ${stats.peakPromptUtilizationPercent}% avg ${stats.averagePromptUtilizationPercent}% of the planning budget (host estimates)`,
+    `time: prefill ${groupDigits(stats.totalPrefillMs)} ms · generation ${groupDigits(stats.totalGenerationMs)} ms · tools ${groupDigits(stats.totalToolMs)} ms · compaction ${groupDigits(stats.totalCompactionMs)} ms · elapsed ${groupDigits(stats.elapsedMs)} ms`,
+    `weighted throughput: prefill ${stats.averagePrefillTokensPerSecond} tok/s · generation ${stats.averageGenerationTokensPerSecond} tok/s`,
+    `evidence retrievals ${stats.evidenceRetrievals} · forced recoveries ${stats.forcedRecoveryAttempts} · context exhaustion events ${stats.exhaustionEvents}`
+  ].join("\n")
 }

@@ -121,6 +121,40 @@ export const guidanceFor = (facts: GuidanceFacts): string =>
   return parts.join("; ")
 }
 
+/**
+ * Guidance bounded for use inside a compaction notice, so a notice cannot spend the context the cut meant to win.
+ * Identities and the honest next action are always kept, because retrieving what was left out needs them; the
+ * descriptive parts are added only while they fit, and coverage is listed as a bounded head so it stays readable.
+ */
+export const compactGuidanceFor = (facts: GuidanceFacts, maxChars: number): string =>
+{
+  const essential = [
+    facts.observationIds === undefined || facts.observationIds.length === 0
+      ? undefined
+      : `identities: ${facts.observationIds.join(", ")}`,
+    actionLine(facts)
+  ].filter((part): part is string => part !== undefined && part !== "")
+  let text = essential.join("; ")
+  const parts = [
+    facts.trigger,
+    EXECUTION_LINES[facts.execution],
+    RETENTION_LINES[facts.retained],
+    facts.coverage === undefined
+      ? undefined
+      : `coverage${facts.coverage.runs.length === 0 ? " is none" : `: ${runsText(facts.coverage.runs.slice(0, 3))}${facts.coverage.runs.length > 3 ? ", …" : ""}`}, gaps: ${gapsText(facts.coverage.gaps)}`,
+    FRESHNESS_LINES[facts.freshness]
+  ]
+  for (const part of parts)
+  {
+    if (part === undefined || part === "") continue
+    const candidate = text.length === 0 ? part : `${text}; ${part}`
+    // The bound is spent by optional parts only, so a long identity is never dropped for a description.
+    if (text.length > 0 && candidate.length > maxChars) continue
+    text = candidate
+  }
+  return text
+}
+
 /** Facts for one result slot, built only from what the loop and the store actually know. */
 export const factsForSlot = (slot: {
   trigger: string

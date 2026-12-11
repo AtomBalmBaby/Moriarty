@@ -66,6 +66,7 @@ import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CON
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
+import { OperationContextDiagnostics, type ContextDiagnosticsSink } from "../context/diagnostics"
 import { project } from "../context/projector"
 import { readProjectorSettings } from "../context/settings"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
@@ -125,7 +126,7 @@ import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
-import { formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
+import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
@@ -390,6 +391,8 @@ export class Chat extends Base
 {
   private _conversation: ChatCompletionMessage[] = []
   private _forceContextCompaction = false
+  /** Cumulative context diagnostics for the operation now running; a new operation replaces it, continuations keep theirs. */
+  private _contextDiagnostics?: OperationContextDiagnostics
   private readonly _backgroundRuns = new Set<GenerationRun>()
   private _suggestion?: GenerationRun
   private readonly _bridge: ExtensionBridge
@@ -678,6 +681,12 @@ export class Chat extends Base
           ...(reason ? { terminalReason: reason } : {}),
           ...(paused ? { paused: true } : {})
         })
+        // The cumulative context report for this operation, however it ends: completed, failed, cancelled or paused.
+        const diagnostics = this._contextDiagnostics
+        if (diagnostics !== undefined && diagnostics.operationId === operationId) {
+          diagnostics.finish(paused ? "paused" : outcome)
+          if (this.contextStatsEnabled()) logger.info(formatOperationStatistics(diagnostics.statistics()))
+        }
         const stepLimit = this._stepLimitOperations.has(operationId)
         notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit, reason })
         this._stepLimitOperations.delete(operationId)
@@ -2274,6 +2283,37 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     if (this.contextStatsEnabled()) logger.info(formatContextStats(provider.modelName, usage))
   }
 
+  /** The accumulator for one operation: continuations keep theirs, a new operation replaces it. */
+  private contextDiagnosticsFor(operationId: string | undefined): OperationContextDiagnostics | undefined {
+    if (operationId === undefined) return undefined
+    if (this._contextDiagnostics === undefined || this._contextDiagnostics.operationId !== operationId) {
+      this._contextDiagnostics = new OperationContextDiagnostics(operationId)
+    }
+    return this._contextDiagnostics
+  }
+
+  /**
+   * What the tool loop hands the accumulator: counts, durations and identities only - never prompt content -
+   * so diagnostics can never consume model context, and the stats flag gates rendering, never the behaviour.
+   */
+  private contextDiagnosticsSink(operationId: string | undefined): ContextDiagnosticsSink | undefined {
+    const diagnostics = this.contextDiagnosticsFor(operationId)
+    if (diagnostics === undefined) return undefined
+    return {
+      recordCompaction: (record) => {
+        diagnostics.recordCompaction(record)
+        const recorded = diagnostics.recentCompactions()
+        if (this.contextStatsEnabled() && recorded.length > 0) logger.info(formatCompactionDecision(recorded[recorded.length - 1]))
+      },
+      recordRequestPerformance: (record) => {
+        diagnostics.recordRequestPerformance(record)
+        if (this.contextStatsEnabled()) logger.debug(formatInferencePerformance(record))
+      },
+      recordToolExecution: (durationMs, evidenceRetrieval) => diagnostics.recordToolExecution(durationMs, evidenceRetrieval),
+      recordContextRecovery: (kind) => diagnostics.recordContextRecovery(kind)
+    }
+  }
+
   private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) 
 {
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
@@ -3637,6 +3677,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const projectorRead = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
     const projectionFacts = reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined
     if (projectorRead.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorRead.problems.join("; ")}`)
+    const contextDiagnosticsSink = this.contextDiagnosticsSink(this._lifecycle.operationId)
     const projectorFunction = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
@@ -3667,6 +3708,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         this._forceContextCompaction = false
         return forced
       },
+      contextDiagnostics: contextDiagnosticsSink,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunction,
       projectionFacts,
@@ -4045,6 +4087,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 
     const projectorReadTools = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
     if (projectorReadTools.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorReadTools.problems.join("; ")}`)
+    const contextDiagnosticsSinkTools = this.contextDiagnosticsSink(this._lifecycle.operationId)
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     const projectorFunctionTools = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), available, {
@@ -4057,6 +4100,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         this._forceContextCompaction = false
         return forced
       },
+      contextDiagnostics: contextDiagnosticsSinkTools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,

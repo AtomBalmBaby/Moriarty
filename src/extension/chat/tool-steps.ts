@@ -166,6 +166,8 @@ export class ToolSteps
         : step.failed
           ? "failed"
           : "done"
+    // A redundant finish for an already completed step keeps the original completion timestamp: re-stamping
+    // would change the snapshot for no reason and emit it again, and the real completion time is lost.
     this.update(step.id, {
       summary: step.summary,
       output,
@@ -174,7 +176,7 @@ export class ToolSteps
       severity: step.severity,
       outputOmitted: outputOmitted || undefined,
       status,
-      endedAtMs: Date.now(),
+      endedAtMs: this._steps.find((s) => s.id === step.id)?.endedAtMs ?? Date.now(),
       command: undefined,
       approval: undefined,
       noAlways: undefined,
