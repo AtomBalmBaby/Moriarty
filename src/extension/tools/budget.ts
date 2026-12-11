@@ -291,11 +291,35 @@ export const cutToLine = (text: string, max: number): string =>
   return text.slice(0, newline > max / 2 ? newline : max)
 }
 
+/** What a cut result spends saying what was left out, counted before the cut so the reclamation is what the caller planned. */
+export const cutNoticeTail = (omittedChars: number, facts?: GuidanceFacts): string =>
+  `\n… cut to fit the model's context (${omittedChars} more characters)${facts === undefined ? "; ask for less at a time" : `; ${guidanceFor(facts)}`}`
+
 /** One result held to its share of the context, saying what was left out. */
 export const fitResult = (output: string, maxChars: number, facts?: GuidanceFacts): string =>
   output.length <= maxChars
     ? output
-    : `${cutToLine(output, maxChars)}\n… cut to fit the model's context (${output.length - maxChars} more characters)${facts === undefined ? "; ask for less at a time" : `; ${guidanceFor(facts)}`}`
+    : `${cutToLine(output, maxChars)}${cutNoticeTail(output.length - maxChars, facts)}`
+
+/**
+ * Cuts a result so the whole delivered message fits `totalChars`, counting the notice that says what was left out.
+ * Budgeting the body alone lets the notice spend the reclamation the cut was meant to win. Returns `undefined`
+ * when the notice alone cannot fit, which is the caller's signal to leave the result out instead of cutting it.
+ */
+export const fitResultDelivered = (output: string, totalChars: number, facts?: GuidanceFacts): string | undefined =>
+{
+  if (output.length <= totalChars) return output
+  // The notice is sized by what was left out, so the body is found against the notice it will carry.
+  let body = totalChars - cutNoticeTail(output.length - totalChars, facts).length
+  for (let attempt = 0; attempt < 3 && body > 0; attempt++)
+  {
+    const next = totalChars - cutNoticeTail(output.length - body, facts).length
+    if (next === body) break
+    body = next
+  }
+  if (body <= 0) return undefined
+  return `${cutToLine(output, body)}${cutNoticeTail(output.length - body, facts)}`
+}
 
 const RESULT_INTEGRITY_PREFIX = "[result_integrity]"
 /** Reported by Stage 11, left as found: this matches a literal backslash, so an emitted `[result_integrity]{...}` line is not stripped and a second compaction carries it twice. Rewriting it changes delivered sizes, so the stage measures the cost instead of silently altering behavior. */

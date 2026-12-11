@@ -219,7 +219,13 @@ test("old results are trimmed, oldest first, when the next request would not fit
   assert.match(last[0], /^a\.ts \(lines 1–60 of 60\)\n\[The rest was trimmed to save context/, `the first result is the one trimmed:\n${last.join("\n---\n")}`)
   assert.match(last[0], /\[result_integrity\].*"stage":"context_compaction"/, "the trimmed result names the compaction stage")
   assert.match(last[3], /^d\.ts \(lines 1–60 of 60\)\ncontent_hash: xxh64:[a-f0-9]{16}; total_lines: 60\n1: const value0/, "the newest result stays whole")
-  assert.ok(last[3].length <= plan.resultChars + 120, "and held to its share of the context")
+  // The newest result is carried whole because it fits beside the transcript after compaction, so what holds the
+  // request inside the context is the plan's own prompt limit, which every request above is held to.
+  assert.ok(
+    !last[3].includes("cut to fit") && !last[3].includes("[Not included"),
+    "the newest result is carried whole because it fits after compaction"
+  )
+  assert.ok(estimates[estimates.length - 1] <= plan.limit, "and holding it keeps the request inside the plan")
   // Without a known context nothing is trimmed.
   const untrimmed = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
   await collect(withTools(untrimmed.client, workspaceTools(root), { mode: "native" }).chat(ask("Read two.")))
@@ -293,7 +299,13 @@ test("a fresh read that cannot fit is left out with a notice, and running it aga
       mode: "native",
       contextWindow: () => 8192,
       onBudget: (entry) => budgets.push(entry)
-    }).chat({ model: "m", messages: [...longHistory(40), { role: "user", content: "Read it." }] })
+    }).chat({
+      // The conversation sits just under the window's limit: high enough that a fresh result cannot keep
+      // MIN_FRESH_CHARS of itself, and low enough that the bounded notice naming it still fits beside it.
+      // Both ends are measured against this window, not assumed.
+      model: "m",
+      messages: [{ role: "user", content: "x".repeat(13_100) }, { role: "user", content: "Read it." }]
+    })
   )
   assert.ok(requests.length <= 5, `the loop stops by itself, after ${requests.length} requests`)
   const tools = requests[1].messages.filter((m) => m.role === "tool").map((m) => String(m.content))
