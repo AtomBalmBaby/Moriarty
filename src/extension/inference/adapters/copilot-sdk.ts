@@ -22,6 +22,13 @@ import {
   InferenceProvider,
   InferenceUsage} from "../types"
 
+import {
+  isRecoverableSdkTransportFailure,
+  SdkReconnectionController,
+  sdkReconnectionDelay,
+  sdkReconnectionDelayMs,
+  sdkTransportErrorText
+} from "./copilot-sdk-reconnect"
 import { CopilotSdkResidentToolTracker } from "./copilot-sdk-resident"
 import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "./copilot-sdk-stream"
 
@@ -213,6 +220,18 @@ interface CopilotSdkSessionSlot {
 
 const sessionSlots = new Map<string, CopilotSdkSessionSlot>()
 
+/** State that survives a reconnection: what the consumer already saw and the retained tool tracker. */
+export interface SdkTurnCarry {
+  /** Tool-call ids already yielded to the consumer; never yielded again. */
+  emittedToolCallIds: Set<string>
+  /** Assistant text already yielded to the consumer; resent for continuity. */
+  emittedAssistantText: string
+  /** Retained tool-result tracker across session reconstruction. */
+  retainedTracker?: CopilotSdkResidentToolTracker
+  /** True when this turn runs after a reconnection reconstructed the session. */
+  reconnected: boolean
+}
+
 const operationKey = (options?: InferenceOptions): string =>
   options?.trace?.operationId || "standalone"
 
@@ -264,6 +283,8 @@ export interface CopilotSdkProviderDependencies {
   reconciliationTimeoutMs?: number
   resumptionTimeoutMs?: number
   maxDeliveryAttempts?: number
+  /** Test-only override of the reconnection backoff sequence. */
+  reconnectionDelaysMs?: readonly number[]
 }
 
 export class CopilotSdkInferenceProvider implements InferenceProvider 
@@ -272,6 +293,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
   private readonly _installer = new OptionalComponentInstaller()
   private readonly _dependencies: CopilotSdkProviderDependencies
   private _startupLogged = false
+  private readonly _reconnections = new Map<string, SdkReconnectionController>()
 
   constructor(
     private readonly _config: TwinnyProvider,
@@ -280,6 +302,25 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
 {
     this.id = _config.provider
     this._dependencies = dependencies
+  }
+
+  private reconnectionController(options?: InferenceOptions): SdkReconnectionController
+  {
+    const key = operationKey(options)
+    let controller = this._reconnections.get(key)
+    if (!controller)
+    {
+      controller = new SdkReconnectionController()
+      this._reconnections.set(key, controller)
+    }
+    return controller
+  }
+
+  private reconnectionDelayMs(attempt: number): number
+  {
+    const overrides = this._dependencies.reconnectionDelaysMs
+    const override = overrides?.[Math.min(attempt - 1, overrides.length - 1)]
+    return override ?? sdkReconnectionDelayMs(attempt)
   }
 
   public capabilities(): InferenceCapability[] 
@@ -422,8 +463,74 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
   public async *chat(
     request: ChatRequest,
     options?: InferenceOptions
-  ): AsyncGenerator<ChatChunk> 
-{
+  ): AsyncGenerator<ChatChunk>
+  {
+    // A lost SDK connection is recoverable: the operation, conversation and
+    // retained evidence stay intact, so Moriarty reconnects and resumes the
+    // same turn instead of ending the work or substituting another provider.
+    const controller = this.reconnectionController(options)
+    const carry: SdkTurnCarry = {
+      emittedToolCallIds: new Set(),
+      emittedAssistantText: "",
+      reconnected: false
+    }
+    for (;;)
+    {
+      try
+      {
+        yield* this.runSdkTurn(request, options, carry)
+        // A successful turn resets the backoff sequence for the next failure.
+        controller.reset()
+        return
+      }
+      catch (error)
+      {
+        if (options?.signal?.aborted)
+        {
+          throw new InferenceError("cancelled", "Copilot SDK request was cancelled.", { cause: error })
+        }
+        if (!isRecoverableSdkTransportFailure(error)) throw sdkError(error)
+        if (!controller.begin())
+        {
+          // A reconnection for this operation is already in flight; never start a second one.
+          throw sdkError(error)
+        }
+        const attempt = controller.nextAttempt()
+        const nextAttemptMs = this.reconnectionDelayMs(attempt)
+        const message = sdkTransportErrorText(error)
+        yield {
+          content: "",
+          phase: "reconnecting",
+          reconnection: { attempt, nextAttemptMs, error: message }
+        }
+        diagnosticEvent("transport", "copilot.sdk.reconnecting", {
+          provider: this._config.provider,
+          model: request.model
+        }, {
+          attempt,
+          nextAttemptMs,
+          error: message,
+          operationId: options?.trace?.operationId
+        })
+        try
+        {
+          await sdkReconnectionDelay(nextAttemptMs, options?.signal)
+        }
+        finally
+        {
+          controller.finish()
+        }
+        carry.reconnected = true
+      }
+    }
+  }
+
+  private async *runSdkTurn(
+    request: ChatRequest,
+    options: InferenceOptions | undefined,
+    carry: SdkTurnCarry
+  ): AsyncGenerator<ChatChunk>
+  {
     this.logStartup()
     const startedAt = Date.now()
     let clientReadyAt: number | undefined
@@ -446,6 +553,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
     const client = shared.client
     let session: CopilotSdkSession | undefined
     let stopRequested = false
+    let failure: unknown
     let abort: (() => void) | undefined
 
     try 
@@ -548,6 +656,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
             embeddingCacheStorage: "in-memory"
           }
         })
+        const retainedTracker = carry.retainedTracker
+        carry.retainedTracker = undefined
         slot = {
           session,
           client,
@@ -558,7 +668,9 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
           contextTier: this._config.copilotContextTier === "long_context"
             ? "long_context"
             : "default",
-          toolResults: new CopilotSdkResidentToolTracker({
+          // Across a reconnection the retained tool results survive; a fresh
+          // tracker would lose pending results needing delivery reconciliation.
+          toolResults: retainedTracker ?? new CopilotSdkResidentToolTracker({
             acknowledgementTimeoutMs: this._dependencies.acknowledgementTimeoutMs,
             reconciliationTimeoutMs: this._dependencies.reconciliationTimeoutMs,
             maxDeliveryAttempts: this._dependencies.maxDeliveryAttempts,
@@ -590,7 +702,6 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
       let terminal = false
       let finalUsage: InferenceUsage | undefined
       let finalAssistantText = ""
-      const emittedToolCallIds = new Set<string>()
       let snapshotToolRequests: Array<{
         toolCallId: string
         name: string
@@ -704,6 +815,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
 {
           if (firstEventAt === undefined) firstEventAt = Date.now()
           finalAssistantText += text
+          carry.emittedAssistantText += text
           markResumed()
           push({ kind: "text", text })
         }
@@ -724,6 +836,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
         if (completeContent && !textAggregator.has(messageId)) 
 {
           finalAssistantText += completeContent
+          carry.emittedAssistantText += completeContent
           if (firstEventAt === undefined) firstEventAt = Date.now()
           markResumed()
           push({ kind: "text", text: completeContent })
@@ -758,8 +871,10 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
             snapshotToolRequests = []
             for (const requestItem of unique.values()) 
 {
-              if (emittedToolCallIds.has(requestItem.toolCallId)) continue
-              emittedToolCallIds.add(requestItem.toolCallId)
+              // A call already yielded in this operation is never yielded again:
+              // reconnection must not make the loop run a completed tool twice.
+              if (carry.emittedToolCallIds.has(requestItem.toolCallId)) continue
+              carry.emittedToolCallIds.add(requestItem.toolCallId)
               const fragment = toolCallFragments.get(requestItem.toolCallId)
               const args =
                 typeof requestItem.arguments === "string"
@@ -1092,13 +1207,19 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
       }
 
       const poolSlot = residentSlotBeforeCreate
+      // After a reconnection the SDK session is reconstructed: the authoritative
+      // conversation is resent in full, including assistant text already shown,
+      // so the operation continues instead of restarting or duplicating.
+      const continuity = carry.reconnected && carry.emittedAssistantText
+        ? [...request.messages, { role: "assistant" as const, content: carry.emittedAssistantText }]
+        : request.messages
       const prompt = residentContextReplaced
-        ? promptForRequest(request.messages)
+        ? promptForRequest(continuity)
         : resolvedToolResult
         ? ""
         : poolSlot
-          ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
-          : promptForRequest(request.messages)
+          ? promptDeltaForRequest(continuity, poolSlot.previousMessages)
+          : promptForRequest(continuity)
       if (deliveryFailureError)
       {
         terminal = true
@@ -1199,6 +1320,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
     }
     catch (error) 
 {
+      failure = error
       if (options?.signal?.aborted || stopRequested) 
 {
         throw new InferenceError("cancelled", "Copilot SDK request was cancelled.", { cause: error })
@@ -1219,22 +1341,44 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
         resumptionTimer = undefined
       }
       if (abort) options?.signal?.removeEventListener("abort", abort)
-      if (session) 
-{
+      const recovering =
+        failure !== undefined && !stopRequested && isRecoverableSdkTransportFailure(failure)
+      if (session)
+      {
         const sessionId = session.sessionId
-        const resumedSession = resumptionState as string
-        const retainSession = !stopRequested && resumedSession !== "uncertain" &&
-          resumedSession !== "failed" && (receivedToolCall || resumedSession === "resumed")
-        if (!retainSession) 
-{
-          sessionSlots.delete(sessionKey(this._config, request, options))
+        if (recovering)
+        {
+          // The SDK connection is dead, but retained tool results must survive
+          // for safe delivery reconciliation across reconnection. Discard the
+          // dead session; the next attempt reconstructs from authoritative state.
+          const slot = sessionSlots.get(sessionKey(this._config, request, options))
+          if (slot)
+          {
+            carry.retainedTracker = slot.toolResults
+            carry.retainedTracker.markSessionReplaced(
+              "SDK transport connection lost; the session is reconstructed on reconnect"
+            )
+            sessionSlots.delete(sessionKey(this._config, request, options))
+          }
           await session.disconnect().catch(() => undefined)
           await client.deleteSession?.(sessionId).catch(() => undefined)
         }
- else 
-{
-          const slot = sessionSlots.get(sessionKey(this._config, request, options))
-          if (slot) slot.lastUsedAt = Date.now()
+        else
+        {
+          const resumedSession = resumptionState as string
+          const retainSession = !stopRequested && resumedSession !== "uncertain" &&
+            resumedSession !== "failed" && (receivedToolCall || resumedSession === "resumed")
+          if (!retainSession)
+          {
+            sessionSlots.delete(sessionKey(this._config, request, options))
+            await session.disconnect().catch(() => undefined)
+            await client.deleteSession?.(sessionId).catch(() => undefined)
+          }
+          else
+          {
+            const slot = sessionSlots.get(sessionKey(this._config, request, options))
+            if (slot) slot.lastUsedAt = Date.now()
+          }
         }
       }
       const cleanupFinishedAt = Date.now()

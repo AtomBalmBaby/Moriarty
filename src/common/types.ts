@@ -358,6 +358,7 @@ export type InferencePhase =
   | "waiting-for-provider-output"
   | "waiting-for-tool-acknowledgement"
   | "automatic-retry"
+  | "reconnecting"
   | "timeout"
   | "completed"
   | "cancelled"
@@ -422,6 +423,12 @@ export interface InferenceProgressView {
   telemetryFresh: boolean
   completion: "active" | "completed" | "cancelled" | "failed"
   providerError?: string
+  /** Reconnection attempt number while recovering a lost connection. */
+  reconnectionAttempt?: number
+  /** Milliseconds until the next reconnection attempt begins. */
+  reconnectionNextAttemptMs?: number
+  /** The actual underlying transport failure during reconnection. */
+  reconnectionError?: string
 }
 
 export interface PrefillProgressConfig {

@@ -245,10 +245,22 @@ export interface ChatRequest {
  */
 export type ChatFinishReason = "stop" | "length"
 
+/** Live status of an operation recovering a lost provider connection. */
+export interface ReconnectionStatus {
+  /** The reconnection attempt number, starting at 1. */
+  attempt: number
+  /** Milliseconds until the next attempt begins. */
+  nextAttemptMs: number
+  /** The actual underlying transport failure. */
+  error: string
+}
+
 export interface ChatChunk {
   content: string
   /** Provider-neutral continuation state used by the live operation widget. */
   phase?: InferencePhase
+  /** Live reconnection status, shown in place on the operation widget. */
+  reconnection?: ReconnectionStatus
   /** Usually on the last chunk, from backends that count. */
   usage?: InferenceUsage
   /** Structured provider prompt progress, used in place of visible output as a health signal. */

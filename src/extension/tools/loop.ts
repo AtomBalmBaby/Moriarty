@@ -1247,6 +1247,15 @@ class ToolLoop
 {
             if (tracker.setPhase(chunk.phase)) emitProgress()
           }
+          if (chunk.reconnection)
+{
+            // Recovery is communication, not inactivity: it must never trip the
+            // no-progress limit, and it updates the existing status in place
+            // instead of appending another error to the conversation.
+            monitor.output()
+            tracker.recordReconnection(chunk.reconnection)
+            emitProgress()
+          }
           interruptionMonitor.updateConfig(
             this._options.reasoningInterruption?.() ?? DEFAULT_REASONING_INTERRUPTION_CONFIG
           )

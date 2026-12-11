@@ -16,6 +16,7 @@ export type InferencePhase =
   | "waiting-for-provider-output"
   | "waiting-for-tool-acknowledgement"
   | "automatic-retry"
+  | "reconnecting"
   | "timeout"
   | "completed"
   | "cancelled"
@@ -57,6 +58,12 @@ export interface InferenceProgressSnapshot extends InferenceProgressIdentity {
   telemetryFresh: boolean
   completion: "active" | "completed" | "cancelled" | "failed"
   providerError?: string
+  /** Reconnection attempt number while recovering a lost connection. */
+  reconnectionAttempt?: number
+  /** Milliseconds until the next reconnection attempt begins. */
+  reconnectionNextAttemptMs?: number
+  /** The actual underlying transport failure during reconnection. */
+  reconnectionError?: string
 }
 
 export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot): string =>
@@ -79,7 +86,10 @@ export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot):
     snapshot.telemetryAvailable ? "1" : "0",
     snapshot.telemetryFresh ? "1" : "0",
     snapshot.completion,
-    snapshot.providerError ?? ""
+    snapshot.providerError ?? "",
+    snapshot.reconnectionAttempt ?? "",
+    snapshot.reconnectionNextAttemptMs ?? "",
+    snapshot.reconnectionError ?? ""
   ].join("|")
 
 const monotonicNow = () => 
@@ -113,6 +123,9 @@ export class InferenceProgressTracker
   private telemetryAvailable = false
   private completion: InferenceProgressSnapshot["completion"] = "active"
   private providerFailure?: string
+  private reconnectionAttempt?: number
+  private reconnectionNextAttemptMs?: number
+  private reconnectionError?: string
   private previousPromptTimeMs?: number
   private previousEffectivePromptProcessed?: number
   private previousEffectivePromptTimeMs?: number
@@ -144,6 +157,9 @@ export class InferenceProgressTracker
     this.processingRate = undefined
     this.completion = "active"
     this.providerFailure = undefined
+    this.reconnectionAttempt = undefined
+    this.reconnectionNextAttemptMs = undefined
+    this.reconnectionError = undefined
     this.previousPromptTimeMs = undefined
     this.previousEffectivePromptProcessed = undefined
     this.previousEffectivePromptTimeMs = undefined
@@ -363,6 +379,18 @@ export class InferenceProgressTracker
     this.endedMs ??= this.clock()
   }
 
+  /** Records live reconnection status without marking the turn failed. */
+  recordReconnection(status: { attempt: number; nextAttemptMs: number; error: string }): void 
+{
+    const now = this.clock()
+    this.phase = "reconnecting"
+    this.reconnectionAttempt = status.attempt
+    this.reconnectionNextAttemptMs = status.nextAttemptMs
+    this.reconnectionError = status.error.slice(0, 500)
+    this.lastConfirmedProgressMs = now
+    this.lastProviderCommunicationMs = now
+  }
+
   complete(): void 
 {
     this.completion = "completed"
@@ -404,7 +432,10 @@ export class InferenceProgressTracker
         this.completion === "active" &&
         now - this.lastProviderCommunicationMs < 30_000,
       completion: this.completion,
-      ...(this.providerFailure !== undefined ? { providerError: this.providerFailure } : {})
+      ...(this.providerFailure !== undefined ? { providerError: this.providerFailure } : {}),
+      ...(this.reconnectionAttempt !== undefined ? { reconnectionAttempt: this.reconnectionAttempt } : {}),
+      ...(this.reconnectionNextAttemptMs !== undefined ? { reconnectionNextAttemptMs: this.reconnectionNextAttemptMs } : {}),
+      ...(this.reconnectionError !== undefined ? { reconnectionError: this.reconnectionError } : {})
     }
   }
   get lastConfirmedProgress(): number 

@@ -64,9 +64,12 @@ export const describeProviderError = (
     case "provider-unavailable":
       summary =
         provider.provider === API_PROVIDERS.Copilot
-          ? raw.includes("SDK") || raw.includes("Copilot")
-            ? `Copilot SDK session unavailable: ${raw}`
-            : "Copilot SDK session unavailable. Verify SDK installation/authentication and retry; no alternate provider will be used."
+          ? /websocket|connection reset|closing handshake|socket hang up|econnreset|transport closed|client disconnected|relay connection|connection lost|network error|fetch failed/i.test(raw)
+            ? `${name} connection interrupted: ${raw}. ` +
+              "Moriarty reconnects automatically and continues the same operation; no alternate provider or model will be used."
+            : raw.includes("SDK") || raw.includes("Copilot")
+              ? `Copilot SDK session unavailable: ${raw}`
+              : "Copilot SDK session unavailable. Verify SDK installation/authentication and retry; no alternate provider will be used."
           : status && status >= 500
             ? `${name} returned a server error (${status}). Check the server logs.`
             : `Could not connect to ${name}${where}. ` +
