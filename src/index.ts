@@ -75,6 +75,7 @@ import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmPr
 import { UiFrameworkAgentBench } from "./extension/ui-framework/agent-bench"
 import { uiFrameworkPipeline } from "./extension/ui-framework/pipeline-hub"
 import { defaultSessionJournalDirectory, WidgetZeroSessionJournal } from "./extension/ui-framework/session-journal"
+import { UiFrameworkWidgetManager } from "./extension/ui-framework/widget-manager"
 import { UiFrameworkWidgetRegistry } from "./extension/ui-framework/widget-registry"
 import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtime"
 import { delayExecution } from "./extension/utils"
@@ -273,6 +274,12 @@ async function activateInner(context: ExtensionContext)
   agentBenchRegistry.registerInstance({ id: "moriarty-agent-bench", typeId: "widget-one", workSessionId: "moriarty-live-session", parameters: {} })
   const agentBenchRuntime = new UiFrameworkWidgetRuntime(widgetZeroJournal, agentBenchRegistry)
   const agentBench = new UiFrameworkAgentBench(widgetZeroJournal, agentBenchRuntime)
+  const agentBenchManager = new UiFrameworkWidgetManager(agentBenchRuntime, agentBenchRegistry, {}, {
+    read: () => context.globalState.get("moriarty.uiLab.layout"),
+    write: (layout) => {
+      void context.globalState.update("moriarty.uiLab.layout", layout)
+    }
+  })
   context.subscriptions.push(widgetZeroJournal)
   void migrateIntentSettings().catch((error) => logger.warn("Intent settings migration failed: " + messageOf(error)))
   const store = new ProviderStore(context)
@@ -372,7 +379,7 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const uiLabProvider = new UiLabProvider(context, agentBench)
+  const uiLabProvider = new UiLabProvider(context, agentBench, agentBenchManager)
   if (shouldAutoloadMoriartyUiLab()) 
 {
     void Promise.resolve().then(() => uiLabProvider.createOrShow())

@@ -9,6 +9,7 @@ import type { UiLabPresentationState } from "../../common/messaging/protocol"
 import type { UiFrameworkSource } from "../../common/ui-framework/pipeline"
 import type { Conversation } from "../../common/types"
 import { UiFrameworkAgentBench } from "../ui-framework/agent-bench"
+import type { UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
 import { redactLiveObservationPayload } from "../live-observation"
 import { liveObservationHub } from "../live-observation-hub"
 import { ExtensionBridge } from "../messaging/bridge"
@@ -29,8 +30,10 @@ export class UiLabProvider
   private _benchHostRelease?: () => void
   private readonly _benchInstanceId = "moriarty-agent-bench"
   private readonly _bench?: UiFrameworkAgentBench
-  public constructor(private readonly _context: vscode.ExtensionContext, bench?: UiFrameworkAgentBench) {
+  private readonly _manager?: UiFrameworkWidgetManager
+  public constructor(private readonly _context: vscode.ExtensionContext, bench?: UiFrameworkAgentBench, manager?: UiFrameworkWidgetManager) {
     this._bench = bench
+    this._manager = manager
     liveObservationHub.configureReplayStorage(_context)
   }
 
@@ -42,10 +45,16 @@ export class UiLabProvider
       return
     }
 
+    const position = vscode.workspace.getConfiguration("moriarty").get<"panel" | "editor">("playground.position", "panel")
+    if (position === "panel") {
+      void vscode.commands.executeCommand("moriarty.agentBench.focus")
+      return
+    }
+
     this._panel = vscode.window.createWebviewPanel(
       "moriartyUiLab",
       "Moriarty UI Lab",
-      vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.Beside,
+      vscode.ViewColumn.Beside,
       {
         enableScripts: true,
         localResourceRoots: [this._context.extensionUri],
@@ -193,12 +202,21 @@ export class UiLabProvider
       syntheticWorkloadGenerator.fixtureById(id))
     this._bridge.handle(EVENT_NAME.twinnyUiLabClearSynthetic, () =>
       ({ cleared: syntheticWorkloadGenerator.clear() }))
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetPosition, () =>
-      vscode.workspace.getConfiguration("moriarty").get<"panel" | "editor">("playground.position", "panel"))
     this._bridge.handle(EVENT_NAME.twinnyUiLabSetPosition, (position) => {
       const normalized = position === "editor" ? "editor" : "panel"
       void vscode.workspace.getConfiguration("moriarty").update(
-        "playground.position", normalized, vscode.ConfigurationTarget.Global)
+        "playground.position", normalized, vscode.ConfigurationTarget.Global).then(() => {
+          this._manager?.move(
+            this._benchInstanceId,
+            normalized === "editor" ? "editor-area" : "lower-panel"
+          )
+          if (normalized === "panel" && this._panel) {
+            this._panel.dispose()
+            void vscode.commands.executeCommand("moriarty.agentBench.focus")
+          } else {
+            this.createOrShow()
+          }
+        })
       return normalized
     })
     this._bridge.handle(EVENT_NAME.twinnyUiLabGetPresentationState, () =>
