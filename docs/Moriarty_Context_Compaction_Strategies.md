@@ -181,14 +181,20 @@ All runs on the repository-local harness, current working tree, actual exit code
 | Two-tier control group | `npm run test:sqlite -- --file=context-projector.standalone.ts` | exit 0 — 22 passing, 0 failing |
 | Tool-loop regression | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | exit 1 — 92 passing, 17 failing |
 | Context-budget regression | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 8 passing, 4 failing |
+| Context-budget regression | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 8 passing, 4 failing |
+| chat-tools suite | `npm run test:sqlite -- --file=chat-tools.standalone.ts` | exit 0 — 70 passing, 0 failing |
+| Full standalone suite | `npm run test:sqlite` | exit 1 — 1633 passing, 23 failing, 9 skipped |
 
-The tool-loop suite's 17 failures and the context-budget suite's 4 failures are **pre-existing on the integrated
-`week50` baseline**: each was verified by restoring the baseline sources at `b54e996b` (with the new
-files temporarily moved aside) and running the same suite, then comparing the retained `standalone.tap`
-failure sets — both post-change failure sets are identical to their baseline sets (zero new failures,
-zero newly fixed). The one regression my changes did introduce (the settings-shape `deepEqual` in the
-production-path verification test) was corrected by extending the assertion with the documented
-`targetPercent` default — an assertion strengthened, not weakened.
+The tool-loop suite's 17 failures, the context-budget suite's 4 failures and the remaining full-suite failures are
+**pre-existing on the integrated `week50` baseline**: each was verified by restoring the baseline sources at
+`b54e996b` (with the new files temporarily moved aside) and running the same suites, then comparing the retained
+`standalone.tap` failure sets — the post-change failure set is identical to the baseline set everywhere
+(zero new failures; the baseline full run had 1617 passing / 23 failing, this branch has 1633 passing /
+23 failing — 16 added passing tests). Two corrections were made where changes legitimately required them:
+the settings-shape `deepEqual` in the production-path verification test was extended with the documented
+`targetPercent` default, and the flaky "ToolSteps suppresses duplicate unchanged snapshots" test (a pre-existing
+millisecond-boundary race, files byte-identical to baseline) was made deterministic by pinning the clock — both
+assertions strengthened, not weakened.
 
 Regression coverage for the assignment's listed cases:
 
@@ -207,7 +213,8 @@ Regression coverage for the assignment's listed cases:
   exhaustion/trimming failures above are baseline conditions recorded, not weakened.
 
 Commits on `feature/context-compaction-strategies`, all pushed to `origin`:
-`ca8334e3` (implementation), `cded50c9` (documentation), `60be3df6` (loop-level regression tests).
+`ca8334e3` (implementation), `cded50c9` (documentation), `60be3df6` (loop-level regression tests),
+`7a049b0d` (documentation verification update), `e27ab15b` (deterministic ToolSteps test).
 Not merged into `week50`.
 
 ## 8. Known limitations and remaining proposed strategies
