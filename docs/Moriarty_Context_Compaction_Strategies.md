@@ -106,6 +106,16 @@ are preserved (the settings reader keeps its existing precedence; only the key s
   compaction is enabled. An explicit `/compact` request is its own trigger (`"explicit"`). No unnecessary
   full-context reconstruction is introduced: forced compaction still runs through the existing projector
   and result-slot trimming.
+- **Admission is separate from compaction policy.** `ContextPlan` carries a distinct `admissionLimit`:
+  the effective planning capacity after the reasoning reservation, output reservation and estimation
+  margin. It decides whether an inference request may proceed. The `threshold` is the policy trigger at
+  `floor(admissionLimit * DEFAULT_TRIGGER_SHARE)` (0.8) and the `target` sits below it; neither is ever
+  used as a refusal boundary. A request that stays above the trigger after all permissible pruning is
+  therefore still admitted while it fits the admission limit. Reservations, safety margin and
+  protected-content guarantees are unchanged by this separation.
+- **Consequence for reported figures.** `thresholdUtilizationPercent` now uses the trigger as its
+  denominator rather than the admission limit, so the percentage operators see moves down at the same
+  capacity. That is the intended reading: the trigger is policy, the limit is capacity.
 
 ## 5. Diagnostic fields and measurement sources
 
@@ -317,26 +327,35 @@ Resolved:
   reachable capacity: 9,000 characters produces an omitted result, a refused repeat naming the registered retrieval
   tool, and a retained lookup record. Its first assertions now pass.
 
-Five failures remain, and each was traced rather than assumed:
+### 7.6 Separating the trigger from the admission limit
 
-1. **Unreachable precondition (1).** The `read_file`-only variant of the omission case asserts that a repeat is
-   refused because *the repeated slot* was omitted. A slot is omitted only while it is the newest result, and a
-   repeat's slot is by then older, so the repeated slot is cut or trimmed rather than omitted. Measured across
-   windows 6000–65536 and histories 6000–110000 characters: whenever the repeated slot is omitted the following
-   request is refused, and whenever the request is admitted the slot is cut instead. The precondition is not
-   reachable at any capacity, so this needs a product decision on what the guarantee should be.
-2. **Unsatisfiable fixture premise (1).** The closing-prompt case in `context-breakdown` wants a request that crosses
-   the threshold *only* because of the closing prompt, while an earlier request bearing the tool definitions is
-   admitted. That requires `FINAL_ANSWER_PROMPT` (~205 characters) to exceed the whole tool-definition set, which it
-   does not; any history that fits beside the definitions also fits beside the shorter closing prompt. The file is
-   unchanged from the baseline, so this is a pre-existing fixture defect rather than a regression.
-3. **Pressure/capacity tension (3).** The trim-family cases need enough pressure to trim an older result while still
-   admitting the request. At 4096 tokens the newest result is cut rather than trimmed; at 8192 tokens the budget
-   (5325) exceeds the largest result the per-result cap allows, so no pressure ever arises. Because
-   `plan.threshold === plan.limit`, the compaction trigger and the admission bar are the same figure, which is what
-   makes this a single lever rather than two.
+The five remaining failures all traced back to one conflation: `planContext` set `threshold: limit`, so the
+compaction trigger and the admission bar were the same number and could not be moved independently. Per the
+settled decision they are independent constraints, so `ContextPlan` now carries a distinct `admissionLimit`
+(the effective capacity after reservations and margin) and derives `threshold` below it (§4). Every admission
+decision in the tool loop reads the admission limit; the trigger only decides when pruning begins.
 
-None of these was resolved by weakening an assertion, skipping a test, or adding a timing dependency.
+That resolved three cases at once — the planning budget reported apart from raw capacity, the budget a trimmed
+request stops inside, and the reserve budget the reasoning reservation leaves — taking the suite to
+**1654 passing / 2 failing**. Two expectations were corrected because they encoded the old identity, not to
+obtain a pass: each now asserts the boundary it was actually about.
+
+The two remaining cases (`context-budget` omission, `tool-loop` stored-evidence reuse) assert preconditions that
+measurement shows are unreachable, and they were swept rather than assumed: 30 configurations for the reuse case
+(windows 8192/16384/32768 × histories 4–20 turns × file sizes 600/1500 padding lines) and 24 for the omission case
+(windows 8192/16384 × histories 3000–13000 chars × files 1000/2000 chars).
+
+- **Reuse case:** a store answer requires the earlier slot to be *trimmed and not omitted*. Only one configuration
+  produced any trim at all, and there the repeat still ran, because the trim landed on a different slot than the
+  repeated call. No configuration produced the trim-then-store-answer sequence.
+- **Omission case:** `leaveOut` runs only for the newest result, so a repeat's own slot cannot be omitted. The
+  measurable states are an omitted newest result, or a trimmed older result — never both for the repeated slot.
+  At every capacity tested the repeat is either answered from the store or refused as a repeat, and the request
+  following an omission is refused before the repeat is reached.
+
+Both therefore need a product decision on what the guarantee is when the repeated slot cannot be omitted, rather
+than a capacity adjustment. Nothing was resolved by weakening an assertion, skipping a test, or adding a timing
+dependency.
 
 ## 8. Verification results (assignment)
 
@@ -346,10 +365,11 @@ State after the regression recovery (current `HEAD`):
 |---|---|---|
 | Type check | `npx tsc --noEmit` | exit 0 |
 | Lint (changed files) | `npx eslint <changed files>` | exit 0, 0 errors |
-| Context-budget suite | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 11 passing, 1 failing (§7.5 item 1) |
-| Context-breakdown suite | `npm run test:sqlite -- --file=context-breakdown.standalone.ts` | exit 1 — 11 passing, 1 failing (§7.5 item 2) |
+| Context-budget suite | `npm run test:sqlite -- --file=context-budget.standalone.ts` | 1 failing (§7.6 omission precondition) |
+| Context-breakdown suite | `npm run test:sqlite -- --file=context-breakdown.standalone.ts` | passing |
+| Tool-loop suite | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | 1 failing (§7.6 reuse precondition) |
 | chat-tools suite (ToolSteps idempotency) | `npm run test:sqlite -- --file=chat-tools.standalone.ts` | exit 0 — 70 passing, 0 failing |
-| Full standalone suite | `npm run test:sqlite` | exit 1 — **1651 passing, 5 failing, 9 skipped** |
+| Full standalone suite | `npm run test:sqlite` | exit 1 — **1654 passing, 2 failing, 9 skipped** |
 
 The nine skips are pre-existing and unchanged. The ToolSteps completion-timestamp idempotency regression remains
 passing in isolation and in the full run.
