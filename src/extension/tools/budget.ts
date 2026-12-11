@@ -42,6 +42,9 @@ export const DEFAULT_REPLY_RESERVE_TOKENS = 2048
 /** The setting that asks for the reply's room, named when that room cannot fit. */
 export const OUTPUT_TOKENS_SETTING = "twinny.chatInferenceMaxOutputTokens"
 
+/** The share of the admission limit at which pruning begins, when no configured percent says otherwise. Policy, not capacity. */
+export const DEFAULT_TRIGGER_SHARE = 0.8
+
 /** How far below the threshold trimming stops, so it is not needed again a step later. */
 export const TRIMMING_TARGET_SHARE = 0.65
 
@@ -164,9 +167,15 @@ export interface ContextPlan {
   reserved: number
   /** Tokens held back from the window against estimate error. */
   margin: number
-  /** Tokens an estimated prompt may take before old results are trimmed. */
+  /**
+   * The hard admission boundary: whether an inference request may proceed, derived from the
+   * effective context capacity after the reasoning reservation, the output reservation and the
+   * estimation safety margin. A capacity constraint, never a policy one.
+   */
+  admissionLimit: number
+  /** Tokens an estimated prompt may take before pruning begins. */
   limit: number
-  /** Where trimming stops, well under the limit, so it is not needed again a step later. */
+  /** Where pruning stops, well under the threshold, so it is not needed again a step later. */
   target: number
   /** Characters one tool result may run to. */
   resultChars: number
@@ -178,7 +187,7 @@ export interface ContextPlan {
   effectiveOutputTokens: number
   /** Whether the configured output maximum was capped. */
   outputCapped: boolean
-  /** What utilization is compared against. Same as `limit` here, and named so a projector cannot read raw capacity as the threshold. */
+  /** The policy trigger pruning begins at: a configured share of the admission limit. Kept apart from the admission boundary so neither is read as the other. */
   threshold: number
   /** The reply's room as its own fact, with the setting that asked for it. */
   reservation: OutputReservation
@@ -217,6 +226,7 @@ export const planContext = (
       reserved: 0,
       margin,
       limit: 0,
+      admissionLimit: 0,
       threshold: 0,
       target: 0,
       resultChars: 0,
@@ -241,7 +251,10 @@ export const planContext = (
     reserved: reservedThinking + effective,
     margin,
     limit,
-    threshold: limit,
+    // The trigger is policy, not capacity: it sits below the admission boundary, so a request that stays
+    // above it after all permissible pruning is still admitted while it fits within the admission limit.
+    admissionLimit: limit,
+    threshold: Math.floor(limit * DEFAULT_TRIGGER_SHARE),
     target: Math.floor(limit * TRIMMING_TARGET_SHARE),
     resultChars: clamp(Math.floor(window * charsPerToken * 0.2), 2000, ceiling),
     notesChars: clamp(Math.floor(window * charsPerToken * 0.08), 1200, 6000),

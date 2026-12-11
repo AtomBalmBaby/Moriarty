@@ -83,7 +83,8 @@ test("a 128K window with a 6144 output reserve plans a prompt budget that does n
 {
   const plan = planContext(131_072, 131_072, 6144)
   assert.deepStrictEqual([plan.window, plan.margin, plan.reserved, plan.limit], [131_072, 13_107, 6144, 111_821])
-  assert.strictEqual(plan.threshold, plan.limit, "the threshold is the budget left after reserve and margin")
+  assert.strictEqual(plan.admissionLimit, plan.limit, "the admission limit is the capacity boundary left after reserve and margin")
+  assert.ok(plan.threshold < plan.admissionLimit, "the compaction trigger is policy below that boundary, never the boundary itself")
   const root = workspace({ "a.ts": sourceFile(85_000) })
   try 
 {
@@ -101,7 +102,8 @@ test("a 128K window with a 6144 output reserve plans a prompt budget that does n
 {
       assert.strictEqual(entry.reserved, 6144, `request ${entry.request}: the reserve is its own fact`)
       assert.strictEqual(entry.margin, 13_107, `request ${entry.request}: the margin is its own fact`)
-      assert.strictEqual(entry.threshold, entry.promptBudget, `request ${entry.request}: the budget is reported apart from raw capacity`)
+      assert.strictEqual(entry.promptBudget, plan.limit, "the planning budget is reported apart from raw capacity")
+      assert.ok(entry.promptBudget < entry.capacity.tokens, "the planning budget is never raw capacity")
       assert.ok(!/used|consumed/i.test(entry.reason), `the reservation is never described as used context: ${entry.reason}`)
     }
     const last = entries[entries.length - 1]
@@ -167,7 +169,7 @@ test("the projector trims against the budget left after reserve and margin, not 
   const window = 131_072
   const plan = planContext(window, 131_072, 6144)
   // Sized so the request is over its budget but nowhere near the raw window.
-  const historyChars = Math.round((plan.threshold + 4000) * DEFAULT_CHARS_PER_TOKEN) - 2 * 85_000
+  const historyChars = Math.round((plan.admissionLimit + 4000) * DEFAULT_CHARS_PER_TOKEN) - 2 * 85_000
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
   try 
 {
@@ -183,9 +185,9 @@ test("the projector trims against the budget left after reserve and margin, not 
     const last = entries[entries.length - 1]
     const beforeTrim = preTrimOf(last)
     assert.ok(last.removed.olderResults.results > 0, `the request over its budget was trimmed: ${last.reason}`)
-    assert.ok(beforeTrim > last.threshold, `${beforeTrim} is over the threshold of ${last.threshold}`)
+    assert.ok(beforeTrim > last.promptBudget, `${beforeTrim} is over the planning budget of ${last.promptBudget}`)
     assert.ok(beforeTrim < last.capacity.tokens, `${beforeTrim} never reached raw capacity, so raw capacity is not what triggered trimming`)
-    assert.ok(last.estimatedPromptTokens <= last.threshold, "it stopped at the threshold's budget")
+    assert.ok(last.estimatedPromptTokens <= last.promptBudget, "it stopped at the planning budget")
     assert.strictEqual(last.exhausted, false, "trimmed back inside the budget is not exhaustion")
   }
  finally 
@@ -197,7 +199,6 @@ test("the projector trims against the budget left after reserve and margin, not 
 test("tool definitions and the closing prompt are counted in the utilization the threshold compares against", async () => 
 {
   const window = 131_072
-  const plan = planContext(window, 131_072, 6144)
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
   try 
 {

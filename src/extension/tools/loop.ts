@@ -2233,8 +2233,9 @@ class ToolLoop
       const replaced = this.applyProjection(projection, changed)
       if (replaced) this._options.onTrim?.(replaced, estimate())
     }
-    // The provider's hard limit is enforced whatever the projector decided. Its own threshold decides trimming when the projector did not run, was off or could not plan.
-    const fitAgainst = projection === undefined || projectorSettings === undefined || !projectorSettings.enabled || projection.problems.length > 0 ? plan.threshold : plan.limit
+    // Admission is a capacity question, so the hard admission boundary decides it whatever the projector decided.
+    // The trigger is policy: staying above it never refuses a request that fits the admission limit.
+    const fitAgainst = plan.admissionLimit
     if (!plan.refused && estimate() > fitAgainst) 
 {
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
@@ -2249,7 +2250,7 @@ class ToolLoop
           changed.set(slot, "older result trimmed")
           trimmed++
         }
-        if (estimate() <= plan.limit) break
+        if (estimate() <= plan.admissionLimit) break
       }
       if (trimmed) this._options.onTrim?.(trimmed, estimate())
       if (trimmed) diagnosticEvent("agent", "context.compaction", {}, {
@@ -2262,7 +2263,7 @@ class ToolLoop
       for (const slot of this._results) 
 {
         if (slot.trimmed || slot.step !== newest) continue
-        const over = estimate() - plan.limit
+        const over = estimate() - plan.admissionLimit
         if (over <= 0) break
         changed.set(slot, this.cut(slot, over * this._estimator.charsPerToken))
       }
@@ -2276,7 +2277,7 @@ class ToolLoop
         name: slot.name,
         budgeted: textOf(message?.content).length,
         reason: changed.get(slot) ?? (slot.omitted ? "omitted: no room" : "kept whole"),
-        remainingTokens: Math.max(0, plan.limit - estimate()),
+        remainingTokens: Math.max(0, plan.admissionLimit - estimate()),
         retained: !slot.omitted,
         integrity: slot.integrity
       })
@@ -2293,14 +2294,14 @@ class ToolLoop
     const freshResults = removedFrom(["cut to remaining room", "omitted: no room"])
     const cut = freshSlots.filter((slot) => changed.get(slot) === "cut to remaining room").length
     const omitted = freshSlots.length - freshSlots.filter((slot) => !slot.omitted).length
-    const exhausted = !plan.refused && used > plan.threshold
+    const exhausted = !plan.refused && used > plan.admissionLimit
     const reasons = [
       plan.refused,
       olderResults.results ? `${olderResults.results} older result(s) trimmed` : undefined,
       cut ? `${cut} fresh result(s) cut` : undefined,
       omitted ? `${omitted} fresh result(s) omitted` : undefined,
       plan.reservation.cannotFit
-        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.threshold}-token prompt budget${plan.reasoningTokens ? ` that a ${plan.reasoningTokens}-token reasoning budget leaves` : ""}. That is a reservation, not context in use.`
+        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.admissionLimit}-token prompt budget${plan.reasoningTokens ? ` that a ${plan.reasoningTokens}-token reasoning budget leaves` : ""}. That is a reservation, not context in use.`
         : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
@@ -2323,7 +2324,7 @@ class ToolLoop
       margin: plan.margin,
       promptBudget: plan.limit,
       estimatedPromptTokens: used,
-      remainingTokens: plan.refused ? 0 : Math.max(0, plan.threshold - used),
+      remainingTokens: plan.refused ? 0 : Math.max(0, plan.admissionLimit - used),
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
       threshold: plan.threshold,
       thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,

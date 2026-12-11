@@ -236,14 +236,16 @@ test("the plan holds thinking and the answer apart, and the prompt budget is wha
   const alone = planContext(131_072, 131_072, 6144)
   assert.strictEqual(alone.reasoningTokens, 0)
   assert.deepStrictEqual([alone.reserved, alone.margin, alone.limit], [6144, 13_107, 111_821])
-  assert.strictEqual(alone.threshold, alone.limit)
+  assert.strictEqual(alone.admissionLimit, alone.limit, "the admission limit is the capacity boundary the reserve leaves")
+  assert.ok(alone.threshold < alone.admissionLimit, "the compaction trigger is policy below that boundary")
 
   const both = planContext(131_072, 131_072, 6144, DEFAULT_CHARS_PER_TOKEN, 4096)
   assert.strictEqual(both.reasoningTokens, 4096, "thinking is its own allocation")
   assert.strictEqual(both.effectiveOutputTokens, 6144, "the answer keeps its own allocation")
   assert.strictEqual(both.reserved, 10_240, "both are held back together")
   assert.strictEqual(both.limit, 131_072 - 13_107 - 4096 - 6144, "the prompt budget is what both leave")
-  assert.strictEqual(both.threshold, both.limit)
+  assert.strictEqual(both.admissionLimit, both.limit, "the admission limit is the budget both allocations leave")
+  assert.ok(both.threshold < both.admissionLimit, "the compaction trigger is policy below that boundary")
   assert.strictEqual(both.outputCapped, false, "nothing was squeezed at this size")
 })
 
