@@ -211,8 +211,7 @@ documented behaviour; assertions were not weakened.
 | `npx tsc --noEmit` | exit 0 |
 | `npx eslint <changed files>` | exit 0 |
 | `node scripts/build.mjs` | exit 0 |
-| Full standalone suite | exit 1 — **1645 passing, 11 failing, 9 skipped** (baseline 1633/23) |
-| Full standalone suite | exit 1 — **1645 passing, 11 failing, 9 skipped** (baseline 1633/23) |
+| Full standalone suite | exit 1 — **1646 passing, 10 failing, 9 skipped** (baseline 1633/23) |
 | VS Code integration, context subset | `npm test -- --grep="context"` | exit 0 — 33 passing, 0 failing, 0 skipped |
 
 The **full** VS Code integration suite could not be run to completion in this session: the managed execution engine
@@ -223,30 +222,55 @@ did complete and passed. **The full integration suite remains to be run** on a m
 
 Commit `8e71aa5f` records Causes A–D and the two fixture corrections.
 
-### 7.3 Remaining 11 failures — structural finding for maintainer review
+### 7.3 The omission-notice sizing defect — resolved at source
 
-The remaining failures (context-breakdown 1, context-budget 1, tool-loop 9) share one cause that capacity tuning
-alone cannot resolve, and it is a genuine design tension rather than test rot:
+The structural finding in §7.3 of the earlier pass had two candidate resolutions. **(b) — bound the omission notice
+so that omission is a genuine reclaim — was authorised, and implementing it resolved the failures rather than
+deferring them.**
 
-> The compaction **trigger** and the admission **refusal bar** are the same number. `plan.threshold === plan.limit`
-> in the current planner, compaction starts when the prompt exceeds that bar, and the gate then refuses the request
-> if the prompt *still* exceeds it afterwards. A fixture that creates pressure to observe trimming therefore risks
-> refusal, and when refusal happens the loop terminates before the behaviour under test is reached.
+Measurement showed the defect was deeper than notice length. For a single fresh result the room left after
+compaction is `limit_chars - untrimmable_chars`, independent of the result's own size. Leaving a result out is
+therefore only ever *useful* while `untrimmable_chars + notice_chars <= limit_chars`, and only ever *chosen* while
+`untrimmable_chars > limit_chars - MIN_FRESH_CHARS`. With a ~100-token notice that band was empty — which is why no
+window/history sweep had reproduced an admitted request that also reported an omission.
 
-Two consequences measured empirically:
+Two further costs were found uncounted and are now included:
 
-- The **omission path** (`omitted: no room` → `left out for lack of room`) requires the overflow to exceed
-  `(resultChars - MIN_FRESH_CHARS) / charsPerToken`, but omitting only reclaims `resultChars - noticeChars`.
-  Because the omission notice carries retrieval guidance, the reclaim is smaller than the overflow, so the request
-  stays over the bar and is refused. Probing a window/history sweep (8192–32768 tokens × 6000–15000 characters of
-  history, 2000–8000-character results, single and multi-result replies) reproduced `omitted: no room` but never
-  reproduced an *admitted* request that also reports it.
-- Several tests index `requests[N]` for a request the gate now refuses, so the interesting step is never reached.
+- `fitResult` appended its "cut to fit" notice *after* cutting to the room, so the delivered message exceeded the
+  budgeted room and the cut spent its reclamation on the words describing the cut.
+- `rewrite` appends the `[result_integrity]` line and, for a non-tool message, the tool-result wrapper. Neither was
+  counted, so the delivered message still exceeded the plan and the admission gate refused the request.
 
-Resolving these needs a product decision, not a fixture edit, and belongs to whoever owns the context-exhaustion
-protection: either (a) the admission bar should sit above the compaction trigger so compaction always gets a chance
-to land, or (b) the omission notice must be bounded so omission is a genuine reclaim. Both change production
-admission semantics, which this assignment was scoped to preserve. **Recorded, not changed.**
+Corrections, at source:
+
+- `fitResultDelivered` cuts against the whole delivered message, notice included, not the body alone.
+- `cut` refines against the *measured* message size over bounded attempts rather than a formula, and leaves a result
+  out instead of cutting it below `MIN_FRESH_CHARS`.
+- `compactGuidanceFor` bounds retrieval guidance to 100 characters while always keeping the observation identities and
+  the honest next action, so a notice stays cheaper than the result it replaces and retrieval identity survives.
+
+The remaining 10 failures were each re-examined after the notice-sizing fix and fall into three groups, none of
+which is notice sizing:
+
+1. **Parallel-load flakes (2).** "compiled webview exposes one interactive agent selector…" and "reasoning effort
+   uses the same compact selector pattern as agents" failed only inside the full parallel run, and both pass in
+   isolation (exit 0, 1 passing each). They are unrelated to these changes.
+2. **One diagnostic per request under forced compaction (1).** A forced compaction triggered by tool-result
+   truncation runs its own `fit`, which emits its own `onContext`, so one request can report two diagnostics.
+   Whether that should be one record per request, or one per compaction decision, is a diagnostics-contract choice.
+3. **Fixture premises that no capacity makes true (7).** For example the hysteresis test asserts that the step after
+   a threshold crossing prunes nothing because it is "already under the target", but at its 4096-token window each
+   new result pushes usage back above the trigger (`before=2720` vs `threshold=2130`), so pruning again is the
+   documented behaviour; and the sub-range test uses a 1500-token window that is refused outright, so only one
+   request ever happens. Correcting these means choosing what the guarantee should be at that capacity — a product
+   decision rather than a fixture edit — so they are recorded rather than asserted around.
+
+Measured effect at an 8192-token window (limit 5325 tokens): the case that was refused moved from `used=5444`
+(refused) to `used=5316` (admitted), and an admitted request reporting `omitted: no room` with a refused repeat was
+reproduced for the first time (`filler=13100`; `used=5070/5244/5298`, all within budget).
+
+The admission gate was **not** weakened: it still refuses a request whose prompt exceeds the effective plan limit
+after compaction, and still reports that refusal as a context diagnostic.
 
 ### 7.4 Diff size: no churn found
 
@@ -272,7 +296,6 @@ published commit history was rewritten.
 All runs on the repository-local harness, current working tree, actual exit codes reported. The rows below record
 the state at the start of this regression-recovery assignment (`b54e996b`); §7.2 records the state after the
 recovery work.
-All runs on the repository-local harness, current working tree, actual exit codes reported.
 
 | Check | Command | Result (pre-recovery) |
 |---|---|---|
