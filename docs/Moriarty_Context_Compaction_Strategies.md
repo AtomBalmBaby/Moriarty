@@ -179,7 +179,7 @@ All runs on the repository-local harness, current working tree, actual exit code
 | Lint (changed files) | `npx eslint <changed src files> --quiet` | exit 0 |
 | Strategy/diagnostics suite | `npm run test:sqlite -- --file=context-strategies.standalone.ts` | exit 0 — 12 passing, 0 failing |
 | Two-tier control group | `npm run test:sqlite -- --file=context-projector.standalone.ts` | exit 0 — 22 passing, 0 failing |
-| Tool-loop regression | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | exit 1 — 88 passing, 17 failing |
+| Tool-loop regression | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | exit 1 — 92 passing, 17 failing |
 | Context-budget regression | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 8 passing, 4 failing |
 
 The tool-loop suite's 17 failures and the context-budget suite's 4 failures are **pre-existing on the integrated
@@ -198,14 +198,17 @@ Regression coverage for the assignment's listed cases:
   `context-strategies.standalone.ts`.
 - Missing provider performance metrics, cumulative statistics accuracy, bounded record history, renderer
   fidelity — `context-strategies.standalone.ts`.
-- Automatic compaction disabled, oversized individual tool results that nevertheless fit, forced
-  compaction on context-driven truncation, provider-reported context exhaustion, no repeated execution of
-  completed tool operations, independent reasoning/output reservations — existing suites
+- Manual `/compact` (explicit trigger), forced compaction on context-driven tool-result truncation, provider-reported
+  context exhaustion recovery without repeating completed tool operations, and diagnostics logging enabled versus
+  disabled not changing compaction behaviour — new loop-level tests in `tool-loop.standalone.ts` (4 passing).
+- Automatic compaction disabled, oversized individual tool results that nevertheless fit, no repeated execution
+  of completed tool operations, independent reasoning/output reservations — existing suites
   (`tool-loop.standalone.ts`, `context-budget.standalone.ts`), whose relevant assertions pass; the
   exhaustion/trimming failures above are baseline conditions recorded, not weakened.
 
-Commit: `ca8334e3e8e85f8e60eec4d875966dd65c47ac53` on `feature/context-compaction-strategies`, pushed to
-`origin`. Not merged into `week50`.
+Commits on `feature/context-compaction-strategies`, all pushed to `origin`:
+`ca8334e3` (implementation), `cded50c9` (documentation), `60be3df6` (loop-level regression tests).
+Not merged into `week50`.
 
 ## 8. Known limitations and remaining proposed strategies
 
