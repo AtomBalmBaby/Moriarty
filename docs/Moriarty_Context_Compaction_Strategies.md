@@ -212,6 +212,14 @@ documented behaviour; assertions were not weakened.
 | `npx eslint <changed files>` | exit 0 |
 | `node scripts/build.mjs` | exit 0 |
 | Full standalone suite | exit 1 — **1645 passing, 11 failing, 9 skipped** (baseline 1633/23) |
+| Full standalone suite | exit 1 — **1645 passing, 11 failing, 9 skipped** (baseline 1633/23) |
+| VS Code integration, context subset | `npm test -- --grep="context"` | exit 0 — 33 passing, 0 failing, 0 skipped |
+
+The **full** VS Code integration suite could not be run to completion in this session: the managed execution engine
+terminates a command at roughly 84–120 s (`status=cancelled exitCode=143`, SIGTERM) while the
+`vscode-integration` phase is still starting, so it never reaches its tests. That is an environment limit, not a
+test result, and it is reported as such rather than counted as a pass. The context-focused integration subset above
+did complete and passed. **The full integration suite remains to be run** on a machine or session without that cap.
 
 Commit `8e71aa5f` records Causes A–D and the two fixture corrections.
 
