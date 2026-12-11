@@ -12,7 +12,7 @@ import {
   sortCopilotModels
 } from "../../common/copilot-model-pricing"
 import { ContextUsageStatus, ContextWindowStatus } from "../../common/messaging/protocol"
-import { usesEndpoint } from "../../common/provider-validation"
+import { reconcileSelectedModel, usesEndpoint } from "../../common/provider-validation"
 import type { CopilotModelBilling } from "../../extension/inference/types"
 import { useModels } from "../hooks/useModels"
 import { useProviders } from "../hooks/useProviders"
@@ -78,12 +78,14 @@ export const ProviderSelect = ({
         effectiveProvider.apiHostname,
         effectiveProvider.apiPort,
         effectiveProvider.apiPath,
-            effectiveProvider.deviceId,
-            effectiveProvider.copilotTransport,
-            effectiveProvider.copilotContextTier,
-            effectiveProvider.copilotAutoLowestCost ? "auto" : "manual"
+        effectiveProvider.deviceId,
+        effectiveProvider.copilotTransport,
+        effectiveProvider.copilotContextTier,
+        effectiveProvider.copilotAutoLowestCost ? "auto" : "manual",
+        effectiveProvider.modelName || ""
       ].join("|")
     : ""
+  const reconciliationKey = React.useRef("")
   React.useEffect(() => 
 {
     if (!effectiveProvider || !servesModels) 
@@ -114,10 +116,23 @@ export const ProviderSelect = ({
             result.contextWindows
           ).map((model) => model.id)
         : result.models
+      const reconciliation = reconcileSelectedModel(effectiveProvider.modelName, {
+        models: nextModels,
+        error: result.error
+      })
       setEndpointModels(nextModels)
+      const reconciliationIdentity = `${endpointKey}|${effectiveProvider.modelName || ""}|${reconciliation.state}`
+      if (reconciliation.state === "replace" && reconciliationKey.current !== reconciliationIdentity)
+      {
+        reconciliationKey.current = reconciliationIdentity
+        setActiveChatProvider({
+          ...effectiveProvider,
+          modelName: reconciliation.modelName
+        })
+      }
     })
     return () => 
-{
+    {
       cancelled = true
     }
   }, [endpointKey])
@@ -240,9 +255,11 @@ export const ProviderSelect = ({
               <VSCodeOption
                 key={index}
                 value={model}
-                title={effectiveProvider.provider === "copilot"
-                  ? copilotPricingTooltip(endpointBilling[model], endpointContextWindows[model])
-                  : undefined}
+                title={model === selectedModel && !providerModels.includes(model)
+                  ? `Selected model "${model}" is unavailable. Choose an available model explicitly.`
+                  : effectiveProvider.provider === "copilot"
+                    ? copilotPricingTooltip(endpointBilling[model], endpointContextWindows[model])
+                    : undefined}
               >
                 {endpointLabels[model] || model}
                 {effectiveProvider.provider === "copilot" && copilotCompactCost(endpointBilling[model]) &&

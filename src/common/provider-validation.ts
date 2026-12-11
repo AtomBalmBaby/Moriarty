@@ -15,6 +15,25 @@ import {
 import { normalizeReasoningBudget } from "./reasoning-budget"
 import { TwinnyProvider } from "./types"
 
+export type ModelReconciliation =
+  | { state: "preserve" }
+  | { state: "replace"; modelName: string }
+  | { state: "ambiguous"; modelNames: string[] }
+
+export const reconcileSelectedModel = (
+  selectedModel: string | undefined,
+  discovery: { models: string[]; error?: string; authoritative?: boolean }
+): ModelReconciliation => 
+{
+  const models = discovery.models.filter((model) => model.trim().length > 0)
+  if (!selectedModel || discovery.error || discovery.authoritative === false || models.length === 0) 
+{
+    return { state: "preserve" }
+  }
+  if (models.includes(selectedModel)) return { state: "preserve" }
+  if (models.length === 1) return { state: "replace", modelName: models[0] }
+  return { state: "ambiguous", modelNames: models }
+}
 export type ProviderType = "chat" | "intent" | "fim" | "embedding"
 
 export const PROVIDER_TYPES: ProviderType[] = ["chat", "intent", "fim", "embedding"]

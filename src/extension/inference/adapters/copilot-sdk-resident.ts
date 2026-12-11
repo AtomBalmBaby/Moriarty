@@ -33,6 +33,7 @@ export interface CopilotSdkToolAcknowledgement {
 export interface CopilotSdkResidentDeliveryOptions {
   acknowledgementTimeoutMs?: number
   reconciliationTimeoutMs?: number
+  maxDeliveryAttempts?: number
   onDiagnostic?: (event: string, detail: Record<string, unknown>) => void
   onAcknowledged?: (record: CopilotSdkToolDeliveryRecord) => void
   signal?: AbortSignal
@@ -74,14 +75,14 @@ export class CopilotSdkResidentToolTracker
   private onAcknowledged: ((record: CopilotSdkToolDeliveryRecord) => void) | undefined
   private reconcilePromise: Promise<CopilotSdkPendingToolRequest[]> | undefined
   private readonly options: Required<Pick<CopilotSdkResidentDeliveryOptions,
-    "acknowledgementTimeoutMs" | "reconciliationTimeoutMs">> &
+    "acknowledgementTimeoutMs" | "reconciliationTimeoutMs" | "maxDeliveryAttempts">> &
     CopilotSdkResidentDeliveryOptions
-
   constructor(options: CopilotSdkResidentDeliveryOptions = {}) 
 {
     this.options = {
       acknowledgementTimeoutMs: options.acknowledgementTimeoutMs ?? 15000,
       reconciliationTimeoutMs: options.reconciliationTimeoutMs ?? 5000,
+      maxDeliveryAttempts: options.maxDeliveryAttempts ?? 3,
       ...options
     }
     this.onAcknowledged = options.onAcknowledged
@@ -273,25 +274,20 @@ export class CopilotSdkResidentToolTracker
   ): Promise<CopilotSdkToolAcknowledgement & { state: CopilotSdkToolDeliveryState }> 
 {
     const record = this.recordMoriartyResult(toolCallId, moriartyResult)
-    if ((record.state as CopilotSdkToolDeliveryState) === "acknowledged") 
-{
-      return { success: true, state: "acknowledged" }
-    }
+    if (record.state === "acknowledged") return { success: true, state: "acknowledged" }
     if (record.deliveryPromise && record.state === "delivering") 
 {
-      const existing = await record.deliveryPromise
-      return { ...existing, state: record.state }
-    }
-
-    if (!record.requestId) 
-{
+      const existing = await bounded(record.deliveryPromise, this.options.acknowledgementTimeoutMs, this.options.signal)
+      if (existing.kind === "value") return { ...existing.value, state: record.state }
+      record.deliveryPromise = undefined
+      record.state = "uncertain"
+      record.uncertainReason = "Tool-result acknowledgement timed out; SDK pending state must be reconciled."
       await this.reconcile(session)
+      return { success: false, timedOut: existing.kind === "timeout", cancelled: existing.kind === "cancelled", state: record.state }
     }
+    if (!record.requestId) await this.reconcile(session)
     record.lastReconciledAt = this.now()
-    if ((record.state as CopilotSdkToolDeliveryState) === "acknowledged") 
-{
-      return { success: true, state: "acknowledged" }
-    }
+    if ((record.state as CopilotSdkToolDeliveryState) === "acknowledged") return { success: true, state: "acknowledged" }
     if (!record.requestId) 
 {
       record.state = "uncertain"
@@ -302,14 +298,13 @@ export class CopilotSdkResidentToolTracker
       })
       return { success: false, timedOut: false, state: "uncertain" }
     }
-    if (record.state === "uncertain" && record.uncertainReason &&
-      record.uncertainReason.includes("no pending request")) 
+    if (record.state === "uncertain" && record.uncertainReason?.includes("no pending request")) 
 {
       return { success: false, timedOut: false, state: "uncertain" }
     }
-
     record.state = "delivering"
     record.deliveryAttempts++
+    record.lastReconciledAt = this.now()
     this.diagnostic("copilot.sdk.tool_delivery.delivering", {
       toolCallId,
       requestId: record.requestId,
@@ -320,10 +315,7 @@ export class CopilotSdkResidentToolTracker
 {
       try 
 {
-        if (!record.requestId) 
-{
-          return { success: false, error: "SDK pending request ID is unavailable." }
-        }
+        if (!record.requestId) return { success: false, error: "SDK pending request ID is unavailable." }
         const response = await session.rpc.tools.handlePendingToolCall({
           requestId: record.requestId,
           result: moriartyResult
@@ -362,12 +354,7 @@ export class CopilotSdkResidentToolTracker
       }
     })()
     record.deliveryPromise = ackPromise
-
-    const outcome = await bounded(
-      ackPromise,
-      this.options.acknowledgementTimeoutMs,
-      this.options.signal
-    )
+    const outcome = await bounded(ackPromise, this.options.acknowledgementTimeoutMs, this.options.signal)
     if (outcome.kind === "value") 
 {
       if (outcome.value.success) return { ...outcome.value, state: "acknowledged" }
@@ -376,6 +363,7 @@ export class CopilotSdkResidentToolTracker
     }
     if (outcome.kind === "cancelled") 
 {
+      record.deliveryPromise = undefined
       record.state = "uncertain"
       record.uncertainReason = "Moriarty cancelled while waiting for tool-result acknowledgement."
       this.diagnostic("copilot.sdk.tool_delivery.cancelled", {
@@ -384,11 +372,7 @@ export class CopilotSdkResidentToolTracker
       })
       return { success: false, cancelled: true, state: "uncertain" }
     }
-
-    if ((record.state as CopilotSdkToolDeliveryState) === "acknowledged") 
-{
-      return { success: true, state: "acknowledged" }
-    }
+    record.deliveryPromise = undefined
     record.state = "uncertain"
     record.uncertainReason = "Tool-result acknowledgement timed out; SDK pending state must be reconciled."
     this.diagnostic("copilot.sdk.tool_delivery.acknowledgement_timeout", {
@@ -397,32 +381,36 @@ export class CopilotSdkResidentToolTracker
       acknowledgementTimeoutMs: this.options.acknowledgementTimeoutMs
     })
     await this.reconcile(session)
-    if ((record.state as CopilotSdkToolDeliveryState) !== "acknowledged") 
-{
-      record.state = "uncertain"
-      record.uncertainReason = "Tool-result acknowledgement timed out; SDK pending state must be reconciled."
-    }
     return { success: false, timedOut: true, state: record.state }
   }
 
-  public async pollDeliveries(
-    session: CopilotSdkSession
-  ): Promise<CopilotSdkPendingToolRequest[]> 
+  public async pollDeliveries(session: CopilotSdkSession): Promise<CopilotSdkPendingToolRequest[]> 
 {
-    const needsReconciliation = [...this.records.values()].some((record) =>
+    const needsReconciliation = [...this.records.values()].some(record =>
       record.moriartyResult !== undefined &&
-      record.requestId === undefined &&
       record.state !== "acknowledged" &&
-      record.state !== "failed"
-    )
-    const items = needsReconciliation
-      ? await this.reconcile(session)
-      : []
+      record.state !== "failed" &&
+      (record.requestId === undefined || record.state === "uncertain"))
+    const items = needsReconciliation ? await this.reconcile(session) : []
     for (const record of this.records.values()) 
 {
+      // An explicit negative acknowledgement is terminal: never re-deliver a
+      // result the SDK has already rejected. Only uncertain deliveries recover.
       if (record.moriartyResult === undefined ||
         record.state === "acknowledged" ||
         record.state === "failed") continue
+      if (record.deliveryAttempts >= this.options.maxDeliveryAttempts) 
+{
+        record.state = "uncertain"
+        record.uncertainReason = "Tool-result acknowledgement recovery exhausted the bounded delivery attempt limit."
+        this.diagnostic("copilot.sdk.tool_delivery.recovery_exhausted", {
+          toolCallId: record.toolCallId,
+          requestId: record.requestId,
+          deliveryAttempts: record.deliveryAttempts,
+          maxDeliveryAttempts: this.options.maxDeliveryAttempts
+        })
+        continue
+      }
       await this.deliver(session, record.toolCallId, record.moriartyResult)
     }
     return items
@@ -432,7 +420,7 @@ export class CopilotSdkResidentToolTracker
 {
     for (const record of this.records.values()) 
 {
-    if ((record.state as CopilotSdkToolDeliveryState) !== "acknowledged") 
+      if (record.state !== "acknowledged") 
 {
         record.state = "uncertain"
         record.uncertainReason = `Resident session replaced: ${reason}`

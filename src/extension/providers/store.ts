@@ -225,12 +225,7 @@ export class ProviderStore
         ...providers[active.id],
         modelName: active.modelName
       }
-      if (reconciled.provider !== active.provider ||
-        reconciled.modelName !== active.modelName ||
-        reconciled.label !== active.label)
-      {
-        await this.setActive(type, reconciled)
-      }
+      await this.setActive(type, reconciled)
     }
   }
 

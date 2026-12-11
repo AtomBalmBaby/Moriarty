@@ -3,6 +3,7 @@ import * as vscode from "vscode"
 
 import { INFERENCE_PROVIDERS_STORAGE_KEY } from "../../common/constants"
 import { API_PROVIDERS } from "../../common/constants/providers"
+import { reconcileSelectedModel } from "../../common/provider-validation"
 import { TwinnyProvider } from "../../common/types"
 import { ProviderStore } from "../../extension/providers/store"
 
@@ -32,7 +33,38 @@ const contextFor = (): vscode.ExtensionContext => ({
   subscriptions: []
 } as unknown as vscode.ExtensionContext)
 
-suite("Provider deletion persistence", () =>
+suite("Provider model reconciliation", () => 
+{
+  test("authoritative single-model discovery replaces only a missing model", () => 
+{
+    assert.deepStrictEqual(reconcileSelectedModel("old-model", { models: ["only-model"] }),
+      { state: "replace", modelName: "only-model" })
+    assert.deepStrictEqual(reconcileSelectedModel("only-model", { models: ["only-model"] }),
+      { state: "preserve" })
+  })
+
+  test("multiple-model ambiguity and failed or incomplete discovery preserve the selection", () => 
+{
+    assert.deepStrictEqual(reconcileSelectedModel("old-model", { models: ["one", "two"] }),
+      { state: "ambiguous", modelNames: ["one", "two"] })
+    assert.deepStrictEqual(reconcileSelectedModel("old-model", { models: [], error: "pending" }),
+      { state: "preserve" })
+    assert.deepStrictEqual(reconcileSelectedModel("old-model", { models: [], error: "failed" }),
+      { state: "preserve" })
+    assert.deepStrictEqual(reconcileSelectedModel("old-model", { models: ["one"], authoritative: false }),
+      { state: "preserve" })
+  })
+
+  test("window activation does not reconcile without new authoritative discovery", () => 
+{
+    const first = reconcileSelectedModel("copilot-selected", { models: ["copilot-selected"], authoritative: true })
+    const focusChange = reconcileSelectedModel("copilot-selected", { models: ["copilot-selected"], authoritative: false })
+    assert.deepStrictEqual(first, { state: "preserve" })
+    assert.deepStrictEqual(focusChange, { state: "preserve" })
+  })
+})
+
+suite("Provider deletion persistence", () => 
 {
   test("deleted ChatGPT Plan stays deleted through reload and unrelated providers survive", async () =>
 {

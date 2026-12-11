@@ -63,11 +63,15 @@ export const describeProviderError = (
       break
     case "provider-unavailable":
       summary =
-        status && status >= 500
-          ? `${name} returned a server error (${status}). Check the server logs.`
-          : `Could not connect to ${name}${where}. ` +
-            "Check that the server is running and that the hostname, port and " +
-            "protocol in the provider settings are correct."
+        provider.provider === API_PROVIDERS.Copilot
+          ? raw.includes("SDK") || raw.includes("Copilot")
+            ? `Copilot SDK session unavailable: ${raw}`
+            : "Copilot SDK session unavailable. Verify SDK installation/authentication and retry; no alternate provider will be used."
+          : status && status >= 500
+            ? `${name} returned a server error (${status}). Check the server logs.`
+            : `Could not connect to ${name}${where}. ` +
+              "Check that the server is running and that the hostname, port and " +
+              "protocol in the provider settings are correct."
       break
     case "authentication":
       summary =

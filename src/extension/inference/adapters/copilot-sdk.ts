@@ -263,6 +263,7 @@ export interface CopilotSdkProviderDependencies {
   acknowledgementTimeoutMs?: number
   reconciliationTimeoutMs?: number
   resumptionTimeoutMs?: number
+  maxDeliveryAttempts?: number
 }
 
 export class CopilotSdkInferenceProvider implements InferenceProvider 
@@ -560,6 +561,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
           toolResults: new CopilotSdkResidentToolTracker({
             acknowledgementTimeoutMs: this._dependencies.acknowledgementTimeoutMs,
             reconciliationTimeoutMs: this._dependencies.reconciliationTimeoutMs,
+            maxDeliveryAttempts: this._dependencies.maxDeliveryAttempts,
             signal: options?.signal,
             onDiagnostic: (event, detail) => diagnosticEvent("transport", event, {
               provider: this._config.provider,
@@ -647,9 +649,9 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
           }, {
             bundle: copilotSdkBundleFingerprint(),
             resumptionWaitState: state,
-            resumptionTimeoutMs: this._dependencies.resumptionTimeoutMs ?? 120000
+            resumptionTimeoutMs: this._dependencies.resumptionTimeoutMs ?? 120_000
           })
-        }, this._dependencies.resumptionTimeoutMs ?? 120000)
+        }, this._dependencies.resumptionTimeoutMs ?? 120_000)
       }
 
       const markResumed = (): void => 
@@ -1036,11 +1038,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
           const content = typeof message.content === "string"
             ? message.content
             : JSON.stringify(message.content)
-          const outcome = await resolvedSlot.toolResults.deliver(
-            session,
-            toolCallId,
-            content
-          )
+          const outcome = await resolvedSlot.toolResults.deliver(session, toolCallId, content)
           deliveredToolIds.push(toolCallId)
           if (outcome.state === "acknowledged") 
 {
@@ -1101,15 +1099,15 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
         : poolSlot
           ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
           : promptForRequest(request.messages)
-      if (deliveryFailureError) 
-{
+      if (deliveryFailureError)
+      {
         terminal = true
         resumptionState = "failed"
         push({ kind: "terminal", error: deliveryFailureError })
       }
- else if (prompt) await session.send({ prompt })
-      else if (resolvedToolResult) 
-{
+      else if (prompt) await session.send({ prompt })
+      else if (resolvedToolResult)
+      {
         // handlePendingToolCall is the continuation message itself.
         // Do not call session.send() again; that can start a second turn
         // before the SDK finishes this resident tool round.
@@ -1135,34 +1133,39 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
       }
       submittedAt = Date.now()
 
-      while (true) 
+      for (;;) 
 {
         const item = await next()
         if (item.kind === "text") 
 {
           yield { content: item.text, ...(finalUsage ? { usage: finalUsage } : {}) }
+          continue
         }
- else if (item.kind === "reasoning") 
+        if (item.kind === "reasoning") 
 {
           yield { content: "", reasoning: item.text }
+          continue
         }
- else if (item.kind === "tool") 
+        if (item.kind === "tool") 
 {
           yield {
             content: "",
             toolCalls: [item.call],
             toolCallPreparations: [item.call]
           }
+          continue
         }
- else if (item.kind === "usage") 
+        if (item.kind === "usage") 
 {
           yield { content: "", usage: item.usage }
+          continue
         }
- else if (item.kind === "phase") 
+        if (item.kind === "phase") 
 {
           yield { content: "", phase: item.phase }
+          continue
         }
- else if (item.kind === "terminal") 
+        if (item.kind === "terminal") 
 {
           if (stopRequested) 
 {
@@ -1194,7 +1197,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
       unsubscribeFailure()
       void finalAssistantText
     }
- catch (error) 
+    catch (error) 
 {
       if (options?.signal?.aborted || stopRequested) 
 {
@@ -1220,11 +1223,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
 {
         const sessionId = session.sessionId
         const resumedSession = resumptionState as string
-        const retainSession =
-          !stopRequested &&
-          resumedSession !== "uncertain" &&
-          resumedSession !== "failed" &&
-          (receivedToolCall || resumedSession === "resumed")
+        const retainSession = !stopRequested && resumedSession !== "uncertain" &&
+          resumedSession !== "failed" && (receivedToolCall || resumedSession === "resumed")
         if (!retainSession) 
 {
           sessionSlots.delete(sessionKey(this._config, request, options))
