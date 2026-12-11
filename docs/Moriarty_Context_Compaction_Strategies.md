@@ -224,11 +224,15 @@ documented behaviour; assertions were not weakened.
 | Full standalone suite | exit 1 — **1646 passing, 10 failing, 9 skipped** (baseline 1633/23) |
 | VS Code integration, context subset | `npm test -- --grep="context"` | exit 0 — 33 passing, 0 failing, 0 skipped |
 
-The **full** VS Code integration suite could not be run to completion in this session: the managed execution engine
-terminates a command at roughly 84–120 s (`status=cancelled exitCode=143`, SIGTERM) while the
-`vscode-integration` phase is still starting, so it never reaches its tests. That is an environment limit, not a
+The **full** VS Code integration suite could not be run to completion in this session. The restriction is the
+managed execution engine, not the repository harness: `scripts/test-harness.mjs` only arms a timeout when
+`--timeout`/`TWINNY_TEST_TIMEOUT_MS` is positive (default `0`, disabled), and no `test_timeout` event appears in
+any retained run record — every recent run shows zero such events. The process is therefore terminated from
+outside the harness (SIGTERM, `status=cancelled exitCode=143`) while the `vscode-integration` phase is still
+starting, so it never reaches its tests. Background execution with status polling does not avoid this, because the
+engine terminates the process group regardless of how the command was launched. That is an environment limit, not a
 test result, and it is reported as such rather than counted as a pass. The context-focused integration subset above
-did complete and passed. **The full integration suite remains to be run** on a machine or session without that cap.
+did complete and passed. **The full integration suite remains to be run** in a session without that cap.
 
 Commit `8e71aa5f` records Causes A–D and the two fixture corrections.
 
