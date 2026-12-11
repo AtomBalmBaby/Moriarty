@@ -6,7 +6,7 @@ import { logger } from "../../common/logger"
 import { TwinnyProvider } from "../../common/types"
 import { ChatRequest } from "../../extension/inference"
 import { fluencyChat } from "../../extension/inference/adapters/fluency"
-import { InferenceError, isInferenceError, isRetryableProviderFailure, isStrataEngineStoppedError, isStrataIllegalMemoryError, isStrataRecoveryError } from "../../extension/inference/errors"
+import { InferenceError, isContextExhaustionError, isInferenceError, isRetryableProviderFailure, isStrataEngineStoppedError, isStrataIllegalMemoryError, isStrataRecoveryError } from "../../extension/inference/errors"
 
 const provider: TwinnyProvider = {
   id: "llama-test",
@@ -471,6 +471,13 @@ test("Strata engine failures are identified for internal recovery only", () =>
   assert.equal(isStrataEngineStoppedError(oom), true)
   assert.equal(isStrataRecoveryError(oom), true)
   assert.equal(isStrataEngineStoppedError(new InferenceError("provider-unavailable", "engine stopped unexpectedly: configuration error")), false)
+})
+
+test("provider context exhaustion is identified separately for forced compaction", () =>
+{
+  assert.equal(isContextExhaustionError(new InferenceError("provider-unavailable", "context length exceeded")), true)
+  assert.equal(isContextExhaustionError(new InferenceError("provider-unavailable", "maximum context limit reached")), true)
+  assert.equal(isContextExhaustionError(new InferenceError("provider-unavailable", "invalid JSON in tool arguments")), false)
 })
 
 test("a final line cut off mid-JSON after real content is interrupted, not silently dropped", async () => 

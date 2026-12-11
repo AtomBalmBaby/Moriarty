@@ -119,7 +119,7 @@ import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
 import { formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
+import { DEFAULT_MAX_STEPS, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
 import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
@@ -381,6 +381,7 @@ const fingerprintIndexOf = (provider: WorkspaceSearchProvider | undefined): Fing
 export class Chat extends Base 
 {
   private _conversation: ChatCompletionMessage[] = []
+  private _forceContextCompaction = false
   private readonly _backgroundRuns = new Set<GenerationRun>()
   private _suggestion?: GenerationRun
   private readonly _bridge: ExtensionBridge
@@ -1426,6 +1427,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     continuation?: ChatContinuation
   ): Promise<string | undefined> 
 {
+    const compactCommand = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n").trim().toLowerCase() === "/compact"
+    if (compactCommand)
+    {
+      this._forceContextCompaction = true
+      this._conversation = flattenToolHistory(messages)
+      const response = "Context compacted locally. Active intent, TODO state, evidence and operation continuity were preserved; the next inference request will use the rebuilt context."
+      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: response })
+      return response
+    }
     if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
     this._activeConversationId = conversationId
     if (!conversationId) this._lastDeliveredPlanContext = undefined
@@ -3605,6 +3615,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       registeredTools: this._registeredTools.tools,
+      forceCompaction: () => { const forced = this._forceContextCompaction; this._forceContextCompaction = false; return forced },
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunction,
       projectionFacts,
@@ -3989,6 +4000,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
       registeredTools: available.tools.map((tool) => tool.name),
+      forceCompaction: () => { const forced = this._forceContextCompaction; this._forceContextCompaction = false; return forced },
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,

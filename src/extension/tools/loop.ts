@@ -50,7 +50,7 @@ import {
   type RepetitionReport,
 } from "../inference"
 import { hostedTakesTools } from "../inference/adapters/fluency"
-import { isRetryableProviderFailure } from "../inference/errors"
+import { isContextExhaustionError, isRetryableProviderFailure } from "../inference/errors"
 import { createInferenceTrace, inferenceEvent } from "../inference/trace"
 import { prunableOf } from "../todos/protected-intent"
 import type { EvidenceProjectionFacts, SegmentKind } from "../todos/types"
@@ -412,6 +412,8 @@ export interface ToolLoopOptions {
   registeredTools?: readonly string[]
   /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
+  /** Forces an existing context projection to compact immediately, for `/compact` or exhaustion recovery. */
+  forceCompaction?(): boolean
   /**
    * Asked before each request after the first: messages the user sent
    * while the reply was working, handed over (and so taken) for the
@@ -966,6 +968,7 @@ class ToolLoop
     let requestSequence = 0
     let providerRetries = 0
     let strataRecoveryAttempts = 0
+  let contextExhaustionAttempts = 0
     let preservedPrefixMessages = request.strataPrefix?.messages
     let previousSent: ChatMessage[] | undefined
     let previousPromptChars = 0
@@ -1005,13 +1008,17 @@ class ToolLoop
       // The last request offers nothing to call, so the model answers.
       const tools = native && !last ? definitions : undefined
       const closing = last && !settled
-
       const context = await this._options.requestContext?.()
       const nextContext = context?.trim()
       const contextChanged = !!nextContext && nextContext !== lastRequestContext
-      await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (contextChanged ? nextContext!.length : 0), step)
-      if (outer?.aborted) 
-{
+      const admissionLimit = await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (contextChanged ? nextContext!.length : 0), step)
+      if (admissionLimit)
+      {
+        yield this.show(admissionLimit)
+        return
+      }
+      if (outer?.aborted)
+      {
         inferenceEvent("request.cancelled_before_dispatch", {
           operation_id: operationId,
           tool_loop_step: step + 1,
@@ -1346,6 +1353,7 @@ class ToolLoop
         }
         providerRetries = 0
         strataRecoveryAttempts = 0
+        contextExhaustionAttempts = 0
       }
  catch (error) 
 {
@@ -1488,7 +1496,7 @@ class ToolLoop
             provider: this._options.provider
           }, report)
           if (recovered) 
-{
+          {
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
               request_id: requestId,
@@ -1507,6 +1515,29 @@ class ToolLoop
           emitProgress()
           throw error
         }
+        if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
+        {
+          contextExhaustionAttempts++
+          const status = `Context exhausted; forcing compaction (attempt ${contextExhaustionAttempts}/2) and retrying without repeating completed tool operations`
+          tracker.setPhase("automatic-retry")
+          tracker.providerError(status)
+          emitProgress()
+          inferenceEvent("tool_loop.retry_decision", {
+            operation_id: operationId,
+            request_id: requestId,
+            tool_loop_step: step + 1,
+            reason: "provider-context-exhaustion",
+            attempt: contextExhaustionAttempts,
+            max_attempts: 2,
+            next_action: "force-context-compaction-resend-same-request-no-tool-rerun"
+          }, "warn")
+          await this.fit(0, step, true)
+          step--
+          continue
+        }
+        tracker.providerError(error instanceof Error ? error.message : String(error))
+        emitProgress()
+        if (!isCancelled(error)) throw error
         const continuationMessage = error instanceof Error ? error.message : String(error)
         const continuationTimeout =
           /did not emit resumed inference|tool-result delivery remains uncertain|tool-result acknowledgement timed out/i.test(continuationMessage)
@@ -1809,20 +1840,29 @@ class ToolLoop
             deliveredChars: ran.output.length
           }
         }
-        if (room) 
-{
-          if (ran.integrity?.source?.kind === "file") 
-{
+        if (room && ran.output.length > room)
+        {
+          await this.fit(ran.output.length, step, true)
+          const fullCanFit = !!this._plan && this._estimator.tokens(charsOf(this._messages) + ran.output.length) <= this._plan.limit
+          if (fullCanFit)
+          {
+            fitted = {
+              output: ran.output,
+              integrity: ran.integrity ?? { status: "complete", rawChars: ran.output.length, deliveredChars: ran.output.length }
+            }
+          }
+          else if (ran.integrity?.source?.kind === "file")
+          {
             fitted = fitFileResult(ran.output, room, ran.integrity)
           }
- else if (ran.output.length > room) 
-{
+          else
+          {
             const integrity: ToolResultIntegrity = {
               ...(ran.integrity ?? { status: "complete" }),
               status: "partial",
               truncation: {
                 stage: "per_result_cap",
-                reason: "per-result character budget",
+                reason: "per-result character budget after forced compaction",
                 omittedChars: ran.output.length - room
               },
               rawChars: ran.output.length,
@@ -2058,8 +2098,9 @@ class ToolLoop
    * they are cut to the room left, never to a preview; a result with too little
    * room left is replaced by a notice saying it was left out.
    */
-  private async fit(extraChars: number, step: number) 
+  private async fit(extraChars: number, step: number, forced = false): Promise<string | undefined>
 {
+    forced = forced || this._options.forceCompaction?.() === true
     let raw: number | ContextCapacity | undefined
     try 
 {
@@ -2079,7 +2120,8 @@ class ToolLoop
           : 0
     this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, outputCap, this._estimator.charsPerToken) : undefined
     const plan = this._plan
-    if (!capacity || !plan) return
+    if (!capacity || !plan) return undefined
+    if (plan.refused) return `Context admission refused: ${plan.refused}`
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
     const sizeOf = (slot: ResultSlot) => textOf(this._messages[slot.message]?.content).length
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
@@ -2091,8 +2133,9 @@ class ToolLoop
       ? await this.projectionFacts()
       : undefined
     this.plannedFacts = facts
-    const projection = this._options.project !== undefined && projectorSettings !== undefined
-      ? this._options.project(this.projectSegments(facts), projectorSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
+    const forcedSettings = forced && projectorSettings ? { ...projectorSettings, thresholdPercent: 0, hysteresisPoints: 0 } : projectorSettings
+    const projection = this._options.project !== undefined && forcedSettings !== undefined
+      ? this._options.project(this.projectSegments(facts), forcedSettings, { plan, estimator: this._estimator, overheadChars: extraChars })
       : undefined
     if (projection !== undefined) 
 {
@@ -2208,6 +2251,11 @@ class ToolLoop
       effectiveOutputTokens: plan.effectiveOutputTokens,
       outputCapped: plan.outputCapped
     })
+    if (!plan.refused && used > plan.limit)
+    {
+      return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens, above the effective ${plan.limit}-token prompt capacity. Existing evidence remains retrievable with the evidence lookup mechanism.`
+    }
+    return undefined
   }
 
   /** The request as §4.6's segments. What the loop cannot know - what the boundary decided for a record and whether the store can still answer content for it - is filled in by the caller that supplies the projector. */

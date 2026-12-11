@@ -240,6 +240,14 @@ export const toInferenceError = (error: unknown): InferenceError =>
   })
 }
 
+/** Provider-reported prompt/context exhaustion, distinct from ordinary bad requests. */
+export const isContextExhaustionError = (error: unknown): boolean =>
+{
+  if (!isInferenceError(error)) return false
+  const raw = collectMessages(error).toLowerCase()
+  return /context(?: length| window)?(?: (?:is )?exceeded| limit exceeded)|maximum context|too many tokens|prompt is too long|request exceeds.{0,40}(?:context|tokens)|token limit exceeded/.test(raw)
+}
+
 /**
  * Whether asking the same provider again can succeed without a human. A
  * timeout is not retried: the server may still be generating the first one.
