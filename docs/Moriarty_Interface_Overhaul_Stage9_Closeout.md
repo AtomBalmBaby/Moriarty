@@ -52,8 +52,8 @@ Stage 9 — Widget Manager and native canvas placement: complete, pending mainta
 
 ## Commit
 
-- Implementation commit: pending first implementation commit.
-- Reconciliation commit: pending exact implementation hash.
+- Implementation commit: `73c244e11ebafa0ebe005373605f086059f7d30a`.
+- Reconciliation commit: pending exact reconciliation hash.
 
 ## Boundary
 
