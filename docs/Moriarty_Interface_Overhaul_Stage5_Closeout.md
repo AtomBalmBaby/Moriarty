@@ -2,7 +2,7 @@
 
 Status: complete, pending maintainer review
 Branch: `interface-overhaul`
-Commit: pending final reconciliation commit
+Commit: `464c850942385838ddaca6ac2f095881614d589d`
 
 ## Purpose
 
