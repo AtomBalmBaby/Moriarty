@@ -2165,6 +2165,35 @@ test("a projection decision never runs a tool: a write is not answered from a pr
   const toolMessages = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
   assert.ok(!toolMessages.some((content) => content.includes("not run again")), "nothing was answered from a previous side-effecting call")
 })
+test("a result crossing the preferred per-result room does not force compaction if the full result fits", async () =>
+{
+  const root = workspace({
+    "small.ts": "x".repeat(200),
+    "large.ts": "y".repeat(3000)
+  })
+  const { client, requests } = scripted([
+    { calls: [read("1", "small.ts")] },
+    { calls: [read("2", "large.ts")] },
+    "Done."
+  ])
+  const projectionThresholds: number[] = []
+  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings,
+    project: (segments, settings, context) =>
+    {
+      projectionThresholds.push(settings.thresholdPercent)
+      return project(segments, settings, context)
+    }
+  }).chat(ask("Read both files.")))
+  assert.ok(!projectionThresholds.includes(0), `full result did not require forced compaction; thresholds=${projectionThresholds.join(",")}`)
+  const resultMessages = requests[requests.length - 1].messages.filter((message) => message.role === "tool")
+  assert.ok(resultMessages.some((message) => String(message.content).includes("y".repeat(100))), "the complete large read is present")
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
 test("fit() trims exactly as it did before when no projector is supplied", async () => 
 {
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")

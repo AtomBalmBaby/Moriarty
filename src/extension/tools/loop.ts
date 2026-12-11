@@ -1842,8 +1842,17 @@ class ToolLoop
         }
         if (room && ran.output.length > room)
         {
-          await this.fit(ran.output.length, step, true)
-          const fullCanFit = !!this._plan && this._estimator.tokens(charsOf(this._messages) + ran.output.length) <= this._plan.limit
+          // Only force compaction when the complete result genuinely cannot
+          // fit beside the current transcript. Merely crossing the preferred
+          // per-result room is not evidence that older bodies should be pruned.
+          const fullCanFitWithoutCompaction = !!this._plan &&
+            this._estimator.tokens(charsOf(this._messages) + ran.output.length) <= this._plan.limit
+          if (!fullCanFitWithoutCompaction)
+          {
+            await this.fit(ran.output.length, step, true)
+          }
+          const fullCanFit = fullCanFitWithoutCompaction || (!!this._plan &&
+            this._estimator.tokens(charsOf(this._messages) + ran.output.length) <= this._plan.limit)
           if (fullCanFit)
           {
             fitted = {
