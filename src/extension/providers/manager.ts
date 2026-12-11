@@ -539,7 +539,7 @@ export class ProviderManager
   ): Promise<TwinnyProvider[]> 
 {
     if (!server) return []
-    const providers = await applyDiscoveredServer(this._store, server)
+    const providers = await applyDiscoveredServer(this._store, server, true)
     this.broadcastAllActive()
     await this.broadcastProviders()
     return providers
@@ -614,6 +614,7 @@ export class ProviderManager
       ...result.provider,
       id: uuidv4()
     })
+    await this._store.allowProvider(provider)
 
     const activated = await this._store.addAll([provider])
     for (const type of activated) this.broadcastActive(type)
@@ -681,6 +682,7 @@ export class ProviderManager
   public async removeProvider(provider?: TwinnyProvider) 
 {
     if (!provider) return
+    await this._store.rememberDeleted(provider)
     const providers = await this._store.getProviders()
     delete providers[provider.id]
     await this._store.saveProviders(providers)

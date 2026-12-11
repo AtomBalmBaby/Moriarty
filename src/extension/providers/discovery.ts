@@ -91,10 +91,13 @@ export const discoverLocalServers = async (
  */
 export const applyDiscoveredServer = async (
   store: ProviderStore,
-  server: DiscoveredServer
-): Promise<TwinnyProvider[]> => 
+  server: DiscoveredServer,
+  allowDeleted = false
+ ): Promise<TwinnyProvider[]> =>
 {
   const providers = providersForServer(server, uuidv4)
+  if (allowDeleted) await store.allowProviders(providers)
   if (providers.length) await store.addAll(providers)
-  return providers
+  const stored = await store.getProviders()
+  return providers.filter((provider) => !!stored[provider.id])
 }
