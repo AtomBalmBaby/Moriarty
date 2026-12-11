@@ -240,6 +240,25 @@ protection: either (a) the admission bar should sit above the compaction trigger
 to land, or (b) the omission notice must be bounded so omission is a genuine reclaim. Both change production
 admission semantics, which this assignment was scoped to preserve. **Recorded, not changed.**
 
+### 7.4 Diff size: no churn found
+
+The concern that several files carried unusually large add/delete counts does not hold against the branch
+baseline. Measured on `b54e996b...HEAD`:
+
+| Measure | Result |
+|---|---|
+| Ordinary diff | 21 files, 1623 insertions, 91 deletions |
+| Whitespace-insensitive (`git diff -w`) | 21 files, 1617 insertions, 85 deletions |
+| Difference between the two | 6 insertions, 6 deletions |
+| CR characters in the diff | 0 |
+
+The ordinary and whitespace-insensitive diffs are effectively identical, so there is no indentation, blank-line or
+reformatting churn, and with zero CR characters there are no line-ending changes either. The three files called out
+are substantive work, not reconstruction: `chat/index.ts` +46 (strategy selector, diagnostics wiring, cumulative
+report), `tools/loop.ts` +86 (strategy framework, per-compaction and per-request diagnostics records), and
+`test/standalone/tool-loop.standalone.ts` +154 (new regression tests). No file was rewritten wholesale, and no
+published commit history was rewritten.
+
 ## 8. Verification results (assignment)
 
 All runs on the repository-local harness, current working tree, actual exit codes reported. The rows below record
