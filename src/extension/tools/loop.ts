@@ -1577,9 +1577,6 @@ class ToolLoop
           step--
           continue
         }
-        tracker.providerError(error instanceof Error ? error.message : String(error))
-        emitProgress()
-        if (!isCancelled(error)) throw error
         const continuationMessage = error instanceof Error ? error.message : String(error)
         const continuationTimeout =
           /did not emit resumed inference|tool-result delivery remains uncertain|tool-result acknowledgement timed out/i.test(continuationMessage)
@@ -2212,7 +2209,6 @@ class ToolLoop
       : undefined
     const plan = this._plan
     if (!capacity || !plan) return undefined
-    if (plan.refused) return `Context admission refused: ${plan.refused}`
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
     const promptTokensBeforeCompaction = estimate()
     const sizeOf = (slot: ResultSlot) => textOf(this._messages[slot.message]?.content).length
@@ -2370,7 +2366,11 @@ class ToolLoop
         ...(projection !== undefined && projection.problems.length > 0 ? { problems: projection.problems } : {})
       })
     }
-    if (!plan.refused && used > plan.limit)
+    if (plan.refused)
+    {
+      return `Context admission refused: ${plan.refused}`
+    }
+    if (used > plan.limit)
     {
       return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens, above the effective ${plan.limit}-token prompt capacity. Existing evidence remains retrievable with the evidence lookup mechanism.`
     }

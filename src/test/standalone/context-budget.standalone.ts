@@ -354,7 +354,7 @@ test("a compacted result stays answerable from stored evidence without executing
           ids.push(observation.id)
           return observation.id
         }
-      }).chat({ model: "m", messages: [...historyOf(9_000), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
+      }).chat({ model: "m", messages: [...historyOf(8_000), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
     )
     // With room for at least MIN_FRESH_CHARS of content the plan cuts the result; a cut record is what lookup can serve.
     const carried = budgets.find((entry) => entry.reason === "older result trimmed" || entry.reason === "cut to remaining room")
@@ -464,8 +464,11 @@ test("a side-effecting call is never replayed by a projection or compaction deci
     await collect(
       withTools(scripted([{ calls: [call("1")] }, { calls: [call("2")] }, "Done."]), base, {
         mode: "native",
-        contextWindow: () => 4096,
-        maxSteps: 6,
+        // The request must be admitted for this case to mean anything: the six tool definitions and the
+        // 6000-character history put the first request near 4.1K prompt tokens, so a 4096-token window
+        // refuses it at the admission gate and no tool ever runs. 8192 leaves room for the request itself
+        // while still being far too small for the writes to be replayed from the store.
+        contextWindow: () => 8192,
         reuseStoredResult: storedResultAnswerer(access),
         onStep: (step) => steps.push(step),
         onToolResult: async (named, result) => 
