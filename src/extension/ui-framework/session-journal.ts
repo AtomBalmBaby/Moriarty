@@ -49,6 +49,23 @@ export interface SessionBlob {
   correlationId: string | null
 }
 
+interface BlobDatabaseRow {
+  id: string
+  work_session_id: string
+  source: UiFrameworkSource
+  category: string
+  title: string | null
+  description: string | null
+  state: "active" | "completed" | "cancelled" | "failed" | "corrected" | "interrupted"
+  foreground: number
+  started_at: number
+  completed_at: number | null
+  operation_id: string | null
+  request_id: string | null
+  invocation_id: string | null
+  execution_id: string | null
+  correlation_id: string | null
+}
 export interface SessionJournalBenchmark {
   eventCount: number
   elapsedMs: number
@@ -170,7 +187,7 @@ export class WidgetZeroSessionJournal {
       SELECT id, work_session_id, source, category, title, description, state, foreground,
              started_at, completed_at, operation_id, request_id, invocation_id, execution_id, correlation_id
       FROM blobs ORDER BY started_at, sequence_position
-    `).all() as any[]
+    `).all() as BlobDatabaseRow[]
     return rows.map((row) => ({
       id: row.id,
       workSessionId: row.work_session_id,
@@ -275,6 +292,7 @@ export class WidgetZeroSessionJournal {
         id TEXT PRIMARY KEY,
         work_session_id TEXT NOT NULL,
         source TEXT NOT NULL,
+        source_session_id TEXT NOT NULL DEFAULT '',
         category TEXT NOT NULL,
         title TEXT,
         description TEXT,
@@ -307,6 +325,14 @@ export class WidgetZeroSessionJournal {
         detail TEXT
       );
     `)
+    this.ensureBlobSourceSessionColumn()
+  }
+
+  private ensureBlobSourceSessionColumn(): void {
+    const columns = this.database.prepare("PRAGMA table_info(blobs)").all() as Array<{ name: string }>
+    if (!columns.some((column) => column.name === "source_session_id")) {
+      this.database.exec("ALTER TABLE blobs ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''")
+    }
   }
 
   private enqueue(envelope: UiFrameworkEnvelope): void {
@@ -367,14 +393,19 @@ export class WidgetZeroSessionJournal {
     if (existing) {
       const terminal = envelope.lifecycle === "completed" || envelope.lifecycle === "cancelled" || envelope.lifecycle === "failed"
       const correction = envelope.lifecycle === "corrected"
+      const foregroundTransition = !terminal && (envelope.role === "fragment" || envelope.role === "notification" || envelope.role === "lifecycle")
       const state = terminal
         ? envelope.lifecycle === "completed" ? "completed" : envelope.lifecycle === "cancelled" ? "cancelled" : "failed"
         : correction ? "corrected" : existing.state
+      if (foregroundTransition) {
+        this.database.prepare("UPDATE blobs SET foreground = 0 WHERE work_session_id = ? AND source = ? AND source_session_id = ? AND foreground = 1").run(envelope.workSessionId, envelope.source, envelope.sourceSessionId)
+      }
       this.database.prepare(`
         UPDATE blobs SET title = COALESCE(?, title), description = COALESCE(?, description),
-          state = ?, foreground = 0, completed_at = CASE WHEN ? = 1 THEN ? ELSE completed_at END
+          state = ?, foreground = CASE WHEN ? = 1 THEN 1 ELSE foreground END,
+          completed_at = CASE WHEN ? = 1 THEN ? ELSE completed_at END
         WHERE id = ?
-      `).run(envelope.title ?? null, envelope.description ?? null, state, terminal ? 1 : 0, terminal ? envelope.timestamp : null, existing.id)
+      `).run(envelope.title ?? null, envelope.description ?? null, state, foregroundTransition ? 1 : 0, terminal ? 1 : 0, terminal ? envelope.timestamp : null, existing.id)
       return this.readBlob(existing.id)
     }
 
@@ -383,26 +414,28 @@ export class WidgetZeroSessionJournal {
       : envelope.lifecycle === "cancelled" ? "cancelled"
       : envelope.lifecycle === "failed" ? "failed"
       : envelope.lifecycle === "corrected" ? "corrected" : "active"
-    const blobId = `blob-${envelope.workSessionId}-${envelope.sourceSessionId}-${envelope.operationId ?? envelope.executionId ?? envelope.requestId ?? envelope.correlationId ?? envelope.producerId ?? envelope.id}`
+    const blobId = `blob-${envelope.workSessionId}-${envelope.source}-${envelope.sourceSessionId}-${envelope.operationId ?? envelope.executionId ?? envelope.requestId ?? envelope.correlationId ?? envelope.producerId ?? envelope.id}`
     const position = (this.database.prepare("SELECT COALESCE(MAX(sequence_position), 0) + 1 AS position FROM blobs").get() as { position: number }).position
 
     if (foregroundTransition) {
-      this.database.prepare("UPDATE blobs SET foreground = 0 WHERE work_session_id = ? AND foreground = 1").run(envelope.workSessionId)
+      this.database.prepare("UPDATE blobs SET foreground = 0 WHERE work_session_id = ? AND source = ? AND source_session_id = ? AND foreground = 1").run(envelope.workSessionId, envelope.source, envelope.sourceSessionId)
     }
 
     this.database.prepare(`
       INSERT OR IGNORE INTO blobs (
-        id, work_session_id, source, category, title, description, state, foreground,
+        id, work_session_id, source, source_session_id, category, title, description, state, foreground,
         started_at, completed_at, sequence_position, operation_id, request_id, invocation_id,
         execution_id, correlation_id, producer_key
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      blobId, envelope.workSessionId, envelope.source, envelope.category, envelope.title ?? null,
+      blobId, envelope.workSessionId, envelope.source, envelope.sourceSessionId, envelope.category, envelope.title ?? null,
       envelope.description ?? null, state, foregroundTransition ? 1 : 0, envelope.timestamp,
       state === "completed" || state === "cancelled" || state === "failed" ? envelope.timestamp : null,
       position, envelope.operationId ?? null, envelope.requestId ?? null, envelope.invocationId ?? null,
       envelope.executionId ?? null, envelope.correlationId ?? null,
-      envelope.producerId ?? `${envelope.category}:${envelope.operationId ?? envelope.executionId ?? envelope.requestId ?? envelope.correlationId ?? envelope.sourceSessionId}`
+      envelope.producerId
+        ? `${envelope.source}:${envelope.sourceSessionId}:${envelope.producerId}`
+        : `${envelope.source}:${envelope.sourceSessionId}:${envelope.category}:${envelope.operationId ?? envelope.executionId ?? envelope.requestId ?? envelope.correlationId ?? envelope.id}`
     )
     return this.readBlob(blobId)
   }
@@ -414,18 +447,23 @@ export class WidgetZeroSessionJournal {
     ]
     for (const [column, value] of candidates) {
       if (!value) continue
-      const row = this.database.prepare(`SELECT id FROM blobs WHERE work_session_id = ? AND ${column} = ? AND state NOT IN ('completed','cancelled','failed','interrupted') ORDER BY started_at DESC, sequence_position DESC LIMIT 1`).get(envelope.workSessionId, value) as { id: string } | undefined
+      const row = this.database.prepare(`SELECT id FROM blobs WHERE work_session_id = ? AND source = ? AND source_session_id = ? AND ${column} = ? AND state NOT IN ('completed','cancelled','failed','interrupted') ORDER BY started_at DESC, sequence_position DESC LIMIT 1`).get(envelope.workSessionId, envelope.source, envelope.sourceSessionId, value) as { id: string } | undefined
+      if (row) return this.readBlob(row.id)
+    }
+    if (envelope.producerId) {
+      const row = this.database.prepare(`SELECT id FROM blobs WHERE work_session_id = ? AND source = ? AND source_session_id = ? AND producer_key = ? AND state NOT IN ('completed','cancelled','failed','interrupted') ORDER BY started_at DESC, sequence_position DESC LIMIT 1`).get(envelope.workSessionId, envelope.source, envelope.sourceSessionId, `${envelope.source}:${envelope.sourceSessionId}:${envelope.producerId}`) as { id: string } | undefined
       if (row) return this.readBlob(row.id)
     }
     return null
   }
+
 
   private readBlob(id: string): SessionBlob | null {
     const row = this.database.prepare(`
       SELECT id, work_session_id, source, category, title, description, state, foreground,
              started_at, completed_at, operation_id, request_id, invocation_id, execution_id, correlation_id
       FROM blobs WHERE id = ?
-    `).get(id) as any
+    `).get(id) as BlobDatabaseRow | undefined
     if (!row) return null
     return {
       id: row.id,
@@ -463,7 +501,11 @@ export class WidgetZeroSessionJournal {
   private databaseSizeBytes(): number {
     let total = 0
     for (const suffix of ["", "-wal", "-shm"]) {
-      try { total += fs.statSync(`${this.database.name}${suffix}`).size } catch {}
+      try {
+        total += fs.statSync(`${this.database.name}${suffix}`).size
+      } catch (error) {
+        void error
+      }
     }
     return total
   }
