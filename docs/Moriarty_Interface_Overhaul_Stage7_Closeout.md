@@ -2,6 +2,8 @@
 
 Status: complete, pending maintainer review
 
+Implementation commit: `bbcf4f707949989dbf6e16b38c0c0dc14a03d37b`
+
 ## Scope
 
 Stage 7 establishes foundational widget instances and generic representations on top of the completed pipeline, SQLite journal, reactive subscriptions and minimum widget registry. It does not replace or retire the production interface.
