@@ -276,7 +276,8 @@ async function activateInner(context: ExtensionContext)
   const agentBench = new UiFrameworkAgentBench(widgetZeroJournal, agentBenchRuntime)
   const agentBenchManager = new UiFrameworkWidgetManager(agentBenchRuntime, agentBenchRegistry, {}, {
     read: () => context.globalState.get("moriarty.uiLab.layout"),
-    write: (layout) => {
+    write: (layout) =>
+    {
       void context.globalState.update("moriarty.uiLab.layout", layout)
     }
   })
